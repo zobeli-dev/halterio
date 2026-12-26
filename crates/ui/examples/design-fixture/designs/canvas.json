@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "frames": [
+    {"id": "landing-desktop", "path": "designs/landing.html", "viewport": "desktop", "x": 0, "y": 0, "label": "Landing"},
+    {"id": "landing-mobile", "path": "designs/landing.html", "viewport": "mobile", "x": 1560, "y": 0, "label": "Landing"},
+    {"id": "pricing-desktop", "path": "designs/pricing.html", "viewport": "desktop", "x": 2112, "y": 0},
+    {"id": "onboarding-desktop", "path": "designs/onboarding.html", "viewport": "desktop", "x": 0, "y": 1500},
+    {"id": "onboarding-mobile", "path": "designs/onboarding.html", "viewport": "mobile", "x": 1560, "y": 1500}
+  ],
+  "groups": [
+    {"id": "onboarding", "label": "Onboarding", "x": -64, "y": 1400, "width": 2078, "height": 1100}
+  ]
+}

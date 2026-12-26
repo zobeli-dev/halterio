@@ -1,0 +1,31 @@
+{
+  "computers": [
+    {
+      "id": "cc-6f1d2a90-3b7e-4c1a-9d55-0e2f4b8a7c13",
+      "name": "Cloud computer",
+      "state": "ready",
+      "machine": "default",
+      "createdAt": 1793000000000,
+      "address": "wss://m-6f1d2a90-28655.on.boat.dev",
+      "deviceId": "cloud-1",
+      "version": "0.5.0"
+    },
+    {
+      "id": "cc-a43c7e15-92d0-4f6b-8e21-5c9b0d3f1a72",
+      "name": "Cloud computer 2",
+      "state": "stopped",
+      "machine": "large",
+      "createdAt": 1793100000000,
+      "address": "wss://m-a43c7e15-28655.on.boat.dev",
+      "deviceId": "cloud-2",
+      "version": "0.5.0"
+    }
+  ],
+  "limit": 4,
+  "machines": [
+    { "id": "default", "vcpu": 4, "memoryGb": 8 },
+    { "id": "large", "vcpu": 8, "memoryGb": 16 }
+  ],
+  "latestVersion": "0.5.0",
+  "available": true
+}

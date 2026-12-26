@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "halterio-customization.schema.json",
+  "title": "Halterio customization",
+  "description": "halterio-customization.json: a customization an agent wrote for this computer (docs/customizations.md).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,39}$",
+      "description": "The folder's name: 2 to 40 lowercase letters, digits and dashes."
+    },
+    "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+    "description": { "type": "string", "maxLength": 300 },
+    "version": { "type": "string" },
+    "api": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 1,
+      "description": "The customization API it's written for. Halterio keeps each API working across its updates."
+    },
+    "entry": {
+      "type": "string",
+      "pattern": "\\.luau$",
+      "default": "init.luau",
+      "description": "The window code: places nodes in the window's slots."
+    },
+    "service": {
+      "type": "string",
+      "pattern": "\\.luau$",
+      "description": "The headless half, run by the engine. Needs the service capability."
+    },
+    "capabilities": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "enum": ["service", "commands", "network", "window"] },
+      "description": "Each one waits for the person to allow it in Halterio. Halterio adds window by itself when the window code replaces or hides parts of its own window."
+    },
+    "commands": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$" },
+      "description": "Programs the service runs, by name on the PATH. Never a shell, an interpreter or a launcher."
+    },
+    "network": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hosts": {
+          "type": "array",
+          "maxItems": 64,
+          "items": { "type": "string" },
+          "description": "The only hosts the service may reach. A private one (localhost, 10.x, .local) only when named exactly."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,15 @@
+[package]
+name = "halterio-proto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+pulldown-cmark.workspace = true
+# Signed rows: the SHA-256 of a row's body (`signed_rows`).
+sha2.workspace = true

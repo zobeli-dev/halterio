@@ -1,0 +1,13 @@
+[
+ {
+  "id": "ref-web-app",
+  "deviceId": "c137b79b-99c8-4edf-a087-181d056aaecc",
+  "path": "/tmp/halterio-ref-project/web-app",
+  "name": "web-app",
+  "gitDetected": true,
+  "gitCheckedAt": "2026-10-28T14:36:43.819Z",
+  "checkoutId": "e6b63f75c3d8fb5f0cf361870f229560a9bc3206b3c1092e390e9ff33fc48602",
+  "repositoryId": "local:e6b63f75c3d8fb5f0cf361870f229560a9bc3206b3c1092e390e9ff33fc48602",
+  "createdAt": "2026-10-28T14:36:43.044Z"
+ }
+]

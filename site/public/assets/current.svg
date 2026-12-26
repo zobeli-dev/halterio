@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 600" preserveAspectRatio="none" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-dasharray="0.2 7">
+  <defs>
+    <path id="line" d="M-50 118 C150 110 125 473 400 416 S605 420 780 580"/>
+    <g id="band">
+      <use href="#line"/>
+      <use href="#line" transform="rotate(-1 240 340) translate(0 4)"/>
+      <use href="#line" transform="rotate(-2 240 340) translate(0 8)"/>
+      <use href="#line" transform="rotate(-3 240 340) translate(0 12)"/>
+    </g>
+    <g id="wave">
+      <use href="#band"/>
+      <use href="#band" transform="rotate(-4 240 340) translate(0 16)" opacity=".85"/>
+      <use href="#band" transform="rotate(-8 240 340) translate(0 32)" opacity=".65"/>
+      <use href="#band" transform="rotate(-12 240 340) translate(0 48)" opacity=".4"/>
+      <use href="#band" transform="rotate(-16 240 340) translate(0 64)" opacity=".2"/>
+    </g>
+  </defs>
+  <use href="#wave"/>
+  <use href="#wave" transform="translate(-80 280) scale(1.35 .5)" opacity=".55"/>
+</svg>

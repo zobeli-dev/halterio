@@ -1,0 +1,147 @@
+{
+  "title": "useSession without re-renders on token refresh",
+  "number": 214,
+  "url": "https://github.com/acme/web-app/pull/214",
+  "body": "## Summary\n\n- `useSession` now memoizes the session object, so a token refresh no longer re-renders every consumer.\n- The `sessions_by_user` index moves to a partial index.\n\n## Test plan\n\n- [x] `pnpm test --filter auth`\n- [x] Profiled the settings page: 41 \u2192 3 renders per refresh\n- [ ] Reports page against a production-size snapshot\n",
+  "author": {
+    "login": "maria-halterio-demo"
+  },
+  "baseRefName": "main",
+  "baseRefOid": "1111111111111111111111111111111111111111",
+  "headRefName": "perf/use-session",
+  "headRefOid": "9c2e9c2e9c2e9c2e9c2e9c2e9c2e9c2e9c2e9c2e",
+  "ci": {
+    "state": "passed",
+    "totalCount": 3
+  },
+  "viewerDidAuthor": false,
+  "viewerReviewRequested": true,
+  "state": "OPEN",
+  "isDraft": false,
+  "reviewDecision": "REVIEW_REQUIRED",
+  "mergeable": "MERGEABLE",
+  "additions": 184,
+  "deletions": 92,
+  "changedFiles": 6,
+  "comments": [
+    {
+      "id": "c1",
+      "url": "",
+      "replyTo": null,
+      "viewerDidAuthor": false,
+      "author": {
+        "login": "maria-halterio-demo"
+      },
+      "body": "Ready for review. The migration is the only part I'm unsure about.",
+      "state": "",
+      "createdAt": "2026-10-27T09:12:00Z",
+      "submittedAt": ""
+    }
+  ],
+  "reviews": [
+    {
+      "id": "r1",
+      "url": "",
+      "replyTo": null,
+      "viewerDidAuthor": false,
+      "author": {
+        "login": "kenji-halterio-demo"
+      },
+      "body": "Hook change looks right. One question on the migration, inline.",
+      "state": "COMMENTED",
+      "createdAt": "2026-10-27T14:40:00Z",
+      "submittedAt": "2026-10-27T14:40:00Z"
+    }
+  ],
+  "reviewThreads": [
+    {
+      "id": "t1",
+      "isResolved": false,
+      "isOutdated": false,
+      "path": "db/migrations/0042_partial_index.sql",
+      "line": 3,
+      "startLine": null,
+      "originalLine": 3,
+      "originalStartLine": null,
+      "diffSide": "RIGHT",
+      "startDiffSide": null,
+      "comments": [
+        {
+          "id": "t1c1",
+          "url": "",
+          "replyTo": null,
+          "viewerDidAuthor": false,
+          "author": {
+            "login": "kenji-halterio-demo"
+          },
+          "body": "The reports page still filters on `archived_at IS NOT NULL`. A partial index won't cover it.",
+          "state": "",
+          "createdAt": "2026-10-27T14:38:00Z",
+          "submittedAt": ""
+        }
+      ]
+    }
+  ],
+  "files": [
+    {
+      "path": "src/auth/useSession.ts",
+      "additions": 64,
+      "deletions": 41
+    },
+    {
+      "path": "src/auth/useSession.test.ts",
+      "additions": 70,
+      "deletions": 0
+    },
+    {
+      "path": "src/auth/context.tsx",
+      "additions": 18,
+      "deletions": 22
+    },
+    {
+      "path": "db/migrations/0042_partial_index.sql",
+      "additions": 9,
+      "deletions": 0
+    },
+    {
+      "path": "src/reports/query.ts",
+      "additions": 12,
+      "deletions": 17
+    },
+    {
+      "path": "docs/auth.md",
+      "additions": 11,
+      "deletions": 12
+    }
+  ],
+  "statusCheckRollup": [
+    {
+      "name": "build",
+      "context": "",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "state": "",
+      "detailsUrl": "https://github.com/acme/web-app/actions/runs/1/job/1",
+      "targetUrl": ""
+    },
+    {
+      "name": "test",
+      "context": "",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "state": "",
+      "detailsUrl": "https://github.com/acme/web-app/actions/runs/1/job/2",
+      "targetUrl": ""
+    },
+    {
+      "name": "lint",
+      "context": "",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "state": "",
+      "detailsUrl": "https://github.com/acme/web-app/actions/runs/1/job/3",
+      "targetUrl": ""
+    }
+  ],
+  "viewerLogin": "danielss-dev"
+}

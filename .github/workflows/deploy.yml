@@ -1,0 +1,161 @@
+name: deploy
+
+# Autodeploy the edge Worker + Durable Objects (session/device rooms, R2,
+# WorkOS auth routes, Cloud control plane) on every push to main that touches
+# edge/, and the credential vault (edge/vault) when edge/vault/ changes, each
+# behind its own approval. Skips gracefully until the CLOUDFLARE_API_TOKEN
+# secret is configured (until then: `npm -C edge run deploy` from a
+# wrangler-authenticated machine).
+#
+# The deploy token lives only in the `edge-production` and `vault-production`
+# environments (Settings → Environments), never as a repository secret, so a
+# workflow run from another branch can't read it (SC-2). Each environment:
+# deployment branches limited to `main` (required reviewers need a GitHub plan
+# with them for private repos; this workflow is manual-only meanwhile), and its
+# own CLOUDFLARE_API_TOKEN secret. That token needs Workers Scripts (edit),
+# Workers Routes (edit) on the zone and Workflows (edit), and no R2 write:
+# release uploads use a separate R2 token that only the release Mac holds
+# (scripts/publish-release.sh), so CI can't replace a release. Account id
+# comes from the CLOUDFLARE_ACCOUNT_ID repo variable (or edge/wrangler.jsonc).
+# The token reaches only the deploy step, not npm ci or the tests.
+
+on:
+  # Manual only until plan task F2 brings this workflow up (docs/IMPLEMENTATION_PLAN.md).
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+jobs:
+  # ── credential vault (edge/vault) ───────────────────────────────────────
+  # Its own deploy: the `vault-production` GitHub environment is limited to
+  # `main` (and may hold its own CLOUDFLARE_API_TOKEN). Change detection lives in a separate, ungated job
+  # because an environment gate applies before a job's first step — folding
+  # detection into the gated job would ask for approval on every push.
+  vault-changes:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    outputs:
+      changed: ${{ steps.changed.outputs.changed }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: detect vault changes
+        id: changed
+        shell: bash
+        run: |
+          before="${{ github.event.before }}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] \
+            || [ -z "$before" ] || ! git cat-file -e "$before" 2>/dev/null; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if git diff --name-only "$before" "$GITHUB_SHA" | grep -qE "^edge/vault/"; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  vault:
+    needs: vault-changes
+    if: needs.vault-changes.outputs.changed == 'true'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    environment: vault-production
+    defaults:
+      run:
+        working-directory: edge/vault
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: edge/vault/package-lock.json
+      - name: install
+        run: npm ci
+      - name: typecheck
+        run: npm run typecheck
+      - name: test
+        run: npm test
+      - name: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "CLOUDFLARE_API_TOKEN isn't set in the vault-production environment; skipping the deploy"
+            exit 0
+          fi
+          npx wrangler deploy
+
+  # ── edge Worker ─────────────────────────────────────────────────────────
+  # Change detection outside the gated job, as for the vault: the
+  # `edge-production` environment asks for approval only when edge/ changed.
+  edge-changes:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    outputs:
+      changed: ${{ steps.changed.outputs.changed }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # `github.event.before` may precede several commits in a batched push.
+          fetch-depth: 0
+      - name: detect edge changes
+        id: changed
+        shell: bash
+        run: |
+          before="${{ github.event.before }}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] \
+            || [ -z "$before" ] || ! git cat-file -e "$before" 2>/dev/null; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if git diff --name-only "$before" "$GITHUB_SHA" | grep -qE "^(edge/|\.github/workflows/deploy\.yml)"; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  edge:
+    # The edge's VAULT service binding needs the vault worker to exist, so a
+    # vault change deploys (and is approved) first. A skipped vault job (no
+    # vault change) must not block the edge: `!cancelled()` replaces the
+    # implicit success() gate, then we allow exactly success or skipped — a
+    # failed or rejected vault deploy, or failed change detection, stops the
+    # edge too.
+    needs: [vault-changes, vault, edge-changes]
+    if: >-
+      !cancelled()
+      && needs.vault-changes.result == 'success'
+      && (needs.vault.result == 'success' || needs.vault.result == 'skipped')
+      && needs.edge-changes.outputs.changed == 'true'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    environment: edge-production
+    defaults:
+      run:
+        working-directory: edge
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: edge/package-lock.json
+      - name: install
+        run: npm ci
+      - name: typecheck
+        run: npm run typecheck
+      - name: test
+        run: npm test
+      - name: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "CLOUDFLARE_API_TOKEN isn't set in the edge-production environment; skipping the deploy"
+            exit 0
+          fi
+          npx wrangler deploy

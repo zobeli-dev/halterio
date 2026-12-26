@@ -1,0 +1,11 @@
+{
+  "deviceId": "browser-12ff34b1775a2a8b",
+  "kind": "browser",
+  "message": "halterio-account-device-v1\nuser_01JVECTOR\nbrowser-12ff34b1775a2a8b\nbrowser\n2eJIcDE8ylIDXTrXARNLaMH7GH6CRHuvAXNKwwAYfyU\n4QEEP5zAkdxIgd_uNzjxqVgvOTOAZy43KT5bsCBOu64",
+  "noisePrivate": "85d20a07dd25b65bc44eea8913b8e9a5408e5a387dd3a3c6471b567a930eacb1",
+  "proof": "BrT8DBR1KF_yZw5V_dMgN1syttBVfPPTgei4LBgClTrFq81q5WymeYuhCqgvAuHrZYNQ_Oj1n6szDlVEq324Dg",
+  "publicKey": "2eJIcDE8ylIDXTrXARNLaMH7GH6CRHuvAXNKwwAYfyU",
+  "signingKey": "4QEEP5zAkdxIgd_uNzjxqVgvOTOAZy43KT5bsCBOu64",
+  "signingSeed": "ea88a455e174dd1a348f60e8a50518db193eb3154c87b9a54d259f6d338abca6",
+  "userId": "user_01JVECTOR"
+}

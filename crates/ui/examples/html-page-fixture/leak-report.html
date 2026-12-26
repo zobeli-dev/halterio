@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head>
+<title>Report</title>
+<!-- A page names its own reporting endpoint and adds a stricter policy, and
+     the report leaves with no CSP or allow-list check. On a page of its own,
+     as its policy would stop other vectors firing in the control. XML, for
+     the same reason as leak.html. -->
+<meta http-equiv="Reporting-Endpoints" content='x="http://127.0.0.1:{{TCP}}/v/report"' />
+<meta http-equiv="Content-Security-Policy" content="img-src 'none'; report-to x" />
+</head>
+<body><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="" /></body>
+</html>

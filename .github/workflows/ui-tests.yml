@@ -1,0 +1,157 @@
+name: UI tests
+
+on:
+  # Only PRs into main: layers of a stacked PR run once they are retargeted to
+  # main, not once per layer. Drafts wait until marked ready.
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'crates/**'
+      - '.github/actions/linux-ci/**'
+      - 'scripts/ci/**'
+      - 'scripts/*cursor-sdk*'
+      - '.github/workflows/cursor-*.yml'
+      - 'scripts/test-linux-browser.sh'
+      - 'scripts/test-browser-storage.py'
+      - '.github/workflows/ui-tests.yml'
+  # Main runs only to save the dependency cache that PRs restore. The cache
+  # holds dependencies, not workspace crates (rust-cache's default), and its
+  # key changes only with the files below, so a merge that touches only crate
+  # sources would rebuild and re-test what its PR already tested.
+  push:
+    branches: [main]
+    paths:
+      - '**/Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.github/actions/linux-ci/**'
+      - 'scripts/ci/apt-install.sh'
+      - '.github/workflows/ui-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Every Linux Rust test that is not UI: one build, one nextest run (see
+  # scripts/ci/test-core.sh). Replaces session-sync-regressions and the Rust
+  # steps of cursor-compatibility and preview-tests.
+  core-tests:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # A pull request is checked out as its merge commit; the scope step
+          # compares it with its first parent, the base branch.
+          fetch-depth: 2
+      # These suites build about half of the workspace. A pull request that
+      # changes only the other half (the UI crate, mostly) or documentation
+      # cannot change their result, so the job ends here, still green.
+      # scripts/ci/affected.py reads the crate graph from the manifests and
+      # runs the suites whenever it is unsure. Pushes to main always run.
+      - name: Does this change reach the core suites?
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt" || : > "$RUNNER_TEMP/changed.txt"
+          # shellcheck disable=SC2046 # one package per word
+          python3 scripts/ci/affected.py $(scripts/ci/test-core.sh --print-packages) < "$RUNNER_TEMP/changed.txt" > "$RUNNER_TEMP/scope.txt" 2> "$RUNNER_TEMP/reason.txt" \
+            || echo "run=true" >> "$GITHUB_OUTPUT"
+          cat "$RUNNER_TEMP/scope.txt" "$RUNNER_TEMP/reason.txt"
+          if grep -qx 'run=false' "$RUNNER_TEMP/scope.txt"; then
+            echo "::notice title=core-tests skipped::$(cat "$RUNNER_TEMP/reason.txt")"
+          fi
+      - if: steps.scope.outputs.run == 'true'
+        uses: ./.github/actions/linux-ci
+        with:
+          rust-cache: core
+          save-rust-cache: 'true'
+      - name: Harness, engine, sync, update, doc and preview tests
+        if: steps.scope.outputs.run == 'true'
+        run: scripts/ci/test-core.sh
+
+  ui-tests:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    # A cold build (no cache saved from main yet) takes more than 30 minutes.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/linux-ci
+        with:
+          rust-cache: ui
+          save-rust-cache: 'true'
+          apt-cache: gpui
+          apt-packages: >-
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
+            libx11-dev libxcb1-dev libx11-xcb-dev
+            libfontconfig1-dev libfreetype-dev libasound2-dev
+            libvulkan-dev pkg-config cmake libwebkit2gtk-4.1-dev libjson-glib-dev
+      # Only the UI crate's unit tests: an integration test of halterio-ui
+      # would compile the whole crate a second time, as a plain library beside
+      # the test build. The orb's geometry test is in halterio-orb for that
+      # reason; it has no dependencies.
+      - name: UI and headless layout regressions
+        run: cargo nextest run --config-file scripts/ci/nextest.toml --locked --no-fail-fast -p halterio-ui -p halterio-editor -p halterio-orb --lib --test geometry
+
+  linux-browser:
+    # Manual only until plan task F2 (docs/IMPLEMENTATION_PLAN.md).
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/linux-ci
+        with:
+          # Same dependency graph as ui-tests, which saves this cache on main.
+          rust-cache: ui
+          apt-cache: browser
+          apt-recommends: 'true'
+          apt-packages: >-
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
+            libx11-dev libxcb1-dev libx11-xcb-dev libfontconfig1-dev
+            libfreetype-dev libasound2-dev libvulkan-dev pkg-config cmake
+            libwebkit2gtk-4.1-dev libjson-glib-dev xvfb xauth xdotool openbox
+            weston ffmpeg imagemagick fonts-noto-cjk bubblewrap xdg-dbus-proxy
+      - name: Build browser fixture
+        run: cargo build --locked -p halterio-ui --example browser-fixture --features browser-fixture
+      - name: Persistent browser profiles across app launches
+        timeout-minutes: 5
+        run: xvfb-run -a python3 scripts/test-browser-storage.py --fixture target/debug/examples/browser-fixture
+      - name: X11 and Wayland browser regressions
+        timeout-minutes: 5
+        env:
+          RUST_LOG: gpui_wgpu=info
+          BROWSER_FIXTURE_BINARY: target/debug/examples/browser-fixture
+        run: |
+          scripts/test-linux-browser.sh "$RUNNER_TEMP/linux-browser/default"
+          VK_DRIVER_FILES=/dev/null scripts/test-linux-browser.sh "$RUNNER_TEMP/linux-browser/opengl"
+      # The evidence for ViewPolicy::pages_supported on Linux: zero hits on the
+      # listeners, and no web process left behind (docs/design/inline-html.md §7).
+      - name: Build inline page fixture
+        run: cargo build --locked -p halterio-ui --example html-page-fixture --features html-page-fixture
+      - name: Inline page sandbox
+        timeout-minutes: 5
+        run: xvfb-run -a target/debug/examples/html-page-fixture --capture "$RUNNER_TEMP/linux-browser/html-page"
+      - name: Upload native browser evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-browser
+          path: ${{ runner.temp }}/linux-browser
+          if-no-files-found: warn

@@ -1,0 +1,35 @@
+name: windows-sign-check
+
+# Sign a tiny throwaway exe through Azure Artifact Signing, the same way the
+# release job signs halterio.exe and the installer, without building Halterio.
+# Run it by hand after changing the signing setup (docs/guides/releasing.md).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: throwaway exe
+        working-directory: ${{ runner.temp }}
+        run: |
+          cargo new --quiet --vcs none sign-check
+          cargo build --quiet --release --manifest-path sign-check/Cargo.toml
+          "SIGN_CHECK_EXE=$(Resolve-Path sign-check/target/release/sign-check.exe)" >> $env:GITHUB_ENV
+      - name: Artifact Signing client
+        run: ./scripts/windows-signing-client.ps1
+      - name: sign
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: ./scripts/windows-sign.ps1 $env:SIGN_CHECK_EXE

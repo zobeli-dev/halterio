@@ -1,0 +1,7 @@
+[env]
+# Unoptimized test builds poll the engine's RPC dispatch (one very large
+# `handle` match) with frames that come close to libtest's 2 MiB thread stack
+# on Linux; two engine integration tests overflowed it once the security
+# fixes added arms. 8 MiB gives debug tests headroom. Release builds are
+# unaffected. An explicit RUST_MIN_STACK in the environment still wins.
+RUST_MIN_STACK = { value = "8388608", force = false }

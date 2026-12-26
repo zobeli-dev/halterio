@@ -1,0 +1,87 @@
+[
+ {
+  "id": "4d2f6441-9421-49ee-b9c2-5124b4d4346e",
+  "deviceId": "c137b79b-99c8-4edf-a087-181d056aaecc",
+  "title": "phone smoke: report in",
+  "archived": true,
+  "cwd": "/tmp/halterio-ref-project/web-app",
+  "branch": "main",
+  "checkoutId": "e6b63f75c3d8fb5f0cf361870f229560a9bc3206b3c1092e390e9ff33fc48602",
+  "sourceContext": {
+   "checkoutId": "e6b63f75c3d8fb5f0cf361870f229560a9bc3206b3c1092e390e9ff33fc48602",
+   "repoRoot": "/private/tmp/halterio-ref-project/web-app",
+   "cwd": "/tmp/halterio-ref-project/web-app",
+   "branch": "main",
+   "observedAt": "2026-10-28T16:15:38.671882Z"
+  },
+  "config": {
+   "harness": "mock",
+   "model": null,
+   "reasoning": "medium",
+   "modelOptions": {},
+   "sandbox": "workspace-write"
+  },
+  "lastMessagePreview": "## Streaming pipeline\n\nEvery turn flows through the same path:\n\n1. **Doc command** — the composer queues a durable `run`",
+  "lastMessageAt": "2026-10-28T16:15:38.676Z",
+  "createdAt": "2026-10-28T16:15:38.175Z",
+  "spaceId": "ref-web-app",
+  "roomGen": 2
+ },
+ {
+  "id": "a7736bbe-1025-41b8-be07-804163ee387d",
+  "deviceId": "c137b79b-99c8-4edf-a087-181d056aaecc",
+  "title": "Explain how the streaming pipeline works",
+  "archived": false,
+  "cwd": "/tmp/halterio-ref-project/web-app",
+  "branch": "main",
+  "checkoutId": "e6b63f75c3d8fb5f0cf361870f229560a9bc3206b3c1092e390e9ff33fc48602",
+  "sourceContext": {
+   "checkoutId": "e6b63f75c3d8fb5f0cf361870f229560a9bc3206b3c1092e390e9ff33fc48602",
+   "repoRoot": "/private/tmp/halterio-ref-project/web-app",
+   "cwd": "/tmp/halterio-ref-project/web-app",
+   "branch": "main",
+   "observedAt": "2026-10-28T16:17:16.205218Z"
+  },
+  "config": {
+   "harness": "mock",
+   "model": null,
+   "reasoning": null,
+   "modelOptions": {},
+   "sandbox": "workspace-write"
+  },
+  "lastMessagePreview": "## Streaming pipeline\n\nEvery turn flows through the same path:\n\n1. **Doc command** — the composer queues a durable `run`",
+  "lastMessageAt": "2026-10-28T16:17:16.211Z",
+  "createdAt": "2026-10-28T16:17:16.094Z",
+  "spaceId": "ref-web-app",
+  "roomGen": 2
+ },
+ {
+  "id": "caa9d4df-4848-41f3-892d-45f6f576ef8b",
+  "deviceId": "c137b79b-99c8-4edf-a087-181d056aaecc",
+  "title": "phone smoke: report in",
+  "archived": true,
+  "cwd": "/tmp/halterio-ref-project/web-app",
+  "branch": "main",
+  "checkoutId": "e6b63f75c3d8fb5f0cf361870f229560a9bc3206b3c1092e390e9ff33fc48602",
+  "sourceContext": {
+   "checkoutId": "e6b63f75c3d8fb5f0cf361870f229560a9bc3206b3c1092e390e9ff33fc48602",
+   "repoRoot": "/private/tmp/halterio-ref-project/web-app",
+   "cwd": "/tmp/halterio-ref-project/web-app",
+   "branch": "main",
+   "observedAt": "2026-10-28T16:14:51.078864Z"
+  },
+  "config": {
+   "harness": "mock",
+   "model": null,
+   "reasoning": "medium",
+   "modelOptions": {},
+   "sandbox": "workspace-write"
+  },
+  "lastMessagePreview": "## Streaming pipeline\n\nEvery turn flows through the same path:\n\n1. **Doc command** — the composer queues a durable `run`",
+  "lastMessageAt": "2026-10-28T16:14:51.084Z",
+  "createdAt": "2026-10-28T16:14:50.587Z",
+  "spaceId": "ref-web-app",
+  "lastSeenAt": "2026-10-28T16:14:51.091Z",
+  "roomGen": 2
+ }
+]

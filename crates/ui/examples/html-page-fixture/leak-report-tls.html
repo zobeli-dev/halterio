@@ -1,0 +1,11 @@
+<!doctype html>
+<html>
+<head>
+<title>Report over TLS</title>
+<!-- A plain `http` endpoint only counts on loopback, which a proxy skips. This
+     one counts on a real name, so it's what can show the proxy stopping a report. -->
+<meta http-equiv="Reporting-Endpoints" content='x="https://127.0.0.1:{{TCP}}/v/report"'>
+<meta http-equiv="Content-Security-Policy" content="img-src 'none'; report-to x">
+</head>
+<body><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt=""></body>
+</html>

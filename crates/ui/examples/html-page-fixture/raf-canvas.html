@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+<head><title>rAF canvas</title><style>body{margin:0}</style></head>
+<body>
+<canvas id="c" width="400" height="200"></canvas>
+<script>
+// Drawn only in requestAnimationFrame, as chart libraries do. A hidden view
+// never fires it, so this comes out blank unless the page really runs.
+let frames = 0;
+const context = document.getElementById("c").getContext("2d");
+const tick = () => {
+  frames += 1;
+  if (frames === 3) {
+    context.fillStyle = "#ff00aa";
+    context.fillRect(0, 0, 400, 200);
+    console.log(`raf-drawn visibility=${document.visibilityState}`);
+  }
+  if (frames < 3) requestAnimationFrame(tick);
+};
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

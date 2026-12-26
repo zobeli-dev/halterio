@@ -1,0 +1,1061 @@
+//! Width-dependent presentation; selection offsets always refer to original text.
+use super::render::FlatText;
+use gpui::{SharedString, TextRun};
+use std::ops::Range;
+use std::sync::Arc;
+use unicode_segmentation::UnicodeSegmentation;
+
+/// Maps offsets between a stage's input text and its shown text. `omissions`
+/// pairs `(input range, shown range)` in order; the shown span can be SHORTER
+/// (link truncation) or LONGER (a reserved glyph slot). Stages chain
+/// through `prior`: a slot insertion map sits under a truncation map so
+/// displayed coordinates resolve all the way back to the source text.
+#[derive(Clone, Debug, Default)]
+pub struct OffsetMap {
+    pub omissions: Vec<(Range<usize>, Range<usize>)>,
+    /// The previous stage's map (closer to the source text), if any.
+    pub prior: Option<Box<OffsetMap>>,
+}
+impl OffsetMap {
+    /// This stage only: input-text offset for a shown offset.
+    fn local_original(&self, displayed: usize) -> usize {
+        // The LAST overlapping-preceding omission's end delta already carries
+        // every earlier omission's effect (the coordinate systems meet
+        // there), so assigning — not summing — is the transitive shift.
+        let mut shift: isize = 0;
+        for (original, shown) in &self.omissions {
+            if displayed < shown.start {
+                break;
+            }
+            if displayed < shown.end {
+                return original.start;
+            }
+            shift = original.end as isize - shown.end as isize;
+        }
+        displayed.saturating_add_signed(shift)
+    }
+    /// This stage only: shown offset for an input-text offset.
+    fn local_displayed(&self, original: usize) -> usize {
+        let mut shift: isize = 0;
+        for (source, shown) in &self.omissions {
+            if original < source.start {
+                break;
+            }
+            if original < source.end {
+                return shown.start;
+            }
+            shift = source.end as isize - shown.end as isize;
+        }
+        original.saturating_add_signed(-shift)
+    }
+    /// This stage only: shown range for an input range — an input range that
+    /// overlaps a replaced span expands to cover the replacement.
+    pub(crate) fn local_displayed_range(&self, range: Range<usize>) -> Range<usize> {
+        let mut result = self.local_displayed(range.start)..self.local_displayed(range.end);
+        for (source, shown) in &self.omissions {
+            if range.start < source.end && range.end > source.start {
+                result.start = result.start.min(shown.start);
+                result.end = result.end.max(shown.end);
+            }
+        }
+        result
+    }
+    /// Shown offset → source-text offset (all stages).
+    pub fn original(&self, displayed: usize) -> usize {
+        let local = self.local_original(displayed);
+        self.prior
+            .as_ref()
+            .map_or(local, |prior| prior.original(local))
+    }
+    /// Source-text offset → shown offset (all stages).
+    pub fn displayed(&self, original: usize) -> usize {
+        let mid = self
+            .prior
+            .as_ref()
+            .map_or(original, |prior| prior.displayed(original));
+        self.local_displayed(mid)
+    }
+    /// Source-text range → shown range (all stages).
+    pub fn displayed_range(&self, range: Range<usize>) -> Range<usize> {
+        let mid = match &self.prior {
+            Some(prior) => prior.displayed_range(range.clone()),
+            None => range,
+        };
+        self.local_displayed_range(mid)
+    }
+}
+#[derive(Clone)]
+pub struct OriginalText {
+    pub text: SharedString,
+    pub offsets: OffsetMap,
+}
+
+pub(crate) fn slice_runs(runs: &[TextRun], range: Range<usize>) -> Vec<TextRun> {
+    let mut at = 0;
+    runs.iter()
+        .filter_map(|run| {
+            let start = at;
+            at += run.len;
+            let len = at.min(range.end).saturating_sub(start.max(range.start));
+            (len > 0).then(|| {
+                let mut run = run.clone();
+                run.len = len;
+                run
+            })
+        })
+        .collect()
+}
+
+pub fn truncate(
+    flat: &FlatText,
+    width: f32,
+    measure: impl Fn(&str, &[TextRun]) -> f32,
+) -> FlatText {
+    let mut omissions = Vec::new();
+    for (range, url) in &flat.links {
+        if super::links::LinkTarget::new("", url).navigation.is_err() {
+            continue;
+        }
+        let label = &flat.text[range.clone()];
+        let runs = slice_runs(&flat.runs, range.clone());
+        if measure(label, &runs) <= width {
+            continue;
+        }
+        // A cut never lands inside a formula's slot: the whole formula
+        // shows or goes into the ellipsis.
+        let boundaries: Vec<_> = label
+            .grapheme_indices(true)
+            .map(|(i, _)| i)
+            .filter(|&i| !inside_slot(flat, range.start + i))
+            .collect();
+        let candidate = |end: usize| {
+            let text = format!("{}…", &label[..end]);
+            let mut runs = slice_runs(&runs, 0..end);
+            runs.push(ellipsis_run(flat, range.start + end..range.end));
+            (text, runs)
+        };
+        let mut low = 0;
+        let mut high = boundaries.len();
+        while low < high {
+            let middle = (low + high) / 2;
+            let (text, runs) = candidate(boundaries[middle]);
+            if measure(&text, &runs) <= width {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        let prefix = boundaries[low.saturating_sub(1)];
+        // Never make a short label longer just to show an ellipsis.
+        if range.end - (range.start + prefix) > '…'.len_utf8() {
+            omissions.push(range.start + prefix..range.end);
+        }
+    }
+    let mut text = String::new();
+    let mut runs = Vec::new();
+    let mut offsets = OffsetMap::default();
+    let mut at = 0;
+    for omitted in omissions {
+        text.push_str(&flat.text[at..omitted.start]);
+        runs.extend(slice_runs(&flat.runs, at..omitted.start));
+        let start = text.len();
+        text.push('…');
+        runs.push(ellipsis_run(flat, omitted.clone()));
+        at = omitted.end;
+        offsets.omissions.push((omitted, start..text.len()));
+    }
+    text.push_str(&flat.text[at..]);
+    runs.extend(slice_runs(&flat.runs, at..flat.text.len()));
+    // This stage's ranges are in `flat.text` coordinates — map them locally;
+    // `prior` then chains through any earlier substitution to the source.
+    offsets.prior = flat
+        .original
+        .as_ref()
+        .map(|original| Box::new(original.offsets.clone()));
+    let shown = |range: &Range<usize>| offsets.local_displayed_range(range.clone());
+    FlatText {
+        text: text.into(),
+        runs,
+        links: flat
+            .links
+            .iter()
+            .map(|(r, url)| (shown(r), url.clone()))
+            .collect(),
+        code_ranges: flat.code_ranges.iter().map(shown).collect(),
+        copy_marks: flat.copy_marks.clone(),
+        file_chips: flat
+            .file_chips
+            .iter()
+            .map(|chip| FileChip {
+                range: shown(&chip.range),
+                icon: shown(&chip.icon),
+                label: shown(&chip.label),
+                path: chip.path.clone(),
+            })
+            .collect(),
+        // A formula cut away with its label leaves no slot to paint over.
+        math: flat
+            .math
+            .iter()
+            .filter(|slot| {
+                !offsets
+                    .omissions
+                    .iter()
+                    .any(|(omitted, _)| omitted.contains(&slot.range.start))
+            })
+            .map(|slot| super::math::MathSlot {
+                range: shown(&slot.range),
+                ..slot.clone()
+            })
+            .collect(),
+        original: Some(OriginalText {
+            text: flat
+                .original
+                .as_ref()
+                .map_or_else(|| flat.text.clone(), |original| original.text.clone()),
+            offsets,
+        }),
+    }
+}
+
+/// Whether `at` falls strictly inside a formula's slot.
+fn inside_slot(flat: &FlatText, at: usize) -> bool {
+    // Slots are in text order and disjoint: the first ending past `at` is the
+    // only one that can hold it (asked per character, so no scan).
+    let i = flat.math.partition_point(|slot| slot.range.end <= at);
+    flat.math
+        .get(i)
+        .is_some_and(|slot| slot.range.start < at && at < slot.range.end)
+}
+
+/// The run an ellipsis standing for `omitted` is styled with: the first
+/// omitted text that isn't a formula's slot (whose pinned font and missing
+/// underline are the slot's own), else the first omitted run.
+fn ellipsis_run(flat: &FlatText, omitted: Range<usize>) -> TextRun {
+    // Slots are in text order, so adjacent ones chain.
+    let mut at = omitted.start;
+    for slot in &flat.math {
+        if slot.range.start == at {
+            at = slot.range.end;
+        }
+    }
+    let style = if at < omitted.end { at } else { omitted.start };
+    let mut run = slice_runs(&flat.runs, style..omitted.end).remove(0);
+    run.len = '…'.len_utf8();
+    run
+}
+
+use super::render::{RenderOptions, range_rects};
+use crate::theme::Theme;
+use gpui::{
+    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
+    InspectorElementId, LayoutId, Pixels, Size, TextLayout, Window, div, point, prelude::*, px,
+    size,
+};
+use std::rc::Rc;
+
+pub struct ResponsiveText {
+    pub flat: Rc<FlatText>,
+    pub opts: RenderOptions,
+    pub theme: Theme,
+    pub ix: usize,
+    pub(crate) copy: Arc<super::copy_format::CopyMeta>,
+}
+pub(super) fn present(
+    flat: &FlatText,
+    width: Pixels,
+    font_size: Pixels,
+    window: &Window,
+    opts: &RenderOptions,
+) -> FlatText {
+    let with_chips = with_file_link_chips(flat, opts, &ChipSlots::for_size(font_size.into()));
+    truncate(&with_chips, f32::from(width), |text, runs| {
+        window
+            .text_system()
+            .shape_text(text.to_owned().into(), font_size, runs, None, None)
+            .map(|lines| {
+                lines
+                    .iter()
+                    .map(|line| f32::from(line.size(font_size).width))
+                    .fold(0., f32::max)
+            })
+            .unwrap_or(f32::INFINITY)
+    })
+}
+
+/// A resolved file link drawn as a chip: a rounded, tinted box holding the
+/// file's icon and its label. Ranges are displayed-text coordinates.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileChip {
+    /// The whole chip: leading icon slot, label and trailing pad.
+    pub range: Range<usize>,
+    /// The leading slot the file icon paints into.
+    pub icon: Range<usize>,
+    /// The link's label, which stays the clickable link range.
+    pub label: Range<usize>,
+    /// The path the icon theme reads (workspace-relative or absolute).
+    pub path: String,
+}
+
+/// Chip geometry (docs/design/file-chips.md): the transcript's file badge
+/// sized for a line of prose.
+const CHIP_RADIUS: f32 = 5.0;
+/// 20 px tall on a 22 px line.
+const CHIP_INSET_Y: f32 = 1.0;
+const CHIP_WELL_SIZE: f32 = 18.0;
+const CHIP_WELL_RADIUS: f32 = 4.0;
+/// Between the pill's left edge and the icon well.
+const CHIP_WELL_INSET: f32 = 1.0;
+pub(crate) const CHIP_ICON_SIZE: f32 = 14.0;
+/// Between the icon well and the label.
+const CHIP_GAP: f32 = 6.0;
+const CHIP_PAD_RIGHT: f32 = 6.0;
+/// Everything left of the label: well inset, well and gap.
+const CHIP_LEAD: f32 = CHIP_WELL_INSET + CHIP_WELL_SIZE + CHIP_GAP;
+/// The line suffix (` · L12`) reads at this share of the label's color.
+const CHIP_LINE_OPACITY: f32 = 0.55;
+/// Where a chip label's line suffix starts (see `inline_code_links::chip_label`).
+const CHIP_LINE_MARK: &str = "\u{a0}·\u{a0}L";
+
+/// Slots reserved around a chip's label: NBSPs in the pinned slot font, so
+/// their advance is a known number of ems and the shaped text never notices
+/// them. Copy and selection map each back to the label's edge, so the raw
+/// text survives and nothing reflows on hover. The leading slot holds the
+/// icon well, the trailing one the right padding; any rounding surplus falls
+/// outside the pill.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ChipSlots {
+    icon: String,
+    tail: String,
+}
+
+impl ChipSlots {
+    fn for_size(font_size: f32) -> Self {
+        let nbsp = (super::math::nbsp_em() * font_size).max(1.0);
+        let slot = |width: f32| "\u{a0}".repeat((width / nbsp).ceil().max(1.0) as usize);
+        Self {
+            icon: slot(CHIP_LEAD),
+            tail: slot(CHIP_PAD_RIGHT),
+        }
+    }
+}
+
+/// Whether `opts` draws resolved file links as chips: only surfaces with a
+/// root snapshot (transcripts) do.
+fn chips_enabled(opts: &RenderOptions) -> Option<&super::render::LinkUi> {
+    opts.link.as_ref().filter(|ui| ui.file_roots.is_some())
+}
+
+/// Whether the paragraph is nothing but one link that renders as a chip —
+/// the sole-file row's icon tile would only repeat the chip's icon.
+pub(super) fn is_sole_file_chip(flat: &FlatText, opts: &RenderOptions) -> bool {
+    let Some(ui) = chips_enabled(opts) else {
+        return false;
+    };
+    let [(range, target)] = flat.links.as_slice() else {
+        return false;
+    };
+    flat.text[..range.start].trim().is_empty()
+        && flat.text[range.end..].trim().is_empty()
+        && ui.file_link(target).is_some()
+}
+
+/// Turn every file link the surface's roots resolve into a chip: an icon
+/// slot before its label, a pad slot after it, and no underline. Web links
+/// and targets no known root owns keep their shape.
+fn with_file_link_chips(flat: &FlatText, opts: &RenderOptions, slots: &ChipSlots) -> FlatText {
+    let Some(ui) = chips_enabled(opts) else {
+        return flat.clone();
+    };
+    if flat.links.is_empty() {
+        return flat.clone();
+    }
+    let resolved: Vec<(Range<usize>, String)> = flat
+        .links
+        .iter()
+        .filter_map(|(range, target)| ui.file_link(target).map(|link| (range.clone(), link.path)))
+        .collect();
+    if resolved.is_empty() {
+        return flat.clone();
+    }
+    // Every slot as (offset, is_icon). At one offset a chip's tail comes
+    // before the next chip's icon, so adjacent chips never interleave.
+    let mut insertions: Vec<(usize, bool)> = resolved
+        .iter()
+        .flat_map(|(range, _)| [(range.start, true), (range.end, false)])
+        .collect();
+    insertions.sort_by_key(|&(at, icon)| (at, icon));
+    let slot = |icon: bool| {
+        if icon {
+            slots.icon.as_str()
+        } else {
+            slots.tail.as_str()
+        }
+    };
+    // Positions after an insertion slide by the slot length; an insertion
+    // point itself resolves to its "before" side for a range end and its
+    // "after" side for a range start, so a link range maps onto its label
+    // and never swallows its own slots.
+    let shift = |offset: usize, through: bool| -> usize {
+        insertions
+            .iter()
+            .filter(|(at, _)| if through { *at <= offset } else { *at < offset })
+            .map(|&(_, icon)| slot(icon).len())
+            .sum()
+    };
+    let map_range = |range: &Range<usize>| {
+        range.start + shift(range.start, true)..range.end + shift(range.end, false)
+    };
+    let slot_run = |at: usize, len: usize| {
+        let mut run = slice_runs(&flat.runs, at..flat.text.len())
+            .into_iter()
+            .next()
+            .or_else(|| flat.runs.last().cloned())?;
+        run.len = len;
+        run.font = super::math::slot_font();
+        run.underline = None;
+        run.strikethrough = None;
+        Some(run)
+    };
+    // A chip's label drops the link underline; its line suffix is muted.
+    let label_runs = |range: Range<usize>| {
+        let line = flat.text[range.clone()]
+            .find(CHIP_LINE_MARK)
+            .map_or(range.end, |at| range.start + at);
+        let mut runs = slice_runs(&flat.runs, range.start..line);
+        runs.extend(
+            slice_runs(&flat.runs, line..range.end)
+                .into_iter()
+                .map(|mut run| {
+                    run.color = run.color.opacity(CHIP_LINE_OPACITY);
+                    run
+                }),
+        );
+        for run in &mut runs {
+            run.underline = None;
+        }
+        runs
+    };
+
+    let extra: usize = insertions.iter().map(|&(_, icon)| slot(icon).len()).sum();
+    let mut text = String::with_capacity(flat.text.len() + extra);
+    let mut runs: Vec<TextRun> = Vec::new();
+    let mut offsets = OffsetMap::default();
+    let mut chips = Vec::with_capacity(resolved.len());
+    let mut chip_start = None;
+    let mut at = 0;
+    for &(insert_at, icon) in &insertions {
+        if icon {
+            runs.extend(slice_runs(&flat.runs, at..insert_at));
+        } else {
+            runs.extend(label_runs(at..insert_at));
+        }
+        text.push_str(&flat.text[at..insert_at]);
+        let start = text.len();
+        text.push_str(slot(icon));
+        let Some(run) = slot_run(insert_at, slot(icon).len()) else {
+            return flat.clone();
+        };
+        runs.push(run);
+        offsets
+            .omissions
+            .push((insert_at..insert_at, start..text.len()));
+        if icon {
+            chip_start = Some(start);
+        } else if let Some(chip_start) = chip_start.take() {
+            let icon = chip_start..chip_start + slots.icon.len();
+            // Links are disjoint and in text order, so chips close in the
+            // order their links resolved.
+            let path = resolved[chips.len()].1.clone();
+            chips.push(FileChip {
+                range: chip_start..text.len(),
+                label: icon.end..start,
+                icon,
+                path,
+            });
+        }
+        at = insert_at;
+    }
+    text.push_str(&flat.text[at..]);
+    runs.extend(slice_runs(&flat.runs, at..flat.text.len()));
+    offsets.prior = flat
+        .original
+        .as_ref()
+        .map(|original| Box::new(original.offsets.clone()));
+    FlatText {
+        text: text.into(),
+        runs,
+        links: flat
+            .links
+            .iter()
+            .map(|(range, url)| (map_range(range), url.clone()))
+            .collect(),
+        code_ranges: flat.code_ranges.iter().map(&map_range).collect(),
+        copy_marks: flat.copy_marks.clone(),
+        file_chips: chips,
+        math: flat
+            .math
+            .iter()
+            .map(|slot| super::math::MathSlot {
+                range: map_range(&slot.range),
+                ..slot.clone()
+            })
+            .collect(),
+        original: Some(OriginalText {
+            text: flat
+                .original
+                .as_ref()
+                .map_or_else(|| flat.text.clone(), |original| original.text.clone()),
+            offsets,
+        }),
+    }
+}
+
+impl IntoElement for ResponsiveText {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+impl Element for ResponsiveText {
+    type RequestLayoutState = ();
+    type PrepaintState = AnyElement;
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        _: &mut App,
+    ) -> (LayoutId, ()) {
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let line_height = window.pixel_snap(
+            style
+                .line_height
+                .to_pixels(font_size.into(), window.rem_size()),
+        );
+        let flat = self.flat.clone();
+        let opts = self.opts.clone();
+        let id = window.request_measured_layout(
+            Default::default(),
+            move |known, available, window, _| {
+                let width = known.width.or(match available.width {
+                    AvailableSpace::Definite(width) => Some(width),
+                    _ => None,
+                });
+                let shown = width.map(|width| present(&flat, width, font_size, window, &opts));
+                let flat = shown.as_ref().unwrap_or(&flat);
+                let lines = window
+                    .text_system()
+                    .shape_text(flat.text.clone(), font_size, &flat.runs, width, None)
+                    .unwrap_or_default();
+                let mut result: Size<Pixels> = Size::default();
+                for line in lines.iter() {
+                    let size = line.size(line_height);
+                    result.width = result.width.max(size.width).ceil();
+                    result.height += size.height;
+                }
+                // Keep the final width equal to the one that decided truncation.
+                if let Some(width) = width {
+                    result.width = width;
+                }
+                result
+            },
+        );
+        (id, ())
+    }
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let font_size = window.text_style().font_size.to_pixels(window.rem_size());
+        let flat = present(&self.flat, bounds.size.width, font_size, window, &self.opts);
+        let mut child = super::render::flat_text_presented_element(
+            &flat,
+            self.ix,
+            &self.opts,
+            &self.theme,
+            self.copy.clone(),
+        );
+        child.prepaint_as_root(
+            bounds.origin,
+            bounds.size.map(AvailableSpace::Definite),
+            window,
+            cx,
+        );
+        child
+    }
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        child: &mut AnyElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        child.paint(window, cx);
+    }
+}
+
+/// Paints every file chip around the shaped text: the pill under the
+/// glyphs, the icon well and icon over the reserved leading slot.
+pub(crate) struct FileLinkChips {
+    pub id: SharedString,
+    pub child: AnyElement,
+    pub layout: TextLayout,
+    pub chips: Vec<FileChip>,
+}
+
+pub(crate) struct ChipPaint {
+    /// One pill per line the chip spans (a chip never wraps, but an authored
+    /// label with plain spaces can), with the hitbox that drives its hover.
+    pills: Vec<(Bounds<Pixels>, gpui::Hitbox)>,
+    wells: Vec<Bounds<Pixels>>,
+    icons: Vec<AnyElement>,
+}
+
+impl IntoElement for FileLinkChips {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+/// The pill boxes of one chip: its line rects, with the first starting
+/// [`CHIP_LEAD`] before the label and the last ending [`CHIP_PAD_RIGHT`]
+/// after it, so slot rounding never shows inside the pill.
+fn chip_pills(layout: &TextLayout, chip: &FileChip) -> Vec<Bounds<Pixels>> {
+    let mut rects = range_rects(layout, &chip.range, 0.0, CHIP_INSET_Y);
+    let label = range_rects(layout, &chip.label, 0.0, CHIP_INSET_Y);
+    if let (Some(first), Some(label_first)) = (rects.first_mut(), label.first()) {
+        let right = first.right();
+        first.origin.x = label_first.origin.x - px(CHIP_LEAD);
+        first.size.width = right - first.origin.x;
+    }
+    if let (Some(last), Some(label_last)) = (rects.last_mut(), label.last()) {
+        last.size.width = label_last.right() + px(CHIP_PAD_RIGHT) - last.origin.x;
+    }
+    rects
+}
+
+impl Element for FileLinkChips {
+    type RequestLayoutState = ();
+    type PrepaintState = ChipPaint;
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone().into())
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> ChipPaint {
+        self.child.prepaint(window, cx);
+        let appearance = Theme::of(cx).appearance;
+        let mut paint = ChipPaint {
+            pills: Vec::new(),
+            wells: Vec::new(),
+            icons: Vec::new(),
+        };
+        for chip in &self.chips {
+            let pills = chip_pills(&self.layout, chip);
+            let Some(first) = pills.first().copied() else {
+                continue;
+            };
+            // Hover only reads these hitboxes: they never block the link
+            // ranges' own hitboxes underneath.
+            paint.pills.extend(pills.into_iter().map(|pill| {
+                (
+                    pill,
+                    window.insert_hitbox(pill, gpui::HitboxBehavior::Normal),
+                )
+            }));
+            let well = Bounds::new(
+                point(
+                    first.origin.x + px(CHIP_WELL_INSET),
+                    first.origin.y + (first.size.height - px(CHIP_WELL_SIZE)) / 2.0,
+                ),
+                size(px(CHIP_WELL_SIZE), px(CHIP_WELL_SIZE)),
+            );
+            paint.wells.push(well);
+            let mut icon = div()
+                .size(px(CHIP_WELL_SIZE))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    crate::file_icons::icon(
+                        crate::file_icons::FileIconIdentity::file(&chip.path),
+                        appearance,
+                    )
+                    .size(px(CHIP_ICON_SIZE)),
+                )
+                .into_any_element();
+            icon.prepaint_as_root(
+                well.origin,
+                well.size.map(AvailableSpace::Definite),
+                window,
+                cx,
+            );
+            paint.icons.push(icon);
+        }
+        paint
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        paint: &mut ChipPaint,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let theme = Theme::of(cx);
+        let well_bg = crate::file_icons::well_bg(theme);
+        // Under the text: pills and wells paint before the child.
+        for (pill, hitbox) in &paint.pills {
+            let hovered = hitbox.is_hovered(window);
+            window.paint_quad(
+                gpui::fill(*pill, chip_fill(theme, hovered)).corner_radii(px(CHIP_RADIUS)),
+            );
+            // Repaint when the pointer crosses the pill's edge.
+            let hitbox = hitbox.clone();
+            window.on_mouse_event(move |_: &gpui::MouseMoveEvent, phase, window, _| {
+                if phase == gpui::DispatchPhase::Bubble && hitbox.is_hovered(window) != hovered {
+                    window.refresh();
+                }
+            });
+        }
+        for well in &paint.wells {
+            window.paint_quad(gpui::fill(*well, well_bg).corner_radii(px(CHIP_WELL_RADIUS)));
+        }
+        self.child.paint(window, cx);
+        for icon in &mut paint.icons {
+            icon.paint(window, cx);
+        }
+    }
+}
+
+/// The pill's fill: the file badge's soft ink, a step stronger on hover.
+fn chip_fill(theme: &Theme, hovered: bool) -> gpui::Hsla {
+    theme.ink(if hovered { 0.10 } else { 0.06 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{
+        parser::{InlineRun, InlineStyle},
+        render::flatten_runs,
+    };
+    use super::*;
+    fn link(text: &str) -> InlineRun {
+        InlineRun {
+            text: text.into(),
+            style: InlineStyle {
+                link: Some("https://example.com/destination".into()),
+                ..Default::default()
+            },
+        }
+    }
+    fn measured(text: &str, _: &[TextRun]) -> f32 {
+        text.graphemes(true).count() as f32
+    }
+
+    #[test]
+    fn only_resolved_file_links_become_chips() {
+        use super::super::render::{LinkOutcome, LinkUi};
+        let run = |text: &str, link: Option<&str>| InlineRun {
+            text: text.into(),
+            style: InlineStyle {
+                link: link.map(str::to_owned),
+                ..Default::default()
+            },
+        };
+        let flat = flatten_runs(
+            &[
+                run("see ", None),
+                run("src/lib.rs", Some("src/lib.rs")),
+                run(" and ", None),
+                run("docs", Some("https://example.com/x")),
+                run(" and ", None),
+                run("elsewhere.rs", Some("../elsewhere.rs")),
+            ],
+            &Theme::dark(),
+            false,
+        );
+        let mut opts = RenderOptions::settled("row".into());
+        opts.workspace_root = Some("/repo".into());
+        opts.link = Some(LinkUi {
+            source_session: Some("chat".into()),
+            source_local: true,
+            file_roots: Some(Rc::new(vec![crate::workspace_links::FileLinkRoot {
+                chat: Some("chat".into()),
+                root: "/repo".into(),
+                local: true,
+            }])),
+            handler: Rc::new(|_, _, _| LinkOutcome::Rejected),
+        });
+        let slots = ChipSlots::for_size(15.0);
+        let shown = with_file_link_chips(&flat, &opts, &slots);
+        // Only the resolved file link becomes a chip: the web link and the
+        // escaped target keep their shape.
+        assert_eq!(shown.file_chips.len(), 1);
+        let chip = &shown.file_chips[0];
+        assert_eq!(chip.path, "src/lib.rs");
+        assert_eq!(&shown.text[chip.icon.clone()], slots.icon);
+        assert_eq!(&shown.text[chip.label.clone()], "src/lib.rs");
+        assert_eq!(
+            chip.range,
+            chip.icon.start..chip.label.end + slots.tail.len()
+        );
+        assert_eq!(shown.links.len(), 3);
+        // The link range is the label alone, and only the chip loses its
+        // underline.
+        assert_eq!(shown.links[0].0, chip.label);
+        let underlined = |range: Range<usize>| {
+            slice_runs(&shown.runs, range)
+                .iter()
+                .all(|run| run.underline.is_some())
+        };
+        assert!(!underlined(chip.range.clone()));
+        assert!(underlined(shown.links[1].0.clone()));
+        // The slots never reach copy or selection — each maps back to the
+        // label's edge.
+        let map = &shown.original.as_ref().unwrap().offsets;
+        assert_eq!(map.original(chip.icon.start), map.original(chip.icon.end));
+        assert_eq!(map.original(chip.label.end), map.original(chip.range.end));
+        assert_eq!(map.original(chip.label.start), "see ".len());
+
+        // A paragraph that is nothing but one file link is a chip too, and
+        // drops the sole-file row's icon tile.
+        let sole = flatten_runs(
+            &[run("src/lib.rs", Some("src/lib.rs"))],
+            &Theme::dark(),
+            false,
+        );
+        assert_eq!(
+            with_file_link_chips(&sole, &opts, &slots).file_chips.len(),
+            1
+        );
+        assert!(is_sole_file_chip(&sole, &opts));
+        assert!(!is_sole_file_chip(&flat, &opts));
+
+        // Adjacent chips never interleave their slots.
+        let pair = flatten_runs(
+            &[run("a.rs", Some("a.rs")), run("b.rs", Some("b.rs"))],
+            &Theme::dark(),
+            false,
+        );
+        let pair = with_file_link_chips(&pair, &opts, &slots);
+        assert_eq!(pair.file_chips.len(), 2);
+        assert_eq!(&pair.text[pair.file_chips[0].label.clone()], "a.rs");
+        assert_eq!(&pair.text[pair.file_chips[1].label.clone()], "b.rs");
+        assert_eq!(pair.file_chips[0].range.end, pair.file_chips[1].range.start);
+
+        // Without a root snapshot no link becomes a chip (previews, web-only
+        // surfaces).
+        let mut no_roots = opts.clone();
+        no_roots.link = Some(LinkUi {
+            source_session: Some("chat".into()),
+            source_local: false,
+            file_roots: None,
+            handler: Rc::new(|_, _, _| LinkOutcome::Rejected),
+        });
+        assert!(
+            with_file_link_chips(&flat, &no_roots, &slots)
+                .file_chips
+                .is_empty()
+        );
+        assert!(!is_sole_file_chip(&sole, &no_roots));
+    }
+    #[test]
+    fn chip_slots_cover_the_badge_geometry_at_every_size() {
+        let nbsp = |size: f32| super::super::math::nbsp_em() * size;
+        for size in [11.0, 13.0, 15.0, 18.0, 24.0] {
+            let slots = ChipSlots::for_size(size);
+            let width = |slot: &str| slot.chars().count() as f32 * nbsp(size);
+            // Wide enough for the well and gap, never a whole NBSP more.
+            assert!(width(&slots.icon) >= CHIP_LEAD);
+            assert!(width(&slots.icon) < CHIP_LEAD + nbsp(size));
+            assert!(width(&slots.tail) >= CHIP_PAD_RIGHT);
+            assert!(slots.icon.chars().all(|c| c == '\u{a0}'));
+        }
+    }
+
+    #[test]
+    fn a_chip_line_suffix_is_muted_and_the_name_is_not() {
+        use super::super::render::{LinkOutcome, LinkUi};
+        let label = InlineRun {
+            text: "src/lib.rs:12".into(),
+            style: InlineStyle {
+                link: Some("src/lib.rs:12".into()),
+                file_label: Some("lib.rs\u{a0}·\u{a0}L12".into()),
+                ..Default::default()
+            },
+        };
+        let flat = flatten_runs(&[label], &Theme::dark(), false);
+        let mut opts = RenderOptions::settled("row".into());
+        opts.link = Some(LinkUi {
+            source_session: Some("chat".into()),
+            source_local: true,
+            file_roots: Some(Rc::new(vec![crate::workspace_links::FileLinkRoot {
+                chat: Some("chat".into()),
+                root: "/repo".into(),
+                local: true,
+            }])),
+            handler: Rc::new(|_, _, _| LinkOutcome::Rejected),
+        });
+        let shown = with_file_link_chips(&flat, &opts, &ChipSlots::for_size(15.0));
+        let chip = &shown.file_chips[0];
+        let line = chip.label.start + "lib.rs".len();
+        let name = slice_runs(&shown.runs, chip.label.start..line);
+        let suffix = slice_runs(&shown.runs, line..chip.label.end);
+        let text = Theme::dark().text;
+        assert!(name.iter().all(|run| run.color == text));
+        assert!(
+            suffix
+                .iter()
+                .all(|run| run.color == text.opacity(CHIP_LINE_OPACITY))
+        );
+        assert!(
+            name.iter()
+                .chain(&suffix)
+                .all(|run| run.underline.is_none())
+        );
+    }
+
+    #[test]
+    fn truncation_preserves_graphemes_destinations_and_original_selection() {
+        let label = "https://example.com/á🙂👨‍👩‍👧‍👦界/very/long/path";
+        let flat = flatten_runs(&[link(label)], &Theme::dark(), false);
+        for width in [1., 12., 25., 32.] {
+            let shown = truncate(&flat, width, measured);
+            assert!(measured(&shown.text, &[]) <= width);
+            let original = shown.original.as_ref().unwrap();
+            assert_eq!(original.text.as_ref(), label);
+            assert_eq!(original.offsets.original(shown.text.len()), label.len());
+            assert_eq!(shown.links[0].1, flat.links[0].1);
+            assert_eq!(
+                shown.runs.iter().map(|r| r.len).sum::<usize>(),
+                shown.text.len()
+            );
+            for (i, _) in shown.text.char_indices() {
+                assert!(label.is_char_boundary(original.offsets.original(i)));
+            }
+        }
+        let shown = truncate(&flat, 25., measured);
+        assert!(shown.text.starts_with("https://example.com/"));
+    }
+    #[test]
+    fn partial_and_cross_block_copies_map_back_to_source() {
+        let source = "https://example.com/abcdefghijklmnopqrstuvwxyz";
+        let flat = flatten_runs(
+            &[
+                link(source),
+                InlineRun {
+                    text: " between ".into(),
+                    style: Default::default(),
+                },
+                link("https://second.example/long/path/to/resource"),
+            ],
+            &Theme::dark(),
+            false,
+        );
+        let shown = truncate(&flat, 24., measured);
+        let map = &shown.original.as_ref().unwrap().offsets;
+        assert_eq!(map.omissions.len(), 2);
+        let first = &shown.links[0].0;
+        assert_eq!(
+            &flat.text[map.original(first.start)..map.original(first.end)],
+            source
+        );
+        assert_eq!(&flat.text[map.original(0)..map.original(5)], "https");
+        let end = map.original(shown.text.len());
+        let spans = super::super::selection::resolve_spans(
+            &[("a", &flat.text), ("b", "next block")],
+            (0, 0),
+            (1, 4),
+        );
+        let copied = spans
+            .iter()
+            .map(|span| &span.text[span.range.clone()])
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(copied, format!("{}\nnext", &flat.text[..end]));
+        let omission = &map.omissions[0];
+        assert_eq!(
+            map.displayed_range(omission.0.start + 1..omission.0.end - 1),
+            omission.1
+        );
+    }
+    #[test]
+    fn widening_and_streaming_recompute_presentation_without_stale_offsets() {
+        let flat = flatten_runs(
+            &[link("https://example.com/a/long/link")],
+            &Theme::dark(),
+            false,
+        );
+        let narrow = truncate(&flat, 15., measured);
+        let wide = truncate(&flat, 1000., measured);
+        assert!(narrow.text.ends_with('…'));
+        assert_eq!(wide.text, flat.text);
+        assert!(wide.original.as_ref().unwrap().offsets.omissions.is_empty());
+        let growing = flatten_runs(
+            &[link("https://example.com/a/long/link/streaming-tail")],
+            &Theme::dark(),
+            false,
+        );
+        let next = truncate(&growing, 15., measured);
+        assert_eq!(
+            next.original.unwrap().offsets.original(next.text.len()),
+            growing.text.len()
+        );
+    }
+    #[test]
+    fn styled_link_runs_are_trimmed_without_corrupting_offsets() {
+        let mut bold = link("very-long-bold-suffix");
+        bold.style.bold = true;
+        let flat = flatten_runs(&[link("https://example.com/"), bold], &Theme::dark(), false);
+        let shown = truncate(&flat, 24., measured);
+        assert_eq!(shown.links.len(), 1);
+        assert!(shown.runs.last().unwrap().font.weight.0 >= gpui::FontWeight::SEMIBOLD.0);
+        assert_eq!(
+            shown.runs.iter().map(|r| r.len).sum::<usize>(),
+            shown.text.len()
+        );
+    }
+}

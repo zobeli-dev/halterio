@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Late draw</title>
+<body style="margin:0;background:#101018">
+<div id="box" style="height:300px;background:#101018"></div>
+<script>
+  // Nothing on screen says more is coming: this is what the wait is for.
+  setTimeout(() => {
+    document.getElementById("box").style.background = "#14c878";
+  }, 250);
+</script>

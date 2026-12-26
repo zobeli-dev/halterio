@@ -1,0 +1,248 @@
+name: release
+
+# Build release artifacts:
+#   - Linux headless tarballs (x86_64 + aarch64) via scripts/package-linux.sh
+#   - the Linux engine on its own (x86_64 + aarch64), for WSL distros, via
+#     scripts/package-linux-engine.sh on Ubuntu 22.04
+#   - Windows per-user installer, portable zip, and updater exe (x86_64) via
+#     scripts/package-windows.ps1
+#   - macOS dmg (Apple silicon) via scripts/package-macos.sh, only when run
+#     manually with `macos: true` (macOS minutes bill 10x on a private repo;
+#     releases build it locally instead)
+#
+# Publishing is local: scripts/publish-release.sh downloads these artifacts,
+# adds the macOS build, creates the GitHub Release and uploads everything to
+# the `halterio-releases` R2 bucket the updater and install.sh read through
+# the edge (`{edge}/releases/*`). docs/guides/releasing.md has the steps.
+#
+# Trigger: push a tag `v<version>` matching the workspace version in
+# Cargo.toml, or run manually via workflow_dispatch.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: Also build the macOS dmg (bills 10x minutes)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Ubuntu 24.04: the binaries need the glibc they were built against
+        # (2.39 here). 22.04 can't link the app: ONNX Runtime's prebuilt static
+        # library (voice, via parakeet-rs → ort) needs glibc 2.38 and GCC 13's
+        # libstdc++. WSL installs the `linux-engine` job's build instead.
+        include:
+          - runner: blacksmith-4vcpu-ubuntu-2404 # x86_64
+          - runner: blacksmith-4vcpu-ubuntu-2404-arm # aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: gpui system deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libx11-dev libxcb1-dev libx11-xcb-dev \
+            libfontconfig1-dev libfreetype-dev libasound2-dev \
+            libvulkan-dev pkg-config cmake libwebkit2gtk-4.1-dev libjson-glib-dev
+      - name: rust toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: package
+        env:
+          # Luau's compiler leans on <limits> arriving transitively, which
+          # 22.04's g++ 11 doesn't do.
+          LUAU_CXXFLAGS: -include limits
+        run: scripts/package-linux.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-${{ runner.arch }}
+          path: target/package/*.tar.gz
+          if-no-files-found: error
+          # publish-release.sh downloads these within hours; kept longer, every
+          # release fills the account's artifact storage (0.7.0's first run failed on it).
+          retention-days: 7
+
+  # The engine on its own, for WSL distros (docs/design/wsl.md §2.3). Built on
+  # Ubuntu 22.04 so it runs on glibc 2.35: halterio-engine doesn't link ONNX
+  # Runtime, which holds the full app above to 24.04. Keep MIN_GLIBC in
+  # crates/engine/src/wsl/install.rs in step with this runner.
+  linux-engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: blacksmith-4vcpu-ubuntu-2204 # x86_64
+          - runner: blacksmith-4vcpu-ubuntu-2204-arm # aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # The engine is a bin of the `halterio` package, which also holds the
+      # UI, so its dependencies (gpui) build too.
+      - name: gpui system deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libx11-dev libxcb1-dev libx11-xcb-dev \
+            libfontconfig1-dev libfreetype-dev libasound2-dev \
+            libvulkan-dev pkg-config cmake libwebkit2gtk-4.1-dev libjson-glib-dev
+      - name: rust toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: package
+        env:
+          # Luau's compiler leans on <limits> arriving transitively, which
+          # 22.04's g++ 11 doesn't do.
+          LUAU_CXXFLAGS: -include limits
+        run: scripts/package-linux-engine.sh
+      - name: glibc the engine needs
+        run: |
+          objdump -T target/release/halterio-engine | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
+          target/release/halterio-engine --version
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-engine-${{ runner.arch }}
+          path: target/package/*-engine.tar.gz
+          if-no-files-found: error
+          # publish-release.sh downloads these within hours; kept longer, every
+          # release fills the account's artifact storage (0.7.0's first run failed on it).
+          retention-days: 7
+
+  # Signing/notarization (both optional — absent secrets fall back to an
+  # ad-hoc-signed build):
+  #   MACOS_CERT_P12 / MACOS_CERT_PASSWORD — base64 "Developer ID Application"
+  #     certificate + private key (.p12) and its export password.
+  #   AC_API_KEY_P8 / AC_API_KEY_ID / AC_API_ISSUER_ID — App Store Connect API
+  #     key (raw .p8 contents), for notarytool. All three present → the package
+  #     script notarizes and staples the app + dmg (no Gatekeeper warning).
+  #
+  # The credentials reach only the steps that sign (SC-5): the build runs
+  # first without them, so dependency build scripts never see them, and the
+  # temporary keychain and API key are deleted at the end, whatever happened.
+  macos:
+    if: github.event_name == 'workflow_dispatch' && inputs.macos
+    runs-on: macos-latest # Apple silicon
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: rust toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: build
+        run: cargo build --release --locked -p halterio
+      - name: import Developer ID certificate
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          if [ -z "$MACOS_CERT_P12" ]; then echo "no MACOS_CERT_P12: the app is ad-hoc signed"; exit 0; fi
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          pass="$(openssl rand -hex 16)"
+          security create-keychain -p "$pass" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$pass" "$keychain"
+          printf '%s' "$MACOS_CERT_P12" | base64 -d >"$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" \
+            -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/cert.p12"
+          # Allow codesign to use the imported key without a UI prompt.
+          security set-key-partition-list -S apple-tool:,apple: \
+            -s -k "$pass" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          identity="$(security find-identity -v -p codesigning "$keychain" \
+            | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)"
+          [ -n "$identity" ] || { echo "p12 contains no Developer ID Application identity"; exit 1; }
+          echo "CODESIGN_IDENTITY=$identity" >>"$GITHUB_ENV"
+      - name: package dmg
+        env:
+          PACKAGE_NO_BUILD: '1'
+          AC_API_KEY_P8: ${{ secrets.AC_API_KEY_P8 }}
+          AC_API_KEY_ID: ${{ secrets.AC_API_KEY_ID }}
+          AC_API_ISSUER_ID: ${{ secrets.AC_API_ISSUER_ID }}
+        run: |
+          if [ -n "$AC_API_KEY_P8" ]; then
+            (umask 077 && printf '%s' "$AC_API_KEY_P8" >"$RUNNER_TEMP/ac_api_key.p8")
+            export NOTARY_KEY_PATH="$RUNNER_TEMP/ac_api_key.p8" NOTARY_KEY_ID="$AC_API_KEY_ID" NOTARY_ISSUER_ID="$AC_API_ISSUER_ID"
+          fi
+          unset AC_API_KEY_P8
+          scripts/package-macos.sh
+      - name: delete the signing keychain and API key
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/release.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/ac_api_key.p8" "$RUNNER_TEMP/cert.p12"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-${{ runner.arch }}
+          path: |
+            target/package/*.dmg
+            target/package/*.tar.gz
+          if-no-files-found: error
+          # publish-release.sh downloads these within hours; kept longer, every
+          # release fills the account's artifact storage (0.7.0's first run failed on it).
+          retention-days: 7
+
+  windows:
+    runs-on: windows-2022
+    # Fat LTO with one codegen unit (Cargo.toml) lengthens the release link.
+    timeout-minutes: 210
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: rust toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Locate Windows SDK shader compiler
+        run: |
+          $fxc = Get-ChildItem "${env:ProgramFiles(x86)}/Windows Kits/10/bin/*/x64/fxc.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $fxc) { throw 'Windows SDK fxc.exe is required for GPUI release shaders' }
+          "GPUI_FXC_PATH=$($fxc.FullName)" >> $env:GITHUB_ENV
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        # A cache saved on a release tag can't seed the next tag. Still
+        # restore accessible caches and allow manual builds to save theirs.
+        with:
+          save-if: ${{ github.event_name != 'push' || github.ref_type != 'tag' }}
+      # Built in its own step so dependency build scripts never see the signing
+      # credentials. The package step runs with -NoBuild: its own cargo build
+      # was not a no-op and rebuilt and relinked for about 50 minutes.
+      - name: build
+        run: |
+          # ort-sys 2.0.0-rc.13's copy_dylibs symlinks DirectML.dll into
+          # target/release/build{,/examples,/deps} and panics when one of the
+          # directories is missing, which happens on a cold runner.
+          New-Item -ItemType Directory -Force target\release\build\examples, target\release\build\deps, target\release\examples, target\release\deps | Out-Null
+          cargo build --release --locked -p halterio
+      - name: Artifact Signing client
+        if: vars.WINDOWS_SIGNING == 'true'
+        run: ./scripts/windows-signing-client.ps1
+      - name: package installer and portable app
+        # The edge serves the R2 release bucket pre-auth; GitHub Releases of
+        # this private repository are not downloadable without a token.
+        # With WINDOWS_SIGNING on, halterio.exe, the installer and its
+        # uninstaller are Authenticode-signed (docs/guides/releasing.md).
+        env:
+          AZURE_CLIENT_ID: ${{ vars.WINDOWS_SIGNING == 'true' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_TENANT_ID: ${{ vars.WINDOWS_SIGNING == 'true' && secrets.AZURE_TENANT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ vars.WINDOWS_SIGNING == 'true' && secrets.AZURE_CLIENT_SECRET || '' }}
+        run: ./scripts/package-windows.ps1 -NoBuild -ReleasesUrl "https://api.halterio.com/releases"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-${{ runner.arch }}
+          path: |
+            target/package/*.zip
+            target/package/*.exe
+          if-no-files-found: error
+          # publish-release.sh downloads these within hours; kept longer, every
+          # release fills the account's artifact storage (0.7.0's first run failed on it).
+          retention-days: 7

@@ -1,0 +1,26 @@
+<!doctype html>
+<html>
+<head><title>Reload race</title><style id="thumbs"></style></head>
+<body>
+<div id="inputs"></div>
+<script>
+// A running page asking for itself as fast as it can, through styles that
+// skip the CSP, while its host reloads it: it must not take the host's load.
+console.log("race-load");
+const INPUTS = 40;
+document.getElementById("inputs").innerHTML = Array.from({ length: INPUTS },
+  (_, index) => `<input class="t${index}" type="range">`).join("");
+let count = 0;
+const ask = () => {
+  let rules = "";
+  for (let index = 0; index < INPUTS; index++) {
+    count += 1;
+    rules += `.t${index}::-webkit-slider-thumb{background:url(halterio-design://html-page/designs/index.html?${count})}`;
+  }
+  document.getElementById("thumbs").textContent = rules;
+  document.body.offsetHeight;
+};
+setInterval(ask, 0);
+</script>
+</body>
+</html>

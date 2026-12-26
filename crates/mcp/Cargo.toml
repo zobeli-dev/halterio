@@ -1,0 +1,31 @@
+[package]
+name = "halterio-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+halterio-proto.workspace = true
+halterio-doc.workspace = true
+halterio-rpc.workspace = true
+# The slots describe_elements lists (docs/customizations.md).
+halterio-customize.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+base64 = "0.22"
+tracing.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+async-trait.workspace = true
+futures.workspace = true
+roxmltree = "0.21"
+# show_image reads a picture's size from its header; already in the tree.
+imagesize = { version = "0.14", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+halterio-agent-desktop.workspace = true
+halterio-visual.workspace = true

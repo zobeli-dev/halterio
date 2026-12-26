@@ -1,0 +1,569 @@
+/*
+ * Halterio web tokens. Generated from the desktop theme at b3744428 ("Wings",
+ * docs/design/halterio-identity.md §2; Halterio Dark repainted gray and the plate made flat on
+ * 2026-11-12):
+ *   crates/theme/src/builtins/halterio.rs (halterio_dark / halterio_light seeds, shell roles, discipline)
+ *   crates/theme/src/builtins.rs          (resolve: dialog/overlay/input mixes, muted/danger/… mixes)
+ *   crates/theme/src/lib.rs               (Color::mix / ensure_contrast, AccentRoles::derive_with_label)
+ *   crates/theme/src/roles.rs             (resolved shell roles), crates/theme/src/brand.rs (brand constants)
+ *   crates/ui/src/theme.rs, theme/identity.rs, theme/shell.rs (Theme::from_variant, wash/ink/hairline,
+ *                                          busy + glyph from the running tone, the primary plate)
+ * Values were resolved with a line-for-line port of that math, not picked by eye.
+ *
+ * Default (:root) is "Halterio Dark"; [data-theme="light"] is "Halterio Light". Both recommend
+ * OPAQUE surfaces now, so the desktop paints no frost: the window is `shell`, floats (popovers,
+ * composer, dialogs) are input_glass_bg() = the input tone flattened on the background, popup text
+ * keeps the theme's muted/faint, and the sidebar is the authored gradient (dark: a quiet gray step
+ * below the shell, #22232d -> #1e1f28; Halterio Dark is a Dracula-like gray, not indigo).
+ *
+ * Accent discipline (identity §2): the accent is for the primary action, focus, caret and selection.
+ * Running/busy is periwinkle (--status-running, --busy, --glyph-*), "Needs you" is amber
+ * (--status-needs-you), inline code is text on a neutral wash, list markers and the quote rail are
+ * muted (--prose-marker), the diff hunk wash is cool. The primary plate (--plate, --plate-hover,
+ * --plate-pressed, --on-plate) is one flat amber with Ink on it in both appearances, never a
+ * gradient; the Gold→Orange gradient lives only in the mark's artwork.
+ *
+ * Naming: surfaces are opaque; *-wash / *-ink / hairline tokens are translucent layers
+ * that must sit on top of a surface. "frost-*" helpers keep their names; with opaque tokens they
+ * paint solid.
+ */
+
+:root {
+  color-scheme: dark;
+
+  /* ---- brand (crates/theme/src/brand.rs) ---- */
+  --brand-ink: #0d0f3a;
+  --brand-amber: #fdba0c;
+  --brand-periwinkle: #a5b4fc;
+
+  /* ---- surfaces (opaque) ---- */
+  --bg-app: #282a36;            /* window + conversation column: glass() on opaque = shell */
+  --sidebar-top: #22232d;       /* authored sidebar gradient: a quiet step below the shell */
+  --sidebar-bottom: #1e1f28;
+  --bg-sidebar: linear-gradient(180deg, var(--sidebar-top), var(--sidebar-bottom)); /* use as `background` only */
+  --bg-pane: #21222c;           /* right pane, files column: theme.panel_bg() = background */
+  --bg-canvas: #21222c;         /* ThemeColors.background: gate pages, stop-button glyph */
+  --bg-card: #2e303d;           /* ThemeColors.card */
+  --bg-raised: #3b3e4f;         /* ThemeColors.raised: opaque pills, md table chips */
+  --bg-dialog: #303340;         /* card.mix(raised, 0.18) */
+  --bg-overlay: #323543;        /* card.mix(raised, 0.34): titlebar island, usage dock */
+  --bg-input: #323442;          /* ThemeColors.input (raised @ 64%) flattened on background */
+  --bg-terminal: #21222c;
+
+  /* ---- floats: opaque on Halterio (input_glass_bg); blur kept for the helpers ---- */
+  --frost-blur: 16px;                         /* frost.rs MENU_BLUR */
+  --popover-bg: #323442;                      /* popover::surface_bg = input_glass_bg() when not frost */
+  --popover-bg-solid: #323442;
+  --composer-bg: #323442;                     /* Theme::composer_surface_bg() = input_glass_bg() */
+  --composer-bg-solid: #323442;
+  --composer-border: rgb(255 255 255 / 0.102);/* composer_surface_border() = border when not frost */
+  --dialog-bg: #323442;                       /* popover::dialog_surface_bg = surface_bg when not frost */
+  --dialog-bg-solid: #323442;
+  --input-glass-bg: #323442;                  /* Theme::input_glass_bg(): inline editors */
+  --sticky-header-tint-alpha: 0.40;           /* changes.rs STICKY_FILE_HEADER_TINT_ALPHA_DARK */
+
+  /* ---- borders ---- */
+  --border: rgb(255 255 255 / 0.102);         /* ThemeColors.border (#ffffff1a) */
+  --border-strong: rgb(255 255 255 / 0.18);   /* #ffffff2e */
+  --hairline-06: rgb(255 255 255 / 0.06);     /* hairline(a): white a on dark */
+  --hairline-07: rgb(255 255 255 / 0.07);
+  --hairline-08: rgb(255 255 255 / 0.08);
+  --hairline-10: rgb(255 255 255 / 0.10);
+  --ring-selected: rgb(255 255 255 / 0.09);   /* card_selected_shadows(): inset 0 0 0 1px */
+
+  /* ---- text ---- */
+  --text: #f4f5fa;                            /* 13.1:1 on shell */
+  --text-muted: #c3c6d8;                      /* 8.4:1 */
+  --text-faint: #a7aac1;                      /* 6.2:1; 4.6:1 on raised */
+  --text-dim: #c3c6d8;                        /* runtime text_dim = text_muted */
+  --text-popup-muted: #c3c6d8;                /* Theme::for_popup() is a no-op without frost */
+  --text-popup-faint: #a7aac1;
+  --text-80: rgb(244 245 250 / 0.8);          /* resting nav/session-row label */
+  --text-55: rgb(244 245 250 / 0.55);         /* settled-row title */
+  --text-subline: rgb(195 198 216 / 0.76);    /* sidebar line 1/3, section headers: 5.5:1 on shell, 4.9:1 on composer, 4.5:1 on a hovered row */
+
+  /* ---- solid (secondary filled button) ---- */
+  --solid: #ebebef;                           /* ThemeColors.solid */
+  --on-solid: #000000;
+
+  /* ---- the primary plate (Theme::primary_plate / on_primary_plate) ---- */
+  --plate: #ff9f23;                           /* brand PLATE: one flat amber, never a gradient */
+  --plate-hover: #ffac42;                     /* primary_plate_hover(): HSL lightness +6% */
+  --plate-pressed: #f98c00;                   /* primary_plate_pressed(): HSL lightness -8% */
+  --on-plate: #0d0f3a;                        /* Ink: 8.9:1 on the plate, 9.8:1 hover, 7.7:1 pressed */
+
+  /* ---- accent ---- */
+  --accent: #ff9f23;                          /* oklch(0.79 0.17 64), 6.9:1 on shell */
+  --accent-strong: #ff9f23;
+  --on-accent: #0d0f3a;                       /* Ink, 8.9:1 */
+  --accent-wash: rgb(255 159 35 / 0.22);
+  --accent-active: rgb(255 159 35 / 0.18);    /* ThemeColors.active */
+  --accent-selection: rgb(255 159 35 / 0.35); /* text selection */
+  --accent-pick-hover: rgb(255 159 35 / 0.16);
+  --caret: #ff9f23;
+  --focus-ring: #ff9f23;                      /* focus_visible: 2px border in accent */
+  --claude-brand: #d97757;                    /* icons.rs claude_brand() */
+
+  /* ---- accent discipline: roles that no longer follow the accent ---- */
+  --code-text: #f4f5fa;                       /* shell.code_text = text */
+  --code-wash: rgb(255 255 255 / 0.07);       /* shell.code_wash = white 7% */
+  --prose-marker: #c3c6d8;                    /* shell.prose_marker = muted: bullets, numbers */
+  --accent-quote-rail: rgb(195 198 216 / 0.6);/* prose_marker @ 0.6 (markdown/render.rs) */
+  --accent-quote-bg: rgb(195 198 216 / 0.05); /* prose_marker @ 0.05 */
+  --busy: #a5b4fc;                            /* theme.busy = status_running: activity hairline, in-progress */
+  --glyph-light: #bec9fd;                     /* working glyph: derive(running).glyph */
+  --glyph-mid: #a5b4fc;
+  --glyph-deep: #8794cf;
+
+  /* ---- sidebar shell roles (authored) ---- */
+  --nav-active: rgb(255 255 255 / 0.08);
+  --nav-hover: rgb(255 255 255 / 0.04);
+  --row-selected-border: rgb(255 255 255 / 0.12);
+  --canvas-glow-a: rgb(253 186 12 / 0.07);    /* new-session canvas, top right: amber */
+  --canvas-glow-b: rgb(165 180 252 / 0.05);   /* bottom: periwinkle */
+
+  /* ---- semantic ---- */
+  --danger: #fc8888;
+  --danger-muted: #faa7a8;                    /* danger.mix(text, 0.28) */
+  --danger-strong: #fc8888;                   /* runtime danger_strong = danger; label is white */
+  --warning: #facc15;
+  --warning-muted: #f9d64e;
+  --success: #34d399;
+  --success-muted: #64dcb1;
+
+  /* ---- session status (spaces.rs status_dot_color, authored sidebar branch) ---- */
+  --status-running: rgb(165 180 252 / 0.85);  /* periwinkle @ 0.85 */
+  --status-needs-you: rgb(253 186 12 / 0.9);  /* amber @ 0.9 */
+  --status-failed: rgb(252 136 136 / 0.85);   /* status_error @ 0.85 */
+  --status-done: rgb(52 211 153 / 0.9);
+  --status-idle: rgb(255 255 255 / 0.14);
+  --status-queued: #facc15;
+  --status-undelivered: #fc8888;
+
+  /* ---- interaction washes (translucent; layer on a surface) ---- */
+  --hover: rgb(255 255 255 / 0.11);           /* ThemeColors.hover = glass_hover(): sidebar rows, chips */
+  --selected: rgb(235 235 235 / 0.11);        /* glass_selected_bg / card_selected_bg = wash(0.11) */
+  --wash-06: rgb(235 235 235 / 0.06);         /* unselected tab hover */
+  --wash-09: rgb(235 235 235 / 0.09);         /* pressed titlebar toggle */
+  --wash-10: rgb(235 235 235 / 0.10);         /* selected right-pane tab, Settle pill */
+  --wash-12: rgb(235 235 235 / 0.12);         /* tab close hover */
+  --wash-18: rgb(235 235 235 / 0.18);         /* Settle pill hover */
+  --ink-02: rgb(255 255 255 / 0.02);
+  --ink-025: rgb(255 255 255 / 0.025);
+  --ink-03: rgb(255 255 255 / 0.03);
+  --ink-035: rgb(255 255 255 / 0.035);
+  --ink-04: rgb(255 255 255 / 0.04);
+  --ink-045: rgb(255 255 255 / 0.045);
+  --ink-05: rgb(255 255 255 / 0.05);
+  --ink-06: rgb(255 255 255 / 0.06);
+  --ink-08: rgb(255 255 255 / 0.08);
+  --ink-09: rgb(255 255 255 / 0.09);
+  --ink-10: rgb(255 255 255 / 0.10);
+  --ink-16: rgb(255 255 255 / 0.16);
+  --band: rgb(255 255 255 / 0.11);            /* runtime band = hover */
+  --user-bubble: rgb(235 235 235 / 0.08);     /* user_bubble_bg() = wash(0.08) */
+  --scrim: rgb(0 0 0 / 0.5);                  /* popover::MODAL_SCRIM */
+  --scrim-heavy: rgb(0 0 0 / 0.6);            /* Theme::scrim() */
+  --scrollbar-thumb: rgb(244 245 250 / 0.30);
+  --scrollbar-thumb-hover: rgb(244 245 250 / 0.42);
+  --scrollbar-thumb-active: rgb(244 245 250 / 0.55);
+  --terminal-cursor: rgb(244 245 250 / 0.4);
+
+  /* ---- code + diff ---- */
+  --code-block-bg: rgb(255 255 255 / 0.035);  /* ink(0.035), border --border, radius 10 */
+  --code-block-header-bg: rgb(255 255 255 / 0.02);
+  --diff-add: #34d399;
+  --diff-del: #fc8888;
+  --diff-add-bg: rgb(52 211 153 / 0.055);     /* changes.rs:4600 */
+  --diff-del-bg: rgb(252 136 136 / 0.055);
+  --diff-add-bar: rgb(52 211 153 / 0.55);     /* 3px accent bar */
+  --diff-del-bar: rgb(252 136 136 / 0.55);
+  --diff-add-number: rgb(52 211 153 / 0.9);
+  --diff-del-number: rgb(252 136 136 / 0.9);
+  --diff-context-marker: rgb(167 170 193 / 0.5);
+  --diff-context-number: rgb(167 170 193 / 0.8);
+  --diff-hunk-bg: rgb(165 180 252 / 0.078);   /* ThemeColors.diff_hunk = periwinkle @ 8% */
+
+  /* ---- syntax (ThemeVariant.syntax; markup-* fall back to Theme::dark) ---- */
+  --syn-comment: #9599b3;
+  --syn-keyword: #9b8ef8;       /* also macro, variableSpecial, operator */
+  --syn-string: #34d399;
+  --syn-number: #facc15;        /* also boolean, constant */
+  --syn-type: #c084fc;          /* also typeBuiltin, constructor */
+  --syn-function: #60a5fa;      /* also functionBuiltin, label */
+  --syn-property: #f472b6;
+  --syn-variable: #f4f5fa;      /* also parameter */
+  --syn-punctuation: #a7abc2;   /* also embedded */
+  --syn-tag: #f472b6;
+  --syn-attribute: #22d3ee;     /* also stringSpecial, escape */
+  --syn-invalid: #fc8888;
+  --syn-markup-heading: #8f96ed;
+  --syn-markup-strong: #8f96ed;
+  --syn-markup-raw: #1eb787;
+  --syn-markup-link: #e679b4;
+  --syn-markup-emphasis: #e679b4;
+  --syn-markup-reference: #dba924;
+
+  /* ---- terminal ANSI 16 ---- */
+  --term-fg: #f4f5fa;
+  --term-selection: rgb(255 255 255 / 0.22);
+  --ansi-black: #242424;
+  --ansi-red: #f87171;
+  --ansi-green: #4ade80;
+  --ansi-yellow: #facc15;
+  --ansi-blue: #60a5fa;
+  --ansi-magenta: #c084fc;
+  --ansi-cyan: #22d3ee;
+  --ansi-white: #d4d4d8;
+  --ansi-bright-black: #52525b;
+  --ansi-bright-red: #fca5a5;
+  --ansi-bright-green: #86efac;
+  --ansi-bright-yellow: #fde047;
+  --ansi-bright-blue: #93c5fd;
+  --ansi-bright-magenta: #d8b4fe;
+  --ansi-bright-cyan: #67e8f9;
+  --ansi-bright-white: #fafafa;
+
+  /* ---- elevation ---- */
+  /* Desktop floats carry NO drop shadow while frost is on (popover_card: shadow_lg only when !is_frost).
+     Web keeps a soft one so cards separate on the flat opaque canvas. */
+  --shadow-float: 0 10px 15px -3px rgb(0 0 0 / 0.30), 0 4px 6px -4px rgb(0 0 0 / 0.30);
+  --shadow-none: none;
+
+  /* ---- fonts ---- */
+  --font-sans: "Hanken Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-keys: system-ui, -apple-system, "Segoe UI", sans-serif; /* popover::KEY_GLYPH_FONT for shortcut glyphs */
+
+  /* ---- type scale: px at the 16px UI base (typography.rs ui_rems) ---- */
+  --text-10: 0.625rem;   /* status word, uppercase menu heading, Settle pill */
+  --text-10-5: 0.65625rem; /* question header */
+  --text-11: 0.6875rem;  /* sidebar line 1/3, kbd hint, tooltip, badges */
+  --text-11-5: 0.71875rem; /* right-pane tab title, toolbar field */
+  --text-12: 0.75rem;    /* section header, footer chip, titlebar title, tool rows */
+  --text-13: 0.8125rem;  /* nav row, session title, menu row, buttons */
+  --text-13-5: 0.84375rem; /* question option label */
+  --text-14: 0.875rem;   /* body: composer input, markdown, user bubble */
+  --text-15: 0.9375rem;  /* dialog title, question title, md h3 */
+  --text-16: 1rem;       /* empty-state heading, md h2 */
+  --text-19: 1.1875rem;  /* md h1 */
+  --leading-sidebar-sub: 14px;
+  --leading-sidebar-title: 17px;
+  --leading-tool: 18px;
+  --leading-dialog: 19px;
+  --leading-body: 22px;       /* markdown + user bubble */
+  --leading-input: 22.75px;   /* composer */
+  --leading-code: 18px;       /* at 12.5px code size */
+  --leading-diff: 21px;       /* at 12px diff size */
+  --code-size: 12.5px;        /* absolute, does not follow the UI rem */
+  --diff-size: 12px;
+  --terminal-size: 13px;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  /* ---- spacing (theme.rs SPACE_*) ---- */
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 16px;
+  --space-2px: 2px;
+
+  /* ---- radii ---- */
+  --radius-xs: 4px;        /* count badge, tab close slot, inline title editor */
+  --radius-chip: 6px;      /* CONTROL_RADIUS: buttons, chips, tabs, tooltip, footer chip */
+  --radius-menu-item: 7px; /* CARD_RADIUS - 1 - CARD_INSET */
+  --radius-row: 8px;       /* sidebar rows, nav rows, btn_*, dialog field */
+  --radius-tool: 9px;      /* expanded tool card */
+  --radius-panel: 10px;    /* PANEL_RADIUS: code block, question chip, result card, palette item */
+  --radius-card: 12px;     /* popover card, question option */
+  --radius-bubble: 16px;   /* BUBBLE_RADIUS, dialog card */
+  --radius-composer: 26px; /* COMPOSER_RADIUS */
+  --radius-full: 9999px;
+
+  /* ---- layout constants (px) ---- */
+  --titlebar-h: 38px;
+  --titlebar-top-pad: 4px;
+  --header-h: 44px;
+  --status-strip-h: 24px;
+  --sidebar-w: 256px;
+  --sidebar-w-min: 242px;
+  --sidebar-w-max: 400px;
+  --sidebar-nav-row-h: 32px;
+  --sidebar-section-header-h: 28px;
+  --sidebar-row-h: 45px;          /* project line + title */
+  --sidebar-row-h-branch: 61px;   /* + branch line (47 + 14) */
+  --sidebar-row-h-pr: 63px;       /* + pull-request badge line (47 + 16) */
+  --sidebar-row-h-compact: 29px;
+  --sidebar-row-gap: 2px;
+  --sidebar-footer-btn: 28px;
+  --transcript-w: 736px;
+  --transcript-w-min: 560px;
+  --transcript-w-max: 1200px;
+  --transcript-gutter: 48px;
+  --transcript-fade-band: 24px;
+  --chat-min-w: 300px;
+  --composer-max-w: 768px;
+  --composer-min-h: 120px;        /* 76 textarea + 42 actions + 2 border */
+  --composer-max-h: 304px;
+  --composer-compact-h: 49px;
+  --composer-actions-h: 42px;     /* 2 + 32 + 8 */
+  --composer-btn: 28px;           /* attach, send, stop */
+  --session-footer-h: 24px;
+  --right-pane-w: 520px;
+  --right-pane-w-min: 360px;
+  --right-pane-w-pull-requests: 640px;
+  --files-panel-w: 286px;
+  --tab-chip-w: 112px;
+  --tab-chip-w-max: 200px;
+  --tab-chip-h: 24px;
+  --control-size: 24px;           /* surface_chrome CONTROL_SIZE */
+  --header-icon-btn: 28px;
+  --menu-row-h: 32px;             /* PICKER_ROW_HEIGHT */
+  --menu-search-h: 40px;
+  --picker-w: 256px;              /* agent/model card */
+  --dialog-w: 360px;
+  --tool-row-h: 38px;             /* CHIP_HEIGHT */
+  --tool-group-header-h: 26px;
+  --tool-card-h: 30px;
+  --diff-file-header-h: 38px;
+  --diff-hunk-header-h: 26px;
+  --diff-gutter-w: 36px;
+  --diff-marker-w: 22px;
+  --diff-accent-bar-w: 3px;
+  --terminal-dock-h: 280px;
+  --terminal-dock-h-min: 160px;
+
+  /* ---- motion (motion.rs) ---- */
+  --ease: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --ease-out: cubic-bezier(0, 0, 0.58, 1);
+  --ease-in-out: cubic-bezier(0.42, 0, 0.58, 1);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out-soft: cubic-bezier(0.2, 0, 0, 1);
+  --ease-tailwind: cubic-bezier(0.4, 0, 0.2, 1);
+  --dur-hover: 150ms;        /* HOVER_FADE, with --ease-tailwind */
+  --dur-menu-in: 140ms;      /* MENU_IN: fade + 4px travel, --ease */
+  --dur-menu-out: 100ms;
+  --dur-dialog-in: 180ms;
+  --dur-collapse: 180ms;     /* --ease-out */
+  --dur-tool-fold: 140ms;    /* --ease-out */
+  --dur-tab-slide: 150ms;
+  --dur-resize: 200ms;       /* --ease-out */
+  --dur-chevron: 200ms;
+  --dur-resort: 260ms;       /* sidebar FLIP glide, --ease-out-quint */
+  --dur-indicator: 260ms;    /* --ease-out-soft */
+  --dur-glyph: 280ms;        /* panel-toggle glyph morph, --ease-out-quint */
+  --dur-new-session: 420ms;  /* canvas <-> session, --ease-out-quint */
+  --dur-fade-in: 500ms;      /* page entrance, --ease-out-expo */
+  --dur-hairline-sweep: 1800ms;
+  --dur-shimmer: 3400ms;     /* running tool-group title */
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  --bg-app: #f6f6fb;
+  --sidebar-top: #edeef8;
+  --sidebar-bottom: #e4e6f3;
+  --bg-pane: #ffffff;
+  --bg-canvas: #ffffff;
+  --bg-card: #ffffff;
+  --bg-raised: #e3e5f2;
+  --bg-dialog: #fefefe;
+  --bg-overlay: #fefeff;
+  --bg-input: #ffffff;
+  --bg-terminal: #fafafc;
+
+  --popover-bg: #ffffff;                      /* input_glass_bg() = input (white) */
+  --popover-bg-solid: #ffffff;
+  --composer-bg: #ffffff;
+  --composer-bg-solid: #ffffff;
+  --composer-border: rgb(13 15 58 / 0.122);   /* border */
+  --dialog-bg: #ffffff;
+  --dialog-bg-solid: #ffffff;
+  --input-glass-bg: #ffffff;
+  --sticky-header-tint-alpha: 0.85;
+
+  --border: rgb(13 15 58 / 0.122);            /* Ink 12% */
+  --border-strong: rgb(13 15 58 / 0.22);
+  --hairline-06: rgb(0 0 0 / 0.081);          /* hairline(a) on light = black a * 1.35 */
+  --hairline-07: rgb(0 0 0 / 0.0945);
+  --hairline-08: rgb(0 0 0 / 0.108);
+  --hairline-10: rgb(0 0 0 / 0.135);
+  --ring-selected: rgb(0 0 0 / 0.07);
+
+  --text: #141436;                            /* 16.5:1 on shell */
+  --text-muted: #444865;                      /* 8.3:1 */
+  --text-faint: #636783;                      /* 5.1:1 */
+  --text-dim: #444865;
+  --text-popup-muted: #444865;
+  --text-popup-faint: #636783;                /* 5.5:1 on the white popover */
+  --text-80: rgb(20 20 54 / 0.8);
+  --text-55: rgb(20 20 54 / 0.55);
+  --text-subline: rgb(68 72 101 / 0.82);      /* 5.1:1 on shell, 4.6:1 on sidebar bottom and raised */
+
+  --solid: #141436;                           /* light: solid = text */
+  --on-solid: #ffffff;
+  --on-plate: #0d0f3a;
+
+  --accent: #b74700;                          /* 5.0:1 on shell */
+  --accent-strong: #b74700;
+  --on-accent: #ffffff;                       /* 5.4:1 */
+  --accent-wash: rgb(183 71 0 / 0.12);
+  --accent-active: rgb(183 71 0 / 0.10);
+  --accent-selection: rgb(183 71 0 / 0.24);
+  --accent-pick-hover: rgb(183 71 0 / 0.16);
+  --caret: #b74700;
+  --focus-ring: #b74700;
+
+  --code-text: #141436;
+  --code-wash: rgb(13 15 58 / 0.055);         /* Ink 5.5% */
+  --prose-marker: #444865;
+  --accent-quote-rail: rgb(68 72 101 / 0.6);
+  --accent-quote-bg: rgb(68 72 101 / 0.05);
+  --busy: #4243b0;                            /* running in light: deep indigo */
+  --glyph-light: #6465be;
+  --glyph-mid: #4243b0;
+  --glyph-deep: #313282;
+
+  --nav-active: rgb(13 15 58 / 0.07);
+  --nav-hover: rgb(13 15 58 / 0.04);
+  --row-selected-border: rgb(13 15 58 / 0.12);
+  --canvas-glow-a: rgb(253 186 12 / 0.14);
+  --canvas-glow-b: rgb(99 102 241 / 0.09);
+
+  --danger: #dc2626;
+  --danger-muted: #a4212a;
+  --danger-strong: #dc2626;
+  --warning: #896600;
+  --warning-muted: #6c520e;
+  --success: #187a3b;
+  --success-muted: #17613a;
+
+  --status-running: rgb(66 67 176 / 0.85);
+  /* Opaque, darker than the desktop's #ac6900 so "Needs you" reads at ≥ 4.5:1 on the sidebar
+   * gradient (5.5:1 on #edeef8, 5.1:1 on #e4e6f3) and on a selected row (4.9:1 / 4.6:1);
+   * hue 36°, apart from warning #896600 (45°). */
+  --status-needs-you: #8a5200;
+  --status-failed: rgb(220 38 38 / 0.85);
+  --status-done: rgb(24 122 59 / 0.9);
+  --status-idle: rgb(0 0 0 / 0.14);
+  --status-queued: #896600;
+  --status-undelivered: #dc2626;
+
+  --hover: rgb(13 15 58 / 0.059);             /* Ink 6% */
+  --selected: rgb(26 26 26 / 0.06);           /* light selection is wash(0.06), not 0.11 */
+  --wash-06: rgb(26 26 26 / 0.06);
+  --wash-09: rgb(26 26 26 / 0.09);
+  --wash-10: rgb(26 26 26 / 0.10);
+  --wash-12: rgb(26 26 26 / 0.12);
+  --wash-18: rgb(26 26 26 / 0.18);
+  --ink-02: rgb(0 0 0 / 0.02);
+  --ink-025: rgb(0 0 0 / 0.025);
+  --ink-03: rgb(0 0 0 / 0.03);
+  --ink-035: rgb(0 0 0 / 0.035);
+  --ink-04: rgb(0 0 0 / 0.04);
+  --ink-045: rgb(0 0 0 / 0.045);
+  --ink-05: rgb(0 0 0 / 0.05);
+  --ink-06: rgb(0 0 0 / 0.06);
+  --ink-08: rgb(0 0 0 / 0.08);
+  --ink-09: rgb(0 0 0 / 0.09);
+  --ink-10: rgb(0 0 0 / 0.10);
+  --ink-16: rgb(0 0 0 / 0.16);
+  --band: rgb(13 15 58 / 0.059);
+  --user-bubble: rgb(26 26 26 / 0.04);
+  --scrim: rgb(0 0 0 / 0.267);                /* 0.32 * (0.5 / 0.6) */
+  --scrim-heavy: rgb(0 0 0 / 0.32);
+  --scrollbar-thumb: rgb(20 20 54 / 0.30);
+  --scrollbar-thumb-hover: rgb(20 20 54 / 0.42);
+  --scrollbar-thumb-active: rgb(20 20 54 / 0.55);
+  --terminal-cursor: rgb(20 20 54 / 0.549);
+
+  --code-block-bg: rgb(0 0 0 / 0.035);
+  --code-block-header-bg: rgb(0 0 0 / 0.02);
+  --diff-add: #187a3b;
+  --diff-del: #dc2626;
+  --diff-add-bg: rgb(24 122 59 / 0.055);
+  --diff-del-bg: rgb(220 38 38 / 0.055);
+  --diff-add-bar: rgb(24 122 59 / 0.55);
+  --diff-del-bar: rgb(220 38 38 / 0.55);
+  --diff-add-number: rgb(24 122 59 / 0.9);
+  --diff-del-number: rgb(220 38 38 / 0.9);
+  --diff-context-marker: rgb(99 103 131 / 0.5);
+  --diff-context-number: rgb(99 103 131 / 0.8);
+  --diff-hunk-bg: rgb(13 15 58 / 0.051);      /* Ink 5% */
+
+  --syn-comment: #636783;
+  --syn-keyword: #5b43e8;
+  --syn-string: #187a3b;
+  --syn-number: #955902;
+  --syn-type: #7e22ce;
+  --syn-function: #205bdf;
+  --syn-property: #be185d;
+  --syn-variable: #141436;
+  --syn-punctuation: #4a4d6b;
+  --syn-tag: #be185d;
+  --syn-attribute: #0e7490;
+  --syn-invalid: #b91c1c;
+  --syn-markup-heading: #5754b4;
+  --syn-markup-strong: #5754b4;
+  --syn-markup-raw: #0f5b41;
+  --syn-markup-link: #8d2f58;
+  --syn-markup-emphasis: #8d2f58;
+  --syn-markup-reference: #7c451e;
+
+  --term-fg: #141436;
+  --term-selection: rgb(0 0 0 / 0.161);
+  --ansi-black: #1f1f1f;
+  --ansi-red: #dc2626;
+  --ansi-green: #16a34a;
+  --ansi-yellow: #b45309;
+  --ansi-blue: #2563eb;
+  --ansi-magenta: #9333ea;
+  --ansi-cyan: #0e7490;
+  --ansi-white: #3f3f46;
+  --ansi-bright-black: #71717a;
+  --ansi-bright-red: #b91c1c;
+  --ansi-bright-green: #15803d;
+  --ansi-bright-yellow: #92400e;
+  --ansi-bright-blue: #1d4ed8;
+  --ansi-bright-magenta: #7e22ce;
+  --ansi-bright-cyan: #155e75;
+  --ansi-bright-white: #18181b;
+
+  --shadow-float: 0 10px 15px -3px rgb(0 0 0 / 0.10), 0 4px 6px -4px rgb(0 0 0 / 0.10);
+}
+
+/* ---- frosted float helpers ---- */
+.frost-popover,
+.frost-composer,
+.frost-dialog {
+  -webkit-backdrop-filter: blur(var(--frost-blur));
+  backdrop-filter: blur(var(--frost-blur));
+}
+.frost-popover { background: var(--popover-bg); border: 1px solid var(--border); border-radius: var(--radius-card); box-shadow: var(--shadow-float); }
+.frost-composer { background: var(--composer-bg); border: 1px solid var(--composer-border); border-radius: var(--radius-composer); }
+.frost-dialog { background: var(--dialog-bg); border: 1px solid var(--hairline-10); border-radius: var(--radius-bubble); box-shadow: var(--shadow-float); }
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .frost-popover { background: var(--popover-bg-solid); }
+  .frost-composer { background: var(--composer-bg-solid); }
+  .frost-dialog { background: var(--dialog-bg-solid); }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .frost-popover { background: var(--popover-bg-solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .frost-composer { background: var(--composer-bg-solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .frost-dialog { background: var(--dialog-bg-solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-hover: 0ms; --dur-menu-in: 0ms; --dur-menu-out: 0ms; --dur-dialog-in: 0ms;
+    --dur-collapse: 0ms; --dur-tool-fold: 0ms; --dur-tab-slide: 0ms; --dur-resize: 0ms;
+    --dur-chevron: 0ms; --dur-resort: 0ms; --dur-indicator: 0ms; --dur-glyph: 0ms;
+    --dur-new-session: 0ms; --dur-fade-in: 0ms;
+  }
+}

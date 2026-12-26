@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Claude Code, Codex, Cursor and eight more agents in Halterio</title>
+  <meta name="description" content="Halterio runs eleven coding agents: Claude Code, Codex, Cursor, Devin, Grok, Hermes, Pi, opencode, Antigravity, GitHub Copilot and oh-my-pi. The CLI each one uses and what Halterio adds.">
+  <link rel="canonical" href="https://halterio.com/agents">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+  <meta name="theme-color" content="#0b0b0d">
+  <meta name="color-scheme" content="dark">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Halterio">
+  <meta property="og:url" content="https://halterio.com/agents">
+  <meta property="og:title" content="Eleven coding agents. One window. · Halterio">
+  <meta property="og:description" content="Claude Code, Codex, Cursor, Devin, Grok, Hermes, Pi, opencode, Antigravity, GitHub Copilot and oh-my-pi, side by side, each on its own branch, with your own plans.">
+  <meta property="og:image" content="https://halterio.com/og-wings.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Eleven coding agents. One window. · Halterio">
+  <meta name="twitter:description" content="Claude Code, Codex, Cursor, Devin, Grok, Hermes, Pi, opencode, Antigravity, GitHub Copilot and oh-my-pi, side by side, each on its own branch, with your own plans.">
+  <meta name="twitter:image" content="https://halterio.com/og-wings.jpg">
+  <link rel="icon" href="/favicon.ico" sizes="32x32">
+  <link rel="icon" href="/assets/halterio-tile.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/site.webmanifest">
+  <link rel="preload" href="/fonts/HankenGrotesk-Regular.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/HankenGrotesk-Medium.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/HankenGrotesk-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/JetBrainsMonoNL-Regular-Latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/base.css">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/pages.css">
+  <script>document.documentElement.classList.replace("no-js", "js")</script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebPage",
+        "@id": "https://halterio.com/agents#webpage",
+        "url": "https://halterio.com/agents",
+        "name": "Supported coding agents",
+        "description": "Halterio runs eleven coding agents side by side: Claude Code, Codex, Cursor, Devin, Grok, Hermes, Pi, opencode, Antigravity, GitHub Copilot and oh-my-pi.",
+        "isPartOf": { "@id": "https://halterio.com/#site" },
+        "about": { "@id": "https://halterio.com/#app" },
+        "inLanguage": "en",
+        "datePublished": "2026-11-09",
+        "dateModified": "2026-12-24",
+        "breadcrumb": { "@id": "https://halterio.com/agents#breadcrumb" }
+      },
+      {
+        "@type": "BreadcrumbList",
+        "@id": "https://halterio.com/agents#breadcrumb",
+        "itemListElement": [
+          { "@type": "ListItem", "position": 1, "name": "Halterio", "item": "https://halterio.com/" },
+          { "@type": "ListItem", "position": 2, "name": "Agents", "item": "https://halterio.com/agents" }
+        ]
+      },
+      {
+        "@type": "ItemList",
+        "@id": "https://halterio.com/agents#list",
+        "name": "Coding agents Halterio runs",
+        "numberOfItems": 11,
+        "itemListElement": [
+          { "@type": "ListItem", "position": 1, "name": "Claude Code", "url": "https://halterio.com/agents#claude-code" },
+          { "@type": "ListItem", "position": 2, "name": "Codex", "url": "https://halterio.com/agents#codex" },
+          { "@type": "ListItem", "position": 3, "name": "Cursor", "url": "https://halterio.com/agents#cursor" },
+          { "@type": "ListItem", "position": 4, "name": "Devin", "url": "https://halterio.com/agents#devin" },
+          { "@type": "ListItem", "position": 5, "name": "Grok", "url": "https://halterio.com/agents#grok" },
+          { "@type": "ListItem", "position": 6, "name": "Hermes", "url": "https://halterio.com/agents#hermes" },
+          { "@type": "ListItem", "position": 7, "name": "Pi", "url": "https://halterio.com/agents#pi" },
+          { "@type": "ListItem", "position": 8, "name": "opencode", "url": "https://halterio.com/agents#opencode" },
+          { "@type": "ListItem", "position": 9, "name": "Antigravity", "url": "https://halterio.com/agents#antigravity" },
+          { "@type": "ListItem", "position": 10, "name": "GitHub Copilot", "url": "https://halterio.com/agents#copilot" },
+          { "@type": "ListItem", "position": 11, "name": "oh-my-pi", "url": "https://halterio.com/agents#oh-my-pi" }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body class="page">
+<svg class="sprite" aria-hidden="true" focusable="false"><symbol id="g-apple" viewBox="0 0 24 24" fill="currentColor"><path d="M16.37 12.6c0-2.3 1.9-3.4 2-3.5-1.1-1.6-2.8-1.8-3.4-1.8-1.4-.1-2.8.9-3.5.9s-1.8-.8-3-.8c-1.5 0-3 .9-3.8 2.3-1.6 2.8-.4 7 1.2 9.3.8 1.1 1.7 2.4 2.9 2.3 1.2 0 1.6-.8 3.1-.8s1.8.8 3.1.7c1.3 0 2.1-1.1 2.8-2.3.9-1.3 1.3-2.6 1.3-2.7-.1 0-2.7-1-2.7-3.6zM14 5.9c.6-.8 1.1-1.9 1-3-.9 0-2.1.6-2.8 1.4-.6.7-1.2 1.8-1 2.9 1 .1 2.1-.5 2.8-1.3z"/></symbol><symbol id="g-windows" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5 10.5 4.5v7H3zM11.5 4.3 21 3v8.5h-9.5zM3 12.5h7.5v7L3 18.5zM11.5 12.5H21V21l-9.5-1.3z"/></symbol><symbol id="g-linux" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17V7l8-4 8 4v10l-8 4z"/><path d="M4 7l8 4 8-4M12 11v10"/></symbol><symbol id="g-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></symbol></svg>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header is-scrolled">
+  <div class="bar">
+    <a class="brand" href="/" aria-label="Halterio home">
+      <img src="/assets/halterio-mark.svg" alt="" width="26" height="23">
+      Halterio<span class="beta-tag">Beta</span>
+    </a>
+    <nav class="nav" aria-label="Primary">
+      <a href="/#features">Features</a>
+      <a href="/agents" aria-current="page">Agents</a>
+      <a href="/pricing">Pricing</a>
+      <a href="/#everywhere">Devices</a>
+      <a href="/faq">FAQ</a>
+    </nav>
+    <div class="nav-cta">
+      <a class="nav-account" href="/account" data-account-link hidden>Account</a>
+      <a class="nav-app" href="https://app.halterio.com/">Web app<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M8 7h9v9"/></svg></a>
+      <a class="pill glass nav-download" href="/download/macos" data-dl="nav"><span data-dl-label>Download</span></a>
+    </div>
+  </div>
+</header>
+
+<main id="main" class="page">
+
+  <section class="page-hero" aria-labelledby="page-title">
+    <div class="dotfield" aria-hidden="true"></div>
+    <div class="page-copy">
+      <p class="page-eyebrow">Agents</p>
+      <h1 id="page-title">Eleven coding agents. One window.</h1>
+      <p class="lead">Halterio runs the agent CLIs you already have, signed in to your own plans, side by side and each on its own branch. Here is what it runs, and what it adds to every one of them.</p>
+    </div>
+  </section>
+
+  <!-- ===== The eleven ===== -->
+  <section class="section" id="all" aria-label="Supported agents">
+    <div class="column">
+      <div class="agent-grid">
+
+        <article class="agent" id="claude-code">
+          <div class="agent-head"><i class="mark mark-claude"></i><div><h3>Claude Code</h3><small>Anthropic</small></div></div>
+          <p>Anthropic’s agent in the terminal, run by Halterio directly. Pick the model and the effort per session, keep more than one account, watch each plan’s usage, and resume after a limit resets.</p>
+          <dl>
+            <div><dt>Command</dt><dd><code>claude</code></dd></div>
+            <div><dt>Driven</dt><dd>Natively</dd></div>
+            <div><dt>Accounts</dt><dd>Several, with usage meters</dd></div>
+          </dl>
+          <div class="install"><code id="i-claude">curl -fsSL https://claude.ai/install.sh | bash</code><button class="pill glass small" type="button" data-copy="i-claude" aria-label="Copy the Claude Code install command"><svg class="glyph" aria-hidden="true"><use href="#g-copy"/></svg><span data-copy-label>Copy</span></button></div>
+        </article>
+
+        <article class="agent" id="codex">
+          <div class="agent-head"><i class="mark mark-openai"></i><div><h3>Codex</h3><small>OpenAI</small></div></div>
+          <p>OpenAI’s coding agent, run by Halterio directly. Model picker, several accounts and usage meters; on another computer, a Cloud computer or a WSL distro it signs in with a one-time code.</p>
+          <dl>
+            <div><dt>Command</dt><dd><code>codex</code></dd></div>
+            <div><dt>Driven</dt><dd>Natively</dd></div>
+            <div><dt>Accounts</dt><dd>Several, with usage meters</dd></div>
+          </dl>
+          <div class="install"><code id="i-codex">npm install -g @openai/codex</code><button class="pill glass small" type="button" data-copy="i-codex" aria-label="Copy the Codex install command"><svg class="glyph" aria-hidden="true"><use href="#g-copy"/></svg><span data-copy-label>Copy</span></button></div>
+        </article>
+
+        <article class="agent" id="cursor">
+          <div class="agent-head"><i class="mark mark-cursor"></i><div><h3>Cursor</h3><small>Cursor</small></div></div>
+          <p>Cursor’s agent CLI, run by Halterio directly with your Cursor plan. Any session can also be opened in the Cursor editor from the app.</p>
+          <dl>
+            <div><dt>Command</dt><dd><code>cursor-agent</code></dd></div>
+            <div><dt>Driven</dt><dd>Natively</dd></div>
+            <div><dt>Accounts</dt><dd>Several, with usage meters</dd></div>
+          </dl>
+          <div class="install"><code id="i-cursor">curl https://cursor.com/install -fsS | bash</code><button class="pill glass small" type="button" data-copy="i-cursor" aria-label="Copy the Cursor install command"><svg class="glyph" aria-hidden="true"><use href="#g-copy"/></svg><span data-copy-label>Copy</span></button></div>
+        </article>
+
+        <article class="agent" id="devin">
+          <div class="agent-head"><i class="mark mark-devin"></i><div><h3>Devin</h3><small>Cognition</small></div></div>
+          <p>Cognition’s Devin, through its CLI over the Agent Client Protocol (ACP). Sign in once with <code>devin auth login</code>; Halterio does the rest.</p>
+          <dl>
+            <div><dt>Command</dt><dd><code>devin</code></dd></div>
+            <div><dt>Driven</dt><dd>Over ACP</dd></div>
+            <div><dt>Accounts</dt><dd>Several, with usage meters</dd></div>
+          </dl>
+          <div class="install"><code id="i-devin">curl -fsSL https://cli.devin.ai/install.sh | bash</code><button class="pill glass small" type="button" data-copy="i-devin" aria-label="Copy the Devin install command"><svg class="glyph" aria-hidden="true"><use href="#g-copy"/></svg><span data-copy-label>Copy</span></button></div>
+        </article>
+
+        <article class="agent" id="grok">
+          <div class="agent-head"><i class="mark mark-grok"></i><div><h3>Grok</h3><small>xAI</small></div></div>
+          <p>xAI’s Grok Build agent, through its CLI over ACP. Sign in once with <code>grok login</code>.</p>
+          <dl>
+            <div><dt>Command</dt><dd><code>grok</code></dd></div>
+            <div><dt>Driven</dt><dd>Over ACP</dd></div>
+            <div><dt>Accounts</dt><dd>Several, with usage meters</dd></div>
+          </dl>
+          <div class="install"><code id="i-grok">npm install -g @xai-official/grok</code><button class="pill glass small" type="button" data-copy="i-grok" aria-label="Copy the Grok install command"><svg class="glyph" aria-hidden="true"><use href="#g-copy"/></svg><span data-copy-label>Copy</span></button></div>
+        </article>
+
+        <article class="agent" id="hermes">
+          <div class="agent-head"><i class="mark mark-hermes"></i><div><h3>Hermes</h3><small>Nous Research</small></div></div>
+          <p>Nous Research’s Hermes Agent, over ACP. Hermes keeps its own pool of credentials and rotates through it; Halterio lists them and adds to them with <code>hermes auth add</code>.</p>
+          <dl>
+            <div><dt>Command</dt><dd><code>hermes</code></dd></div>
+            <div><dt>Driven</dt><dd>Over ACP</dd></div>
+            <div><dt>Accounts</dt><dd>Its own pool</dd></div>
+          </dl>
+          <div class="install"><code id="i-hermes">curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash</code><button class="pill glass small" type="button" data-copy="i-hermes" aria-label="Copy the Hermes install command"><svg class="glyph" aria-hidden="true"><use href="#g-copy"/></svg><span data-copy-label>Copy</span></button></div>
+        </article>
+
+        <article class="agent" id="pi">
+          <div class="agent-head"><i class="mark mark-pi"></i><div><h3>Pi</h3><small>pi.dev</small></div></div>
+          <p>The Pi coding agent, run by Halterio over its own protocol. Pi signs in to the provider you choose, ChatGPT or GitHub Copilot among them, with its own login.</p>
+          <dl>
+            <div><dt>Command</dt><dd><code>pi</code></dd></div>
+            <div><dt>Driven</dt><dd>Natively</dd></div>
+            <div><dt>Accounts</dt><dd>Per provider</dd></div>
+          </dl>
+          <div class="install"><code id="i-pi">npm install -g --ignore-scripts @earendil-works/pi-coding-agent</code><button class="pill glass small" type="button" data-copy="i-pi" aria-label="Copy the Pi install command"><svg class="glyph" aria-hidden="true"><use href="#g-copy"/></svg><span data-copy-label>Copy</span></button></div>
+        </article>
+
+        <article class="agent" id="opencode">
+          <div class="agent-head"><i class="mark mark-opencode"></i><div><h3>opencode</h3><small>SST</small></div></div>
+          <p>SST’s open-source agent, run by Halterio over the same server protocol its own desktop app speaks. It signs in to the provider you choose with <code>opencode auth login</code>.</p>
+          <dl>
+            <div><dt>Command</dt><dd><code>opencode</code></dd></div>
+            <div><dt>Driven</dt><dd>Natively</dd></div>
+            <div><dt>Accounts</dt><dd>Per provider</dd></div>
+          </dl>
+          <div class="install"><code id="i-opencode">curl -fsSL https://opencode.ai/install | bash</code><button class="pill glass small" type="button" data-copy="i-opencode" aria-label="Copy the opencode install command"><svg class="glyph" aria-hidden="true"><use href="#g-copy"/></svg><span data-copy-label>Copy</span></button></div>
+        </article>
+
+        <article class="agent" id="antigravity">
+          <div class="agent-head"><i class="mark mark-antigravity"></i><div><h3>Antigravity</h3><small>Google</small></div></div>
+          <p>Google’s Antigravity agent, over ACP through Google’s Antigravity CLI. Halterio uses your own <code>agy</code> when you have one; otherwise it fetches Google’s release and checks it against its checksum. One login, no usage meters.</p>
+          <dl>
+            <div><dt>Command</dt><dd><code>agy acp</code></dd></div>
+            <div><dt>Driven</dt><dd>Over ACP</dd></div>
+            <div><dt>Accounts</dt><dd>One</dd></div>
+          </dl>
+          <div class="install"><code>Installed by Halterio, in Settings → Providers</code></div>
+        </article>
+
+        <article class="agent" id="copilot">
+          <div class="agent-head"><i class="mark mark-copilot"></i><div><h3>GitHub Copilot</h3><small>GitHub</small></div></div>
+          <p>GitHub’s Copilot agent, through the Copilot CLI over ACP, with your skills from <code>.github/skills</code>. Sign in with GitHub’s device code from Settings → Providers; Halterio never reads Copilot’s token. Copilot picks the model for each request (Auto).</p>
+          <dl>
+            <div><dt>Command</dt><dd><code>copilot --acp</code></dd></div>
+            <div><dt>Driven</dt><dd>Over ACP</dd></div>
+            <div><dt>Accounts</dt><dd>One</dd></div>
+          </dl>
+          <div class="install"><code id="i-copilot">npm install -g @github/copilot</code><button class="pill glass small" type="button" data-copy="i-copilot" aria-label="Copy the GitHub Copilot install command"><svg class="glyph" aria-hidden="true"><use href="#g-copy"/></svg><span data-copy-label>Copy</span></button></div>
+        </article>
+
+        <article class="agent" id="oh-my-pi">
+          <div class="agent-head"><i class="mark mark-oh-my-pi"></i><div><h3>oh-my-pi</h3><small>omp.sh</small></div></div>
+          <p>The oh-my-pi agent, a fork of Pi, through its own CLI over ACP, with the models your signed-in providers unlock and your skills from <code>.omp/skills</code>. Sign in with <code>omp login</code>; Halterio’s Sign in runs it in a terminal for you.</p>
+          <dl>
+            <div><dt>Command</dt><dd><code>omp acp</code></dd></div>
+            <div><dt>Driven</dt><dd>Over ACP</dd></div>
+            <div><dt>Accounts</dt><dd>Per provider</dd></div>
+          </dl>
+          <div class="install"><code id="i-oh-my-pi">curl -fsSL https://omp.sh/install | sh</code><button class="pill glass small" type="button" data-copy="i-oh-my-pi" aria-label="Copy the oh-my-pi install command"><svg class="glyph" aria-hidden="true"><use href="#g-copy"/></svg><span data-copy-label>Copy</span></button></div>
+        </article>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== What Halterio adds ===== -->
+  <section class="section caps-section" id="adds" aria-labelledby="adds-title">
+    <div class="column">
+      <div class="head">
+        <h2 id="adds-title">What Halterio adds to every one of them.</h2>
+        <p class="lead">The CLIs do the coding. Halterio builds the part around them: a place for each one to work, a way to see who needs you, and a way to ship.</p>
+      </div>
+      <div class="caps">
+        <div class="cap">
+          <h3>In the session</h3>
+          <ul>
+            <li>A fresh git worktree, or the folder itself, per session</li>
+            <li>Model and effort pickers, and the account to use</li>
+            <li>Steer or interrupt a run; answer questions and permission prompts inline</li>
+            <li>Diff, files and terminals beside the transcript</li>
+            <li>Commit with a drafted message, then open the pull request</li>
+          </ul>
+        </div>
+        <div class="cap">
+          <h3>Across sessions</h3>
+          <ul>
+            <li>An inbox sidebar: Needs you, snooze, undo, and ⇧⌘J to the next one</li>
+            <li>Usage meters per plan, and a resume after a limit resets</li>
+            <li>A lead agent that starts helpers on any harness through Halterio’s MCP server</li>
+            <li>Pull requests stay with their session, which settles when they merge</li>
+            <li>Open any session in Cursor, VS Code, Zed or Terminal</li>
+          </ul>
+        </div>
+        <div class="cap">
+          <h3>Beyond the desk</h3>
+          <ul>
+            <li>Mesh: start and follow agents on your other computers</li>
+            <li>Direct Link: pair a phone or computer once, end-to-end encrypted, no account</li>
+            <li>Agents on a Cloud computer keep working while your laptop sleeps</li>
+            <li>Agents that see: HTML designs, charts, simulators and, if you switch it on, your computer</li>
+            <li>Automations on a schedule, on git or pull request events, or from Linear</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== How an agent gets in ===== -->
+  <section class="section" id="setup" aria-labelledby="setup-title">
+    <div class="column">
+      <div class="head">
+        <h2 id="setup-title">How an agent gets into Halterio.</h2>
+        <p class="lead">There’s no configuration file and no API key to paste. Halterio uses the CLI and the login you already have.</p>
+      </div>
+      <div class="notes">
+        <div>
+          <h3>Found on your PATH</h3>
+          <p>Settings → Providers lists all eleven with the version it found. Anything installed and on your PATH is ready; a missing one has an Install button that runs the vendor’s installer.</p>
+        </div>
+        <div>
+          <h3>Signed in once</h3>
+          <p>Sign in to the CLI the way its maker intends, in its terminal or from Settings → Accounts, and every session can use it. Halterio never copies, swaps or refreshes a login; the agent’s own sign-in stays where it is.</p>
+        </div>
+        <div>
+          <h3>On any computer</h3>
+          <p>The same goes for your other computers, a Cloud computer or a WSL distro: each one has its own agents and its own sign-ins, and the sidebar shows them side by side with the ones on this computer.</p>
+        </div>
+      </div>
+
+      <div class="cta-band">
+        <h2>Bring the agents you already pay for.</h2>
+        <p>The Halterio 0.13.0 beta for macOS, Windows and Linux. Free, no account, and it updates itself.</p>
+        <div class="hero-actions">
+          <a class="pill primary" href="/download/macos" data-dl="finale"><svg class="glyph" aria-hidden="true"><use href="#g-apple"/></svg><span data-dl-label>Download for macOS</span></a>
+          <a class="pill glass" href="/download">All platforms</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="site-footer">
+  <div class="column foot-grid">
+    <div class="foot-brand">
+      <a class="brand" href="/"><img src="/assets/halterio-mark.svg" alt="" width="26" height="23">Halterio</a>
+      <p>A native desktop app for running and supervising coding agents. In public beta.</p>
+    </div>
+    <div>
+      <h4>Product</h4>
+      <ul>
+        <li><a href="/#features">Features</a></li>
+        <li><a href="/agents">Agents</a></li>
+        <li><a href="/#capabilities">Everything it does</a></li>
+        <li><a href="/#roadmap">On the way</a></li>
+        <li><a href="/pricing">Pricing</a></li>
+        <li><a href="/download">Download</a></li>
+        <li><a href="https://app.halterio.com/">Web app</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>Help</h4>
+      <ul>
+        <li><a href="/faq">FAQ</a></li>
+        <li><a href="/download#first-launch">First launch</a></li>
+        <li><a href="/account">Account</a></li>
+        <li><a href="/privacy">Privacy</a></li>
+        <li><a href="/llms.txt">llms.txt</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>Platforms</h4>
+      <ul>
+        <li><a href="/download#macos">macOS</a></li>
+        <li><a href="/download#windows">Windows</a></li>
+        <li><a href="/download#linux">Linux</a></li>
+      </ul>
+    </div>
+  </div>
+  <p class="column fine">Claude Code, Codex, Cursor, Devin, Grok, Hermes, Pi, opencode, Antigravity, GitHub Copilot and oh-my-pi are products of their respective owners. Halterio is not affiliated with them. Halterio is in public beta.</p>
+</footer>
+
+<script src="/app.js" defer></script>
+</body>
+</html>

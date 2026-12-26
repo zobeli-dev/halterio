@@ -1,0 +1,12 @@
+/* Hanken Grotesk (UI) and JetBrains Mono NL (code, terminal), SIL OFL 1.1, the desktop's defaults
+   (docs/design/halterio-identity.md §3). Converted from crates/ui/assets/fonts with fontTools (woff2).
+   Upright 400/500/600/700 and italic 400 for the UI; Mono 400/500. The desktop bundles the other
+   italics and Mono 600/700 as TTF: convert those too if bold code or bold italics must not be synthesised.
+   "JetBrains Mono NL" is the no-ligature build; it is registered here as "JetBrains Mono". */
+@font-face { font-family: "Hanken Grotesk"; src: url("/fonts/HankenGrotesk-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Hanken Grotesk"; src: url("/fonts/HankenGrotesk-Italic.woff2") format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: "Hanken Grotesk"; src: url("/fonts/HankenGrotesk-Medium.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: swap; }
+@font-face { font-family: "Hanken Grotesk"; src: url("/fonts/HankenGrotesk-SemiBold.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; }
+@font-face { font-family: "Hanken Grotesk"; src: url("/fonts/HankenGrotesk-Bold.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("/fonts/JetBrainsMonoNL-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("/fonts/JetBrainsMonoNL-Medium.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: swap; }

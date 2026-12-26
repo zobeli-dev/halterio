@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="color-scheme" content="dark light" />
+    <!-- The app is signed-in only; halterio.com is the page search engines index. The tags
+         below are for link previews when someone pastes an app.halterio.com link. -->
+    <meta name="robots" content="noindex" />
+    <title>Halterio · Your sessions in the browser</title>
+    <meta name="description" content="Halterio in your browser. See every session and run agents on your computers and Cloud computers." />
+    <meta name="theme-color" content="#282a36" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Halterio" />
+    <meta property="og:url" content="https://app.halterio.com/" />
+    <meta property="og:title" content="Halterio · Your sessions in the browser" />
+    <meta property="og:description" content="See every session and run agents on your computers and Cloud computers." />
+    <meta property="og:image" content="https://halterio.com/og-wings.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Halterio, in beta: Run ten agents. Miss nothing." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="https://halterio.com/og-wings.jpg" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/brand/icon-32.png" />
+    <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png" />
+    <link rel="preload" href="/fonts/HankenGrotesk-Regular.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/HankenGrotesk-Medium.woff2" as="font" type="font/woff2" crossorigin />
+  </head>
+  <body>
+    <!-- The first paint, before any script runs: the mark on the app's background (base.css
+         `.boot`). React replaces it on its first render. -->
+    <div id="root"><div class="boot" role="status" aria-label="Loading Halterio"><img src="/brand/halterio-mark.svg" alt="" width="55" height="48" /></div></div>
+    <script type="module" src="/src/app/main.tsx"></script>
+  </body>
+</html>

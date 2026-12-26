@@ -1,0 +1,20 @@
+<!doctype html>
+<html>
+<head><title>Theme</title>
+<style>
+body{margin:0;padding:16px;color:var(--foreground);font-family:var(--font-sans)}
+.swatch{height:60px;margin-bottom:8px;border-radius:var(--radius)}
+</style>
+</head>
+<body>
+<div class="swatch" style="background:var(--accent)"></div>
+<div class="swatch" style="background:var(--chart-2)"></div>
+<div class="swatch" style="background:var(--card);border:1px solid var(--border)"></div>
+<p>Theme text</p>
+<script>
+const value = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+console.log(`theme background=${value("--background")} accent=${value("--accent")} ` +
+  `prefers-dark=${matchMedia("(prefers-color-scheme: dark)").matches} mode=${document.compatMode}`);
+</script>
+</body>
+</html>

@@ -1,0 +1,36 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#1A1D45"/><stop offset="1" stop-color="#0B0C1F"/></linearGradient>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185.4" fill="url(#tile)"/>
+<g transform="translate(83 200) scale(0.6)">
+<defs>
+<linearGradient id="hm-under" gradientUnits="userSpaceOnUse" x1="165" y1="330" x2="470" y2="520">
+<stop offset="0" stop-color="#FDBA0C"/><stop offset=".55" stop-color="#FA8A0A"/><stop offset="1" stop-color="#F75A0B"/></linearGradient>
+<linearGradient id="hm-face" gradientUnits="userSpaceOnUse" x1="170" y1="110" x2="520" y2="560">
+<stop offset="0" stop-color="#FFEE2E"/><stop offset=".55" stop-color="#FCC51C"/><stop offset="1" stop-color="#FDD622"/></linearGradient>
+<linearGradient id="hm-low-a" gradientUnits="userSpaceOnUse" x1="240" y1="760" x2="470" y2="600">
+<stop offset="0" stop-color="#FFE41A"/><stop offset="1" stop-color="#F9650B"/></linearGradient>
+<linearGradient id="hm-low-b" gradientUnits="userSpaceOnUse" x1="450" y1="650" x2="430" y2="990">
+<stop offset="0" stop-color="#F96A0A"/><stop offset="1" stop-color="#FDBE08"/></linearGradient>
+<linearGradient id="hm-stem" gradientUnits="userSpaceOnUse" x1="0" y1="560" x2="0" y2="998">
+<stop offset="0" stop-color="#FDD622"/><stop offset="1" stop-color="#FDBE0A"/></linearGradient>
+<linearGradient id="hm-bar" gradientUnits="userSpaceOnUse" x1="530" y1="0" x2="718" y2="0">
+<stop offset="0" stop-color="#F9650B"/><stop offset=".65" stop-color="#FDCB10"/><stop offset="1" stop-color="#FFE112"/></linearGradient>
+<clipPath id="hm-low-clip"><path id="hm-low" d="M252 482C330 525 420 590 465 670C485 705 495 740 498 770H530V958C530 984 512 999 490 997C430 990 300 860 255 760C236 715 230 670 232 620C233 590 236 565 240 545Z"/></clipPath>
+<!-- Left half of the mark; the right half is its mirror about x = 715. -->
+<g id="hm-half">
+<path fill="url(#hm-bar)" d="M528 390C535 470 580 518 660 518H718V566H660C590 566 540 600 530 680Z"/>
+<use href="#hm-low" fill="url(#hm-low-a)"/>
+<path clip-path="url(#hm-low-clip)" fill="url(#hm-low-b)" d="M200 830L270 815C320 745 390 700 448 648C475 690 495 740 498 770H540V1010H200Z"/>
+<path fill="url(#hm-under)" d="M160 100C160 62 185 42 218 42C265 42 335 85 400 150C470 220 515 300 528 400L498 770C490 720 470 670 440 630C390 565 320 525 252 485C200 455 160 410 160 340Z"/>
+<path fill="#0D0F3A" d="M247 479C330 524 427 583 470 660C489 696 498 735 498 770C490 738 480 707 460 675C418 603 330 552 245 499Z"/>
+<path fill="url(#hm-face)" d="M160 150V100C160 62 185 42 218 42C265 42 335 85 400 150C470 220 515 300 528 400L530 700H492C492 600 478 520 440 455C390 370 300 300 220 245C180 218 162 190 160 150Z"/>
+<path fill="url(#hm-stem)" d="M492 600H530V958C530 983 514 998 495 998H492Z"/>
+</g>
+</defs>
+<use href="#hm-half"/>
+<use href="#hm-half" transform="matrix(-1 0 0 1 1430 0)"/>
+</g>
+</svg>

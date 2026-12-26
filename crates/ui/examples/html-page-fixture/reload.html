@@ -1,0 +1,22 @@
+<!doctype html>
+<html>
+<head><title>Reload</title></head>
+<body>
+<a id="anchor" href="#there">an anchor</a>
+<script>
+console.log("reload-load");
+addEventListener("hashchange", () => console.log(`reload-hash ${location.hash}`));
+addEventListener("load", () => {
+  const steps = [
+    () => document.getElementById("anchor").click(),
+    () => location.reload(),
+    () => { location.href = location.href.split("#")[0]; },
+    () => location.replace(`${location.pathname}?again`),
+    () => history.go(0),
+    () => document.getElementById("anchor").click(),
+  ];
+  steps.forEach((step, index) => setTimeout(step, 30 * (index + 1)));
+});
+</script>
+</body>
+</html>

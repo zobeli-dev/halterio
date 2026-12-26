@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FAQ · Halterio, the desktop app for running coding agents</title>
+  <meta name="description" content="Questions about Halterio, answered plainly: the beta, which agents it runs, accounts, where your data lives, what it costs and how to install it.">
+  <link rel="canonical" href="https://halterio.com/faq">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+  <meta name="theme-color" content="#0b0b0d">
+  <meta name="color-scheme" content="dark">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Halterio">
+  <meta property="og:url" content="https://halterio.com/faq">
+  <meta property="og:title" content="Halterio FAQ: questions, answered plainly">
+  <meta property="og:description" content="The beta, the agents, your data, Halterio Cloud and installing: everything people ask before they run ten agents at once.">
+  <meta property="og:image" content="https://halterio.com/og-wings.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Halterio FAQ: questions, answered plainly">
+  <meta name="twitter:description" content="The beta, the agents, your data, Halterio Cloud and installing: everything people ask before they run ten agents at once.">
+  <meta name="twitter:image" content="https://halterio.com/og-wings.jpg">
+  <link rel="icon" href="/favicon.ico" sizes="32x32">
+  <link rel="icon" href="/assets/halterio-tile.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/site.webmanifest">
+  <link rel="preload" href="/fonts/HankenGrotesk-Regular.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/HankenGrotesk-Medium.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/HankenGrotesk-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/base.css">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/pages.css">
+  <script>document.documentElement.classList.replace("no-js", "js")</script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebPage",
+        "@id": "https://halterio.com/faq#webpage",
+        "url": "https://halterio.com/faq",
+        "name": "Halterio FAQ",
+        "description": "Questions about Halterio, answered plainly: the beta, the agents, your data, Halterio Cloud and installing.",
+        "isPartOf": { "@id": "https://halterio.com/#site" },
+        "about": { "@id": "https://halterio.com/#app" },
+        "inLanguage": "en",
+        "datePublished": "2026-11-09",
+        "dateModified": "2026-12-24",
+        "breadcrumb": { "@id": "https://halterio.com/faq#breadcrumb" }
+      },
+      {
+        "@type": "BreadcrumbList",
+        "@id": "https://halterio.com/faq#breadcrumb",
+        "itemListElement": [
+          { "@type": "ListItem", "position": 1, "name": "Halterio", "item": "https://halterio.com/" },
+          { "@type": "ListItem", "position": 2, "name": "FAQ", "item": "https://halterio.com/faq" }
+        ]
+      },
+      {
+        "@type": "FAQPage",
+        "@id": "https://halterio.com/faq#faq",
+        "mainEntity": [
+          { "@type": "Question", "name": "Halterio is in beta. What does that mean?", "acceptedAnswer": { "@type": "Answer", "text": "It’s ready for daily work, but it’s pre-1.0: Windows builds aren’t code-signed yet, things still change between versions, and some rough edges are left. The app updates itself, so fixes reach you without a reinstall." } },
+          { "@type": "Question", "name": "What is Halterio, in one sentence?", "acceptedAnswer": { "@type": "Answer", "text": "A desktop app where you run and supervise all your coding agents, the way an inbox is where you handle all your email. It starts several agents at once, keeps each on its own branch, and shows you which one needs you and what each one changed." } },
+          { "@type": "Question", "name": "Who is it for?", "acceptedAnswer": { "@type": "Answer", "text": "Developers who already use a coding agent such as Claude Code or Codex and want to run more than one at a time without losing track, or want their agents to keep moving while they’re away from the desk." } },
+          { "@type": "Question", "name": "How is this different from running the CLIs in a terminal?", "acceptedAnswer": { "@type": "Answer", "text": "It runs the same CLIs, so you can keep doing that. What Halterio adds is everything around them: a separate checkout per session, an inbox that tells you which agent is waiting, diffs and pull requests beside the chat, your phone as a remote, and agents that can lead other agents." } },
+          { "@type": "Question", "name": "Is Halterio an editor?", "acceptedAnswer": { "@type": "Answer", "text": "No. It shows the diff, the files and terminals beside each session, and opens any session in Cursor, VS Code, Zed or Terminal when you want to edit by hand." } },
+          { "@type": "Question", "name": "Which coding agents does it support?", "acceptedAnswer": { "@type": "Answer", "text": "Claude Code, Codex, Cursor, Devin, Grok, Hermes, Pi, opencode, Antigravity, GitHub Copilot and oh-my-pi. Halterio runs each through its own command-line tool, so you need at least one installed and signed in." } },
+          { "@type": "Question", "name": "Do I pay for the agents twice?", "acceptedAnswer": { "@type": "Answer", "text": "No. Halterio uses the agent CLIs you already have, signed in to your own plans. It shows how much of each plan is left, and can switch between your accounts." } },
+          { "@type": "Question", "name": "Can Halterio install an agent for me?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Settings → Providers lists all eleven. One that isn’t installed has an Install button, which runs the vendor’s own installer. Sign in to it once and every session can use it." } },
+          { "@type": "Question", "name": "Can one agent run other agents?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Every session gets Halterio’s MCP server, so a lead agent can start helpers on any harness, each in its own git worktree, wait for any or all of them, and collect their results, branches and pull requests. You set how deep helpers go and how many run at once, and Stop all ends them." } },
+          { "@type": "Question", "name": "Do I need an account?", "acceptedAnswer": { "@type": "Answer", "text": "No. There’s no sign-up and no required online service. Sessions stay on your machine. A free account adds syncing between your devices, and it’s the account Halterio Cloud uses if you want that." } },
+          { "@type": "Question", "name": "Where does my data live?", "acceptedAnswer": { "@type": "Answer", "text": "In ~/.halterio on macOS and Linux, or %LOCALAPPDATA%\\Halterio on Windows. The engine only listens on your own machine, and every connection needs a token it creates at start." } },
+          { "@type": "Question", "name": "Does anything leave my computer?", "acceptedAnswer": { "@type": "Answer", "text": "Your agents talk to their own providers, as they do in a terminal. Halterio itself sends nothing unless you turn something on: syncing with an account, Cloud in your own provider account, or a paired device over Direct Link, which is end-to-end encrypted. Agent logins stay with the agent; Halterio doesn’t copy or store them." } },
+          { "@type": "Question", "name": "Can an agent control my computer?", "acceptedAnswer": { "@type": "Answer", "text": "Only if you switch Computer Use on. It’s off by default, and even then it never types into terminals, password managers or system prompts. Remote devices get only the permissions you give them." } },
+          { "@type": "Question", "name": "What does Halterio cost?", "acceptedAnswer": { "@type": "Answer", "text": "Nothing. The app is free on every computer you own, and so are the web app, the phone apps and syncing between your devices. Your agents run with your own sign-ins or API keys, and their makers bill you as they do today. Halterio Cloud is optional and runs in your own cloud provider account, which bills you for the machines." } },
+          { "@type": "Question", "name": "What does Halterio Cloud cost?", "acceptedAnswer": { "@type": "Answer", "text": "Halterio charges nothing for it. The machines run in your own account at a cloud provider, and the provider bills you for them at its own prices. Halterio stops them when they’re idle to keep that bill small. It sets no limit on how many you run: it warns you when many run at once, and you can set the most your agents may run." } },
+          { "@type": "Question", "name": "Which cloud providers can I use?", "acceptedAnswer": { "@type": "Answer", "text": "Boat, with more providers coming. A Linux server of your own works too, without a provider: install Halterio on it, pair it, and it’s one of your computers." } },
+          { "@type": "Question", "name": "What is a Cloud computer?", "acceptedAnswer": { "@type": "Answer", "text": "A Linux machine in your cloud provider account where your agents live. You sign in to them on it once, then use it from the app like any other computer. It keeps working while your laptop sleeps, stops after about 30 idle minutes and starts again when you need it." } },
+          { "@type": "Question", "name": "What is a sandbox?", "acceptedAnswer": { "@type": "Answer", "text": "A separate, short-lived machine for one session’s heavy work: a build, a test suite, a dev server. The agent keeps editing code on its own computer; Halterio copies its work to the sandbox, runs the command there and brings back what changed. Each session gets its own, and an agent can run several at once to split slow work. A sandbox stops after about 15 idle minutes, is deleted with its session or after 7 days stopped, and holds no agent sign-ins. You can change both times." } },
+          { "@type": "Question", "name": "What happens to my provider’s key?", "acceptedAnswer": { "@type": "Answer", "text": "It’s stored encrypted on Halterio’s servers, which use it only to make, start, stop and delete the machines you use. It’s never put on a machine, shown to an agent or sent back to an app. Disconnect the provider in Settings → Cloud and it’s deleted; you can also revoke it at the provider at any time." } },
+          { "@type": "Question", "name": "How do I stop using Cloud?", "acceptedAnswer": { "@type": "Answer", "text": "Delete your Cloud computers and sandboxes in Halterio, then disconnect the provider in Settings → Cloud. If any machines are left, Halterio says so first; you can also disconnect and keep them in your provider account, where they stay yours to run or delete." } },
+          { "@type": "Question", "name": "Where do I download it?", "acceptedAnswer": { "@type": "Answer", "text": "At halterio.com/download: version 0.13.0 is out for macOS on Apple silicon, Windows x64, and Linux on x86_64 and arm64. Intel Macs aren’t supported yet." } },
+          { "@type": "Question", "name": "Why does Windows warn me the first time?", "acceptedAnswer": { "@type": "Answer", "text": "Windows builds aren’t code-signed yet, so SmartScreen asks once: choose More info, then Run anyway. The macOS app is signed and notarized and opens like any app. A signed Windows installer is on the way." } },
+          { "@type": "Question", "name": "How do updates work?", "acceptedAnswer": { "@type": "Answer", "text": "Halterio checks for new versions on its own and installs them in the background. Choose Restart to update, or it switches over the next time you quit." } },
+          { "@type": "Question", "name": "Can I use it from my phone?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Pair a phone or another computer once by QR code. The connection is end-to-end encrypted, needs no account, and each device gets only the permissions you give it. The iPhone and Android apps are in testing now." } },
+          { "@type": "Question", "name": "Can it run on a server?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. The same engine runs headless on a build machine or a VPS with halterio headless, and the desktop app or your phone controls it. Mesh lets a session on one computer start and follow agents on another." } }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body class="page">
+<svg class="sprite" aria-hidden="true" focusable="false"><symbol id="g-apple" viewBox="0 0 24 24" fill="currentColor"><path d="M16.37 12.6c0-2.3 1.9-3.4 2-3.5-1.1-1.6-2.8-1.8-3.4-1.8-1.4-.1-2.8.9-3.5.9s-1.8-.8-3-.8c-1.5 0-3 .9-3.8 2.3-1.6 2.8-.4 7 1.2 9.3.8 1.1 1.7 2.4 2.9 2.3 1.2 0 1.6-.8 3.1-.8s1.8.8 3.1.7c1.3 0 2.1-1.1 2.8-2.3.9-1.3 1.3-2.6 1.3-2.7-.1 0-2.7-1-2.7-3.6zM14 5.9c.6-.8 1.1-1.9 1-3-.9 0-2.1.6-2.8 1.4-.6.7-1.2 1.8-1 2.9 1 .1 2.1-.5 2.8-1.3z"/></symbol><symbol id="g-windows" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5 10.5 4.5v7H3zM11.5 4.3 21 3v8.5h-9.5zM3 12.5h7.5v7L3 18.5zM11.5 12.5H21V21l-9.5-1.3z"/></symbol><symbol id="g-linux" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17V7l8-4 8 4v10l-8 4z"/><path d="M4 7l8 4 8-4M12 11v10"/></symbol></svg>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header is-scrolled">
+  <div class="bar">
+    <a class="brand" href="/" aria-label="Halterio home">
+      <img src="/assets/halterio-mark.svg" alt="" width="26" height="23">
+      Halterio<span class="beta-tag">Beta</span>
+    </a>
+    <nav class="nav" aria-label="Primary">
+      <a href="/#features">Features</a>
+      <a href="/agents">Agents</a>
+      <a href="/pricing">Pricing</a>
+      <a href="/#everywhere">Devices</a>
+      <a href="/faq" aria-current="page">FAQ</a>
+    </nav>
+    <div class="nav-cta">
+      <a class="nav-account" href="/account" data-account-link hidden>Account</a>
+      <a class="nav-app" href="https://app.halterio.com/">Web app<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M8 7h9v9"/></svg></a>
+      <a class="pill glass nav-download" href="/download/macos" data-dl="nav"><span data-dl-label>Download</span></a>
+    </div>
+  </div>
+</header>
+
+<main id="main" class="page">
+
+  <section class="page-hero" aria-labelledby="page-title">
+    <div class="dotfield" aria-hidden="true"></div>
+    <div class="page-copy">
+      <p class="page-eyebrow">FAQ</p>
+      <h1 id="page-title">Questions, answered plainly.</h1>
+      <p class="lead">The beta, the agents, your data, Halterio Cloud and installing. If yours isn’t here, the <a href="/llms.txt">plain-language summary</a> covers the rest.</p>
+    </div>
+  </section>
+
+  <section class="section page-end" aria-label="Questions and answers">
+    <div class="column faq-groups">
+
+      <div class="faq-group" id="about">
+        <div>
+          <h2>About Halterio</h2>
+          <p>What it is, who it’s for, and what the beta means.</p>
+        </div>
+        <div class="faq">
+          <details id="beta">
+            <summary>Halterio is in beta. What does that mean?</summary>
+            <div class="answer">It’s ready for daily work, but it’s pre-1.0: Windows builds aren’t code-signed yet, things still change between versions, and some rough edges are left. The app updates itself, so fixes reach you without a reinstall. See <a href="/#roadmap">what’s on the way</a>.</div>
+          </details>
+          <details>
+            <summary>What is Halterio, in one sentence?</summary>
+            <div class="answer">A desktop app where you run and supervise all your coding agents, the way an inbox is where you handle all your email. It starts several agents at once, keeps each on its own branch, and shows you which one needs you and what each one changed.</div>
+          </details>
+          <details>
+            <summary>Who is it for?</summary>
+            <div class="answer">Developers who already use a coding agent such as Claude Code or Codex and want to run more than one at a time without losing track, or want their agents to keep moving while they’re away from the desk.</div>
+          </details>
+          <details>
+            <summary>How is this different from running the CLIs in a terminal?</summary>
+            <div class="answer">It runs the same CLIs, so you can keep doing that. What Halterio adds is everything around them: a separate checkout per session, an inbox that tells you which agent is waiting, diffs and pull requests beside the chat, your phone as a remote, and agents that can lead other agents.</div>
+          </details>
+          <details>
+            <summary>Is Halterio an editor?</summary>
+            <div class="answer">No. It shows the diff, the files and terminals beside each session, and opens any session in Cursor, VS Code, Zed or Terminal when you want to edit by hand.</div>
+          </details>
+        </div>
+      </div>
+
+      <div class="faq-group" id="agents">
+        <div>
+          <h2>Agents and accounts</h2>
+          <p>The eleven it runs, and who pays for them. More on <a href="/agents">the agents page</a>.</p>
+        </div>
+        <div class="faq">
+          <details>
+            <summary>Which coding agents does it support?</summary>
+            <div class="answer">Claude Code, Codex, Cursor, Devin, Grok, Hermes, Pi, opencode, Antigravity, GitHub Copilot and oh-my-pi. Halterio runs each through its own command-line tool, so you need at least one installed and signed in. <a href="/agents">Each one, in detail.</a></div>
+          </details>
+          <details>
+            <summary>Do I pay for the agents twice?</summary>
+            <div class="answer">No. Halterio uses the agent CLIs you already have, signed in to your own plans. It shows how much of each plan is left, and can switch between your accounts.</div>
+          </details>
+          <details>
+            <summary>Can Halterio install an agent for me?</summary>
+            <div class="answer">Yes. Settings → Providers lists all eleven. One that isn’t installed has an Install button, which runs the vendor’s own installer. Sign in to it once and every session can use it.</div>
+          </details>
+          <details>
+            <summary>Can one agent run other agents?</summary>
+            <div class="answer">Yes. Every session gets Halterio’s MCP server, so a lead agent can start helpers on any harness, each in its own git worktree, wait for any or all of them, and collect their results, branches and pull requests. You set how deep helpers go and how many run at once, and Stop all ends them.</div>
+          </details>
+        </div>
+      </div>
+
+      <div class="faq-group" id="data">
+        <div>
+          <h2>Your data</h2>
+          <p>Where it lives, what leaves your machine, and what an agent may touch.</p>
+        </div>
+        <div class="faq">
+          <details>
+            <summary>Do I need an account?</summary>
+            <div class="answer">No. There’s no sign-up and no required online service. Sessions stay on your machine. A free account adds syncing between your devices, and it’s the account Halterio Cloud uses if you want that.</div>
+          </details>
+          <details>
+            <summary>Where does my data live?</summary>
+            <div class="answer">In <code>~/.halterio</code> on macOS and Linux, or <code>%LOCALAPPDATA%\Halterio</code> on Windows. The engine only listens on your own machine, and every connection needs a token it creates at start.</div>
+          </details>
+          <details>
+            <summary>Does anything leave my computer?</summary>
+            <div class="answer">Your agents talk to their own providers, as they do in a terminal. Halterio itself sends nothing unless you turn something on: syncing with an account, Cloud in your own provider account, or a paired device over Direct Link, which is end-to-end encrypted. Agent logins stay with the agent; Halterio doesn’t copy or store them.</div>
+          </details>
+          <details>
+            <summary>Can an agent control my computer?</summary>
+            <div class="answer">Only if you switch Computer Use on. It’s off by default, and even then it never types into terminals, password managers or system prompts. Remote devices get only the permissions you give them.</div>
+          </details>
+        </div>
+      </div>
+
+      <div class="faq-group" id="cloud">
+        <div>
+          <h2>Cost and Cloud</h2>
+          <p>Halterio is free. Cloud is optional and runs in your own account. More on <a href="/pricing">the pricing page</a>.</p>
+        </div>
+        <div class="faq">
+          <details>
+            <summary>What does Halterio cost?</summary>
+            <div class="answer">Nothing. The app is free on every computer you own, and so are the web app, the phone apps and syncing between your devices. Your agents run with your own sign-ins or API keys, and their makers bill you as they do today. <a href="/pricing#cloud">Halterio Cloud</a> is optional and runs in your own cloud provider account, which bills you for the machines.</div>
+          </details>
+          <details>
+            <summary>What does Halterio Cloud cost?</summary>
+            <div class="answer">Halterio charges nothing for it. The machines run in your own account at a cloud provider, and the provider bills you for them at its own prices. Halterio stops them when they’re idle to keep that bill small. It sets no limit on how many you run: it warns you when many run at once, and you can set the most your agents may run.</div>
+          </details>
+          <details>
+            <summary>Which cloud providers can I use?</summary>
+            <div class="answer">Boat, with more providers coming. A Linux server of your own works too, without a provider: install Halterio on it, pair it, and it’s one of your computers.</div>
+          </details>
+          <details>
+            <summary>What is a Cloud computer?</summary>
+            <div class="answer">A Linux machine in your cloud provider account where your agents live. You sign in to them on it once, then use it from the app like any other computer. It keeps working while your laptop sleeps, stops after about 30 idle minutes and starts again when you need it.</div>
+          </details>
+          <details id="sandbox">
+            <summary>What is a sandbox?</summary>
+            <div class="answer">A separate, short-lived machine for one session’s heavy work: a build, a test suite, a dev server. The agent keeps editing code on its own computer; Halterio copies its work to the sandbox, runs the command there and brings back what changed. Each session gets its own, and an agent can run several at once to split slow work. A sandbox stops after about 15 idle minutes, is deleted with its session or after 7 days stopped, and holds no agent sign-ins. You can change both times.</div>
+          </details>
+          <details>
+            <summary>What happens to my provider’s key?</summary>
+            <div class="answer">It’s stored encrypted on Halterio’s servers, which use it only to make, start, stop and delete the machines you use. It’s never put on a machine, shown to an agent or sent back to an app. Disconnect the provider in Settings → Cloud and it’s deleted; you can also revoke it at the provider at any time.</div>
+          </details>
+          <details>
+            <summary>How do I stop using Cloud?</summary>
+            <div class="answer">Delete your Cloud computers and sandboxes in Halterio, then disconnect the provider in Settings → Cloud. If any machines are left, Halterio says so first; you can also disconnect and keep them in your provider account, where they stay yours to run or delete.</div>
+          </details>
+        </div>
+      </div>
+
+      <div class="faq-group" id="install">
+        <div>
+          <h2>Download and install</h2>
+          <p>Platforms, the first launch and updates. Step by step on <a href="/download">the download page</a>.</p>
+        </div>
+        <div class="faq">
+          <details>
+            <summary>Where do I download it?</summary>
+            <div class="answer"><a href="/download">Right here</a>: version 0.13.0 is out for macOS on Apple silicon, Windows x64, and Linux on x86_64 and arm64. Intel Macs aren’t supported yet.</div>
+          </details>
+          <details>
+            <summary>Why does Windows warn me the first time?</summary>
+            <div class="answer">Windows builds aren’t code-signed yet, so SmartScreen asks once: choose More info, then Run anyway. The macOS app is signed and notarized and opens like any app. <a href="/download#first-launch">The steps</a>, and a signed Windows installer is <a href="/#roadmap">on the way</a>.</div>
+          </details>
+          <details>
+            <summary>How do updates work?</summary>
+            <div class="answer">Halterio checks for new versions on its own and installs them in the background. Choose Restart to update, or it switches over the next time you quit.</div>
+          </details>
+          <details>
+            <summary>Can I use it from my phone?</summary>
+            <div class="answer">Yes. Pair a phone or another computer once by QR code. The connection is end-to-end encrypted, needs no account, and each device gets only the permissions you give it. The iPhone and Android apps are in testing now.</div>
+          </details>
+          <details>
+            <summary>Can it run on a server?</summary>
+            <div class="answer">Yes. The same engine runs headless on a build machine or a VPS with <code>halterio headless</code>, and the desktop app or your phone controls it. Mesh lets a session on one computer start and follow agents on another.</div>
+          </details>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+</main>
+
+<footer class="site-footer">
+  <div class="column foot-grid">
+    <div class="foot-brand">
+      <a class="brand" href="/"><img src="/assets/halterio-mark.svg" alt="" width="26" height="23">Halterio</a>
+      <p>A native desktop app for running and supervising coding agents. In public beta.</p>
+    </div>
+    <div>
+      <h4>Product</h4>
+      <ul>
+        <li><a href="/#features">Features</a></li>
+        <li><a href="/agents">Agents</a></li>
+        <li><a href="/#capabilities">Everything it does</a></li>
+        <li><a href="/#roadmap">On the way</a></li>
+        <li><a href="/pricing">Pricing</a></li>
+        <li><a href="/download">Download</a></li>
+        <li><a href="https://app.halterio.com/">Web app</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>Help</h4>
+      <ul>
+        <li><a href="/faq">FAQ</a></li>
+        <li><a href="/download#first-launch">First launch</a></li>
+        <li><a href="/account">Account</a></li>
+        <li><a href="/privacy">Privacy</a></li>
+        <li><a href="/llms.txt">llms.txt</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>Platforms</h4>
+      <ul>
+        <li><a href="/download#macos">macOS</a></li>
+        <li><a href="/download#windows">Windows</a></li>
+        <li><a href="/download#linux">Linux</a></li>
+      </ul>
+    </div>
+  </div>
+  <p class="column fine">Claude Code, Codex, Cursor, Devin, Grok, Hermes, Pi, opencode, Antigravity, GitHub Copilot and oh-my-pi are products of their respective owners. Halterio is not affiliated with them. Halterio is in public beta.</p>
+</footer>
+
+<script src="/app.js" defer></script>
+</body>
+</html>

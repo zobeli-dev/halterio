@@ -1,0 +1,6 @@
+{
+  "id": "gmt-clock",
+  "name": "GMT clock",
+  "description": "A clock on the new-session canvas: GMT on a dial and in digits, the date, and the time here.",
+  "version": "1.0.0"
+}

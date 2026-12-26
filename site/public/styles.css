@@ -1,0 +1,304 @@
+/* Halterio's site, "Wings" direction. A deep gray ground with the app as the lightest thing on it: the
+ * landing opens on a live copy of the app's inbox, the working wings (the mark in dots) stand for agents
+ * everywhere, and amber means one thing, "needs you" (and the one action). No photo, no gradient buttons.
+ * This file carries what every page shares: tokens, type, buttons, the nav, the dot field, the wings, the
+ * free and Cloud parts, the download cards, the FAQ rows and the footer. The landing adds home.css, the inner
+ * pages pages.css. Hanken Grotesk, JetBrains Mono, and Doto for the few figures counted out loud.
+ * Every page links tokens.css and base.css before this file (not @import: that would cost a round
+ * trip before the first paint). */
+
+/* Hanken Grotesk and JetBrains Mono NL (SIL OFL 1.1), converted from crates/ui/assets/fonts; Doto (SIL OFL 1.1) from
+   Google Fonts, the Latin subset of the variable font. Licences in /fonts/licenses. */
+@font-face { font-family: "Hanken Grotesk"; src: url("/fonts/HankenGrotesk-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Hanken Grotesk"; src: url("/fonts/HankenGrotesk-Medium.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "Hanken Grotesk"; src: url("/fonts/HankenGrotesk-SemiBold.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("/fonts/JetBrainsMonoNL-Regular-Latin.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Doto"; src: url("/fonts/Doto-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+
+:root {
+  --column: 1184px;
+  --color-card: var(--color-paper-2);
+  --color-card-line: rgb(255 255 255 / 0.1);
+  --color-glass-dark: rgb(255 255 255 / 0.045);
+  --shadow-window: 0 0 0 1px rgb(255 255 255 / 0.08), 0 40px 120px -40px rgb(0 0 0 / 0.9), 0 12px 32px -16px rgb(0 0 0 / 0.6);
+}
+
+/* Provider marks: the app's own SVGs (crates/ui/assets/icons/*-mark.svg), masked so they take the text colour.
+   Claude keeps its orange, every other mark is monochrome, as in the app's picker rail. */
+.mark { display: inline-block; width: 16px; height: 16px; flex: none; background: currentColor; -webkit-mask: var(--mark) center / contain no-repeat; mask: var(--mark) center / contain no-repeat; }
+.mark-claude { --mark: url("/assets/marks/claude.svg"); color: var(--color-claude); }
+.mark-openai { --mark: url("/assets/marks/openai.svg"); }
+.mark-cursor { --mark: url("/assets/marks/cursor.svg"); }
+.mark-devin { --mark: url("/assets/marks/devin.svg"); }
+.mark-grok { --mark: url("/assets/marks/grok.svg"); }
+.mark-hermes { --mark: url("/assets/marks/hermes.svg"); }
+.mark-pi { --mark: url("/assets/marks/pi.svg"); }
+.mark-opencode { --mark: url("/assets/marks/opencode.svg"); }
+.mark-antigravity { --mark: url("/assets/marks/antigravity.svg"); }
+.mark-copilot { --mark: url("/assets/marks/copilot.svg"); }
+.mark-oh-my-pi { --mark: url("/assets/marks/oh-my-pi.svg"); }
+
+html { scroll-behavior: smooth; scroll-padding-top: 88px; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body { line-height: 1.6; }
+a { text-decoration: none; }
+code, kbd, pre { font-family: var(--font-outlier); }
+h1, h2 { font-weight: var(--display-weight); }
+h3, h4 { font-weight: 500; }
+:not(pre) > code { font-size: 0.88em; }
+.column { width: 100%; max-width: calc(var(--column) + 2 * var(--gutter)); margin-inline: auto; padding-inline: var(--gutter); }
+.nowrap { white-space: nowrap; }
+
+.skip { position: absolute; left: var(--space-md); top: -64px; padding: var(--space-xs) var(--space-sm); background: var(--color-ink); color: var(--color-paper); border-radius: var(--radius-inner); z-index: var(--z-modal); font-weight: 500; }
+.skip:focus-visible { top: var(--space-md); }
+
+/* ---------- Buttons: the flat amber plate for the one action, a quiet outlined plate for the rest.
+   The class is still .pill (every page uses it); the shape is the app's rounded rectangle. ---------- */
+.pill { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-xs); min-height: 44px; padding: 0 18px; border-radius: var(--radius-btn); border: 1px solid transparent; font: 600 var(--text-md)/1 var(--font-body); letter-spacing: -0.005em; white-space: nowrap; cursor: pointer; transition: background-color var(--dur-short) var(--ease-out), border-color var(--dur-short) var(--ease-out), transform var(--dur-micro) var(--ease-out); }
+.pill:active { transform: translateY(1px); }
+.pill:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 3px; }
+.pill.primary { background: var(--color-plate); color: var(--color-on-plate); }
+.pill.primary:hover { background: var(--color-plate-hover); }
+.pill.primary:active { background: var(--color-plate-pressed); }
+.pill.glass { background: var(--color-glass-dark); color: var(--color-ink); border-color: var(--color-rule-2); }
+.pill.glass:hover { background: var(--color-wash-2); border-color: rgb(255 255 255 / 0.26); }
+.pill.small { min-height: 34px; padding: 0 12px; border-radius: 8px; font-size: var(--text-sm); }
+.pill.big { min-height: 50px; padding: 0 22px; font-size: 16px; }
+.pill .glyph { width: 18px; height: 18px; flex: none; }
+.pill .chev { transition: transform var(--dur-short) var(--ease-out); }
+.pill[aria-expanded="true"] .chev { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .pill, .pill .chev { transition: none; } .pill:active { transform: none; } }
+.sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 5px; background: var(--color-wash-2); box-shadow: inset 0 -1px 0 rgb(0 0 0 / 0.35); font-size: 11.5px; line-height: 1; color: var(--color-ink-2); }
+
+/* Navigation. The disclosure reuses these links on small screens. */
+.site-header { position: fixed; inset: 0 0 auto; z-index: var(--z-sticky-nav); border-bottom: 1px solid var(--color-rule); transition: background-color var(--dur-short); }
+.site-header.is-scrolled, .site-header:has(.menu-toggle[aria-expanded="true"]) { background: var(--color-frost); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+.bar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  height: 74px;
+  max-width: calc(var(--column) + 2 * var(--gutter));
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+.brand { display: inline-flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 600; letter-spacing: -0.035em; color: var(--color-ink); justify-self: start; border-radius: var(--space-2xs); }
+.brand img { width: 30px; height: 26px; }
+.brand:focus-visible, .nav a:focus-visible, .site-footer a:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 4px; }
+.beta-tag { padding: 3px 6px; border: 1px solid var(--color-rule-2); border-radius: 5px; background: var(--color-wash-1); color: var(--color-ink-2); font: 400 10px/1 var(--font-outlier); letter-spacing: 0.06em; text-transform: uppercase; }
+.nav, .nav-cta { display: flex; align-items: center; gap: 6px; }
+.nav-cta { justify-self: end; gap: 12px; }
+.nav a, .nav-account, .nav-app { padding: 9px 12px; border-radius: 7px; font-size: 15px; font-weight: 500; color: var(--color-ink-2); white-space: nowrap; transition: color var(--dur-short), background-color var(--dur-short); }
+.nav a:hover, .nav a[aria-current="page"], .nav-account:hover, .nav-app:hover { color: var(--color-ink); background: var(--color-wash-1); }
+.nav-app { display: inline-flex; align-items: center; gap: 6px; }
+.nav-app svg { width: 13px; height: 13px; opacity: 0.8; }
+.nav-download { min-height: 38px; padding-inline: 15px; border-radius: 9px; font-size: 14.5px; font-weight: 600; }
+.nav-download::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 2v10m-4-4 4 4 4-4M3 13v3a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.menu-toggle { display: none; }
+@media (max-width: 72rem) {
+  .bar { grid-template-columns: auto 1fr auto; }
+  .nav { justify-self: center; gap: 0; }
+  .nav a, .nav-cta > a:not(.pill) { padding-inline: 10px; }
+  .nav-cta { gap: 4px; }
+}
+@media (max-width: 60rem) {
+  .bar { grid-template-columns: 1fr auto auto; height: 64px; gap: 10px; }
+  .brand { font-size: 20px; gap: 8px; }
+  .brand img { width: 26px; height: 23px; }
+  .nav-download { padding-inline: 12px; }
+  .menu-toggle {
+    display: grid;
+    place-content: center;
+    gap: 5px;
+    grid-column: 3;
+    grid-row: 1;
+    width: 42px;
+    height: 42px;
+    margin-right: -8px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--color-ink);
+    cursor: pointer;
+  }
+  .menu-toggle::before, .menu-toggle::after { content: ""; height: 1.5px; width: 20px; background: currentColor; transition: transform var(--dur-short); }
+  .menu-toggle[aria-expanded="true"]::before { transform: translateY(3.25px) rotate(45deg); }
+  .menu-toggle[aria-expanded="true"]::after { transform: translateY(-3.25px) rotate(-45deg); }
+  .menu-toggle[aria-expanded="false"] + .nav { display: none; }
+  .nav {
+    position: absolute;
+    inset: 100% 0 auto;
+    width: 100%;
+    padding: 10px var(--gutter) 16px;
+    max-height: calc(100dvh - 64px);
+    overflow: auto;
+    flex-direction: column;
+    align-items: stretch;
+    background: var(--color-paper);
+    border-block: 1px solid var(--color-rule);
+    box-shadow: 0 22px 40px rgb(0 0 0 / 0.35);
+  }
+  .nav a { font-size: 17px; }
+  /* Leave the primary links available without scripts. */
+  .js .bar:not(:has(.menu-toggle)) .nav { display: none; }
+  .bar:not(:has(.menu-toggle)) .nav { flex-direction: row; justify-content: space-between; padding-block: 0; box-shadow: none; }
+  .bar:not(:has(.menu-toggle)) .nav a { padding-inline: 2px; font-size: 13px; }
+  .nav-cta :is(.nav-app, .nav-account) { display: none; }
+  .no-js { scroll-padding-top: 116px; }
+}
+@media (max-width: 23rem) { .brand .beta-tag { display: none; } }
+
+/* ---------- The dot field: the ground under a hero or a closing band. Dots on the app's 2 px-pitch logic,
+   scaled up; they fade out toward the edges so the field has no frame. ---------- */
+.dotfield { position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background-image: radial-gradient(circle at 1px 1px, rgb(255 255 255 / 0.2) 1px, transparent 1.6px); background-size: 18px 18px; background-position: 50% 0;
+  -webkit-mask-image: radial-gradient(64% 72% at 50% 34%, #000 0%, rgb(0 0 0 / 0.5) 46%, transparent 100%); mask-image: radial-gradient(64% 72% at 50% 34%, #000 0%, rgb(0 0 0 / 0.5) 46%, transparent 100%); }
+
+/* ---------- The working wings: the mark as a 5 × 5 dot matrix. A port of the web app's Wings
+   (apps/web/src/ui/primitives/primitives.css) and the desktop's loaders/wings.rs + motion/wings.rs, so the
+   beat here is the app's beat.
+   One number drives it: --wings-fold, 0 open → 1 folded → 0 over 1.4 s, a raised cosine. The dots do not
+   move. The light reaches 1.2 − 0.7 × fold wing spans from the centre line with an edge 0.4 wide, so the
+   middle column is always lit, the inner column (.d1) is 2.25 − 1.75 × fold lit and the tips (.d2)
+   1 − 1.75 × fold; opacity runs from the 0.16 floor to 1. Rows take the three glyph tones, light at the
+   top to deep at the bottom. live.js puts every beat on the document's clock, so all the wings on the page
+   fold together, as they do in the app.
+   Empty, the element draws the matrix as a mask; live.js fills it with one <i> per cell. --wp is the pitch. ---------- */
+@property --wings-fold { syntax: "<number>"; inherits: true; initial-value: 0; }
+:root { --wing-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cg%3E%3Ccircle cx='2' cy='2' r='1.5'/%3E%3Ccircle cx='18' cy='2' r='1.5'/%3E%3Ccircle cx='2' cy='6' r='1.5'/%3E%3Ccircle cx='6' cy='6' r='1.5'/%3E%3Ccircle cx='14' cy='6' r='1.5'/%3E%3Ccircle cx='18' cy='6' r='1.5'/%3E%3Ccircle cx='2' cy='10' r='1.5'/%3E%3Ccircle cx='6' cy='10' r='1.5'/%3E%3Ccircle cx='10' cy='10' r='1.5'/%3E%3Ccircle cx='14' cy='10' r='1.5'/%3E%3Ccircle cx='18' cy='10' r='1.5'/%3E%3Ccircle cx='2' cy='14' r='1.5'/%3E%3Ccircle cx='6' cy='14' r='1.5'/%3E%3Ccircle cx='14' cy='14' r='1.5'/%3E%3Ccircle cx='18' cy='14' r='1.5'/%3E%3Ccircle cx='6' cy='18' r='1.5'/%3E%3Ccircle cx='14' cy='18' r='1.5'/%3E%3C/g%3E%3C/svg%3E"); }
+.wings { --wp: 3px; --wings-fold: 0; --wings-light: #bec9fd; --wings-mid: #a5b4fc; --wings-deep: #8794cf;
+  display: inline-grid; grid-template-columns: repeat(5, var(--wp)); grid-auto-rows: var(--wp); width: calc(5 * var(--wp)); height: calc(5 * var(--wp)); flex: none; color: var(--color-running); vertical-align: middle; }
+.wings:empty { background: currentColor; -webkit-mask: var(--wing-mask) center / contain no-repeat; mask: var(--wing-mask) center / contain no-repeat; }
+.wings i { place-self: center; width: calc(var(--wp) * 0.75); height: calc(var(--wp) * 0.75); border-radius: 50%; }
+.wings i.r0 { background: var(--wings-light); }
+.wings i.r1 { background: color-mix(in srgb, var(--wings-light), var(--wings-mid)); }
+.wings i.r2 { background: var(--wings-mid); }
+.wings i.r3 { background: color-mix(in srgb, var(--wings-mid), var(--wings-deep)); }
+.wings i.r4 { background: var(--wings-deep); }
+.wings i.o { background: none; }
+.wings i.d1 { opacity: calc(0.16 + 0.84 * clamp(0, 2.25 - 1.75 * var(--wings-fold), 1)); }
+.wings i.d2 { opacity: calc(0.16 + 0.84 * clamp(0, 1 - 1.75 * var(--wings-fold), 1)); }
+.wings.beat { animation: wings-beat 1.4s cubic-bezier(0.37, 0, 0.63, 1) infinite; }
+@keyframes wings-beat { 50% { --wings-fold: 1; } }
+/* Browsers without @property would switch the dots on and off: there every dot stays lit and only the
+   brightness breathes, as in the app. */
+.wings.beat.still { animation: wings-glow 2.4s cubic-bezier(0.37, 0, 0.63, 1) infinite; }
+@keyframes wings-glow { 50% { opacity: 0.7; } }
+/* Not working: one tint (the app's mono tones), still. */
+.wings[data-state] { --wings-light: currentColor; --wings-mid: currentColor; --wings-deep: color-mix(in srgb, currentColor 70%, transparent); }
+.wings[data-state="needs"] { color: var(--color-needs); }
+.wings[data-state="done"] { color: var(--color-done); }
+.wings[data-state="settled"] { color: var(--color-faint); opacity: 0.55; }
+@media (prefers-reduced-motion: reduce) { .wings.beat { animation: none; } }
+
+/* ---------- Actions row, shared by the heroes and the closing bands ---------- */
+.hero-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 18px; }
+
+/* ---------- Sections ---------- */
+.section { padding-block: 128px 0; }
+.head { display: grid; gap: 14px; margin-bottom: 48px; }
+.eyebrow { display: inline-flex; align-items: center; gap: 9px; font: 400 12px/1 var(--font-outlier); letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-second); }
+.eyebrow .beta-tag { margin: 0; }
+h2 { font-size: clamp(30px, 2.4vw + 14px, 44px); line-height: 1.08; letter-spacing: -0.03em; max-width: 24ch; }
+.lead { font-size: 18px; line-height: 1.55; color: var(--color-ink-2); max-width: 600px; }
+@media (max-width: 40rem) { .section { padding-top: 88px; } .lead { font-size: 17px; } .head { margin-bottom: 36px; } }
+
+/* ---------- Capability lists: one bordered sheet, a cell per group. Shared with /agents. ---------- */
+.caps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; border-radius: 20px; overflow: hidden; background: var(--color-card-line); border: 1px solid var(--color-card-line); }
+.cap { min-width: 0; padding: 26px 28px 22px; background: var(--color-card); }
+.cap h3 { font: 400 12px/1.3 var(--font-outlier); letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-second); }
+.cap ul { list-style: none; margin: 14px 0 0; padding: 0; }
+.cap li { padding: 9px 0; border-top: 1px solid var(--color-rule); font-size: 14.5px; line-height: 1.5; color: var(--color-ink-2); }
+@media (max-width: 60rem) { .caps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 40rem) { .caps { grid-template-columns: minmax(0, 1fr); } .cap { padding: 22px 20px 16px; } }
+
+/* ---------- Pricing: the free app as one band, then how Cloud works. ---------- */
+.free-band { position: relative; overflow: hidden; display: grid; gap: 28px; padding: 32px; border-radius: 20px; background: var(--color-card); border: 1px solid var(--color-card-line); }
+.free-top { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 24px; align-items: start; }
+.free-top h3 { margin-top: 12px; font-size: 26px; font-weight: var(--display-weight); letter-spacing: -0.02em; }
+.free-top > div > p:not(.eyebrow) { margin-top: 10px; font-size: 16px; color: var(--color-ink-2); max-width: 64ch; }
+.free-price { display: grid; justify-items: end; text-align: right; }
+.free-price b { font-size: 44px; font-weight: var(--display-weight); letter-spacing: -0.03em; line-height: 1; }
+.free-price span { margin-top: 8px; font: 400 12.5px/1.3 var(--font-outlier); color: var(--color-muted); }
+.free-cols { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; padding-top: 24px; border-top: 1px solid var(--color-rule); }
+.free-cols h4 { margin: 0 0 12px; font: 400 12px/1 var(--font-outlier); letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-muted); }
+.tick-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 9px; }
+.tick-list li { position: relative; padding-left: 24px; font-size: 14.5px; line-height: 1.5; color: var(--color-ink-2); }
+.tick-list li::after { content: ""; position: absolute; left: 3px; top: calc(0.3em + 3px); width: 9px; height: 4.5px; border-left: 1.5px solid var(--color-second); border-bottom: 1.5px solid var(--color-second); transform: rotate(-45deg); }
+.free-actions { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.cloud-head { margin: 72px 0 32px; display: grid; gap: 12px; max-width: 720px; }
+.cloud-head h3 { font-size: 30px; font-weight: var(--display-weight); letter-spacing: -0.025em; }
+.cloud-head p:not(.eyebrow) { font-size: 16px; color: var(--color-ink-2); }
+.cloud-head p a { color: var(--color-second); text-decoration: underline; text-underline-offset: 0.2em; }
+/* Halterio Cloud in three steps: bordered boxes with the numbered circles of /download's .steps. */
+.cloud-steps { list-style: none; margin: 0 0 14px; padding: 0; counter-reset: cloud-step; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.cloud-steps li { counter-increment: cloud-step; display: grid; gap: 4px; align-content: start; padding: 22px 24px; border-radius: 18px; border: 1px solid var(--color-card-line); font-size: 14px; line-height: 1.5; color: var(--color-ink-2); text-wrap: pretty; }
+.cloud-steps li::before { content: counter(cloud-step); display: grid; place-items: center; width: 26px; height: 26px; margin-bottom: 10px; border-radius: 50%; background: var(--color-wash-2); color: var(--color-ink); font-size: 12.5px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.cloud-steps b { font-size: 15px; font-weight: 500; color: var(--color-ink); text-wrap: balance; }
+.cloud-notes { list-style: none; margin: 0; padding: 22px 24px; border-radius: 18px; border: 1px solid var(--color-card-line); display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; }
+.cloud-notes li { font-size: 14px; line-height: 1.5; color: var(--color-ink-2); text-wrap: pretty; }
+.cloud-notes b { display: block; margin-bottom: 2px; font-weight: 500; color: var(--color-ink); }
+@media (max-width: 60rem) { .cloud-notes { grid-template-columns: repeat(2, minmax(0, 1fr)); } .free-cols { grid-template-columns: minmax(0, 1fr); gap: 24px; } }
+@media (max-width: 48rem) { .free-band { padding: 22px; } .free-top { grid-template-columns: minmax(0, 1fr); } .free-price { justify-items: start; text-align: left; } .free-price b { font-size: 34px; } .cloud-notes { grid-template-columns: minmax(0, 1fr); gap: 16px; } .cloud-steps { grid-template-columns: minmax(0, 1fr); gap: 10px; } .cloud-head { margin-top: 56px; } .cloud-head h3 { font-size: 26px; } }
+
+/* ---------- Download cards. Shared with /download. ---------- */
+.platforms { width: 100%; max-width: var(--column); margin-top: var(--space-2xl); display: grid; gap: var(--space-lg); text-align: left; }
+.platforms[hidden] { display: none; }
+.dl-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.dl-card { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; justify-items: start; gap: var(--space-sm); padding: var(--space-lg); border-radius: 18px; background: var(--color-card); border: 1px solid var(--color-card-line); }
+.dl-card.is-yours { border-color: var(--color-accent); }
+.dl-head { display: flex; align-items: center; gap: var(--space-sm); width: 100%; }
+.dl-glyph { width: 20px; height: 20px; color: var(--color-ink-2); flex: none; }
+.dl-head h3 { font-size: var(--text-lg); }
+.dl-pill { display: none; margin-left: auto; padding: 4px 7px; border-radius: 6px; background: var(--color-second-wash); color: var(--color-second); font: 400 10.5px/1 var(--font-outlier); letter-spacing: 0.06em; text-transform: uppercase; }
+[data-os-detected] .dl-card.is-yours .dl-pill { display: inline-block; }
+.dl-card p { color: var(--color-ink-2); font-size: var(--text-sm); }
+.dl-card p a { color: var(--color-ink); text-decoration: underline; text-decoration-color: var(--color-rule-2); }
+.dl-card p a:hover { text-decoration-color: currentColor; }
+.dl-card .pill { margin-top: auto; }
+.dl-card.is-yours .pill:not(.small) { background: var(--color-plate); color: var(--color-on-plate); border-color: transparent; }
+.dl-cmd { display: flex; align-items: center; gap: var(--space-xs); width: 100%; padding: 4px 4px 4px 12px; border-radius: 10px; background: var(--color-shade); border: 1px solid var(--color-rule); }
+.dl-cmd code { flex: 1; min-width: 0; font-size: 12px; color: var(--color-ink); white-space: nowrap; overflow-x: auto; scrollbar-width: none; user-select: all; }
+.dl-cmd .pill { margin-top: 0; flex: none; }
+.dl-foot { font-size: var(--text-sm); color: var(--color-muted); text-align: center; }
+@media (max-width: 60rem) { .dl-cards { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 40rem) { .dl-card { padding: var(--space-md); } .dl-cmd code { white-space: normal; overflow-wrap: anywhere; } }
+
+/* ---------- FAQ: hairline rows in the column ---------- */
+.faq-section { padding-top: 104px; padding-bottom: 128px; }
+.faq-section h2 { margin-bottom: var(--space-xl); }
+.faq { border-top: 1px solid var(--color-rule); }
+.faq details { border-bottom: 1px solid var(--color-rule); }
+.faq summary { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); min-height: 62px; padding: var(--space-md) 0; list-style: none; cursor: pointer; font-size: 17px; font-weight: 500; letter-spacing: -0.01em; border-radius: var(--space-2xs); }
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::after { content: "+"; font: 400 20px/1 var(--font-outlier); color: var(--color-muted); transition: transform var(--dur-short) var(--ease-out); }
+.faq details[open] summary::after { transform: rotate(45deg); }
+.faq summary:hover { color: var(--color-ink-2); }
+.faq summary:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 4px; }
+.faq .answer { padding: 0 0 var(--space-lg); max-width: 73ch; color: var(--color-ink-2); font-size: 15.5px; }
+.faq .answer a { color: var(--color-second); text-decoration: underline; }
+.faq .answer code { color: var(--color-ink); }
+.faq-more { margin-top: var(--space-lg); font-size: 15px; color: var(--color-ink-2); }
+.faq-more a { color: var(--color-second); text-decoration: underline; text-underline-offset: 0.2em; }
+
+/* ---------- Footer ---------- */
+.site-footer { padding-block: var(--space-2xl) var(--space-xl); border-top: 1px solid var(--color-rule); color: var(--color-muted); font-size: var(--text-sm); }
+.foot-grid { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, minmax(0, 160px)); gap: var(--gap-columns); }
+.foot-brand { display: grid; gap: var(--space-md); align-content: start; }
+.foot-brand p { max-width: 41ch; color: var(--color-muted); }
+.site-footer h4 { margin: 0 0 var(--space-sm); font: 400 12px/1.4 var(--font-outlier); letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-faint); }
+.site-footer ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-xs); }
+.site-footer ul a { color: var(--color-ink-2); border-radius: var(--space-2xs); }
+.site-footer ul a:hover { color: var(--color-ink); }
+.site-footer .fine { margin-top: var(--space-2xl); color: var(--color-faint); }
+@media (max-width: 48rem) { .foot-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } .foot-brand { grid-column: 1 / -1; } }
+@media (max-width: 30rem) { .foot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* The landing adds home.css on top of this file; the inner pages (pricing, download, agents, FAQ, account, 404) add pages.css. */

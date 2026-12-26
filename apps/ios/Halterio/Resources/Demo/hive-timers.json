@@ -1,0 +1,64 @@
+{
+  "automations": [
+    {
+      "automation": {
+        "id": "auto-morning",
+        "name": "Morning check",
+        "enabled": true,
+        "projectId": "web-app",
+        "triggers": [{"kind": "schedule", "preset": "weekdays", "time": "09:00", "tz": "Europe/Zurich"}],
+        "action": {"kind": "message_chat", "chat": "hive-scout", "harness": "claude-code", "prompt": "Look over the crew and tell me what’s stuck.", "autoApprove": true},
+        "createdAt": "2026-11-16T08:00:00Z",
+        "updatedAt": "2026-11-16T08:00:00Z"
+      },
+      "nextRunAt": "2026-11-25T08:00:00Z",
+      "lastRun": {
+        "id": "run-1",
+        "automationId": "auto-morning",
+        "trigger": {"kind": "schedule", "firedAt": "2026-11-24T08:00:00Z", "label": "Weekdays at 09:00"},
+        "status": "settled",
+        "outcome": "done",
+        "createdAt": "2026-11-24T08:00:00Z",
+        "finishedAt": "2026-11-24T08:04:00Z"
+      }
+    },
+    {
+      "automation": {
+        "id": "auto-friday",
+        "name": "Friday dependency sweep",
+        "enabled": false,
+        "projectId": "web-app",
+        "triggers": [{"kind": "schedule", "preset": "weekly", "time": "16:00", "days": ["fri"], "tz": "Europe/Zurich"}],
+        "action": {"kind": "message_chat", "chat": "hive-scout", "harness": "claude-code", "prompt": "List the dependencies that fell behind."},
+        "createdAt": "2026-11-16T08:00:00Z",
+        "updatedAt": "2026-11-16T08:00:00Z"
+      }
+    },
+    {
+      "automation": {
+        "id": "auto-nightly",
+        "name": "Nightly build",
+        "enabled": true,
+        "projectId": "web-app",
+        "triggers": [{"kind": "schedule", "preset": "daily", "time": "02:00", "tz": "Europe/Zurich"}],
+        "action": {"kind": "new_chat", "harness": "codex", "prompt": "Build and report."},
+        "createdAt": "2026-11-16T08:00:00Z",
+        "updatedAt": "2026-11-16T08:00:00Z"
+      },
+      "nextRunAt": "2026-11-25T01:00:00Z"
+    }
+  ],
+  "pending": [
+    {
+      "id": "pending-1",
+      "proposed": {
+        "name": "Weekly accessibility pass",
+        "projectId": "web-app",
+        "triggers": [{"kind": "schedule", "preset": "weekly", "time": "10:00", "days": ["mon"], "tz": "Europe/Zurich"}],
+        "action": {"kind": "message_chat", "chat": "hive-scout", "harness": "claude-code", "prompt": "Audit one page for labels."}
+      },
+      "requestedByChat": "hive-scout",
+      "createdAt": "2026-11-24T09:00:00Z"
+    }
+  ]
+}

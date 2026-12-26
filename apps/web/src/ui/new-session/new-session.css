@@ -1,0 +1,628 @@
+/* New-session canvas. specs/theme-assets.md §3.3. */
+
+.ns {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 0 32px 12vh;
+  animation: ns-in var(--dur-fade-in) var(--ease-out-expo);
+}
+@keyframes ns-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.ns-stack {
+  position: relative;
+  width: 100%;
+  max-width: var(--composer-max-w);
+}
+
+/*
+ * The theme's two canvas glows (canvas_hero.rs): a 520px disc with a 130px spread (a 390px
+ * radius) under a Gaussian blur of σ 260 (GPUI's blur_radius is σ), one centred on the top
+ * edge 87px in from the right (amber), one on the bottom edge in the middle (periwinkle).
+ * The stops are that blur's radial profile, as a share of the token: 67.5% at the centre,
+ * half of that by 330px, gone by 1100px; scaled by 1.12 to match pixels sampled from the
+ * desktop's canvas-opaque captures (GPUI's blur approximation runs a little stronger). Same size at every width, as on the desktop. The
+ * layer reaches up behind the titlebar band, where the desktop's canvas starts too. Paint
+ * only, behind everything.
+ */
+.ns-glow {
+  position: absolute;
+  inset: calc(-1 * var(--titlebar-h)) 0 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(
+    1100px at calc(100% - 87px) 0,
+    color-mix(in srgb, var(--canvas-glow-a) 75.6%, transparent) 0px,
+    color-mix(in srgb, var(--canvas-glow-a) 72.7%, transparent) 100px,
+    color-mix(in srgb, var(--canvas-glow-a) 64.3%, transparent) 200px,
+    color-mix(in srgb, var(--canvas-glow-a) 52.2%, transparent) 300px,
+    color-mix(in srgb, var(--canvas-glow-a) 38.5%, transparent) 400px,
+    color-mix(in srgb, var(--canvas-glow-a) 25.8%, transparent) 500px,
+    color-mix(in srgb, var(--canvas-glow-a) 15.5%, transparent) 600px,
+    color-mix(in srgb, var(--canvas-glow-a) 8.2%, transparent) 700px,
+    color-mix(in srgb, var(--canvas-glow-a) 3.9%, transparent) 800px,
+    color-mix(in srgb, var(--canvas-glow-a) 1.7%, transparent) 900px,
+    color-mix(in srgb, var(--canvas-glow-a) 0.6%, transparent) 1000px,
+    transparent 1100px
+  ),
+    radial-gradient(
+    1100px at 50% 100%,
+    color-mix(in srgb, var(--canvas-glow-b) 75.6%, transparent) 0px,
+    color-mix(in srgb, var(--canvas-glow-b) 72.7%, transparent) 100px,
+    color-mix(in srgb, var(--canvas-glow-b) 64.3%, transparent) 200px,
+    color-mix(in srgb, var(--canvas-glow-b) 52.2%, transparent) 300px,
+    color-mix(in srgb, var(--canvas-glow-b) 38.5%, transparent) 400px,
+    color-mix(in srgb, var(--canvas-glow-b) 25.8%, transparent) 500px,
+    color-mix(in srgb, var(--canvas-glow-b) 15.5%, transparent) 600px,
+    color-mix(in srgb, var(--canvas-glow-b) 8.2%, transparent) 700px,
+    color-mix(in srgb, var(--canvas-glow-b) 3.9%, transparent) 800px,
+    color-mix(in srgb, var(--canvas-glow-b) 1.7%, transparent) 900px,
+    color-mix(in srgb, var(--canvas-glow-b) 0.6%, transparent) 1000px,
+    transparent 1100px
+  );
+}
+.ns-stack {
+  z-index: 1;
+}
+
+/* ── the hero (canvas_hero.rs): the colour mark (28px), 14px, the headline (22/28, 600, one line), 18px, then the chips and the composer ── */
+.ns-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: 18px;
+  text-align: center;
+}
+.ns-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-bottom: 14px;
+}
+/* Dark: the bare mark, 28 wide (1130 × 980). Light: the app-icon tile, cropped to its 824px square. */
+.ns-mark-bare {
+  width: 28px;
+  height: 24.28px;
+}
+.ns-mark-tile {
+  display: none;
+  overflow: hidden;
+  width: 28px;
+  height: 28px;
+}
+.ns-mark-tile > img {
+  width: 34.8px;
+  max-width: none;
+  height: 34.8px;
+  margin: -3.4px;
+}
+[data-theme="light"] .ns-mark-bare {
+  display: none;
+}
+[data-theme="light"] .ns-mark-tile {
+  display: block;
+}
+.ns-headline {
+  margin: 0;
+  color: var(--text);
+  font-size: 1.375rem;
+  font-weight: 600;
+  line-height: 28px;
+  white-space: nowrap;
+}
+/* A phone too narrow for the one line: a little smaller rather than two lines. */
+@media (max-width: 380px) {
+  .ns-headline {
+    font-size: 1.25rem;
+  }
+}
+/* Short windows: the mark goes first, then the headline. */
+@media (max-height: 600px) {
+  .ns-mark {
+    display: none;
+  }
+}
+@media (max-height: 480px) {
+  .ns-hero {
+    display: none;
+  }
+}
+
+/*
+ * ── the live line under the composer (canvas_summary.rs): a 22px line at 12px, 16px under the
+ * checkout row; items 10px apart; a 6px dot 6px before each label; "need you" is a button that
+ * brightens from muted to the text colour on a hover wash (8px radius, 6px padding). ──
+ */
+.ns-summary {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  align-items: center;
+  height: 22px;
+  margin-top: 16px;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ns-summary-item {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  height: 22px;
+}
+.ns-summary-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.ns-summary-dot-running {
+  background: var(--busy);
+}
+.ns-summary-dot-needs {
+  background: var(--status-needs-you);
+}
+.ns-summary-sep {
+  color: var(--text-faint);
+}
+.ns-summary-needs {
+  margin: 0 -6px;
+  padding: 0 6px;
+  border-radius: 8px;
+  color: var(--text-muted);
+  font-size: inherit;
+  transition:
+    background-color var(--dur-hover) var(--ease-tailwind),
+    color var(--dur-hover) var(--ease-tailwind);
+}
+.ns-summary-needs:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.ns-chips {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  min-height: 20px;
+  padding: 0 10px;
+}
+/* The selector row floats above the pill, right-aligned; the checkout row sits below it. */
+.ns-chips-above {
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}
+.ns-chips-below {
+  margin-top: 8px;
+}
+.ns-chip {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  max-width: 280px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--radius-chip);
+  color: color-mix(in srgb, var(--text-muted) 70%, transparent);
+  font-size: var(--text-12);
+  font-weight: 500;
+  transition:
+    background-color var(--dur-hover) var(--ease-tailwind),
+    color var(--dur-hover) var(--ease-tailwind);
+}
+.ns-chip:hover,
+.ns-chip[data-open] {
+  background: var(--hover);
+  color: var(--text-80);
+}
+.ns-chip[data-warn] {
+  color: color-mix(in srgb, var(--warning) 80%, transparent);
+}
+.ns-chip-icon {
+  flex: none;
+}
+.ns-chip-caret {
+  flex: none;
+  color: var(--text-subline);
+}
+.ns-failure {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+  margin-top: 10px;
+  padding: 0 18px;
+  color: var(--danger-muted);
+  font-size: var(--text-12);
+  line-height: 17px;
+}
+.ns-failure > span {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.ns-failure-dismiss {
+  flex: none;
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.ns-failure-dismiss:hover {
+  color: var(--text);
+}
+.ns-empty-actions {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+}
+
+/* ── searchable picker: search row 40px, rows 32px ── */
+.ns-picker {
+  padding: 0 4px 4px;
+}
+.ns-picker-search {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  height: var(--menu-search-h);
+  margin: 0 -4px 4px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--hairline-08);
+  color: var(--text-popup-muted);
+}
+.ns-picker-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  caret-color: var(--caret);
+  font-size: var(--text-13);
+}
+.ns-picker-input:focus-visible {
+  outline: none;
+}
+.ns-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  max-height: 306px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.ns-picker-row {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  min-height: var(--menu-row-h);
+  padding: 0 8px;
+  border-radius: var(--radius-menu-item);
+  color: color-mix(in srgb, var(--text) 90%, transparent);
+  cursor: pointer;
+}
+.ns-picker-row[data-separated] {
+  position: relative;
+  margin-top: 5px;
+}
+.ns-picker-row[data-separated]::before {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  left: -4px;
+  height: 1px;
+  background: var(--hairline-07);
+  content: "";
+}
+.ns-picker-row[data-active] {
+  background: var(--ink-05);
+  color: var(--text);
+}
+.ns-picker-row[aria-selected="true"] {
+  background: var(--selected);
+  box-shadow: inset 0 0 0 1px var(--ring-selected);
+  color: var(--text);
+}
+.ns-picker-icon {
+  flex: none;
+  color: var(--text-popup-muted);
+}
+.ns-picker-label {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.ns-picker-hint {
+  flex: 1 1 0;
+  min-width: 0;
+  color: var(--text-popup-faint);
+  font-size: var(--text-11);
+  text-align: right;
+}
+.ns-picker-check {
+  flex: none;
+  color: var(--text-popup-muted);
+}
+.ns-picker-note,
+.ns-picker-footer {
+  padding: 10px 8px;
+  color: var(--text-popup-muted);
+  font-size: var(--text-12);
+  line-height: 17px;
+}
+
+/* ── folder browser ── */
+.ns-folders {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--text);
+}
+.ns-folders-bar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 20px;
+  font-size: var(--text-12);
+}
+.ns-folders-on {
+  color: var(--text-muted);
+}
+.ns-folders-device {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-weight: 500;
+}
+.ns-folders-spacer {
+  flex: 1;
+}
+.ns-folders-path {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  height: 32px;
+  padding: 0 4px;
+  border: 1px solid var(--hairline-08);
+  border-radius: var(--radius-row);
+  background: var(--ink-04);
+}
+.ns-folders-path:focus-within {
+  border-color: var(--border-strong);
+}
+.ns-folders-up {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-chip);
+  color: var(--text-muted);
+}
+.ns-folders-up:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+.ns-folders-up:disabled {
+  opacity: 0.35;
+}
+.ns-folders-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  caret-color: var(--caret);
+  font-size: var(--text-12);
+}
+.ns-folders-input:focus-visible {
+  outline: none;
+}
+.ns-folders-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  align-items: center;
+  color: var(--text-faint);
+  font-size: var(--text-12);
+}
+.ns-folders-crumb {
+  display: inline-flex;
+  gap: 2px;
+  align-items: center;
+}
+.ns-folders-crumb > button {
+  padding: 1px 4px;
+  border-radius: var(--radius-xs);
+  color: var(--text-muted);
+}
+.ns-folders-crumb > button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.ns-folders-crumb > button[aria-current] {
+  color: var(--text);
+  font-weight: 500;
+}
+.ns-folders-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  height: 248px;
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid var(--hairline-08);
+  border-radius: var(--radius-panel);
+  background: var(--ink-02);
+}
+.ns-folders-row {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  height: var(--menu-row-h);
+  padding: 0 8px;
+  border-radius: var(--radius-menu-item);
+  color: color-mix(in srgb, var(--text) 90%, transparent);
+  font-size: var(--text-13);
+  text-align: left;
+}
+.ns-folders-row > .icon:first-child {
+  flex: none;
+  color: var(--text-muted);
+}
+.ns-folders-row > .truncate {
+  flex: 1;
+  min-width: 0;
+}
+.ns-folders-row:hover,
+.ns-folders-row:focus-visible {
+  background: var(--ink-06);
+  color: var(--text);
+}
+.ns-folders-row:focus-visible {
+  outline-offset: -2px;
+}
+.ns-folders-tag {
+  flex: none;
+  color: var(--text-faint);
+  font-size: var(--text-11);
+}
+.ns-folders-enter {
+  flex: none;
+  color: var(--text-subline);
+}
+.ns-folders-note {
+  padding: 10px 8px;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  line-height: 17px;
+}
+.ns-folders-note[role="alert"],
+.ns-folders-failure {
+  color: var(--danger-muted);
+}
+.ns-folders-hint,
+.ns-folders-failure {
+  margin: 0;
+  font-size: var(--text-12);
+  line-height: 17px;
+}
+.ns-folders-hint {
+  color: var(--text-faint);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ns {
+    animation: none;
+  }
+}
+
+/* ── Cloud boot card (CloudBoot.tsx): a dot-matrix cloud and one line, while the computer starts. ── */
+.ns-boot {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin: 0 10px 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--composer-border);
+  border-radius: 14px;
+  background: var(--composer-bg-solid);
+}
+.ns-boot-glyph {
+  display: inline-flex;
+  flex: none;
+  flex-direction: column;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 1;
+  letter-spacing: 0;
+  user-select: none;
+}
+.ns-boot-glyph-row {
+  display: flex;
+  white-space: pre;
+}
+.ns-boot-dot {
+  display: inline-block;
+  width: 1ch;
+  text-align: center;
+  color: var(--text-muted);
+  opacity: 0.35;
+}
+.ns-boot-dot[data-lit] {
+  color: var(--accent);
+  opacity: 1;
+}
+.ns-boot-line {
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--text-12);
+}
+
+/* The GitHub section of the project picker. */
+.ns-picker-heading {
+  padding: 8px 8px 2px;
+  color: var(--text-popup-faint);
+  font-size: var(--text-10);
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.ns-picker-row[data-note] {
+  align-items: flex-start;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+.ns-picker-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.ns-picker-desc {
+  color: var(--text-popup-faint);
+  font-size: var(--text-11);
+  line-height: 15px;
+}
+.ns-picker-row[aria-disabled="true"] {
+  color: var(--text-popup-muted);
+}
+.ns-picker-retry {
+  color: var(--text-popup-muted);
+  font-size: var(--text-12);
+  text-decoration: underline;
+}
+
+/* ── touch: the canvas chips and summary links take taps in a 44px-tall band (primitives.css explains the ::after). ── */
+@media (pointer: coarse) {
+  .ns-chip,
+  .ns-summary-item {
+    position: relative;
+  }
+  .ns-chip::after,
+  .ns-summary-item::after {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+    content: "";
+  }
+}

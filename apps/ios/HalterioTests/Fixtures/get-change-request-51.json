@@ -1,0 +1,150 @@
+{
+  "title": "Harden Direct Link: connection caps, key check, audit events, tailnet default",
+  "body": "Closes the three findings still open from the RC1 security review (`docs/security/remote-control-review.md`): R-11, R-12 and R-13. Also makes the tailnet the default network when the machine has one.\n\n## Changes\n\n**Tailnet default and \"all interfaces\" warning**\n- With no saved choice, the listener binds to the tailnet when the machine has a tailnet address, otherwise the local network. Saved settings are unchanged.\n- `RemoteStatus` gains `tailnet: bool`.\n- While bound to every interface, Settings shows a warning strip and `halterio remote status` prints a warning. The confirmation dialog and CLI prompt now mention the internet.\n\n**R-11: connection slots** (`crates/remote/src/slots.rs`)\n- At most 4 connections per address (per /64 for IPv6), handshakes and sessions together.\n- A pool of 8 handshake slots, separate from 16 session slots, so connected devices can't starve pairing.\n- At most 4 sessions per paired device; a new one closes the device's oldest.\n\n**R-12: the key check is enforced**\n- `ApprovePairing` refuses a `confirmFingerprint` (typed-code) request unless `fingerprintConfirmed: true`. The request stays open so it can be retried.\n- Settings: an \"The other device shows the same key for this computer\" checkbox; Approve stays disabled until it's ticked.\n- CLI: `pair` asks about the key; `pair --approve` rejects typed-code requests.\n\n**R-13: audit events**\n- `AuditEntry` gains `event`, `address` and `detail`. Events: `paired`, `pairingRejected`, `pairingAbandoned`, `connected`, `disconnected`, `revoked`, `accessChanged`, `renamed`, `blocked`.\n- Failed handshakes are logged only when they block an address.\n- Entries without a paired device are capped at 50, so they can't push device history out of the 500-entry log.\n- Old `audit.jsonl` lines still load. Activity and `halterio remote audit` show events as phrases, e.g. \"Connected from 192.168.1.31\".\n\nThe design doc and the security review are updated to match.\n\n## Testing\n\nAll pass locally:\n- `halterio-remote`: lib, `decoder_smoke`, `link`, and `security`, including a new over-the-socket per-address cap test.\n- `halterio-engine`: `remote_host` unit tests and `tests/remote_link.rs`.\n- `halterio-ui`: `remote_access` tests.\n- The CLI's `remote_cli` tests.\n\nClippy is clean on the changed files. I checked the Settings fixture for the typed-code approval, the all-interfaces warning and the Activity view.\n\n`tests/security.rs::a_replayed_resume_message_gets_no_session_and_counts_as_a_failure` also fails on `main` while a Halterio Dev app is running. The app's preview discovery probes the test's new localhost port, which counts as one more failed handshake. It passes without that.\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- codesmith:footer -->\n---\n<a href=\"https://app.blacksmith.sh/zobeli-dev/codesmith/halterio/pr/51?autoLogin=true&ref=codesmith_pr_footer\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/view-with-codesmith-dark-v3.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/view-with-codesmith-light-v3.svg\"><img alt=\"View with [code]smith\" src=\"https://pr-comments-assets.blacksmith.sh/codesmith/view-with-codesmith-dark-v3-3x.png\" width=\"162\" height=\"28\"></picture></a> <a href=\"https://backend.blacksmith.sh/track/enable-autofix?expires=1795788514&installation_model_id=445589&pr_number=51&ref=codesmith_pr_footer&repository=zobeli-dev%2Fhalterio&return_to=https%3A%2F%2Fgithub.com%2Fzobeli-dev%2Fhalterio%2Fpull%2F51&signature=71ffc90fe33ab710a7f67a27740d3b6f254a0fce69a335739c3abc6811cd2779\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/autofix-with-codesmith-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/autofix-with-codesmith-light.svg\"><img alt=\"Autofix with [code]smith\" src=\"https://pr-comments-assets.blacksmith.sh/codesmith/autofix-with-codesmith-dark-3x.png\" width=\"190\" height=\"28\"></picture></a>\n<sup>Need help on this PR? Tag <code>@codesmith</code> with what you need.</sup>\n\n<!-- codesmith:autofix:disabled -->\n<!-- /codesmith:footer -->",
+  "url": "https://github.com/zobeli-dev/halterio/pull/51",
+  "number": 51,
+  "author": {
+    "login": "danielss-dev"
+  },
+  "baseRefName": "main",
+  "baseRefOid": "d9da2c1354cccdc7f7ef206ed6b6299969d6370b",
+  "headRefName": "security/remote-hardening",
+  "headRefOid": "8fdd3645f94a45e546156aa91981692e1e586c0d",
+  "ci": {
+    "state": "passed",
+    "totalCount": 3
+  },
+  "viewerDidAuthor": true,
+  "viewerReviewRequested": false,
+  "state": "MERGED",
+  "isDraft": false,
+  "reviewDecision": "",
+  "mergeable": "UNKNOWN",
+  "additions": 1383,
+  "deletions": 176,
+  "comments": [],
+  "reviews": [],
+  "reviewThreads": [],
+  "files": [
+    {
+      "path": "apps/halterio/src/remote_cli.rs",
+      "additions": 89,
+      "deletions": 11
+    },
+    {
+      "path": "crates/engine/src/remote_host.rs",
+      "additions": 85,
+      "deletions": 7
+    },
+    {
+      "path": "crates/engine/tests/remote_link.rs",
+      "additions": 23,
+      "deletions": 1
+    },
+    {
+      "path": "crates/remote/src/audit.rs",
+      "additions": 285,
+      "deletions": 16
+    },
+    {
+      "path": "crates/remote/src/host.rs",
+      "additions": 232,
+      "deletions": 27
+    },
+    {
+      "path": "crates/remote/src/lib.rs",
+      "additions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "crates/remote/src/listener.rs",
+      "additions": 15,
+      "deletions": 17
+    },
+    {
+      "path": "crates/remote/src/pairing.rs",
+      "additions": 42,
+      "deletions": 2
+    },
+    {
+      "path": "crates/remote/src/scoped.rs",
+      "additions": 11,
+      "deletions": 22
+    },
+    {
+      "path": "crates/remote/src/slots.rs",
+      "additions": 243,
+      "deletions": 0
+    },
+    {
+      "path": "crates/remote/tests/link.rs",
+      "additions": 8,
+      "deletions": 1
+    },
+    {
+      "path": "crates/remote/tests/security.rs",
+      "additions": 66,
+      "deletions": 0
+    },
+    {
+      "path": "crates/ui/examples/remote-access-fixture.rs",
+      "additions": 14,
+      "deletions": 9
+    },
+    {
+      "path": "crates/ui/src/remote_access.rs",
+      "additions": 5,
+      "deletions": 1
+    },
+    {
+      "path": "crates/ui/src/settings/remote_access.rs",
+      "additions": 118,
+      "deletions": 12
+    },
+    {
+      "path": "crates/ui/src/settings/remote_access/tests.rs",
+      "additions": 63,
+      "deletions": 8
+    },
+    {
+      "path": "docs/design/remote-control.md",
+      "additions": 27,
+      "deletions": 15
+    },
+    {
+      "path": "docs/security/remote-control-review.md",
+      "additions": 56,
+      "deletions": 27
+    }
+  ],
+  "statusCheckRollup": [
+    {
+      "name": "core-tests",
+      "context": "",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "state": "",
+      "detailsUrl": "https://github.com/zobeli-dev/halterio/actions/runs/40703037500/job/122867675962",
+      "targetUrl": ""
+    },
+    {
+      "name": "ui-tests",
+      "context": "",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "state": "",
+      "detailsUrl": "https://github.com/zobeli-dev/halterio/actions/runs/40703037500/job/122867675503",
+      "targetUrl": ""
+    },
+    {
+      "name": "linux-browser",
+      "context": "",
+      "status": "COMPLETED",
+      "conclusion": "SKIPPED",
+      "state": "",
+      "detailsUrl": "https://github.com/zobeli-dev/halterio/actions/runs/40703037500/job/122867678452",
+      "targetUrl": ""
+    }
+  ],
+  "viewerLogin": "danielss-dev"
+}

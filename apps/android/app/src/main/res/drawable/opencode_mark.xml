@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from crates/ui/assets/icons/opencode-mark.svg -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="19.2dp"
+    android:height="24dp"
+    android:viewportWidth="24.0"
+    android:viewportHeight="30.0">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M24 0H0V30H24V0ZM18 6H6V24H18V6Z"
+        android:fillType="evenOdd" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M18 12H6V24H18V12Z"
+        android:fillAlpha="0.45" />
+</vector>

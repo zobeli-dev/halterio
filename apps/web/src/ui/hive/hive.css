@@ -1,0 +1,607 @@
+/* The Hive: faces, the sidebar section, the greeting and the dialog.
+   crates/ui/src/shell/hive.rs, shell/hive/{face,dialog}.rs. */
+
+/* ── faces: face.rs `face_tones`, from the species' hue (--bug-h) ── */
+.bug-plate {
+  --bug-body: hsl(var(--bug-h) 78% 62%);
+  --bug-deep: hsl(var(--bug-h) 60% 40%);
+  --bug-limb: hsl(var(--bug-h) 70% 74% / 0.62);
+  --bug-glow: hsl(48 100% 62%);
+  --bug-plate: hsl(var(--bug-h) 60% 50% / 0.16);
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  background: var(--bug-plate);
+}
+[data-theme="light"] .bug-plate {
+  --bug-body: hsl(var(--bug-h) 72% 42%);
+  --bug-deep: hsl(var(--bug-h) 66% 28%);
+  --bug-limb: hsl(var(--bug-h) 60% 46% / 0.58);
+  --bug-glow: hsl(40 100% 46%);
+  --bug-plate: hsl(var(--bug-h) 62% 46% / 0.14);
+}
+.bug-face {
+  display: block;
+  flex: none;
+}
+.bug-body {
+  fill: var(--bug-body);
+}
+.bug-deep {
+  fill: var(--bug-deep);
+}
+.bug-limb {
+  fill: var(--bug-limb);
+}
+.bug-glow {
+  fill: var(--bug-glow);
+}
+/* The picked face in the dialog: a 2px ring in the accent. */
+.bug-plate-ring {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+/* The status a face wears: an 8px dot on its corner, the crew's need first. */
+.bug-status {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* ── the section ── */
+.hive {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  max-height: 48%;
+  min-height: 0;
+  padding: 0 8px 4px;
+}
+.hive-header {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  align-items: center;
+  height: var(--sidebar-section-header-h);
+  padding: 0 4px 0 8px;
+  color: var(--text-subline);
+  font-size: var(--text-12);
+  font-weight: 500;
+}
+.hive-toggle {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  height: 100%;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: color var(--dur-hover) var(--ease-tailwind);
+}
+.hive-header:hover {
+  color: var(--text-muted);
+}
+.hive-add,
+.hive-header-more,
+.hive-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-xs);
+  color: inherit;
+}
+.hive-add:hover,
+.hive-header-more:hover,
+.hive-chevron:hover {
+  background: var(--hover);
+}
+/* The section's ⋯ ("Pause the Hive"): on hover with a pointer, always on touch. */
+@media (hover: hover) {
+  .hive-header .hive-header-more {
+    visibility: hidden;
+  }
+  .hive-header:hover .hive-header-more,
+  .hive-header:focus-within .hive-header-more {
+    visibility: visible;
+  }
+}
+.hive-chevron[aria-expanded="false"] .sb-chevron {
+  transform: rotate(-90deg);
+}
+.hive-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  margin: 0;
+  padding: 4px 0 0;
+  overflow-y: auto;
+  list-style: none;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.hive-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* A bug: 48px, face 36 with a 10px gap, padding 6. */
+.hive-bug {
+  position: relative;
+  display: flex;
+  flex: none;
+  gap: 10px;
+  align-items: center;
+  height: 48px;
+  padding: 0 6px;
+  border-radius: var(--radius-row);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--dur-hover) var(--ease-tailwind);
+}
+.hive-bug:hover {
+  background: var(--hover);
+}
+.hive-bug[data-selected] {
+  background: var(--selected);
+}
+.hive-bug:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.hive-bug-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.hive-bug-top {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+.hive-bug-name {
+  min-width: 0;
+  color: var(--text-80, var(--text));
+  font-size: var(--text-13);
+  font-weight: 500;
+  line-height: 17px;
+}
+.hive-bug[data-selected] .hive-bug-name {
+  color: var(--text);
+}
+.hive-bug-age {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-subline);
+  font-size: var(--text-11);
+  font-variant-numeric: tabular-nums;
+}
+.hive-bug-line {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  color: var(--text-subline);
+  font-size: var(--text-12);
+  line-height: 16px;
+}
+.hive-attention {
+  flex: none;
+  color: var(--accent);
+}
+.hive-quiet {
+  min-width: 0;
+}
+/* Its ⋯: on hover with a pointer, always on touch. */
+.hive-bug .hive-bug-more {
+  display: none;
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+@media (hover: hover) {
+  .hive-bug:hover .hive-bug-more,
+  .hive-bug:focus-within .hive-bug-more {
+    display: inline-flex;
+  }
+  .hive-bug:hover .hive-bug-age,
+  .hive-bug:focus-within .hive-bug-age {
+    visibility: hidden;
+  }
+}
+@media (hover: none) {
+  .hive-bug .hive-bug-more {
+    display: inline-flex;
+    position: static;
+  }
+  .hive-bug-age {
+    display: none;
+  }
+}
+
+/* A crew session: 26px, starting under the bug's name (6 + 36 + 10). */
+.hive-crew {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  height: 26px;
+  padding: 0 6px 0 52px;
+  border-radius: 6px;
+  font-size: var(--text-12);
+  text-align: left;
+  transition: background-color var(--dur-hover) var(--ease-tailwind);
+}
+.hive-crew:hover {
+  background: var(--hover);
+}
+/* A bug's proposal of another bug, in its transcript (hive_proposal.rs). */
+.hive-proposal {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 560px;
+  padding: 12px 14px;
+  border: 1px solid var(--hairline-08);
+  border-radius: 12px;
+  background: var(--ink-04);
+}
+.hive-proposal-title {
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.hive-proposal-body {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.hive-proposal-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.hive-proposal-name {
+  color: var(--text);
+  font-size: var(--text-14);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.hive-proposal-purpose {
+  color: var(--text-muted);
+  font-size: var(--text-13);
+  overflow-wrap: anywhere;
+}
+.hive-proposal-places {
+  color: var(--text-subline);
+  font-size: var(--text-12);
+  overflow-wrap: anywhere;
+}
+.hive-proposal-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* A conversation (H13): a chat glyph where a crew row has its dot, so the two read apart. */
+.hive-thread-glyph {
+  flex: none;
+  margin-left: -2px;
+  color: var(--text-muted);
+}
+.hive-thread .hive-crew-title {
+  color: var(--text);
+}
+.hive-crew[data-selected] {
+  background: var(--selected);
+}
+.hive-crew.sb-status-idle {
+  color: var(--status-idle);
+}
+.hive-crew-title {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-80);
+  line-height: 16px;
+}
+.hive-crew-word,
+.hive-crew-age {
+  flex: none;
+  font-size: var(--text-11);
+}
+.hive-crew-age {
+  color: var(--text-subline);
+  font-variant-numeric: tabular-nums;
+}
+.hive-more {
+  color: var(--text-subline);
+}
+
+/* ── the greeting: face, name and one line where the transcript will be ── */
+.hive-greeting {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  align-items: center;
+  justify-content: center;
+  min-height: 320px;
+  padding: 32px 16px;
+  text-align: center;
+}
+.hive-greeting-name {
+  color: var(--text);
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+.hive-greeting-line {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--text-muted);
+  font-size: var(--text-13);
+}
+
+/* ── the dialog ── */
+.bug-dialog-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+  margin-top: 4px;
+}
+.bug-dialog-species {
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.bug-dialog-faces {
+  display: flex;
+  justify-content: space-between;
+  margin: 12px 0 16px;
+}
+.bug-dialog-face {
+  display: inline-flex;
+  border-radius: 9px;
+}
+.bug-dialog-face:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.bug-dialog-label {
+  display: block;
+  margin: 16px 0 6px;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  font-weight: 500;
+}
+.bug-projects {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--hairline-08);
+  border-radius: var(--radius-row);
+  background: var(--ink-04);
+  color: var(--text);
+  font-size: var(--text-14);
+  text-align: left;
+}
+.bug-projects[aria-expanded="true"] {
+  border-color: var(--accent);
+}
+.bug-projects > .icon {
+  flex: none;
+  color: var(--text-muted);
+}
+.bug-projects-text {
+  flex: 1;
+  min-width: 0;
+}
+.bug-projects[data-placeholder] .bug-projects-text {
+  color: var(--text-muted);
+}
+.bug-dialog-note {
+  margin-top: 10px;
+  color: var(--text-muted);
+  font-size: var(--text-13);
+  line-height: 19px;
+}
+/* Air between "Start from" (and its line) and the purpose field. */
+.bug-dialog-gap {
+  display: block;
+  height: 4px;
+}
+/* A "Start from" row: its name over its line. */
+.bug-template-row {
+  align-items: flex-start;
+}
+.bug-template-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.bug-template-line {
+  color: var(--text-subline);
+  font-size: var(--text-12);
+  line-height: 16px;
+}
+.bug-dialog-error {
+  margin-top: 12px;
+  color: var(--danger);
+  font-size: var(--text-13);
+}
+
+/* The projects menu: search, "Select multiple", the rows, Done. */
+.bug-menu {
+  display: flex;
+  flex-direction: column;
+  max-height: min(420px, 70vh);
+}
+.bug-menu-search {
+  flex: none;
+  padding: 4px 4px 0;
+}
+.bug-menu-toggle {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  height: 36px;
+  margin: 2px 4px 0;
+  padding: 0 8px;
+  border-radius: var(--radius-menu-item);
+  color: var(--text);
+  font-size: var(--text-13);
+}
+.bug-menu-toggle:hover {
+  background: var(--hover);
+}
+.bug-switch {
+  position: relative;
+  flex: none;
+  width: 28px;
+  height: 16px;
+  margin-left: auto;
+  border-radius: 8px;
+  background: var(--wash-18);
+  transition: background-color var(--dur-hover) var(--ease-tailwind);
+}
+.bug-switch::after {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  content: "";
+  transition: transform var(--dur-hover) var(--ease-tailwind);
+}
+.bug-menu-toggle[aria-checked="true"] .bug-switch {
+  background: var(--accent);
+}
+.bug-menu-toggle[aria-checked="true"] .bug-switch::after {
+  transform: translateX(12px);
+}
+.bug-menu-list {
+  flex: 1;
+  min-height: 96px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.bug-menu-heading {
+  padding: 8px 12px 4px;
+  color: var(--text-subline);
+  font-size: var(--text-11);
+  font-weight: 500;
+}
+.bug-menu-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  width: calc(100% - 8px);
+  min-height: 32px;
+  margin: 0 4px;
+  padding: 6px 8px;
+  border-radius: var(--radius-menu-item);
+  color: var(--text);
+  font-size: var(--text-13);
+  text-align: left;
+}
+.bug-menu-row:hover,
+.bug-menu-row:focus-visible {
+  background: var(--selected);
+  outline: none;
+}
+.bug-menu-row > .icon {
+  flex: none;
+  color: var(--text-muted);
+}
+.bug-menu-name {
+  flex: 1;
+  min-width: 0;
+}
+.bug-menu-note {
+  flex: none;
+  max-width: 45%;
+  color: var(--text-subline);
+  font-size: var(--text-12);
+}
+.bug-check {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--text-faint);
+  border-radius: 4px;
+  color: var(--on-accent);
+}
+.bug-check[data-ticked] {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.bug-menu-empty {
+  padding: 16px 12px;
+  color: var(--text-subline);
+  font-size: var(--text-13);
+  text-align: center;
+}
+.bug-menu-footer {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  padding: 6px 6px 2px;
+  border-top: 1px solid var(--hairline-06);
+}
+/* Over the dialog it belongs to. */
+.bug-menu-popover {
+  z-index: 360;
+}
+
+/* ── touch: 44px rows and header, its buttons 44px apart, each taking taps in 44 × 44. ── */
+@media (pointer: coarse) {
+  .hive-header {
+    gap: 24px;
+    height: 44px;
+  }
+  .hive-crew {
+    height: 44px;
+  }
+  .hive-add,
+  .hive-header-more,
+  .hive-chevron,
+  .hive-toggle,
+  .hive-bug .hive-bug-more {
+    position: relative;
+  }
+  .hive-toggle::after,
+  .hive-add::after,
+  .hive-header-more::after,
+  .hive-chevron::after,
+  .hive-bug-more::after {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+    content: "";
+  }
+}

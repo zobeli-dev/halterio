@@ -1,0 +1,6 @@
+/* Subagent surface. Classes: sa-. The session's transcript, narrowed for the pane. */
+
+.sa {
+  --transcript-gutter: 24px;
+  border-top: 1px solid var(--border);
+}

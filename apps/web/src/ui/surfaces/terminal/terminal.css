@@ -1,0 +1,76 @@
+/* The Terminal surface (Terminal.tsx). Prefix: term-. xterm's own rules come from
+   @xterm/xterm/css/xterm.css; its theme and metrics from adopted stylesheets (xterm.ts). */
+
+.term-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  background: var(--bg-terminal);
+}
+
+/* xterm's parent: FitAddon takes its full width and height… */
+.term-host {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.term-body[data-covered] .term-host {
+  visibility: hidden;
+}
+
+/* …and subtracts the padding of xterm's own element (the desktop's TERM_PADDING, with the
+   scrollbar's 14px on the right). */
+.term-host .xterm {
+  box-sizing: border-box;
+  height: 100%;
+  padding: 10px 2px 10px 12px;
+}
+/* xterm.css paints the viewport black; the theme's background shows instead. */
+.term-host .xterm .xterm-viewport {
+  background-color: var(--bg-terminal);
+}
+.term-host .xterm:focus,
+.term-host .xterm-helper-textarea:focus {
+  outline: none;
+}
+
+.term-cover {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.term-strip[data-tone="neutral"] {
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  color: var(--text-muted);
+}
+
+/* Where a hovered link goes, and how to open it. Never clickable itself. */
+.term-link-hint {
+  position: absolute;
+  right: 10px;
+  bottom: 8px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  max-width: calc(100% - 20px);
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-row);
+  background: var(--bg-overlay);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-11);
+  pointer-events: none;
+}
+.term-link-key {
+  flex: none;
+  color: var(--text-faint);
+  font-family: var(--font-sans);
+}

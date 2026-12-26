@@ -1,0 +1,21 @@
+{
+  "name": "Halterio",
+  "short_name": "Halterio",
+  "description": "Run ten coding agents at once. Miss nothing. Halterio is in public beta.",
+  "start_url": "/",
+  "display": "browser",
+  "background_color": "#0b0b0d",
+  "theme_color": "#0b0b0d",
+  "icons": [
+    {
+      "src": "/assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

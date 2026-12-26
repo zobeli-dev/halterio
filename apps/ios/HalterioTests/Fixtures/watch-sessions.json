@@ -1,0 +1,41 @@
+[
+ {
+  "lastTurnOutcome": {
+   "status": "completed",
+   "finishedAt": "2026-10-28T16:15:38.677116Z"
+  },
+  "lastCompletedTurn": "1d241d99-7737-46af-bb85-63cbc4a1dfb3",
+  "chatId": "4d2f6441-9421-49ee-b9c2-5124b4d4346e",
+  "deviceId": "c137b79b-99c8-4edf-a087-181d056aaecc",
+  "status": "idle",
+  "startedAt": null,
+  "updatedAt": "2026-10-28T16:15:38.677145Z",
+  "runningSubagents": 0
+ },
+ {
+  "lastTurnOutcome": {
+   "status": "completed",
+   "finishedAt": "2026-10-28T16:17:16.212098Z"
+  },
+  "lastCompletedTurn": "bac6ca34-9563-40cd-bcb2-1d018049e023",
+  "chatId": "a7736bbe-1025-41b8-be07-804163ee387d",
+  "deviceId": "c137b79b-99c8-4edf-a087-181d056aaecc",
+  "status": "idle",
+  "startedAt": null,
+  "updatedAt": "2026-10-28T16:17:16.212149Z",
+  "runningSubagents": 0
+ },
+ {
+  "lastTurnOutcome": {
+   "status": "completed",
+   "finishedAt": "2026-10-28T16:14:51.084817Z"
+  },
+  "lastCompletedTurn": "e526cf4f-8665-47cc-8946-10d6aaae0d99",
+  "chatId": "caa9d4df-4848-41f3-892d-45f6f576ef8b",
+  "deviceId": "c137b79b-99c8-4edf-a087-181d056aaecc",
+  "status": "idle",
+  "startedAt": null,
+  "updatedAt": "2026-10-28T16:14:51.084847Z",
+  "runningSubagents": 0
+ }
+]

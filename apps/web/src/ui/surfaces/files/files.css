@@ -1,0 +1,454 @@
+/* The Files surface: explorer tree, quick open, file view and editor. Built on the right
+   pane's surface kit (right-pane.css: .rp-panel, .rp-toolbar, .rp-center, .rp-strip). */
+
+.fx {
+  position: relative;
+}
+
+/* ── toolbar ── */
+.fx-bar {
+  gap: 6px;
+  border-top: 0;
+}
+.fx-search {
+  display: flex;
+  flex: 1;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--radius-chip);
+  background: var(--ink-035);
+  color: var(--text-faint);
+  cursor: text;
+}
+.fx-search:hover {
+  background: var(--ink-05);
+}
+.fx-search:focus-within {
+  outline: 1px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+.fx-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--text-12);
+  outline: none;
+}
+.fx-search input::placeholder {
+  color: var(--text-faint);
+}
+.fx-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+/* ── tree ── */
+.fx-tree-scroll,
+.fx-results {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.fx-tree-canvas {
+  position: relative;
+}
+.fx-row {
+  display: flex;
+  position: absolute;
+  right: 4px;
+  left: 4px;
+  gap: 4px;
+  align-items: center;
+  height: 24px;
+  padding-right: 8px;
+  border-radius: var(--radius-chip);
+  color: var(--text-80);
+  font-size: var(--text-12);
+  text-align: left;
+  white-space: nowrap;
+}
+button.fx-row:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.fx-row[data-selected] {
+  background: var(--selected);
+  color: var(--text);
+}
+.fx-row:focus-visible,
+.fx-result:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.fx-row[data-ignored] .fx-name,
+.fx-row[data-ignored] .fx-icon {
+  opacity: 0.55;
+}
+.fx-row[data-git="untracked"] .fx-name,
+.fx-row[data-git="added"] .fx-name,
+.fx-row[data-git="untracked"] .fx-git,
+.fx-row[data-git="added"] .fx-git {
+  color: var(--success);
+}
+.fx-row[data-git="modified"] .fx-name,
+.fx-row[data-git="modified"] .fx-git {
+  color: var(--warning);
+}
+.fx-row[data-git="renamed"] .fx-name,
+.fx-row[data-git="renamed"] .fx-git {
+  color: var(--accent);
+}
+.fx-row[data-git="deleted"] .fx-name,
+.fx-row[data-git="conflict"] .fx-name,
+.fx-row[data-git="deleted"] .fx-git,
+.fx-row[data-git="conflict"] .fx-git {
+  color: var(--danger);
+}
+.fx-chevron {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  color: var(--text-faint);
+}
+.fx-icon {
+  flex: none;
+  color: var(--text-muted);
+}
+.fx-name {
+  flex: 1;
+  min-width: 0;
+}
+.fx-git {
+  flex: none;
+  width: 12px;
+  font-family: var(--font-mono);
+  font-size: var(--text-11);
+  text-align: center;
+}
+.fx-row-note {
+  gap: 6px;
+  color: var(--text-faint);
+}
+.fx-row-error {
+  color: var(--danger-muted);
+}
+.fx-row-error .rp-link {
+  margin-left: 4px;
+}
+.fx-more {
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.fx-more:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+.fx-foot {
+  flex: none;
+  padding: 6px 12px 8px;
+  color: var(--text-faint);
+  font-size: var(--text-11);
+}
+
+/* ── quick open ── */
+.fx-results {
+  padding: 4px;
+}
+.fx-result {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--radius-chip);
+  color: var(--text-80);
+  font-size: var(--text-12);
+  text-align: left;
+  white-space: nowrap;
+}
+.fx-result:hover,
+.fx-result:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+}
+.fx-result .fx-name {
+  flex: 0 1 auto;
+}
+.fx-dir {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-faint);
+  font-size: var(--text-11);
+}
+
+/* ── file header ── */
+.fx-crumbs {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  min-width: 0;
+  padding-left: 4px;
+  font-size: var(--text-12);
+  white-space: nowrap;
+}
+.fx-crumb-dir {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--text-faint);
+  direction: rtl;
+  text-align: left;
+  unicode-bidi: plaintext;
+}
+.fx-crumb-name {
+  flex: none;
+  max-width: 70%;
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+.fx-dirty {
+  flex: none;
+  margin-left: 6px;
+  color: var(--accent);
+  font-size: var(--text-10);
+}
+.fx-status {
+  flex: none;
+  color: var(--text-faint);
+  font-size: var(--text-11);
+}
+.fx-bar .btn-sm {
+  flex: none;
+  height: 24px;
+}
+.fx-note {
+  flex: none;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-faint);
+  font-size: var(--text-11);
+}
+.rp-strip.fx-strip-danger {
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  color: var(--danger-muted);
+}
+.fx-error {
+  max-width: 420px;
+  color: var(--danger-muted);
+  text-align: center;
+}
+.fx-meta {
+  color: var(--text-faint);
+  font-size: var(--text-11);
+}
+
+/* ── code ── */
+.fx-code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-ligatures: none;
+  line-height: 20px;
+  tab-size: 4;
+}
+.fx-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  outline: none;
+}
+.fx-scroll:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
+}
+.fx-canvas {
+  position: relative;
+  padding-bottom: 12px;
+}
+.fx-line {
+  display: flex;
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 20px;
+  white-space: pre;
+}
+.fx-line[data-target] {
+  background: var(--accent-active);
+}
+.fx-num {
+  position: sticky;
+  left: 0;
+  flex: none;
+  width: calc(var(--fx-digits, 3) * 1ch + 24px);
+  padding-right: 12px;
+  background: var(--bg-pane);
+  color: var(--text-faint);
+  text-align: right;
+  user-select: none;
+}
+.fx-line[data-target] .fx-num {
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-pane));
+  color: var(--text);
+}
+.fx-text {
+  flex: none;
+  padding-right: 24px;
+  color: var(--text);
+}
+
+/* highlight.js scopes on the desktop's syntax palette (theme-assets §1.6), as Changes draws them. */
+.fx-code .hljs-comment,
+.fx-code .hljs-quote {
+  color: var(--syn-comment);
+}
+.fx-code .hljs-keyword,
+.fx-code .hljs-operator,
+.fx-code .hljs-selector-tag,
+.fx-code .hljs-doctag {
+  color: var(--syn-keyword);
+}
+.fx-code .hljs-string,
+.fx-code .hljs-regexp,
+.fx-code .hljs-addition {
+  color: var(--syn-string);
+}
+.fx-code .hljs-number,
+.fx-code .hljs-literal {
+  color: var(--syn-number);
+}
+.fx-code .hljs-type,
+.fx-code .hljs-built_in,
+.fx-code .hljs-title.class_ {
+  color: var(--syn-type);
+}
+.fx-code .hljs-title,
+.fx-code .hljs-title.function_,
+.fx-code .hljs-section {
+  color: var(--syn-function);
+}
+.fx-code .hljs-attr,
+.fx-code .hljs-property {
+  color: var(--syn-property);
+}
+.fx-code .hljs-variable,
+.fx-code .hljs-params,
+.fx-code .hljs-template-variable {
+  color: var(--syn-variable);
+}
+.fx-code .hljs-punctuation {
+  color: var(--syn-punctuation);
+}
+.fx-code .hljs-tag,
+.fx-code .hljs-name,
+.fx-code .hljs-selector-id,
+.fx-code .hljs-selector-class {
+  color: var(--syn-tag);
+}
+.fx-code .hljs-attribute,
+.fx-code .hljs-meta,
+.fx-code .hljs-symbol,
+.fx-code .hljs-bullet,
+.fx-code .hljs-subst,
+.fx-code .hljs-char.escape_ {
+  color: var(--syn-attribute);
+}
+.fx-code .hljs-deletion {
+  color: var(--syn-invalid);
+}
+.fx-code .hljs-link {
+  color: var(--syn-markup-link);
+}
+.fx-code .hljs-strong {
+  font-weight: 600;
+}
+.fx-code .hljs-emphasis {
+  font-style: italic;
+}
+
+/* ── editor ── */
+.fx-editor {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.fx-gutter {
+  position: relative;
+  flex: none;
+  width: calc(var(--fx-digits, 3) * 1ch + 24px);
+  overflow: hidden;
+  color: var(--text-faint);
+  user-select: none;
+}
+.fx-gutter-inner {
+  position: relative;
+  will-change: transform;
+}
+.fx-gutter-num {
+  position: absolute;
+  right: 12px;
+  height: 20px;
+  text-align: right;
+}
+.fx-textarea {
+  flex: 1;
+  min-width: 0;
+  padding: 0 24px 12px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  line-height: inherit;
+  white-space: pre;
+  overflow: auto;
+  resize: none;
+  outline: none;
+  caret-color: var(--caret);
+  tab-size: 4;
+}
+.fx-textarea::selection {
+  background: var(--accent-selection);
+}
+
+/* ── image ── */
+.fx-image-wrap {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 16px;
+  overflow: auto;
+}
+.fx-image {
+  max-width: 100%;
+  max-height: calc(100% - 28px);
+  object-fit: contain;
+  border-radius: var(--radius-xs);
+  /* A checkerboard behind transparent pixels. */
+  background: repeating-conic-gradient(var(--ink-06) 0 25%, transparent 0 50%) 0 0 / 16px 16px;
+  image-rendering: auto;
+}
+.fx-image-meta {
+  color: var(--text-faint);
+  font-size: var(--text-11);
+}
+
+/* The point a tree row's menu opens from (right-click, the context-menu key). */
+.fx-menu-anchor {
+  position: fixed;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}

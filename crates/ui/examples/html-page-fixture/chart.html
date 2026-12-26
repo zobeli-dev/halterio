@@ -1,0 +1,27 @@
+<!doctype html>
+<html>
+<head><title>Chart</title>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>body{margin:0;padding:16px}#chart{display:block}</style>
+</head>
+<body>
+<h2 style="margin:0 0 8px">Latency by region</h2>
+<svg id="chart" width="640" height="240" viewBox="0 0 640 240"></svg>
+<script>
+const values = [120, 200, 90, 160, 220, 60];
+const colors = ["#e01050", "#10a0e0", "#20c060", "#f0a010", "#8040e0", "#e06020"];
+const chart = document.getElementById("chart");
+values.forEach((value, index) => {
+  const bar = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+  bar.setAttribute("x", 20 + index * 100);
+  bar.setAttribute("y", 240 - value);
+  bar.setAttribute("width", 70);
+  bar.setAttribute("height", value);
+  bar.setAttribute("fill", colors[index]);
+  chart.appendChild(bar);
+});
+addEventListener("load", () => console.log(`chart-height=${document.documentElement.getBoundingClientRect().height}`));
+</script>
+</body>
+</html>

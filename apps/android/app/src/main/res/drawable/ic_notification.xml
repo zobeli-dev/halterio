@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Halterio wings (crates/ui/assets/icons/halterio-logo.svg) for the status bar:
+     each wing's vein is cut out with even-odd filling instead of the SVG's mask. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="1130"
+    android:viewportHeight="1130">
+    <group android:translateX="-150" android:translateY="45">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M160 100C160 62 185 42 218 42C265 42 335 85 400 150C470 220 515 300 528 390C535 470 580 518 660 518H718V566H660C590 566 540 600 530 680V958C530 984 512 999 490 997C430 990 300 860 255 760C236 715 230 670 232 620C233 590 236 565 240 545L252 485C200 455 160 410 160 340Z M247 479C330 524 427 583 470 660C489 696 498 735 498 770C490 738 480 707 460 675C418 603 330 552 245 499Z" />
+    </group>
+    <group android:translateX="-150" android:translateY="45" android:scaleX="-1" android:pivotX="715">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M160 100C160 62 185 42 218 42C265 42 335 85 400 150C470 220 515 300 528 390C535 470 580 518 660 518H718V566H660C590 566 540 600 530 680V958C530 984 512 999 490 997C430 990 300 860 255 760C236 715 230 670 232 620C233 590 236 565 240 545L252 485C200 455 160 410 160 340Z M247 479C330 524 427 583 470 660C489 696 498 735 498 770C490 738 480 707 460 675C418 603 330 552 245 499Z" />
+    </group>
+</vector>

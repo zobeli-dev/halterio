@@ -1,0 +1,564 @@
+/* A bug's Overview (shell/hive/overview.rs): padding 20, headings 12/500 muted, crew rows
+   32px, file cards with a hairline and radius 10. */
+
+.ov {
+  padding: 20px;
+}
+.ov-who {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+.ov-who-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.ov-name {
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--text-16);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ov-sub {
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.ov-heading {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 20px 0 6px;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  font-weight: 500;
+}
+.ov-count {
+  color: var(--text-subline);
+  font-variant-numeric: tabular-nums;
+}
+.ov-quiet {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 0;
+  padding: 6px 0;
+  color: var(--text-faint);
+  font-size: var(--text-13);
+}
+.ov-error {
+  margin: 0;
+  padding: 6px 0;
+  color: var(--danger);
+  font-size: var(--text-13);
+}
+/* A crew row: the row opens the session, its ⋯ (on hover with a pointer, always on touch) has the actions. */
+.ov-crew-row {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  border-radius: var(--radius-row);
+}
+.ov-crew-row:hover {
+  background: var(--hover);
+}
+.ov-crew {
+  display: flex;
+  flex: 1;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: var(--radius-row);
+  color: inherit;
+  font-size: var(--text-13);
+  text-align: left;
+}
+.ov-crew-more {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-right: 5px;
+  border-radius: 5px;
+  color: var(--text-muted);
+}
+.ov-crew-more:hover {
+  background: var(--ink-08);
+}
+@media (hover: hover) {
+  .ov-crew-row .ov-crew-more {
+    visibility: hidden;
+  }
+  .ov-crew-row:hover .ov-crew-more,
+  .ov-crew-row:focus-within .ov-crew-more {
+    visibility: visible;
+  }
+}
+.ov-crew-row.sb-status-idle {
+  color: var(--status-idle);
+}
+.ov-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.ov-crew-title {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  opacity: 0.9;
+}
+.ov-crew-word,
+.ov-crew-age {
+  flex: none;
+  font-size: var(--text-12);
+}
+.ov-crew-age {
+  color: var(--text-subline);
+  font-variant-numeric: tabular-nums;
+}
+.ov-files {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ov-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline-08);
+  border-radius: var(--radius-panel);
+  text-align: left;
+}
+.ov-card:hover {
+  background: var(--hover);
+}
+.ov-card-top {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+.ov-card-name {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--text-13);
+  font-weight: 500;
+}
+.ov-card-kind {
+  flex: none;
+  color: var(--text-faint);
+  font-size: var(--text-11);
+}
+.ov-card-line {
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.ov-card-empty {
+  color: var(--text-subline);
+  font-size: var(--text-12);
+}
+
+/* One file, whole. */
+.ov-file {
+  padding-top: 16px;
+}
+.ov-file-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.ov-back {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: var(--radius-chip);
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.ov-back:hover {
+  background: var(--hover);
+}
+.ov-file-name {
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--text-13);
+  font-weight: 500;
+}
+.ov-text {
+  display: flex;
+  flex-direction: column;
+  color: var(--text);
+  font-size: var(--text-13);
+  line-height: 19px;
+}
+.ov-text-line {
+  min-height: 19px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  opacity: 0.85;
+}
+.ov-text-heading {
+  margin: 10px 0 2px;
+  font-weight: 600;
+}
+
+/* Who it is: what it is for (H6) under the name, where it lives under the species line. */
+.ov-purpose {
+  color: var(--text);
+  font-size: var(--text-13);
+  overflow-wrap: anywhere;
+}
+.ov-host {
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  opacity: 0.8;
+}
+
+/* Paused (H11): its line, what that means, Resume. */
+.ov-paused {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-top: 16px;
+  padding: 12px;
+  border-radius: var(--radius-row);
+  background: var(--hover);
+}
+.ov-paused-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.ov-paused-line {
+  color: var(--text);
+  font-size: var(--text-13);
+  font-weight: 500;
+}
+.ov-paused-note {
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+
+/* A digest line in Needs you (needs.rs `render_overview_need`), with its answers (H10). */
+.ov-need {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  padding: 7px 8px;
+  border-radius: var(--radius-row);
+}
+.ov-need-line {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  width: 100%;
+  color: inherit;
+  text-align: left;
+}
+button.ov-need-line {
+  margin: -7px -8px;
+  padding: 7px 8px;
+  width: calc(100% + 16px);
+  border-radius: var(--radius-row);
+}
+button.ov-need-line:hover {
+  background: var(--hover);
+}
+.ov-need .ov-dot {
+  margin-top: 6px;
+}
+.ov-need-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.ov-need-text {
+  color: var(--text);
+  font-size: var(--text-13);
+  line-height: 18px;
+  opacity: 0.9;
+  overflow-wrap: anywhere;
+}
+.ov-need-clamp {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.ov-need-answers {
+  display: flex;
+  flex-direction: column;
+  padding-left: 17px;
+}
+.ov-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.ov-choice {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 280px;
+  min-height: 26px;
+  padding: 3px 10px;
+  border-radius: var(--radius-row);
+  font-size: var(--text-12-5, 12.5px);
+}
+.ov-choice[data-state="open"] {
+  background: var(--plate);
+  color: var(--on-plate);
+  font-weight: 500;
+}
+.ov-choice[data-state="open"]:hover {
+  background: var(--plate-hover);
+}
+.ov-choice[data-state="chosen"] {
+  background: var(--ink-08);
+  color: var(--text);
+  cursor: default;
+}
+.ov-choice[data-state="quiet"] {
+  color: var(--text-muted);
+  opacity: 0.7;
+  cursor: default;
+}
+.ov-need-hint {
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+
+/* Done (H9): a check, the title over its report's line, its pull request and age. */
+.ov-done {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 6px 8px;
+  border-radius: var(--radius-row);
+  cursor: pointer;
+}
+.ov-done:hover {
+  background: var(--hover);
+}
+.ov-done:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.ov-done-check {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 18px;
+  color: var(--text-muted);
+  opacity: 0.7;
+}
+.ov-done-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.ov-done-title {
+  color: var(--text);
+  font-size: var(--text-13);
+  line-height: 18px;
+  opacity: 0.9;
+}
+.ov-done-line {
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  line-height: 16px;
+}
+.ov-done-none {
+  opacity: 0.6;
+}
+.ov-done-side {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  height: 18px;
+  font-size: var(--text-12);
+}
+.ov-done-pr {
+  color: var(--text-muted);
+  text-decoration: none;
+}
+.ov-done-pr:hover {
+  text-decoration: underline;
+}
+.ov-done-age {
+  color: var(--text-subline);
+  font-variant-numeric: tabular-nums;
+}
+.ov-done-more {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius-row);
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  text-align: left;
+}
+.ov-done-more:hover {
+  background: var(--ink-06);
+}
+
+/* H13: a conversation's glyph, and the quiet "· in “Morning check”" after its lines and crew. */
+.ov-thread-glyph {
+  flex: none;
+  color: var(--text-muted);
+}
+.ov-in-conversation {
+  flex: none;
+  max-width: 45%;
+  margin-left: 6px;
+  color: var(--text-faint);
+  font-size: var(--text-12);
+}
+
+/* Schedule (H8, schedule.rs): a timer's name, when, its state, and a switch. */
+.ov-timer {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 6px 8px;
+  border-radius: var(--radius-row);
+}
+.ov-timer-icon {
+  flex: none;
+  margin-top: 3px;
+  color: var(--text-faint);
+}
+.ov-timer[data-pending] .ov-timer-icon {
+  opacity: 0.6;
+}
+.ov-timer-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.ov-timer-name {
+  color: var(--text);
+  font-size: var(--text-13);
+  line-height: 18px;
+}
+.ov-timer-when,
+.ov-timer-line {
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  line-height: 16px;
+}
+.ov-timer-line[data-danger] {
+  color: var(--danger);
+}
+.ov-timer-switch {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 18px;
+  border-radius: 8px;
+}
+.ov-timer-switch:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.ov-timer-switch[aria-checked="true"] .bug-switch {
+  background: var(--accent);
+}
+.ov-timer-switch[aria-checked="true"] .bug-switch::after {
+  transform: translateX(12px);
+}
+.ov-ask {
+  display: block;
+  width: 100%;
+  margin-top: 2px;
+  padding: 4px 8px;
+  border-radius: var(--radius-row);
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  text-align: left;
+}
+.ov-ask:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* Editing RULES.md and CREW.md by hand (file_edit.rs): "Edit" in the bar, then a text area in the body's place. */
+.ov-file-action {
+  flex: none;
+  margin-left: auto;
+  padding: 4px 8px;
+  border-radius: var(--radius-chip);
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.ov-file-action:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.ov-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ov-edit-text {
+  width: 100%;
+  min-height: 260px;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline-08);
+  border-radius: var(--radius-row);
+  background: var(--ink-04);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--text-12);
+  line-height: 18px;
+  resize: vertical;
+}
+.ov-edit-text:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+.ov-edit-hint {
+  margin: 0;
+  color: var(--text-faint);
+  font-size: var(--text-12);
+}
+.ov-edit-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.ov-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

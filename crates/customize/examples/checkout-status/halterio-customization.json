@@ -1,0 +1,9 @@
+{
+  "id": "checkout-status",
+  "name": "Checkout status",
+  "description": "The session's branch, how far it is from its upstream, and how many files changed, beside the message box.",
+  "version": "1.0.0",
+  "service": "service.luau",
+  "capabilities": ["service", "commands"],
+  "commands": ["git"]
+}

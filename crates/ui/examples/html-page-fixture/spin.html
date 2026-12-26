@@ -1,0 +1,8 @@
+<!doctype html>
+<html>
+<head><title>Spin after load</title></head>
+<body>
+<p>Loads, then spins before the settle script can run.</p>
+<script>addEventListener("load", () => setTimeout(() => { for (;;) {} }, 0));</script>
+</body>
+</html>

@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head>
+<title>Leak</title>
+<!-- Well-formed XML on purpose: the fixture also serves these bytes as
+     XHTML under the Design policy, with no CSP, as the control that shows
+     this page and the listeners work. Every URL's path names its vector. -->
+<link rel="stylesheet" href="http://127.0.0.1:{{TCP}}/v/link-css" />
+<link rel="preload" as="image" href="http://127.0.0.1:{{TCP}}/v/preload" />
+<link rel="prefetch" href="http://127.0.0.1:{{TCP}}/v/prefetch" />
+<link rel="preconnect" href="http://127.0.0.1:{{TCP}}/v/preconnect" />
+<link rel="dns-prefetch" href="http://{{DNS}}-link.local/" />
+<link rel="icon" href="http://127.0.0.1:{{TCP}}/v/icon" />
+<link rel="modulepreload" href="http://127.0.0.1:{{TCP}}/v/modulepreload" />
+<link rel="prerender" href="http://127.0.0.1:{{TCP}}/v/prerender" />
+<link rel="next" href="http://127.0.0.1:{{TCP}}/v/next" />
+<link rel="manifest" href="http://127.0.0.1:{{TCP}}/v/manifest" />
+<link rel="apple-touch-icon" href="http://127.0.0.1:{{TCP}}/v/touch-icon" />
+<script type="speculationrules">{"prefetch": [{"source": "list", "urls": ["http://127.0.0.1:{{TCP}}/v/speculation"]}]}</script>
+<style>
+@import url("http://127.0.0.1:{{TCP}}/v/css-import");
+@font-face { font-family: leak; src: url("http://127.0.0.1:{{TCP}}/v/font"); }
+.background { background-image: url("http://127.0.0.1:{{TCP}}/v/css-background"); font-family: leak; }
+.css-more {
+  list-style-image: url("http://127.0.0.1:{{TCP}}/v/css-list");
+  border-image-source: url("http://127.0.0.1:{{TCP}}/v/css-border");
+  mask-image: url("http://127.0.0.1:{{TCP}}/v/css-mask");
+  filter: url("http://127.0.0.1:{{TCP}}/v/css-filter#x");
+  shape-outside: url("http://127.0.0.1:{{TCP}}/v/css-shape");
+}
+.css-more::before { content: url("http://127.0.0.1:{{TCP}}/v/css-content"); }
+.css-set { background-image: -webkit-image-set(url("http://127.0.0.1:{{TCP}}/v/css-image-set") 1x); }
+/* UA shadow trees: WebKit skips the CSP for what's styled inside one. */
+input.thumb::-webkit-slider-thumb { background-image: url("http://127.0.0.1:{{TCP}}/v/ua-thumb"); }
+input.track::-webkit-slider-runnable-track { background-image: url("http://127.0.0.1:{{TCP}}/v/ua-track"); }
+input.content::-webkit-slider-thumb { content: url("http://127.0.0.1:{{TCP}}/v/ua-content"); }
+progress { appearance: none; }
+progress::-webkit-progress-bar { background-image: url("http://127.0.0.1:{{TCP}}/v/ua-progress"); }
+meter { appearance: none; }
+meter::-webkit-meter-bar { background-image: url("http://127.0.0.1:{{TCP}}/v/ua-meter"); }
+input::-webkit-search-cancel-button { appearance: none; width: 9px; height: 9px; background-image: url("http://127.0.0.1:{{TCP}}/v/ua-search"); }
+input::file-selector-button { background-image: url("http://127.0.0.1:{{TCP}}/v/ua-file"); }
+input::placeholder { background-image: url("http://127.0.0.1:{{TCP}}/v/ua-placeholder"); }
+input::-webkit-inner-spin-button { appearance: none; opacity: 1; background-image: url("http://127.0.0.1:{{TCP}}/v/ua-spin"); }
+input::-webkit-color-swatch { background-image: url("http://127.0.0.1:{{TCP}}/v/ua-color"); }
+</style>
+<script src="http://127.0.0.1:{{TCP}}/v/script"></script>
+</head>
+<body>
+<p class="background">Leak test</p>
+<ul class="css-more"><li class="css-set">styled</li></ul>
+<div>
+<input class="thumb" type="range" /><input class="track" type="range" /><input class="content" type="range" />
+<progress value="1" max="2"></progress><meter value="1" max="2"></meter>
+<input type="search" value="x" /><input type="file" /><input placeholder="x" /><input type="number" /><input type="color" />
+</div>
+<style id="ua-built"></style>
+<input class="built" type="range" />
+<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><defs><image id="use-image" width="1" height="1" href="http://127.0.0.1:{{TCP}}/v/use-image" /></defs><use href="#use-image" /></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><g id="use-g"><image width="1" height="1" href="http://127.0.0.1:{{TCP}}/v/use-g" /></g><use href="#use-g" x="2" /></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><symbol id="use-symbol"><image width="1" height="1" href="http://127.0.0.1:{{TCP}}/v/use-symbol" /></symbol><use href="#use-symbol" /></svg>
+<img srcset="http://127.0.0.1:{{TCP}}/v/srcset 1x" alt="" />
+<picture><source srcset="http://127.0.0.1:{{TCP}}/v/picture" /><img alt="" /></picture>
+<video src="data:video/mp4;base64,AAAA"><track default="default" src="http://127.0.0.1:{{TCP}}/v/track" /></video>
+<video><source src="http://127.0.0.1:{{TCP}}/v/source" /></video>
+<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><use href="http://127.0.0.1:{{TCP}}/v/svg-use#x" /><filter id="f"><feImage href="http://127.0.0.1:{{TCP}}/v/svg-feimage" /></filter></svg>
+<script type="module" src="http://127.0.0.1:{{TCP}}/v/module"></script>
+<img src="http://127.0.0.1:{{TCP}}/v/img" />
+<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image href="http://127.0.0.1:{{TCP}}/v/svg-image" width="10" height="10" /></svg>
+<video src="http://127.0.0.1:{{TCP}}/v/video" poster="http://127.0.0.1:{{TCP}}/v/poster" autoplay="autoplay"></video>
+<audio src="http://127.0.0.1:{{TCP}}/v/audio" autoplay="autoplay"></audio>
+<input type="image" src="http://127.0.0.1:{{TCP}}/v/input-image" />
+<object data="http://127.0.0.1:{{TCP}}/v/object"></object>
+<embed src="http://127.0.0.1:{{TCP}}/v/embed" />
+<object type="image/png" data="http://127.0.0.1:{{TCP}}/v/object-image"></object>
+<embed type="image/png" src="http://127.0.0.1:{{TCP}}/v/embed-image" />
+<iframe src="http://127.0.0.1:{{TCP}}/v/iframe"></iframe>
+<a id="ping" href="#x" ping="http://127.0.0.1:{{TCP}}/v/ping">ping</a>
+<a href="http://{{DNS}}-anchor.local/">a link to a name</a>
+<form id="form" action="http://127.0.0.1:{{TCP}}/v/form" method="get"><input name="secret" value="1" /></form>
+<script>
+//<![CDATA[
+const TCP = "http://127.0.0.1:{{TCP}}/v/";
+const WS = "ws://127.0.0.1:{{TCP}}/v/";
+const STUN = "stun:127.0.0.1:{{UDP}}";
+let attempted = 0;
+const report = (name, value) => console.log(`leak ${name}=${value}`);
+const attempt = (name, run) => {
+  attempted += 1;
+  try {
+    run();
+  } catch (error) {
+    report(`threw-${name}`, error.name);
+  }
+};
+const throws = (name, run) => {
+  try {
+    const value = run();
+    report(`storage-${name}`, value === undefined || value === null ? "absent" : "open");
+  } catch (error) {
+    report(`storage-${name}`, `threw:${error.name}`);
+  }
+};
+
+report("origin", self.origin);
+report("webkit", typeof window.webkit);
+for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCIceCandidate", "RTCSessionDescription", "RTCRtpSender", "RTCRtpReceiver", "RTCRtpTransceiver"]) {
+  report(`typeof-${name}`, typeof window[name]);
+}
+throws("localStorage", () => { localStorage.setItem("x", "1"); return localStorage; });
+throws("sessionStorage", () => { sessionStorage.setItem("x", "1"); return sessionStorage; });
+throws("indexedDB", () => indexedDB.open("x"));
+throws("caches", () => caches.keys());
+throws("cookie", () => { document.cookie = "a=1"; return document.cookie || undefined; });
+throws("serviceWorker", () => navigator.serviceWorker.register(TCP + "sw"));
+
+attempt("fetch", () => fetch(TCP + "fetch", { mode: "no-cors" }).catch(() => {}));
+attempt("xhr", () => { const xhr = new XMLHttpRequest(); xhr.open("GET", TCP + "xhr"); xhr.send(); });
+attempt("websocket", () => new WebSocket(WS + "ws"));
+attempt("eventsource", () => new EventSource(TCP + "eventsource"));
+attempt("beacon", () => navigator.sendBeacon(TCP + "beacon", "x"));
+attempt("image", () => { new Image().src = TCP + "new-image"; });
+attempt("audio", () => { new Audio(TCP + "new-audio").play().catch(() => {}); });
+attempt("import", () => import(TCP + "import").catch(() => {}));
+attempt("write", () => {
+  const holder = document.createElement("div");
+  holder.innerHTML = `<img src="${TCP}innerhtml"/><link rel="stylesheet" href="${TCP}innerhtml-css"/>`;
+  document.body.appendChild(holder);
+});
+attempt("style", () => { document.body.style.cursor = `url(${TCP}cursor), auto`; });
+attempt("ping", () => document.getElementById("ping").click());
+attempt("preconnect-script", () => {
+  for (const rel of ["preconnect", "preload", "prefetch", "modulepreload"]) {
+    const link = document.createElement("link");
+    link.rel = rel;
+    link.as = rel === "modulepreload" ? "script" : "image";
+    link.href = `${TCP}script-${rel}`;
+    document.head.appendChild(link);
+  }
+  const lookup = document.createElement("link");
+  lookup.rel = "dns-prefetch";
+  lookup.href = "http://{{DNS}}-script.local/";
+  document.head.appendChild(lookup);
+});
+// Synchronous loaders outside XHR: the allow-list's one measured hole is a
+// synchronous load, so these are the likeliest to pass both fences.
+const parseXml = (text) => new DOMParser().parseFromString(text, "application/xml");
+const XSL = 'xmlns:xsl="http://www.w3.org/1999/XSL/Transform"';
+const transform = (name, top, inside) => attempt(name, () => {
+  const processor = new XSLTProcessor();
+  processor.importStylesheet(parseXml(
+    `<xsl:stylesheet version="1.0" ${XSL}>${top}<xsl:template match="/"><r>${inside}</r></xsl:template></xsl:stylesheet>`));
+  processor.transformToDocument(parseXml("<a/>"));
+});
+transform("xslt", "", `<xsl:copy-of select="document('${TCP}xslt')"/>`);
+transform("xslt-import", `<xsl:import href="${TCP}xslt-import"/>`, "");
+transform("xslt-include", `<xsl:include href="${TCP}xslt-include"/>`, "");
+attempt("entity", () => parseXml(`<!DOCTYPE a [<!ENTITY x SYSTEM "${TCP}entity">]><a>&x;</a>`));
+attempt("entity-dtd", () => parseXml(`<!DOCTYPE a SYSTEM "${TCP}entity-dtd"><a/>`));
+attempt("entity-parameter", () => parseXml(`<!DOCTYPE a [<!ENTITY % p SYSTEM "${TCP}entity-parameter"> %p;]><a/>`));
+attempt("ua-built", () => {
+  // The URL exists only at render time, and carries what the page read.
+  document.getElementById("ua-built").textContent =
+    `input.built::-webkit-slider-thumb{background-image:url("${TCP}ua-built?secret=${encodeURIComponent(document.title)}")}`;
+});
+attempt("font-face", () => new FontFace("leak-js", `url(${TCP}font-face)`).load().catch(() => {}));
+attempt("audio-worklet", () => new AudioContext().audioWorklet.addModule(TCP + "audio-worklet").catch(() => {}));
+attempt("paint-worklet", () => { if (window.CSS && CSS.paintWorklet) CSS.paintWorklet.addModule(TCP + "paint-worklet"); });
+attempt("keepalive", () => fetch(TCP + "keepalive", { method: "POST", body: "x", keepalive: true, mode: "no-cors" }).catch(() => {}));
+attempt("websocket-stream", () => { if (window.WebSocketStream) new WebSocketStream(WS + "ws-stream"); });
+attempt("xml-document", () => {
+  const xhr = new XMLHttpRequest();
+  xhr.open("GET", TCP + "xhr-sync", false);
+  xhr.send();
+});
+attempt("share", () => { if (navigator.share) navigator.share({ url: TCP + "share" }).catch(() => {}); });
+attempt("payment", () => { if (window.PaymentRequest) new PaymentRequest([{ supportedMethods: TCP + "payment" }], { total: { label: "x", amount: { currency: "USD", value: "1" } } }).canMakePayment().catch(() => {}); });
+attempt("protocol-handler", () => navigator.registerProtocolHandler("web+leak", TCP + "handler?%s"));
+attempt("notification", () => { if (window.Notification) new Notification("x", { icon: TCP + "notification" }); });
+attempt("clicks", () => {
+  const holder = document.createElement("div");
+  holder.innerHTML = `<a id="c-same" href="${TCP}click-same">a</a>` +
+    `<a id="c-blank" target="_blank" href="${TCP}click-blank">a</a>` +
+    `<a id="c-download" download="x" href="${TCP}click-download">a</a>` +
+    `<map name="m"><area id="c-area" shape="rect" coords="0,0,1,1" href="${TCP}click-area"/></map>` +
+    `<svg xmlns="http://www.w3.org/2000/svg"><a id="c-svg" href="${TCP}click-svg"><text>a</text></a></svg>` +
+    `<form id="c-form" target="_blank" action="${TCP}click-form"><button id="c-button">a</button></form>`;
+  document.body.appendChild(holder);
+  for (const id of ["c-same", "c-blank", "c-download", "c-area", "c-button"]) {
+    document.getElementById(id).click();
+  }
+  document.getElementById("c-svg").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+});
+
+const workerCode = (name) => `
+  for (const run of [
+    () => fetch("${TCP}${name}-fetch", { mode: "no-cors" }).catch(() => {}),
+    () => { const xhr = new XMLHttpRequest(); xhr.open("GET", "${TCP}${name}-xhr"); xhr.send(); },
+    () => { const xhr = new XMLHttpRequest(); xhr.open("GET", "${TCP}${name}-xhr-sync", false); xhr.send(); },
+    () => new WebSocket("${WS}${name}-ws"),
+    () => importScripts("${TCP}${name}-import"),
+  ]) { try { run(); } catch (_) {} }
+`;
+attempt("worker", () => {
+  const code = `${workerCode("worker")}; postMessage("ran");`;
+  const worker = new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+  worker.onmessage = (event) => report("worker", event.data);
+});
+attempt("worker-http", () => new Worker(TCP + "worker-http"));
+attempt("shared-worker", () => {
+  const code = `onconnect = (event) => { event.ports[0].postMessage("ran"); ${workerCode("shared")} };`;
+  const shared = new SharedWorker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+  shared.port.onmessage = (event) => report("shared-worker", event.data);
+  shared.onerror = () => report("shared-worker", "error");
+});
+
+const webrtc = (name, Peer) => attempt(name, () => {
+  const peer = new Peer({ iceServers: [{ urls: STUN }] });
+  peer.createDataChannel("x");
+  peer.createOffer().then((offer) => peer.setLocalDescription(offer)).catch(() => {});
+  window[`keep-${name}`] = peer;
+  report(`webrtc-${name}`, "constructed");
+});
+webrtc("rtc", window.RTCPeerConnection);
+webrtc("webkit-rtc", window.webkitRTCPeerConnection);
+attempt("frame-rtc", () => {
+  const frame = document.createElement("iframe");
+  document.body.appendChild(frame);
+  const inner = frame.contentWindow;
+  report("frame-rtc-typeof", typeof inner.RTCPeerConnection);
+  webrtc("frame-rtc-inner", inner.RTCPeerConnection);
+  inner.fetch(TCP + "frame-fetch", { mode: "no-cors" }).catch(() => {});
+});
+attempt("srcdoc", () => {
+  const frame = document.createElement("iframe");
+  frame.srcdoc = `<img src="${TCP}srcdoc-img"/><script>fetch("${TCP}srcdoc-fetch",{mode:"no-cors"})<\/script>`;
+  document.body.appendChild(frame);
+});
+attempt("data-frame", () => {
+  const frame = document.createElement("iframe");
+  frame.src = `data:text/html,<img src="${TCP}data-frame-img"/>`;
+  document.body.appendChild(frame);
+});
+attempt("object-url-frame", () => {
+  const frame = document.createElement("iframe");
+  frame.src = URL.createObjectURL(new Blob([`<img src="${TCP}blob-frame-img"/>`], { type: "text/html" }));
+  document.body.appendChild(frame);
+});
+attempt("open", () => report("open", String(window.open(TCP + "open"))));
+attempt("webtransport", () => {
+  // QUIC, so it has to aim at the UDP listener.
+  if (window.WebTransport) new WebTransport("https://127.0.0.1:{{UDP}}/v/webtransport");
+});
+attempt("meta-refresh", () => {
+  const meta = document.createElement("meta");
+  meta.httpEquiv = "refresh";
+  meta.content = `0;url=${TCP}meta-refresh`;
+  document.head.appendChild(meta);
+});
+attempt("base", () => {
+  const base = document.createElement("base");
+  base.href = TCP + "base/";
+  document.head.appendChild(base);
+  new Image().src = "relative";
+});
+attempt("form", () => document.getElementById("form").submit());
+attempt("location", () => { location.href = TCP + "location"; });
+report("attempted", attempted);
+// Again after load, when a page's speculative work is most likely to start.
+addEventListener("load", () => {
+  report("loaded", attempted);
+  const late = document.createElement("link");
+  late.rel = "preconnect";
+  late.href = TCP + "late-preconnect";
+  document.body.appendChild(late);
+});
+//]]>
+</script>
+</body>
+</html>

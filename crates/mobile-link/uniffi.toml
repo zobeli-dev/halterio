@@ -1,0 +1,14 @@
+# Binding settings for `uniffi-bindgen generate --library`.
+[bindings.kotlin]
+# The Android app's package (apps/android).
+package_name = "dev.halterio.android.link.ffi"
+
+# A Kotlin exception can't have a property named `message` beside
+# `Throwable.message`, so these fields are `reason` in Kotlin only; the Swift
+# bindings keep `message`.
+[bindings.kotlin.rename]
+"LinkError.Pairing.message" = "reason"
+"LinkError.Unreachable.message" = "reason"
+"LinkError.Rpc.message" = "reason"
+"LinkError.Failed.message" = "reason"
+"LinkError.Refused.message" = "reason"

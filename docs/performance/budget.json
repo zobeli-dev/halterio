@@ -1,0 +1,17 @@
+{
+  "about": "Performance budget (plan item Q1), checked by scripts/perf-budget.mjs. See docs/performance-budget.md.",
+  "machine": "Apple M1 Pro (8 cores, 16 GB), macOS 26, release build; frame-bench at the release-tests profile",
+  "baselineCommit": "2cda012",
+  "sessions": 50,
+  "sidebarSessions": 300,
+  "quietCpuIdlePercent": 50,
+  "budgets": [
+    { "id": "idleMemoryMiB", "label": "Idle memory, UI + engine, 50 sessions (physical footprint)", "baseline": 176.8, "max": 250, "unit": "MiB" },
+    { "id": "backgroundIdleCpuPercent", "label": "Idle CPU, window in the background, UI + engine", "baseline": 0.51, "max": 1, "unit": "% of a core" },
+    { "id": "coldStartMs", "label": "Cold start (no engine running) to the chat painted, median of 8", "baseline": 2505, "max": 1500, "unit": "ms" },
+    { "id": "soakGrowthPercent", "label": "Memory growth, UI + engine, from the first hour to the end of the soak", "baseline": 17.4, "max": 5, "unit": "%" },
+    { "id": "soakFailedTurns", "label": "Soak turns that did not complete", "baseline": 0, "max": 0, "unit": "turns" },
+    { "id": "sidebarHoverFrameMs", "label": "Pointer over the sidebar, 300 sessions, main-thread CPU per frame", "baseline": 36.5, "max": 40.0, "unit": "ms" },
+    { "id": "sidebarStreamFrameMs", "label": "Reply streaming, 300 sessions, main-thread CPU per frame", "baseline": 6.4, "max": 7.1, "unit": "ms" }
+  ]
+}

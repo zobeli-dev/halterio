@@ -1,0 +1,707 @@
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Halterio (beta): All your coding agents in one inbox.</title>
+  <meta name="description" content="Desktop app, in public beta, that runs Claude Code, Codex, Cursor and eight more coding agents side by side on their own git branches, and says which needs you.">
+  <link rel="canonical" href="https://halterio.com/">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+  <meta name="theme-color" content="#0b0b0d">
+  <meta name="color-scheme" content="dark">
+  <meta name="application-name" content="Halterio">
+  <meta name="apple-mobile-web-app-title" content="Halterio">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="author" content="Daniel Schwarz">
+  <meta name="keywords" content="Halterio, AI coding agents, coding agent manager, agent orchestration, multi-agent coding, agentic coding, Claude Code app, Claude Code GUI, Codex desktop app, Cursor agent, Devin, Grok, Hermes, Pi, opencode, Antigravity, GitHub Copilot, oh-my-pi, git worktrees, parallel agents, MCP server, design canvas, computer use, iOS Simulator, Android Emulator, remote control, desktop app, beta">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Halterio">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:url" content="https://halterio.com/">
+  <meta property="og:title" content="Halterio (beta): All your coding agents in one inbox.">
+  <meta property="og:description" content="Halterio is a native desktop app for macOS, Windows and Linux, now in public beta. Run Claude Code, Codex, Cursor, Devin, Grok, Hermes, Pi, opencode, Antigravity, GitHub Copilot and oh-my-pi side by side, each in its own git worktree. Halterio tells you which agent needs you, lets one agent lead the others, and keeps the diff and pull request next to the chat. No account.">
+  <meta property="og:image" content="https://halterio.com/og-wings.jpg">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Halterio beta. All your agents. One inbox. A pair of glowing gold wings beside the headline.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Halterio (beta): All your coding agents in one inbox.">
+  <meta name="twitter:description" content="Desktop app, in public beta, that runs Claude Code, Codex, Cursor and eight more AI coding agents side by side on their own git branches, and tells you which needs you.">
+  <meta name="twitter:image" content="https://halterio.com/og-wings.jpg">
+  <meta name="twitter:image:alt" content="Halterio beta. All your agents. One inbox. A pair of glowing gold wings beside the headline.">
+
+  <link rel="icon" href="/favicon.ico" sizes="32x32">
+  <link rel="icon" href="/assets/halterio-tile.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/site.webmanifest">
+  <link rel="alternate" type="text/plain" href="/llms.txt" title="Halterio, explained for AI agents">
+  <link rel="preload" href="/fonts/HankenGrotesk-Regular.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/HankenGrotesk-Medium.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/HankenGrotesk-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/JetBrainsMonoNL-Regular-Latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/base.css">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/home.css">
+  <script>document.documentElement.classList.replace("no-js", "js")</script>
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://halterio.com/#app",
+        "name": "Halterio",
+        "url": "https://halterio.com/",
+        "image": "https://halterio.com/og-wings.jpg",
+        "description": "Halterio is a native desktop app for macOS, Windows and Linux, now in public beta. Run Claude Code, Codex, Cursor, Devin, Grok, Hermes, Pi, opencode, Antigravity, GitHub Copilot and oh-my-pi side by side, each in its own git worktree. Halterio tells you which agent needs you, lets one agent lead the others, and keeps the diff and pull request next to the chat. No account.",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "macOS (Apple silicon), Windows (x64), Linux (x86_64, arm64)",
+        "softwareVersion": "0.13.0",
+        "isAccessibleForFree": true,
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD",
+          "description": "Halterio is free. Halterio Cloud is optional and runs in your own cloud provider account, which bills you for the machines."
+        },
+        "author": {
+          "@id": "https://halterio.com/#org"
+        },
+        "featureList": [
+          "Eleven harnesses: Claude Code, Codex, Cursor, Devin, Grok, Hermes, Pi, opencode, Antigravity, GitHub Copilot and oh-my-pi",
+          "Model and effort pickers for every session",
+          "Steer or interrupt a run; answer questions and permission prompts inline",
+          "Switch accounts, watch plan usage, resume after a usage limit resets",
+          "Uses the CLIs and plans you already have",
+          "A lead agent starts helpers on any harness through Halterio’s MCP server",
+          "A git worktree per helper; wait for any or all of them",
+          "Helpers report back with a status, a summary, their branch and pull request",
+          "Limits on how deep helpers go and how many run at once, and Stop all",
+          "Mesh: start and follow agents on your other computers",
+          "A fresh git worktree or the folder itself, per session",
+          "Diff, files and terminals beside the transcript",
+          "Commit with a drafted message, then open the pull request",
+          "Pull requests stay with their session, which settles when they merge",
+          "A review queue, and review comments that go back to the agent",
+          "Agents write clickable HTML designs into your repo",
+          "Comment on any element; tweak sliders write back to the file",
+          "Desktop, tablet and phone sizes, and a canvas of every design",
+          "Charts, diagrams and reports shown right in the chat",
+          "A browser pane where a comment on a page goes to the agent",
+          "Computer Use and the desktop tool, off until you switch them on",
+          "iOS Simulators and Android Emulators streamed into the side pane",
+          "Automations on a schedule, on git or pull request events, or from Linear",
+          "On-device voice input on macOS",
+          "Open any session in Cursor, VS Code, Zed or Terminal",
+          "An inbox sidebar: Needs you, snooze, undo, and ⇧⌘J to the next one",
+          "Direct Link: pair a phone or computer once, end-to-end encrypted, no account",
+          "iPhone and Android apps, in testing now",
+          "A headless engine for build boxes and servers",
+          "Thirty themes, or import yours from VS Code",
+          "A web app at app.halterio.com: every session in a browser tab, and a demo with sample sessions"
+        ],
+        "datePublished": "2026-12-24",
+        "downloadUrl": "https://halterio.com/#download",
+        "installUrl": "https://halterio.com/#download",
+        "alternateName": "Halterio beta",
+        "applicationSubCategory": "AI coding agent manager",
+        "releaseNotes": "Public beta. The macOS app is signed and notarized; Windows builds are not code-signed yet.",
+        "screenshot": {
+          "@type": "ImageObject",
+          "url": "https://halterio.com/img/app-busy-wings-dark.webp",
+          "width": 2208,
+          "height": 1380,
+          "caption": "Halterio on macOS: sessions from five projects by attention, a Claude Code lead with two helpers, and the page it just designed."
+        },
+        "softwareRequirements": "At least one signed-in coding agent CLI: Claude Code, Codex, Cursor, Devin, Grok, Hermes, Pi, opencode, Antigravity, GitHub Copilot or oh-my-pi.",
+        "keywords": "AI coding agents, agent orchestration, agentic coding, Claude Code, Codex, Cursor, git worktrees, design canvas, computer use, MCP"
+      },
+      {
+        "@type": "Organization",
+        "@id": "https://halterio.com/#org",
+        "name": "Halterio",
+        "url": "https://halterio.com/",
+        "logo": "https://halterio.com/assets/icon-512.png"
+      },
+      {
+        "@type": "WebSite",
+        "@id": "https://halterio.com/#site",
+        "url": "https://halterio.com/",
+        "name": "Halterio",
+        "publisher": {
+          "@id": "https://halterio.com/#org"
+        },
+        "inLanguage": "en"
+      },
+      {
+        "@type": "WebPage",
+        "@id": "https://halterio.com/#webpage",
+        "url": "https://halterio.com/",
+        "name": "Halterio (beta): All your coding agents in one inbox.",
+        "description": "Desktop app, in public beta, that runs Claude Code, Codex, Cursor and eight more AI coding agents side by side on their own git branches, and tells you which needs you.",
+        "isPartOf": {
+          "@id": "https://halterio.com/#site"
+        },
+        "about": {
+          "@id": "https://halterio.com/#app"
+        },
+        "primaryImageOfPage": {
+          "@type": "ImageObject",
+          "url": "https://halterio.com/og-wings.jpg",
+          "width": 1200,
+          "height": 630
+        },
+        "inLanguage": "en",
+        "datePublished": "2026-10-25",
+        "dateModified": "2026-12-24"
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+<svg class="sprite" aria-hidden="true" focusable="false"><symbol id="g-apple" viewBox="0 0 24 24" fill="currentColor"><path d="M16.37 12.6c0-2.3 1.9-3.4 2-3.5-1.1-1.6-2.8-1.8-3.4-1.8-1.4-.1-2.8.9-3.5.9s-1.8-.8-3-.8c-1.5 0-3 .9-3.8 2.3-1.6 2.8-.4 7 1.2 9.3.8 1.1 1.7 2.4 2.9 2.3 1.2 0 1.6-.8 3.1-.8s1.8.8 3.1.7c1.3 0 2.1-1.1 2.8-2.3.9-1.3 1.3-2.6 1.3-2.7-.1 0-2.7-1-2.7-3.6zM14 5.9c.6-.8 1.1-1.9 1-3-.9 0-2.1.6-2.8 1.4-.6.7-1.2 1.8-1 2.9 1 .1 2.1-.5 2.8-1.3z"/></symbol><symbol id="g-windows" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5 10.5 4.5v7H3zM11.5 4.3 21 3v8.5h-9.5zM3 12.5h7.5v7L3 18.5zM11.5 12.5H21V21l-9.5-1.3z"/></symbol><symbol id="g-linux" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17V7l8-4 8 4v10l-8 4z"/><path d="M4 7l8 4 8-4M12 11v10"/></symbol><symbol id="g-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol><symbol id="g-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></symbol><symbol id="g-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.4-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></symbol><symbol id="g-branch" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10a5 5 0 0 1-5 5H9"/></symbol><symbol id="g-pr" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="18" r="2.2"/><path d="M6 8.2v7.6M18 15.8V9a3 3 0 0 0-3-3h-4"/><path d="m13 3.5-2.5 2.5L13 8.5"/></symbol><symbol id="g-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></symbol><symbol id="a-branch" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="5.5" r="1.5"/><path d="M4.5 5v6M11.5 7a3.5 3.5 0 0 1-3.5 3.5H6"/></symbol><symbol id="a-worktree" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h4l1.5 1.5h5.5v6.5h-11z"/><path d="M8 8.5v2.5M6.8 9.7h2.4"/></symbol><symbol id="a-folder" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2 4.5h4.2l1.4 1.4H14v6.6H2z"/></symbol><symbol id="a-pr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="4" cy="3.5" r="1.5"/><circle cx="4" cy="12.5" r="1.5"/><circle cx="12" cy="12.5" r="1.5"/><path d="M4 5v6M12 11V6a2 2 0 0 0-2-2H7.5"/><path d="m9 2.5-1.5 1.5L9 5.5"/></symbol><symbol id="a-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></symbol><symbol id="a-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 8.5 3 3 6-7"/></symbol><symbol id="a-clip" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M13 7.5 8 12.5a3.2 3.2 0 0 1-4.5-4.5l5.3-5.3a2.1 2.1 0 0 1 3 3L6.5 11a1 1 0 0 1-1.5-1.5L10 4.5"/></symbol><symbol id="a-send" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12.5v-9M4.5 7 8 3.5 11.5 7"/></symbol><symbol id="a-star" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="m8 2.5 1.7 3.5 3.8.5-2.8 2.7.7 3.8L8 11.2 4.6 13l.7-3.8L2.5 6.5l3.8-.5z"/></symbol><symbol id="a-stop" viewBox="0 0 16 16" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.5"/></symbol><symbol id="a-plus" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></symbol><symbol id="a-fork" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="11.5" cy="3.5" r="1.5"/><circle cx="8" cy="12.5" r="1.5"/><path d="M4.5 5v1a2 2 0 0 0 2 2h3a2 2 0 0 0 2-2V5M8 8v3"/></symbol><symbol id="a-side" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="3" width="11" height="10" rx="2"/><path d="M6.5 6.5h3M6.5 9.5h3"/></symbol><symbol id="a-device" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="2.5" y="3.5" width="11" height="7.5" rx="1.5"/><path d="M6 13.5h4"/></symbol><symbol id="a-spin" viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="3.5" r="1.4"/><circle cx="8" cy="8" r="1.4" opacity=".6"/><circle cx="8" cy="12.5" r="1.4" opacity=".3"/></symbol><symbol id="a-ring" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3a5 5 0 1 1-5 5"/></symbol><symbol id="a-md" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 11V5l2.5 3 2.5-3v6M11 5v6M9 9l2 2 2-2"/></symbol><symbol id="g-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol><symbol id="a-new" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 3H4a1.5 1.5 0 0 0-1.5 1.5V12A1.5 1.5 0 0 0 4 13.5h7.5A1.5 1.5 0 0 0 13 12V8.5"/><path d="m11.8 2.4 1.8 1.8L8.5 9.3l-2.3.5.5-2.3z"/></symbol><symbol id="a-file" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3"/></symbol></svg>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header" data-header>
+  <div class="bar">
+    <a class="brand" href="/" aria-label="Halterio home">
+      <img src="/assets/halterio-mark.svg" alt="" width="26" height="23">
+      Halterio<span class="beta-tag">Beta</span>
+    </a>
+    <nav class="nav" aria-label="Primary">
+      <a href="#features">Features</a>
+      <a href="/agents">Agents</a>
+      <a href="/pricing">Pricing</a>
+      <a href="#everywhere">Devices</a>
+      <a href="/faq">FAQ</a>
+    </nav>
+    <div class="nav-cta">
+      <a class="nav-account" href="/account" data-account-link hidden>Account</a>
+      <a class="nav-app" href="https://app.halterio.com/">Web app<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M8 7h9v9"/></svg></a>
+      <a class="pill glass nav-download" href="/download/macos" data-dl="nav"><span data-dl-label>Download</span></a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+
+  <!-- ===== Hero: the headline, then the inbox itself, running ===== -->
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="flight" aria-hidden="true">
+      <img src="/img/flight.webp" srcset="/img/flight-920.webp 920w, /img/flight.webp 1840w"
+           sizes="(max-width: 46rem) min(119vw, 540px), min(78vw, 920px)" width="1840" height="1240" alt="" fetchpriority="high">
+    </div>
+    <div class="hero-copy">
+      <h1 id="hero-title">All your agents.<br><span>One inbox.</span></h1>
+      <p class="hero-sub">Run Claude Code, Codex and Cursor side by side. Review diffs and answer questions in one desktop app.</p>
+      <div class="hero-actions">
+        <a class="pill primary big" href="/download/macos" data-dl="hero"><svg class="glyph" aria-hidden="true"><use href="#g-apple"/></svg><span data-dl-label>Download for macOS</span></a>
+        <a class="pill glass big" href="https://app.halterio.com/?demo=1"><svg class="glyph" aria-hidden="true"><use href="#g-play"/></svg>Try live demo</a>
+      </div>
+      <p class="hero-meta">Free, no account required. <a href="#platforms" data-reveal="platforms" data-dl-others>Windows and Linux</a></p>
+    </div>
+    <button class="flight-toggle" type="button" aria-label="Pause wing animation" hidden>
+      <svg class="pause-icon" viewBox="0 0 16 16" aria-hidden="true"><path stroke="currentColor" stroke-width="2.5" d="M5 3v10M11 3v10"/></svg>
+      <svg class="play-icon" aria-hidden="true"><use href="#g-play"/></svg>
+    </button>
+  </section>
+
+  <!-- ===== The live window: live.js runs ten sessions in it; without the script, the screenshot ===== -->
+  <figure class="live">
+    <div class="demo-bar">
+      <button type="button" class="demo-controls" data-demo-toggle aria-label="Pause interactive demo" hidden>
+        <span class="demo-toggle">
+          <svg class="pause-icon" viewBox="0 0 16 16" aria-hidden="true"><path stroke="currentColor" stroke-width="2.5" d="M5 3v10M11 3v10"/></svg>
+          <svg class="play-icon" aria-hidden="true"><use href="#g-play"/></svg>
+        </span>
+        Interactive demo
+      </button>
+      <p class="roster" aria-hidden="true">
+        <span class="roster-wings" data-roster><span class="wings beat"></span><span class="wings" data-state="needs"></span><span class="wings beat"></span><span class="wings beat"></span><span class="wings beat"></span><span class="wings beat"></span><span class="wings beat"></span><span class="wings beat"></span><span class="wings" data-state="settled"></span><span class="wings" data-state="settled"></span></span>
+        <span class="roster-text" data-roster-text><b>1 needs you</b><span class="mid"> · 7 running</span><span class="long"> · 2 finished</span></span>
+      </p>
+    </div>
+    <div class="live-frame" data-live role="group" aria-label="A demo of Halterio’s inbox: ten sample sessions, running by themselves">
+      <noscript><img src="/img/app-busy-wings-dark.webp" alt="The Halterio window. The sidebar groups sessions on several agents into Pinned, Needs you, Running and Settled, with branches and pull request numbers; the open Claude Code session shows its reads, edits, commands and two helper agents it started, beside the Design pane rendering the page it wrote." width="2208" height="1380"></noscript>
+    </div>
+    <figcaption class="live-note">
+      <span><i class="tick" aria-hidden="true"></i>Pick a session to see its questions and changes.</span>
+      <span class="live-count" data-live-count hidden><span>Asked<b data-n="asked">00</b></span><span>Answered<b data-n="answered">00</b></span><span class="zero">Missed<b>00</b></span></span>
+    </figcaption>
+  </figure>
+
+  <!-- ===== The agents it runs ===== -->
+  <section class="section harness-section" aria-labelledby="harness-title">
+    <div class="column">
+      <div class="harness-head">
+        <h2 id="harness-title">Works with eleven coding agents</h2>
+        <p>Sign in through each agent’s CLI and keep your existing plan.</p>
+      </div>
+      <ul class="harness" aria-label="Supported agents">
+        <li><a href="/agents#claude-code"><i class="mark mark-claude"></i>Claude Code</a></li>
+        <li><a href="/agents#codex"><i class="mark mark-openai"></i>Codex</a></li>
+        <li><a href="/agents#cursor"><i class="mark mark-cursor"></i>Cursor</a></li>
+        <li><a href="/agents#devin"><i class="mark mark-devin"></i>Devin</a></li>
+        <li><a href="/agents#grok"><i class="mark mark-grok"></i>Grok</a></li>
+        <li><a href="/agents#hermes"><i class="mark mark-hermes"></i>Hermes</a></li>
+        <li><a href="/agents#pi"><i class="mark mark-pi"></i>Pi</a></li>
+        <li><a href="/agents#opencode"><i class="mark mark-opencode"></i>opencode</a></li>
+        <li><a href="/agents#antigravity"><i class="mark mark-antigravity"></i>Antigravity</a></li>
+        <li><a href="/agents#copilot"><i class="mark mark-copilot"></i>GitHub Copilot</a></li>
+        <li><a href="/agents#oh-my-pi"><i class="mark mark-oh-my-pi"></i>oh-my-pi</a></li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ===== Features: four cards, each a fragment of the app over the words ===== -->
+  <section class="section" id="features" aria-labelledby="features-title">
+    <div class="column">
+      <div class="head">
+        <p class="eyebrow">Why Halterio</p>
+        <h2 id="features-title">From task to pull request</h2>
+        <p class="lead">Give each agent a task. While they work on separate branches, you can answer questions, review changes and open pull requests.</p>
+      </div>
+      <div class="cards">
+
+        <article class="card">
+          <div class="stage bleed" aria-hidden="true">
+            <div class="app a-sidebar">
+              <div class="a-group">Needs you<svg class="i chev" aria-hidden="true"><use href="#a-chev"/></svg></div>
+              <div class="a-row sel">
+                <div class="a-l1"><span class="a-chip red">A</span><span class="a-proj">API server</span><span class="a-st needs"><i class="a-dot"></i>Needs you</span></div>
+                <div class="a-l2"><i class="mark mark-devin"></i><span class="a-title">Rate limiter for /v2</span></div>
+                <div class="a-l3"><svg class="i" aria-hidden="true"><use href="#a-branch"/></svg><span class="a-branch">api/rate-limit</span></div>
+              </div>
+              <div class="a-row">
+                <div class="a-l1"><span class="a-chip blue">F</span><span class="a-proj">fieldnotes</span><span class="a-side-roll"><svg class="i" aria-hidden="true"><use href="#a-side"/></svg>1 side</span><span class="a-st done"><svg class="i" aria-hidden="true"><use href="#a-check"/></svg>Done</span></div>
+                <div class="a-l2"><i class="mark mark-claude"></i><span class="a-title">Review pull request comments</span></div>
+                <div class="a-l3"><svg class="i" aria-hidden="true"><use href="#a-branch"/></svg><span class="a-branch">fieldnotes/review-pr-comments</span><span class="a-pr open"><svg class="i" aria-hidden="true"><use href="#a-pr"/></svg>416</span></div>
+              </div>
+              <div class="a-group">Running<svg class="i chev" aria-hidden="true"><use href="#a-chev"/></svg></div>
+              <div class="a-row">
+                <div class="a-l1"><span class="a-chip blue">F</span><span class="a-proj">fieldnotes</span><span class="a-st run"><span class="wings beat"></span>Running</span></div>
+                <div class="a-l2"><i class="mark mark-openai"></i><span class="a-title">Add dark mode toggle</span></div>
+                <div class="a-l3"><svg class="i" aria-hidden="true"><use href="#a-branch"/></svg><span class="a-branch">fieldnotes/add-dark-mode-toggle</span></div>
+              </div>
+            </div>
+          </div>
+          <div class="card-copy">
+            <h3>Know who needs you.</h3>
+            <p>Questions, permission prompts and errors rise to the top. Everything that’s fine stays quiet.</p>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="stage" aria-hidden="true">
+            <div class="app a-canvas">
+              <div class="a-targets"><span class="a-chipbtn"><svg class="i" aria-hidden="true"><use href="#a-folder"/></svg>fieldnotes<svg class="i chev" aria-hidden="true"><use href="#a-chev"/></svg></span><span class="a-chipbtn"><svg class="i" aria-hidden="true"><use href="#a-device"/></svg>This device<svg class="i chev" aria-hidden="true"><use href="#a-chev"/></svg></span></div>
+              <div class="a-composer">
+                <p class="a-draft">Fix the flaky upload test and add a regression test.</p>
+                <div class="a-cbar"><svg class="i clip" aria-hidden="true"><use href="#a-clip"/></svg><span class="a-model"><i class="mark mark-claude"></i>claude-opus-5-5</span><span class="a-send"><svg class="i" aria-hidden="true"><use href="#a-send"/></svg></span></div>
+              </div>
+              <div class="a-checkout">
+                <span class="a-chipbtn on"><svg class="i" aria-hidden="true"><use href="#a-worktree"/></svg>New worktree<svg class="i chev" aria-hidden="true"><use href="#a-chev"/></svg></span><span class="a-chipbtn"><svg class="i" aria-hidden="true"><use href="#a-branch"/></svg>From main<svg class="i chev" aria-hidden="true"><use href="#a-chev"/></svg></span>
+                <div class="a-menu" role="presentation">
+                  <div class="a-mi"><svg class="i" aria-hidden="true"><use href="#a-folder"/></svg><span>Current checkout</span></div>
+                  <div class="a-mi sel"><svg class="i" aria-hidden="true"><use href="#a-worktree"/></svg><span>New worktree</span><svg class="i ok" aria-hidden="true"><use href="#a-check"/></svg></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="card-copy">
+            <h3>A branch for every agent.</h3>
+            <p>Each session gets a fresh git worktree, so ten agents work on ten branches and never collide.</p>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="stage" aria-hidden="true">
+            <div class="app a-prs">
+              <div class="a-pritem">
+                <div class="a-prt"><svg class="i prg" aria-hidden="true"><use href="#a-pr"/></svg><span>Retry idempotent webhooks</span></div>
+                <div class="a-prm"><svg class="i" aria-hidden="true"><use href="#a-folder"/></svg><span>api-server</span><span class="a-av">C</span><span>claude-code</span><span class="a-pr open"><svg class="i" aria-hidden="true"><use href="#a-pr"/></svg>223</span></div>
+                <div class="a-prtags"><span class="ok">CI passed</span><span class="ok">Approved</span><span class="a-ago">12m ago<svg class="i" aria-hidden="true"><use href="#a-star"/></svg></span></div>
+              </div>
+              <div class="a-diff">
+                <div class="a-dh"><svg class="i chev" aria-hidden="true"><use href="#a-chev"/></svg><span class="a-fn">src/webhooks/retry.ts</span><span class="a-dstat"><b>+140</b> <i>−31</i></span></div>
+                <div class="a-dl"><span>41</span><span>41</span><span> </span><code>export async function deliver(event: WebhookEvent) {</code></div>
+                <div class="a-dl del"><span>42</span><span></span><span>−</span><code>  return post(event.url, event.body);</code></div>
+                <div class="a-dl add"><span></span><span>42</span><span>+</span><code>  return retry(() =&gt; post(event.url, event.body), {</code></div>
+                <div class="a-dl add"><span></span><span>43</span><span>+</span><code>    attempts: 5, key: event.idempotencyKey,</code></div>
+              </div>
+              <div class="a-seg"><span>Summary</span><span class="on">Code <b>4</b></span><span>Activity</span></div>
+            </div>
+          </div>
+          <div class="card-copy">
+            <h3>Review and ship in place.</h3>
+            <p>The diff, checks, review threads and the pull request sit beside the transcript that produced them.</p>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="stage" aria-hidden="true">
+            <div class="app a-lead">
+              <div class="a-tbar"><i class="mark mark-claude"></i><span>Release lead</span><span class="a-badge"><svg class="i" aria-hidden="true"><use href="#a-side"/></svg><b>1</b></span></div>
+              <div class="a-lanes">
+                <div class="a-lh"><span class="a-lhh">Side chats</span><span class="a-stop"><svg class="i" aria-hidden="true"><use href="#a-stop"/></svg>Stop all</span><svg class="i hb" aria-hidden="true"><use href="#a-plus"/></svg><svg class="i hb" aria-hidden="true"><use href="#a-fork"/></svg></div>
+                <div class="a-lane">
+                  <span class="a-mk needs"><svg class="i" aria-hidden="true"><use href="#a-ring"/></svg></span><i class="mark mark-openai"></i>
+                  <span class="a-lt"><span class="a-title">Migrate the notes schema</span><span class="a-lb"><svg class="i" aria-hidden="true"><use href="#a-branch"/></svg>fieldnotes/notes-schema</span></span><span class="a-pill needs">Needs you</span>
+                </div>
+                <div class="a-lane">
+                  <span class="a-mk run"><span class="wings beat"></span></span><i class="mark mark-claude"></i>
+                  <span class="a-lt"><span class="a-title">Fix the flaky upload test</span><span class="a-lb"><svg class="i" aria-hidden="true"><use href="#a-branch"/></svg>fieldnotes/upload-test</span></span><span class="a-pill run">Running</span>
+                </div>
+                <div class="a-lane">
+                  <span class="a-mk done"><svg class="i" aria-hidden="true"><use href="#a-check"/></svg></span><i class="mark mark-devin"></i>
+                  <span class="a-lt"><span class="a-title">Retry idempotent webhooks</span><span class="a-lb"><svg class="i" aria-hidden="true"><use href="#a-branch"/></svg>api/retry-webhooks</span></span><span class="a-pr open"><svg class="i" aria-hidden="true"><use href="#a-pr"/></svg>223</span><span class="a-pill done">Done</span>
+                </div>
+                <div class="a-lane">
+                  <span class="a-mk run"><span class="wings beat"></span></span><i class="mark mark-pi"></i>
+                  <span class="a-lt"><span class="a-title">Audit contrast on light theme</span><span class="a-lb"><svg class="i" aria-hidden="true"><use href="#a-branch"/></svg>fieldnotes/contrast</span></span><span class="a-pill run">Running</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="card-copy">
+            <h3>Let one agent lead the others.</h3>
+            <p>Every session gets the Halterio MCP server, so a lead can start, steer and wait on agents of any kind.</p>
+          </div>
+        </article>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== Every screen: the web app, phones, other machines, Cloud ===== -->
+  <section class="section" id="everywhere" aria-labelledby="everywhere-title">
+    <div class="column">
+      <div class="head">
+        <p class="eyebrow">Everywhere</p>
+        <h2 id="everywhere-title">Start at your desk. Check in from anywhere.</h2>
+        <p class="lead">Sessions run on your computers. The desktop app, a browser tab and your phone all show the same ones, as they happen.</p>
+      </div>
+      <div class="screens">
+        <figure class="browser">
+          <div class="browser-bar" aria-hidden="true"><span class="lw-lights"><i></i><i></i><i></i></span><span class="browser-url"><svg><use href="#g-lock"/></svg>app.halterio.com</span><span></span></div>
+          <a class="browser-shot" href="https://app.halterio.com/?demo=1" aria-label="Open the Halterio web app demo"><img src="/img/web-app-session-1280.webp" srcset="/img/web-app-session-1280.webp 1280w, /img/web-app-session.webp 2560w" sizes="(max-width: 60rem) calc(100vw - 48px), min(780px, 60vw)" alt="Halterio in a browser tab: the same sidebar of sessions grouped by Needs you and Running, an open Claude Code session with its to-do list, and a side chat asking to approve a command." width="2560" height="1600" loading="lazy"></a>
+          <figcaption>
+            <div>
+              <h3>In a browser tab</h3>
+              <p>Sign in at app.halterio.com and every session is there, running on your computers and Cloud computers. Nothing to install.</p>
+            </div>
+            <div class="browser-actions">
+              <a class="pill primary" href="https://app.halterio.com/">Open the web app</a>
+              <a class="pill glass" href="https://app.halterio.com/?demo=1">Try the demo</a>
+            </div>
+          </figcaption>
+        </figure>
+        <div class="places">
+          <article class="place">
+            <p class="eyebrow"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18.5h2"/></svg>Phone</p>
+            <h3>Reply from your phone</h3>
+            <p>iPhone and Android apps, in testing now. Pair once with Direct Link, end-to-end encrypted, no account.</p>
+          </article>
+          <article class="place">
+            <p class="eyebrow"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M7 21h10m-5-4v4"/></svg>Your other machines</p>
+            <h3>One window for all of them</h3>
+            <p>Mesh starts and follows agents on your other computers. A headless engine runs on build boxes and servers.</p>
+          </article>
+          <article class="place">
+            <p class="eyebrow"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 19a5 5 0 1 1 0-10 6 6 0 0 1 12 1 4.5 4.5 0 0 1-1 9Z"/></svg>Halterio Cloud</p>
+            <h3>Close the laptop</h3>
+            <p>A Cloud computer keeps your agents working while yours sleeps, and each session gets a sandbox to build and test on. Optional, in <a href="/pricing#cloud">your own cloud account</a>.</p>
+          </article>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== Get started: the accordion beside the agents panel ===== -->
+  <section class="section" id="agents" aria-labelledby="start-title">
+    <div class="column">
+      <div class="split">
+        <div class="split-copy">
+          <div class="head">
+            <p class="eyebrow">Getting started</p>
+            <h2 id="start-title">Start your first session</h2>
+          </div>
+          <div class="accordion">
+            <details name="start" open>
+              <summary><span class="acc-mark" aria-hidden="true"></span>Install it and open a project</summary>
+              <p class="acc-body">Point Halterio at a folder or a git repo and type the task. No account, no sign-up, nothing to configure.</p>
+            </details>
+            <details name="start">
+              <summary><span class="acc-mark" aria-hidden="true"></span>Bring the agents you already pay for</summary>
+              <p class="acc-body">Halterio runs the agent CLIs you already have, signed in to your own plans. It shows how much of each plan is left, and switches between your accounts.</p>
+            </details>
+            <details name="start">
+              <summary><span class="acc-mark" aria-hidden="true"></span>It keeps itself up to date</summary>
+              <p class="acc-body">Halterio checks for new versions on its own and installs them in the background. Choose Restart to update, or it switches over the next time you quit.</p>
+            </details>
+            <details name="start">
+              <summary><span class="acc-mark" aria-hidden="true"></span>Your work stays on your machine</summary>
+              <p class="acc-body">Sessions, settings and logs live in <code>~/.halterio</code>, or <code>%LOCALAPPDATA%\Halterio</code> on Windows. The engine listens only on your own machine. Syncing between your devices is optional.</p>
+            </details>
+          </div>
+        </div>
+        <div class="stage agents-card" aria-hidden="true">
+          <div class="app a-settings">
+            <div class="a-sh"><span class="a-sht">Agents</span><span class="a-chipbtn"><svg class="i" aria-hidden="true"><use href="#a-device"/></svg>Studio Mac<svg class="i chev" aria-hidden="true"><use href="#a-chev"/></svg></span></div>
+            <p class="a-shs">Halterio finds each CLI on your PATH. Sign in once in the CLI and every session can use it.</p>
+            <ul class="a-agents">
+              <li><i class="mark mark-claude"></i><span class="a-an"><b>Claude Code</b><span>v2.1.31 · <code>claude</code> · 2 accounts</span></span><span class="a-sw on"><i></i></span></li>
+              <li><i class="mark mark-openai"></i><span class="a-an"><b>Codex</b><span>v0.58.0 · <code>codex</code> · 1 account</span></span><span class="a-sw on"><i></i></span></li>
+              <li><i class="mark mark-cursor"></i><span class="a-an"><b>Cursor</b><span>2026.10.30 · <code>cursor-agent</code></span></span><span class="a-sw on"><i></i></span></li>
+              <li><i class="mark mark-devin"></i><span class="a-an"><b>Devin</b><span>Install the Devin CLI to enable</span></span><span class="a-btn">Install</span><span class="a-sw"><i></i></span></li>
+              <li><i class="mark mark-opencode"></i><span class="a-an"><b>opencode</b><span>v1.0.12 · <code>opencode</code></span></span><span class="a-sw on"><i></i></span></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== Everything Halterio does, and what's next ===== -->
+  <section class="section" id="capabilities" aria-labelledby="caps-title">
+    <div class="column">
+      <details class="feature-list">
+        <summary><h2 id="caps-title">Explore all features</h2></summary>
+        <div class="caps">
+          <div class="cap">
+            <h3>Agents and harnesses</h3>
+            <ul>
+              <li>Eleven harnesses: Claude Code, Codex, Cursor, Devin, Grok, Hermes, Pi, opencode, Antigravity, GitHub Copilot and oh-my-pi</li>
+              <li>Model and effort pickers for every session</li>
+              <li>Steer or interrupt a run; answer questions and permission prompts inline</li>
+              <li>Switch accounts, watch plan usage, resume after a usage limit resets</li>
+              <li>Uses the CLIs and plans you already have</li>
+            </ul>
+          </div>
+          <div class="cap">
+            <h3>Agent orchestration</h3>
+            <ul>
+              <li>A lead agent starts helpers on any harness through Halterio’s MCP server</li>
+              <li>A git worktree per helper; wait for any or all of them</li>
+              <li>Helpers report back with a status, a summary, their branch and pull request</li>
+              <li>Limits on how deep helpers go and how many run at once, and Stop all</li>
+              <li>Mesh: start and follow agents on your other computers</li>
+            </ul>
+          </div>
+          <div class="cap">
+            <h3>Review and ship</h3>
+            <ul>
+              <li>A fresh git worktree or the folder itself, per session</li>
+              <li>Diff, files and terminals beside the transcript</li>
+              <li>Commit with a drafted message, then open the pull request</li>
+              <li>Pull requests stay with their session, which settles when they merge</li>
+              <li>A review queue, and review comments that go back to the agent</li>
+            </ul>
+          </div>
+          <div class="cap">
+            <h3>Design canvas and visuals</h3>
+            <ul>
+              <li>Agents write clickable HTML designs into your repo</li>
+              <li>Comment on any element; tweak sliders write back to the file</li>
+              <li>Desktop, tablet and phone sizes, and a canvas of every design</li>
+              <li>Charts, diagrams and reports shown right in the chat</li>
+              <li>A browser pane where a comment on a page goes to the agent</li>
+            </ul>
+          </div>
+          <div class="cap">
+            <h3>Computer, devices and automations</h3>
+            <ul>
+              <li>Computer Use and the desktop tool, off until you switch them on</li>
+              <li>iOS Simulators and Android Emulators streamed into the side pane</li>
+              <li>Automations on a schedule, on git or pull request events, or from Linear</li>
+              <li>On-device voice input on macOS</li>
+              <li>Open any session in Cursor, VS Code, Zed or Terminal</li>
+            </ul>
+          </div>
+          <div class="cap">
+            <h3>Everywhere you work</h3>
+            <ul>
+              <li>An inbox sidebar: Needs you, snooze, undo, and ⇧⌘J to the next one</li>
+              <li>Direct Link: pair a phone or computer once, end-to-end encrypted, no account</li>
+              <li>A web app at app.halterio.com: every session in a browser tab</li>
+              <li>iPhone and Android apps, in testing now</li>
+              <li>A headless engine for build boxes and servers</li>
+              <li>Thirty themes, or import yours from VS Code</li>
+            </ul>
+          </div>
+        </div>
+      </details>
+      <div class="roadmap" id="roadmap" aria-labelledby="roadmap-title">
+        <div class="roadmap-head">
+          <h3 id="roadmap-title">On the way</h3>
+          <p>What the beta works toward next. Planned, not promised: the order can change.</p>
+        </div>
+        <ul class="road">
+          <li>A code-signed installer for Windows</li>
+          <li>The iPhone and Android apps in the App Store and Google Play</li>
+          <li>Multi-repo tasks: one session across several repositories</li>
+          <li>Multiple windows</li>
+          <li>A remote terminal and machine view over Direct Link</li>
+          <li>A public address for automation webhooks</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== Figures ===== -->
+  <section class="section stats-section" aria-labelledby="stats-title">
+    <div class="column">
+      <div class="head">
+        <p class="eyebrow">Footprint</p>
+        <h2 id="stats-title">Built to run all day. And all night.</h2>
+      </div>
+      <dl class="stats">
+        <div><dt>205<small>MiB</small></dt><dd>Memory when idle</dd></div>
+        <div><dt>&lt;1<small>%</small></dt><dd>Of one CPU core in the background</dd></div>
+        <div><dt>11</dt><dd>Coding agents supported</dd></div>
+        <div><dt>0</dt><dd>Accounts needed</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <!-- ===== Pricing: Halterio is free; Cloud runs in the person's own provider account ===== -->
+  <section class="section pricing-section" id="pricing" aria-labelledby="pricing-title">
+    <div class="column">
+      <div class="head">
+        <p class="eyebrow">Pricing</p>
+        <h2 id="pricing-title">Halterio is free. Cloud is optional.</h2>
+        <p class="lead">Run agents on your own machines with the sign-ins you already have. To keep them working when your laptop is closed, connect your own cloud provider account. It bills you for the machines; Halterio never does.</p>
+      </div>
+      <a class="pill glass big" href="/pricing">What’s free and what isn’t</a>
+    </div>
+  </section>
+
+  <!-- ===== Download: the close ===== -->
+  <section class="finale" id="download" aria-labelledby="download-title">
+    <div class="dotfield" aria-hidden="true"></div>
+    <div class="finale-copy">
+      <div class="perch" data-flock="finale" aria-hidden="true"><span class="wings beat finale-wings"></span></div>
+      <h2 id="download-title">Download Halterio</h2>
+      <p class="finale-sub">Public beta for macOS, Windows and Linux. Updates automatically.</p>
+      <div class="hero-actions">
+        <a class="pill primary big" href="/download/macos" data-dl="finale"><svg class="glyph" aria-hidden="true"><use href="#g-apple"/></svg><span data-dl-label>Download for macOS</span></a>
+        <a class="pill glass big" href="#platforms" data-reveal="platforms" aria-controls="platforms" aria-expanded="true"><span data-dl-others>Windows and Linux</span><svg class="glyph chev" aria-hidden="true"><use href="#g-chevron"/></svg></a>
+      </div>
+      <p class="finale-note" data-dl-size>v0.13.0 · 75 MB</p>
+      <p class="finale-note" id="first-launch">The macOS app is signed and notarized. Windows builds aren’t code-signed yet: the first time, choose More info, then Run anyway.</p>
+    </div>
+    <div class="platforms" id="platforms">
+      <ul class="dl-cards" aria-label="All downloads">
+        <li class="dl-card" data-os="macos">
+          <div class="dl-head"><svg class="dl-glyph" aria-hidden="true"><use href="#g-apple"/></svg><h3>macOS</h3><span class="dl-pill">Your system</span></div>
+          <p>Apple silicon (M1 and later). Disk image, 75 MB.</p>
+          <a class="pill glass" href="/download/macos"><svg class="glyph" aria-hidden="true"><use href="#g-apple"/></svg>Download for macOS</a>
+        </li>
+        <li class="dl-card" data-os="windows">
+          <div class="dl-head"><svg class="dl-glyph" aria-hidden="true"><use href="#g-windows"/></svg><h3>Windows</h3><span class="dl-pill">Your system</span></div>
+          <p>x64. Per-user installer, 41 MB, or a <a href="/download/windows-zip">portable .zip</a>. The first time, choose More info, then Run anyway.</p>
+          <a class="pill glass" href="/download/windows"><svg class="glyph" aria-hidden="true"><use href="#g-windows"/></svg>Download installer</a>
+        </li>
+        <li class="dl-card" data-os="linux">
+          <div class="dl-head"><svg class="dl-glyph" aria-hidden="true"><use href="#g-linux"/></svg><h3>Linux</h3><span class="dl-pill">Your system</span></div>
+          <p>x86_64 and arm64. One command, or a tarball for <a href="/download/linux-x86_64">x86_64</a> or <a href="/download/linux-arm64">arm64</a>.</p>
+          <div class="dl-cmd"><code id="install-cmd">curl -fsSL https://halterio.com/install.sh | sh</code><button class="pill glass small" type="button" data-copy="install-cmd" aria-label="Copy the install command"><svg class="glyph" aria-hidden="true"><use href="#g-copy"/></svg><span data-copy-label>Copy</span></button></div>
+        </li>
+      </ul>
+      <p class="dl-foot">Needs at least one agent CLI signed in: Claude Code, Codex, Cursor, Devin, Grok, Hermes, Pi, opencode, Antigravity, GitHub Copilot or oh-my-pi. Intel Macs aren’t supported yet.</p>
+    </div>
+  </section>
+
+  <!-- ===== FAQ ===== -->
+  <section class="section faq-section" id="faq" aria-labelledby="faq-title">
+    <div class="column">
+      <h2 id="faq-title">Frequently asked questions</h2>
+      <div class="faq">
+        <details id="beta">
+          <summary>Halterio is in beta. What does that mean?</summary>
+          <div class="answer">It’s ready for daily work, but it’s pre-1.0: Windows builds aren’t code-signed yet, things still change between versions, and some rough edges are left. The app updates itself, so fixes reach you without a reinstall. See <a href="#roadmap">what’s on the way</a>.</div>
+        </details>
+        <details>
+          <summary>What is Halterio, in one sentence?</summary>
+          <div class="answer">A desktop app where you run and supervise all your coding agents, the way an inbox is where you handle all your email. It starts several agents at once, keeps each on its own branch, and shows you which one needs you and what each one changed.</div>
+        </details>
+        <details>
+          <summary>Who is it for?</summary>
+          <div class="answer">Developers who already use a coding agent such as Claude Code or Codex and want to run more than one at a time without losing track, or want their agents to keep moving while they’re away from the desk.</div>
+        </details>
+        <details>
+          <summary>Which coding agents does it support?</summary>
+          <div class="answer">Claude Code, Codex, Cursor, Devin, Grok, Hermes, Pi, opencode, Antigravity, GitHub Copilot and oh-my-pi. Halterio runs each through its own command-line tool, so you need at least one installed and signed in.</div>
+        </details>
+        <details>
+          <summary>Do I pay for the agents twice?</summary>
+          <div class="answer">No. Halterio uses the agent CLIs you already have, signed in to your own plans. It shows how much of each plan is left, and can switch between your accounts.</div>
+        </details>
+        <details>
+          <summary>Do I need an account?</summary>
+          <div class="answer">No. There’s no sign-up and no required online service. Sessions stay on your machine. A free account adds syncing between your devices, and it’s the account Halterio Cloud uses if you want that.</div>
+        </details>
+        <details>
+          <summary>What does Halterio cost?</summary>
+          <div class="answer">Nothing. The app is free on every computer you own, and so are the web app, the phone apps and syncing between your devices. Your agents run with your own sign-ins or API keys, and their makers bill you as they do today. <a href="/pricing#cloud">Halterio Cloud</a> is optional and runs in your own cloud provider account, which bills you for the machines.</div>
+        </details>
+        <details>
+          <summary>How is this different from running the CLIs in a terminal?</summary>
+          <div class="answer">It runs the same CLIs, so you can keep doing that. What Halterio adds is everything around them: a separate checkout per session, an inbox that tells you which agent is waiting, diffs and pull requests beside the chat, your phone as a remote, and agents that can lead other agents.</div>
+        </details>
+      </div>
+      <p class="faq-more">More in <a href="/faq">the full FAQ</a>: where your data lives, Halterio Cloud, the first launch, phones and servers.</p>
+    </div>
+  </section>
+
+</main>
+
+<footer class="site-footer">
+  <div class="column foot-grid">
+    <div class="foot-brand">
+      <a class="brand" href="/"><img src="/assets/halterio-mark.svg" alt="" width="26" height="23">Halterio</a>
+      <p>A native desktop app for running and supervising coding agents. In public beta.</p>
+    </div>
+    <div>
+      <h4>Product</h4>
+      <ul>
+        <li><a href="#features">Features</a></li>
+        <li><a href="/agents">Agents</a></li>
+        <li><a href="#capabilities">Everything it does</a></li>
+        <li><a href="#roadmap">On the way</a></li>
+        <li><a href="/pricing">Pricing</a></li>
+        <li><a href="/download">Download</a></li>
+        <li><a href="https://app.halterio.com/">Web app</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>Help</h4>
+      <ul>
+        <li><a href="/faq">FAQ</a></li>
+        <li><a href="/download#first-launch">First launch</a></li>
+        <li><a href="/account">Account</a></li>
+        <li><a href="/privacy">Privacy</a></li>
+        <li><a href="/llms.txt">llms.txt</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>Platforms</h4>
+      <ul>
+        <li><a href="/download#macos">macOS</a></li>
+        <li><a href="/download#windows">Windows</a></li>
+        <li><a href="/download#linux">Linux</a></li>
+      </ul>
+    </div>
+  </div>
+  <p class="column fine">Claude Code, Codex, Cursor, Devin, Grok, Hermes, Pi, opencode, Antigravity, GitHub Copilot and oh-my-pi are products of their respective owners. Halterio is not affiliated with them. Halterio is in public beta.</p>
+</footer>
+
+<script src="/app.js" defer></script>
+<script src="/live.js" defer></script>
+</body>
+</html>

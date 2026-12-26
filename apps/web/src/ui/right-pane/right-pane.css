@@ -1,0 +1,403 @@
+/* Right pane: the surface host (tabs, launcher, expand) and the surface kit every surface
+   may use (.rp-panel, .rp-toolbar, .rp-center, .rp-strip, .rp-link, .rp-note …).
+   specs/theme-assets.md §3.6, §1.7. */
+
+.rp,
+.rp-panel,
+.rp-slot {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.rp-slot[hidden] {
+  display: none;
+}
+.rp-stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.rp-spacer {
+  flex: 1;
+}
+.rp-muted {
+  color: var(--text-faint);
+  font-size: var(--text-11);
+}
+
+/* ── header in the titlebar band: tabs, "+", expand. 44px free at the right for the
+   shell's pane toggle. ── */
+.rp-head {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+  height: var(--titlebar-h);
+  padding: var(--titlebar-top-pad) 44px 0 8px;
+}
+/* Expanded with the sidebar closed, the titlebar's back / forward / new cluster sits over
+   the pane's left edge (10 + 130 + 12). */
+.shell[data-sidebar="closed"] .shell-pane[data-maximized] .rp-head {
+  padding-left: 152px;
+}
+.rp-head-spacer {
+  flex: 1;
+}
+/* A computer's pane (the Computers page): which computer, before its tabs. */
+.rp-context {
+  flex: 0 1 auto;
+  max-width: 30%;
+  padding: 0 6px 0 4px;
+  color: var(--text-muted);
+  font-size: var(--text-11-5);
+  font-weight: 500;
+}
+.rp-head .tooltip-anchor {
+  flex: none;
+}
+
+/* ── tabs: chips 24px, radius 6, 11.5px ── */
+.rp-tabs {
+  display: flex;
+  flex: 0 1 auto;
+  gap: 3px;
+  align-items: center;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.rp-tabs::-webkit-scrollbar {
+  display: none;
+}
+.rp-tab {
+  position: relative;
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  /* 112-200 wide; they give way only when the pane is narrow. */
+  min-width: min(var(--tab-chip-w, 112px), 40%);
+  max-width: var(--tab-chip-w-max, 200px);
+  height: var(--tab-chip-h, 24px);
+  border-radius: var(--radius-chip);
+  color: var(--text-muted);
+  font-size: var(--text-11-5);
+  transition:
+    background-color var(--dur-hover) var(--ease-tailwind),
+    color var(--dur-hover) var(--ease-tailwind);
+}
+.rp-tab:hover {
+  background: var(--wash-06);
+}
+.rp-tab[data-selected] {
+  background: var(--wash-10);
+  color: var(--text);
+}
+.rp-tab-button {
+  display: inline-flex;
+  flex: 1;
+  gap: 2px;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  padding: 0 22px 0 4px;
+  border-radius: inherit;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.rp-tab-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+}
+.rp-tab-attention {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: 2px;
+  border-radius: 50%;
+  background: var(--status-needs-you);
+}
+.rp-tab-hint {
+  flex: none;
+  margin-left: auto;
+  padding-left: 6px;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: var(--text-10);
+  font-variant-numeric: tabular-nums;
+}
+/* The close slot: shown on hover and on the selected tab; the hint makes room for it. */
+.rp-tab-close {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  transform: translateY(-50%);
+  border-radius: var(--radius-xs);
+  color: var(--text-faint);
+  opacity: 0;
+}
+.rp-tab:hover .rp-tab-close,
+.rp-tab[data-selected] .rp-tab-close {
+  opacity: 1;
+}
+.rp-tab-close:hover {
+  background: var(--wash-12);
+  color: var(--text);
+}
+
+/* ── launcher: the empty state and the "+" target ── */
+.rp-launcher {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 16px;
+  outline: none;
+}
+.rp-launcher-inner {
+  width: 100%;
+  max-width: 320px;
+}
+.rp-launcher-title {
+  margin-bottom: 14px;
+  color: var(--text);
+  font-size: var(--text-13);
+  font-weight: 500;
+  text-align: center;
+}
+.rp-launcher-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rp-launcher-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 8px;
+  border-radius: var(--radius-row);
+  color: var(--text);
+  font-size: var(--text-13);
+  text-align: left;
+  transition: background-color var(--dur-hover) var(--ease-tailwind);
+}
+.rp-launcher-row:hover:not(:disabled),
+.rp-launcher-row:focus-visible {
+  background: var(--wash-06);
+}
+.rp-launcher-row:disabled {
+  cursor: default;
+}
+.rp-launcher-row:disabled .rp-launcher-label,
+.rp-launcher-row:disabled .rp-launcher-icon,
+.rp-launcher-row:disabled .kbd {
+  opacity: 0.45;
+}
+.rp-launcher-icon {
+  flex: none;
+  color: var(--text-muted);
+}
+.rp-launcher-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.rp-launcher-why {
+  margin-top: 1px;
+  color: var(--text-faint);
+  font-size: var(--text-11-5);
+  line-height: 15px;
+}
+.rp-launcher-row .kbd {
+  flex: none;
+  justify-content: center;
+  min-width: 22px;
+}
+.rp-launcher-empty {
+  color: var(--text-faint);
+  font-size: var(--text-12);
+  text-align: center;
+}
+
+/* ── a tab whose surface is not available here ── */
+.rp-unavailable-icon {
+  color: var(--text-faint);
+}
+.rp-loading {
+  animation: rp-loading-in 0s 250ms both;
+}
+@keyframes rp-loading-in {
+  from {
+    visibility: hidden;
+  }
+}
+
+/* ── toolbar: 38px, top and bottom borders, 24px controls ── */
+.rp-toolbar {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+  height: 38px;
+  padding: 0 8px;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.rp-toolbar .segmented {
+  min-width: 0;
+}
+.rp-toolbar .segmented-option {
+  min-width: 0;
+  height: 20px;
+  padding: 0 8px;
+  overflow: hidden;
+  font-size: var(--text-11-5);
+  white-space: nowrap;
+}
+.rp-toolbar .tooltip-anchor {
+  flex: none;
+}
+.rp-totals {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--text-11);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.rp-add {
+  color: var(--diff-add);
+}
+.rp-del {
+  color: var(--diff-del);
+}
+.rp-body {
+  flex: 1;
+  min-height: 0;
+}
+.rp-center {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 32px 16px;
+}
+.rp-center-top {
+  flex: 1;
+  border-top: 1px solid var(--border);
+}
+.rp-center-label {
+  color: var(--text-faint);
+  font-size: var(--text-12);
+}
+.rp-note {
+  padding: 12px 16px 20px;
+  color: var(--text-faint);
+  font-size: var(--text-12);
+  line-height: 17px;
+}
+.rp-chevron {
+  flex: none;
+  color: var(--text-faint);
+  transition: transform var(--dur-chevron) var(--ease-out);
+}
+[aria-expanded="false"] > .rp-chevron {
+  transform: rotate(-90deg);
+}
+
+/* A one-line notice above the content: a failed refresh with older data still shown. */
+.rp-strip {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  min-height: 30px;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--warning) 7%, transparent);
+  color: var(--warning-muted);
+  font-size: var(--text-12);
+  line-height: 17px;
+}
+.rp-strip-inset {
+  margin-top: 14px;
+  border: 0;
+  border-radius: var(--radius-row);
+}
+.rp-strip-text {
+  flex: 1;
+  min-width: 0;
+}
+.rp-strip-action,
+.rp-link {
+  flex: none;
+  color: var(--text);
+  font-weight: 500;
+}
+.rp-strip-action:hover,
+.rp-link:hover:not(:disabled) {
+  text-decoration: underline;
+}
+.rp-link {
+  margin-left: 10px;
+  font-size: var(--text-12);
+}
+.rp-link:disabled {
+  color: var(--text-faint);
+}
+
+
+/* ── touch: taller tabs; Expand 44px from the shell's pane toggle; only the selected tab
+   shows its close button, so a tap on another tab's right end never closes it unseen. ── */
+@media (pointer: coarse) {
+  .rp-head {
+    gap: 10px;
+    padding-right: 56px;
+  }
+  .shell[data-sidebar="closed"] .shell-pane[data-maximized] .rp-head {
+    padding-left: 182px;
+  }
+  .rp-tabs {
+    gap: 4px;
+  }
+  .rp-tab {
+    --tab-chip-h: 32px;
+  }
+  .rp-tab-button {
+    padding-right: 30px;
+  }
+  .rp-tab:not([data-selected]) .rp-tab-close {
+    display: none;
+  }
+  .rp-tab-close {
+    width: 24px;
+    height: 24px;
+  }
+  .rp-tab-close::after {
+    position: absolute;
+    inset: -10px;
+    content: "";
+  }
+}

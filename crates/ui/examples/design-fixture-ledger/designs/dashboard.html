@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ledger — Dashboard</title>
+<style>
+  :root {
+    --accent: #4f46e5;  /* @tweak color */
+    --radius: 10px;     /* @tweak 0 24 1 */
+    --bg: #f6f7fb; --ink: #111827; --muted: #6b7280; --line: #e5e7eb;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; grid-template-columns: 220px 1fr; background: var(--bg); color: var(--ink); font: 14px/1.5 "Inter", -apple-system, system-ui, sans-serif; }
+  aside { background: #0f172a; color: #cbd5e1; padding: 20px 12px; }
+  .brand { display: flex; align-items: center; gap: 10px; color: #fff; font-weight: 700; padding: 0 10px 24px; letter-spacing: -.01em; }
+  .brand i { width: 26px; height: 26px; border-radius: 8px; background: linear-gradient(135deg, #818cf8, var(--accent)); }
+  aside a { display: block; padding: 8px 10px; border-radius: 8px; color: inherit; text-decoration: none; }
+  aside a.on { background: rgba(255,255,255,.08); color: #fff; }
+  main { padding: 28px 36px; }
+  .top { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
+  h1 { font-size: 24px; margin: 0; letter-spacing: -.02em; }
+  .top button { margin-left: auto; background: var(--accent); color: #fff; border: 0; border-radius: var(--radius); padding: 9px 14px; font: 600 13px/1 inherit; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 20px; }
+  .kpi { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; }
+  .kpi span { color: var(--muted); font-size: 12px; }
+  .kpi b { display: block; font-size: 24px; letter-spacing: -.02em; margin-top: 4px; }
+  .kpi em { font-style: normal; font-size: 12px; color: #059669; font-weight: 600; }
+  .kpi em.down { color: #dc2626; }
+  .panels { display: grid; grid-template-columns: 1.6fr 1fr; gap: 16px; }
+  .panel { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
+  .panel h2 { font-size: 14px; margin: 0 0 14px; }
+  .bars { display: flex; align-items: flex-end; gap: 10px; height: 180px; padding-top: 10px; }
+  .bars i { flex: 1; border-radius: 6px 6px 2px 2px; background: color-mix(in srgb, var(--accent) 22%, white); }
+  .bars i.hi { background: var(--accent); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  td { padding: 9px 0; border-top: 1px solid var(--line); }
+  td:last-child { text-align: right; font-weight: 600; }
+  .pill { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: #ecfdf5; color: #047857; }
+  .pill.late { background: #fef2f2; color: #b91c1c; }
+  @media (max-width: 1000px) {
+    body { grid-template-columns: 1fr; }
+    aside { display: none; }
+    .kpis { grid-template-columns: repeat(2, 1fr); }
+    .panels { grid-template-columns: 1fr; }
+    main { padding: 22px; }
+  }
+</style>
+</head>
+<body>
+  <aside>
+    <div class="brand"><i></i> Ledger</div>
+    <a class="on" href="#">Overview</a><a href="#">Invoices</a><a href="#">Customers</a><a href="#">Payouts</a><a href="#">Settings</a>
+  </aside>
+  <main>
+    <div class="top"><h1>Overview</h1><button>New invoice</button></div>
+    <div class="kpis">
+      <div class="kpi"><span>Revenue (Oct)</span><b>$48,210</b><em>+12.4%</em></div>
+      <div class="kpi"><span>Outstanding</span><b>$9,880</b><em class="down">+3 late</em></div>
+      <div class="kpi"><span>Paid invoices</span><b>126</b><em>+18</em></div>
+      <div class="kpi"><span>Avg. days to pay</span><b>11.2</b><em>−1.6</em></div>
+    </div>
+    <div class="panels">
+      <div class="panel"><h2>Revenue by week</h2>
+        <div class="bars"><i style="height:40%"></i><i style="height:55%"></i><i style="height:48%"></i><i style="height:70%"></i><i style="height:62%"></i><i style="height:84%"></i><i class="hi" style="height:96%"></i><i style="height:74%"></i></div>
+      </div>
+      <div class="panel"><h2>Recent invoices</h2>
+        <table>
+          <tr><td>Northwind</td><td><span class="pill">Paid</span></td><td>$4,200</td></tr>
+          <tr><td>Fieldnotes</td><td><span class="pill late">Late</span></td><td>$1,180</td></tr>
+          <tr><td>Acme Studio</td><td><span class="pill">Paid</span></td><td>$2,940</td></tr>
+          <tr><td>Hooli</td><td><span class="pill">Paid</span></td><td>$860</td></tr>
+        </table>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "frames": [
+    {"id": "dashboard-desktop", "path": "designs/dashboard.html", "viewport": "desktop", "x": 0, "y": 0, "label": "Overview"},
+    {"id": "dashboard-tablet", "path": "designs/dashboard.html", "viewport": "tablet", "x": 1560, "y": 0, "label": "Overview"},
+    {"id": "invoice-desktop", "path": "designs/invoice.html", "viewport": "desktop", "x": 0, "y": 1600},
+    {"id": "invoice-mobile", "path": "designs/invoice.html", "viewport": "mobile", "x": 1560, "y": 1600}
+  ],
+  "groups": [
+    {"id": "billing", "label": "Billing", "x": -64, "y": 1500, "width": 2078, "height": 1100}
+  ]
+}

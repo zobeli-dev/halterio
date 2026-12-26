@@ -1,0 +1,243 @@
+{
+  "api": 1,
+  "capabilities": [
+    "service",
+    "commands",
+    "network",
+    "window"
+  ],
+  "colors": [
+    "text",
+    "muted",
+    "faint",
+    "accent",
+    "on-accent",
+    "success",
+    "warning",
+    "danger",
+    "border",
+    "chart1",
+    "chart2",
+    "chart3",
+    "chart4",
+    "chart5",
+    "chart6"
+  ],
+  "hide": [
+    "#new-session-mark",
+    "#new-session-headline",
+    "#new-session-summary",
+    "#session-header-agent",
+    ".session-row-agent"
+  ],
+  "icons": [
+    "archive",
+    "arrow-down",
+    "arrow-left",
+    "arrow-right",
+    "arrow-up",
+    "bell",
+    "bolt",
+    "bot",
+    "branch",
+    "calendar",
+    "chat",
+    "check",
+    "chevron-down",
+    "chevron-left",
+    "chevron-right",
+    "chevron-up",
+    "clock",
+    "close",
+    "cloud",
+    "copy",
+    "download",
+    "error",
+    "eye",
+    "file",
+    "folder",
+    "github",
+    "globe",
+    "halterio",
+    "home",
+    "info",
+    "key",
+    "laptop",
+    "list",
+    "minus",
+    "moon",
+    "paperclip",
+    "pen",
+    "phone",
+    "pin",
+    "play",
+    "plus",
+    "pull-request",
+    "refresh",
+    "search",
+    "settings",
+    "star",
+    "stop",
+    "sun",
+    "tag",
+    "target",
+    "terminal",
+    "trash",
+    "warning"
+  ],
+  "manifest": [
+    "api",
+    "capabilities",
+    "commands",
+    "description",
+    "entry",
+    "id",
+    "name",
+    "network",
+    "network.hosts",
+    "service",
+    "version"
+  ],
+  "row": [
+    "selected",
+    "compact",
+    "height"
+  ],
+  "service": [
+    "fetch",
+    "get",
+    "id",
+    "json.decode",
+    "json.encode",
+    "run",
+    "serve",
+    "set"
+  ],
+  "session": [
+    "id",
+    "title",
+    "status",
+    "harness",
+    "device",
+    "cwd",
+    "branch",
+    "project",
+    "updated"
+  ],
+  "slots": [
+    {
+      "ctx": [
+        "project",
+        "session"
+      ],
+      "modes": [
+        "after",
+        "before"
+      ],
+      "selector": "#chat-composer"
+    },
+    {
+      "ctx": [
+        "project",
+        "session"
+      ],
+      "modes": [
+        "after",
+        "before",
+        "replace"
+      ],
+      "selector": "#session-header"
+    },
+    {
+      "ctx": [
+        "project",
+        "row",
+        "session"
+      ],
+      "modes": [
+        "after",
+        "before",
+        "replace"
+      ],
+      "selector": ".session-row"
+    },
+    {
+      "ctx": [
+        "project",
+        "session"
+      ],
+      "modes": [
+        "after",
+        "before",
+        "replace"
+      ],
+      "selector": "#new-session"
+    },
+    {
+      "ctx": [
+        "project",
+        "session"
+      ],
+      "modes": [
+        "panel"
+      ],
+      "selector": "#panel"
+    },
+    {
+      "ctx": [
+        "project",
+        "session"
+      ],
+      "modes": [
+        "page"
+      ],
+      "selector": "#page"
+    }
+  ],
+  "ui": [
+    "button",
+    "canvas",
+    "chart",
+    "clamp",
+    "color",
+    "column",
+    "fmt",
+    "grid",
+    "icon",
+    "image",
+    "lerp",
+    "link",
+    "map",
+    "mix",
+    "range",
+    "row",
+    "rule",
+    "scale",
+    "scene",
+    "series",
+    "shader",
+    "slider",
+    "space",
+    "span",
+    "stat",
+    "state",
+    "table",
+    "tabs",
+    "text",
+    "ticks",
+    "toggle"
+  ],
+  "window": [
+    "api",
+    "call",
+    "date",
+    "every",
+    "hide",
+    "id",
+    "now",
+    "page",
+    "panel",
+    "place",
+    "refresh"
+  ]
+}

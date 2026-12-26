@@ -1,0 +1,18 @@
+[package]
+name = "halterio-customize"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Customizations an agent writes for this computer: their manifest, the guard they are held to, their window and service runtimes (docs/customizations.md)"
+
+[dependencies]
+chrono.workspace = true
+halterio-visual.workspace = true
+mlua = { version = "0.12", features = ["luau"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

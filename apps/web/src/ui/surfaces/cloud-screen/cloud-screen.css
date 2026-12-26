@@ -1,0 +1,156 @@
+/* Cloud desktop and Cloud browser (CloudScreen.tsx). The desktop's cloud_screen.rs: a
+   toolbar, then the stream in a 16:9 stage centred on the pane's own background. */
+
+.cs-toolbar {
+  gap: 6px;
+  border-top: 0;
+}
+.cs-toolbar-icon {
+  flex: none;
+  color: var(--text-muted);
+}
+.cs-heading {
+  display: flex;
+  flex: 1;
+  gap: 6px;
+  align-items: baseline;
+  min-width: 0;
+  font-size: var(--text-12);
+}
+.cs-heading-what {
+  flex: none;
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+.cs-heading-name {
+  min-width: 0;
+  color: var(--text-muted);
+}
+.cs-toolbar .pill {
+  flex: none;
+}
+
+.cs-room {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* The stage is exactly the picture's shape, so the host's letterbox never shows. Until
+   the page is live it is laid out (and loads) under the state card, unseen. */
+.cs-stage {
+  position: absolute;
+  flex: none;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+.cs-stage[data-live] {
+  position: relative;
+  opacity: 1;
+  pointer-events: auto;
+}
+.cs-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+}
+
+.cs-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 300px;
+  padding: 24px;
+  text-align: center;
+}
+.cs-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-full);
+  background: var(--wash-06);
+  color: var(--text-muted);
+}
+.cs-state-title {
+  margin-top: 14px;
+  color: var(--text);
+  font-size: var(--text-13);
+  font-weight: var(--weight-medium);
+}
+.cs-state-note {
+  margin-top: 6px;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  line-height: 17px;
+}
+.cs-state-action {
+  margin-top: 16px;
+}
+.cs-state-action + .btn {
+  margin-top: 8px;
+}
+
+/* Demo mode: no machine to play, so the stage says what would be there. */
+.cs-demo {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 24px;
+  border: 1px dashed var(--border-strong);
+  background: var(--bg-card);
+  color: var(--text-muted);
+  text-align: center;
+}
+.cs-demo-title {
+  color: var(--text);
+  font-size: var(--text-13);
+  font-weight: var(--weight-medium);
+}
+.cs-demo-note {
+  max-width: 340px;
+  font-size: var(--text-12);
+  line-height: 17px;
+}
+
+/* The full-window page (ScreenPage.tsx): a slim bar, then the stage on the page's own
+   background, the window's whole height. */
+.csp {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  background: var(--bg-app);
+  color: var(--text);
+}
+.csp-bar {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+  height: 38px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--border);
+}
+.csp-logo {
+  flex: none;
+  margin-right: 4px;
+  color: var(--text);
+}
+.csp-bar .pill {
+  flex: none;
+}
+.csp-open {
+  flex: none;
+}

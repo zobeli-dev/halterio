@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Palette.canvas -->
+    <color name="canvas">#FF282A36</color>
+    <color name="launcher_background">#FF2E2E2E</color>
+</resources>

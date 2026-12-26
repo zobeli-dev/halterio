@@ -1,0 +1,33 @@
+[
+ {
+  "mode": "redesign",
+  "depth": "full",
+  "scope": "page",
+  "shape": "Workbench",
+  "theme": "brand",
+  "axes": "dark/grotesk/violet",
+  "hero": "Stage",
+  "nav": "floating pill",
+  "footer": "mast",
+  "imagery": "screenshots 9 (ui fixtures) · product built in hero",
+  "photos": [],
+  "entry": "none",
+  "fingerprint": "stage-live-list/showcase/switcher/bento/split-code/mirrored-split/catalogue/faq-rows/band",
+  "sections": [
+   "Hero (live session list)",
+   "Showcase (window capture, three facts)",
+   "Switcher (side pane)",
+   "Bento (design canvas)",
+   "Split (MCP call log, tools)",
+   "Split mirrored (engine commands, notes)",
+   "Catalogue (30 themes)",
+   "Rows (FAQ)",
+   "Band (roadmap, download)",
+   "Footer (mast)"
+  ],
+  "signature": "the live session list, statuses moving the way they do in the app",
+  "waived": [],
+  "prompt": "a native desktop app that runs coding agents side by side; download when installers ship",
+  "date": "2026-10-27"
+ }
+]

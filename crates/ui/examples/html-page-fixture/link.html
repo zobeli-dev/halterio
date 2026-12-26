@@ -1,0 +1,36 @@
+<!doctype html>
+<html>
+<head><title>Links</title></head>
+<body>
+<a id="same" href="http://127.0.0.1:{{TCP}}/link/click">a link</a>
+<a id="blank" target="_blank" href="http://127.0.0.1:{{TCP}}/link/blank">a new window</a>
+<a id="ours" href="halterio://settings">the app</a>
+<a id="file" href="file:///etc/passwd">a file</a>
+<script>
+const report = (name, value) => console.log(`link ${name}=${value}`);
+const open = (url, ...rest) => {
+  try {
+    const opened = window.open(url, ...rest);
+    return opened === null ? "null" : `opened:${typeof opened}`;
+  } catch (error) {
+    return `threw:${error.name}`;
+  }
+};
+report("open", open("http://127.0.0.1:{{TCP}}/link/open"));
+report("open-named", open("http://127.0.0.1:{{TCP}}/link/open-named", "other"));
+report("open-features", open("http://127.0.0.1:{{TCP}}/link/open-features", "_blank", "popup,width=300,height=300"));
+report("open-blank", open("about:blank"));
+report("open-data", open("data:text/html,<img src=http://127.0.0.1:{{TCP}}/link/open-data>"));
+addEventListener("load", () => {
+  report("opener", window.opener === null);
+  for (const id of ["same", "blank", "ours", "file"]) document.getElementById(id).click();
+  setTimeout(() => { try { location.href = "http://127.0.0.1:{{TCP}}/link/location"; } catch (error) { report("location-threw", error.name); } }, 20);
+  setTimeout(() => { try { location.replace("http://127.0.0.1:{{TCP}}/link/replace"); } catch (error) { report("replace-threw", error.name); } }, 40);
+  setTimeout(() => { try { top.location = "http://127.0.0.1:{{TCP}}/link/top"; } catch (error) { report("top-threw", error.name); } }, 60);
+  setTimeout(() => { try { location.href = "file:///etc/passwd"; } catch (error) { report("file-threw", error.name); } }, 80);
+  // Still here: nothing above took the page anywhere.
+  setTimeout(() => report("still-here", location.protocol), 300);
+});
+</script>
+</body>
+</html>

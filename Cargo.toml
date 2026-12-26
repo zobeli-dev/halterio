@@ -1,0 +1,234 @@
+[workspace]
+resolver = "2"
+# Its own workspace, with its own versions and lints.
+exclude = ["vendor/gpui"]
+members = [
+    "crates/agent-desktop",
+    "crates/voice",
+    # Halterio: Annotate, narrated screen recordings for agents (docs/design/annotate.md).
+    "crates/annotate",
+    "crates/voice-media",
+    "crates/voice-session",
+    "crates/orb",
+    "crates/veil",
+    "crates/theme",
+    "crates/audio",
+    "crates/proto",
+    "crates/preview",
+    "crates/doc",
+    # Halterio: the Files code editor and text inputs.
+    "crates/editor",
+    "crates/sync",
+    "crates/harness",
+    "crates/engine",
+    "crates/rpc",
+    "crates/remote",
+    "crates/mobile-link",
+    "crates/update",
+    "crates/ui",
+    "crates/notify",
+    "crates/tray",
+    "crates/syntax",
+    "crates/markdown",
+    "crates/mcp",
+    "crates/text",
+    "crates/visual",
+    "crates/visual-gpu",
+    "crates/zatex",
+    # Halterio: customizations an agent writes (docs/customizations.md).
+    "crates/customize",
+    "apps/halterio",
+]
+
+[workspace.package]
+version = "0.13.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+halterio-agent-desktop = { path = "crates/agent-desktop" }
+halterio-annotate = { path = "crates/annotate" }
+halterio-voice-session = { path = "crates/voice-session" }
+halterio-orb = { path = "crates/orb" }
+halterio-veil = { path = "crates/veil" }
+halterio-voice-media = { path = "crates/voice-media" }
+halterio-audio = { path = "crates/audio" }
+halterio-proto = { path = "crates/proto" }
+halterio-preview = { path = "crates/preview" }
+halterio-doc = { path = "crates/doc" }
+halterio-editor = { path = "crates/editor" }
+halterio-sync = { path = "crates/sync" }
+halterio-harness = { path = "crates/harness" }
+halterio-engine = { path = "crates/engine" }
+halterio-rpc = { path = "crates/rpc" }
+halterio-remote = { path = "crates/remote" }
+halterio-mobile-link = { path = "crates/mobile-link" }
+halterio-update = { path = "crates/update" }
+halterio-ui = { path = "crates/ui" }
+halterio-notify = { path = "crates/notify" }
+halterio-tray = { path = "crates/tray" }
+halterio-syntax = { path = "crates/syntax" }
+halterio-markdown = { path = "crates/markdown" }
+halterio-theme = { path = "crates/theme" }
+halterio-mcp = { path = "crates/mcp" }
+halterio-text = { path = "crates/text" }
+zatex = { path = "crates/zatex" }
+halterio-visual = { path = "crates/visual" }
+halterio-visual-gpu = { path = "crates/visual-gpu" }
+halterio-customize = { path = "crates/customize" }
+
+# CRDT
+loro = "1.13"
+
+# GPUI, the UI engine (vendor/gpui/README.md): windows, drawing, text and input.
+gpui = { path = "vendor/gpui/crates/gpui" }
+gpui_platform = { path = "vendor/gpui/crates/gpui_platform", features = [
+    "wayland",
+    "x11",
+    "font-kit",
+    "runtime_shaders",
+] }
+gpui_tokio = { path = "vendor/gpui/crates/gpui_tokio" }
+
+# diffs
+similar = "2"
+
+# async / net
+tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
+libc = "0.2"
+gethostname = "1"
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+futures = "0.3"
+async-trait = "0.1"
+
+# serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+json5 = "0.4"
+# antigravity writes `settings.json` but reads it back with `hjson.load`, so a
+# user's comments and unquoted keys have to survive our read of the same file.
+deser-hjson = "2.2"
+plist = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+
+# storage
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+# misc
+# Global allocator on macOS only: libmalloc retains the churn high-water mark
+# as permanent RSS - measured as the top residency cause in
+# docs/memory-plan.md. Pinned to mimalloc v2: the crate's default (v3.3.2)
+# has the same watermark pathology itself - transient streaming/render churn
+# became permanent RSS (~6x glibc growth, daemon at 908MB for 7.3MB of docs,
+# no idle recovery). Linux stays on glibc, which measured flat on the same
+# workloads.
+mimalloc = { version = "0.1", features = ["v2"] }
+anyhow = "1"
+tempfile = "3"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+clap = { version = "4", features = ["derive"] }
+chrono = { version = "0.4", features = ["serde"] }
+# Automations: cron schedules in an IANA time zone, and PR filter regexes.
+croner = "3"
+chrono-tz = "0.10"
+regex = "1"
+sha2 = "0.10"
+zip = { version = "7.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# Antigravity CLI releases ship as .tar.gz on macOS and Linux.
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+tar = { version = "0.4", default-features = false }
+notify = "7"
+portable-pty = "0.8"
+# Escape sequences out of program output (engine terminals/program_log.rs);
+# the version alacritty_terminal already locks.
+vte = "0.15.0"
+alacritty_terminal = "0.26"
+pulldown-cmark = "0.12"
+unicode-segmentation = "1"
+unicode-width = "0.2"
+fontdb = "0.23"
+ttf-parser = "0.25.1"
+# Packaged GUI apps do not inherit shell proxy variables; honor the macOS and
+# Windows system proxy for provider usage probes and other HTTP clients.
+# `gzip` advertises Accept-Encoding so JSON from the edge (Cloudflare compresses
+# it for clients that accept it) and other APIs crosses slow links compressed;
+# the decoder (async-compression, flate2) is already linked for GPUI.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "system-proxy", "gzip"] }
+ignore = "0.4"
+# Workspace file/content search index (@ mentions, file tree, cmd+K).
+# Pinned exactly: crates.io also carries `0.11.1-nightly.*` prereleases.
+fff-search = "=0.11.0"
+
+[profile.release]
+# Distribution profile (package scripts, release CI). Measured on macOS
+# against thin LTO at opt-level 3 (docs/performance-speed-and-size.md): fat LTO
+# with one codegen unit shrank the app 158 -> 131 MB and the engine 53 -> 38 MB;
+# opt-level "s" took them to 110 / 28.5 MB for about 7% more CPU per frame,
+# still far below the old frame cost; "z" (95 / 21 MB) cost 50-65% per frame.
+# The price is link time: ~18 min for both binaries on an M1 Pro, cold.
+# No panic = "abort": rendering, voice and source control catch panics, and
+# Tokio turns a panicking task into an error instead of ending the process.
+lto = "fat"
+codegen-units = 1
+opt-level = "s"
+strip = true
+
+# Release-optimized test runs (.github/workflows/release-profile-tests.yml): the
+# shipping opt-level without fat LTO, which would link every test binary for
+# much longer than the jobs' 60 minutes.
+[profile.release-tests]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
+
+# The release build with symbols, for samply/Instruments and cargo bloat:
+# `cargo build --profile profiling -p halterio`.
+[profile.profiling]
+inherits = "release"
+strip = false
+debug = "line-tables-only"
+
+[profile.dev]
+# gpui is slow unoptimized; match zed's approach for deps
+opt-level = 0
+# Full debug info made target/ balloon past 100 GB; file:line backtraces are enough.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+# Scenes rasterize in software every frame the camera moves.
+[profile.dev.package.halterio-visual]
+opt-level = 3
+
+# The UI crate runs every frame (layout, paint, the simulator viewer):
+# unoptimized, Halterio Dev feels slower than what ships.
+[profile.dev.package.halterio-ui]
+opt-level = 1
+
+[profile.dev.package.halterio-visual-gpu]
+opt-level = 3
+
+# Mobile core profiles, kept for the future mobile app (docs/design/mobile-app.md).
+# Always optimized — layout and sync run on the phone's hot paths.
+[profile.mobile]
+inherits = "release"
+opt-level = 3
+lto = false
+strip = false
+debug = "line-tables-only"
+incremental = true
+codegen-units = 16
+
+# TestFlight/App Store archives.
+[profile.mobile-dist]
+inherits = "release"
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

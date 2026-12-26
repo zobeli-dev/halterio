@@ -1,0 +1,126 @@
+{
+  "title": "Token-bucket rate limiter for /v2",
+  "number": 219,
+  "url": "https://github.com/acme/api/pull/219",
+  "body": "Adds a per-key token bucket in front of every `/v2` route: 100 requests a minute, burst 20.\n\n### Notes\n\n1. Buckets live in a `DashMap` keyed by API key.\n2. `429` responses carry `Retry-After`.\n\n```rust\n.layer(RateLimit::per_key(100, Duration::from_secs(60)))\n```\n",
+  "author": {
+    "login": "danielss-dev"
+  },
+  "baseRefName": "main",
+  "baseRefOid": "2222222222222222222222222222222222222222",
+  "headRefName": "feat/rate-limit",
+  "headRefOid": "4f1a4f1a4f1a4f1a4f1a4f1a4f1a4f1a4f1a4f1a",
+  "ci": {
+    "state": "failed",
+    "totalCount": 3
+  },
+  "viewerDidAuthor": true,
+  "viewerReviewRequested": false,
+  "state": "OPEN",
+  "isDraft": false,
+  "reviewDecision": "CHANGES_REQUESTED",
+  "mergeable": "CONFLICTING",
+  "additions": 210,
+  "deletions": 31,
+  "changedFiles": 2,
+  "comments": [],
+  "reviews": [
+    {
+      "id": "r1",
+      "url": "",
+      "replyTo": null,
+      "viewerDidAuthor": false,
+      "author": {
+        "login": "kenji-halterio-demo"
+      },
+      "body": "Per-key buckets are never evicted, so memory grows with every key we've ever seen. Please evict idle buckets.",
+      "state": "CHANGES_REQUESTED",
+      "createdAt": "2026-10-28T08:05:00Z",
+      "submittedAt": "2026-10-28T08:05:00Z"
+    }
+  ],
+  "reviewThreads": [
+    {
+      "id": "t1",
+      "isResolved": false,
+      "isOutdated": false,
+      "path": "src/limiter/bucket.rs",
+      "line": 48,
+      "startLine": null,
+      "originalLine": 48,
+      "originalStartLine": null,
+      "diffSide": "RIGHT",
+      "startDiffSide": null,
+      "comments": [
+        {
+          "id": "t1c1",
+          "url": "",
+          "replyTo": null,
+          "viewerDidAuthor": false,
+          "author": {
+            "login": "kenji-halterio-demo"
+          },
+          "body": "This `DashMap` only grows.",
+          "state": "",
+          "createdAt": "2026-10-28T08:03:00Z",
+          "submittedAt": ""
+        },
+        {
+          "id": "t1c2",
+          "url": "",
+          "replyTo": null,
+          "viewerDidAuthor": true,
+          "author": {
+            "login": "danielss-dev"
+          },
+          "body": "Agreed, I'll add an idle sweep.",
+          "state": "",
+          "createdAt": "2026-10-28T08:30:00Z",
+          "submittedAt": ""
+        }
+      ]
+    }
+  ],
+  "files": [
+    {
+      "path": "src/limiter/bucket.rs",
+      "additions": 160,
+      "deletions": 0
+    },
+    {
+      "path": "src/routes/v2.rs",
+      "additions": 50,
+      "deletions": 31
+    }
+  ],
+  "statusCheckRollup": [
+    {
+      "name": "build",
+      "context": "",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "state": "",
+      "detailsUrl": "https://github.com/acme/api/actions/runs/7/job/1",
+      "targetUrl": ""
+    },
+    {
+      "name": "test",
+      "context": "",
+      "status": "COMPLETED",
+      "conclusion": "FAILURE",
+      "state": "",
+      "detailsUrl": "https://github.com/acme/api/actions/runs/7/job/2",
+      "targetUrl": ""
+    },
+    {
+      "name": "clippy",
+      "context": "",
+      "status": "COMPLETED",
+      "conclusion": "SUCCESS",
+      "state": "",
+      "detailsUrl": "https://github.com/acme/api/actions/runs/7/job/3",
+      "targetUrl": ""
+    }
+  ],
+  "viewerLogin": "danielss-dev"
+}

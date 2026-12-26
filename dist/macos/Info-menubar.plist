@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Embedded in halterio-menubar (Contents/Helpers), the menu bar icon's
+         process. An identity of its own keeps Launch Services from taking it
+         for Halterio.app; LSUIElement keeps it out of the Dock. -->
+    <key>CFBundleIdentifier</key>
+    <string>dev.halterio.app.menubar</string>
+    <key>CFBundleName</key>
+    <string>Halterio</string>
+    <key>LSUIElement</key>
+    <true/>
+</dict>
+</plist>

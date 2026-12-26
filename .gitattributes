@@ -1,0 +1,13 @@
+# Shell interpreters and the installer consistency test require LF.
+*.sh text eol=lf
+
+# The export test compares this fixture byte for byte with generated Markdown.
+crates/ui/src/session_export/golden/*.md text eol=lf
+
+# Built into the app and handed to npm as they are.
+crates/harness/src/adapter_locks/** text eol=lf
+
+# Tests compare these byte for byte, or parse them line by line.
+crates/customize/api/** text eol=lf
+crates/remote/tests/vectors/*.json text eol=lf
+crates/rpc/src/lib.rs text eol=lf

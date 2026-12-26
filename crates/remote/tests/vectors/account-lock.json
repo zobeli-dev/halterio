@@ -1,0 +1,206 @@
+{
+  "approvalMessages": {
+    "browser": "halterio-account-approve-v1\nuser_01JVECTOR\n2\nphone\nbrowser\nbrowser\n2eJIcDE8ylIDXTrXARNLaMH7GH6CRHuvAXNKwwAYfyU\n4QEEP5zAkdxIgd_uNzjxqVgvOTOAZy43KT5bsCBOu64\n1",
+    "cloud": "halterio-account-approve-v1\nuser_01JVECTOR\n2\nmac\ncloud\ncloud\nRVLGMMEnugiHMJmFyrJ0YzC-aR8fmfCvL2Yj5HxxBU8\n\n1",
+    "intruder": "halterio-account-approve-v1\nuser_01JVECTOR\n2\nintruder\nintruder\ncomputer\nivONHotdhruEiQO88x7zaUMbEvZf1MNYtJOfq3GrtzE\nb1IpGjIyUvIs40nhRJp5_KQrZsVTEIsOMkjijzxNU8g\n1",
+    "laptop": "halterio-account-approve-v1\nuser_01JVECTOR\n2\nrecovery\nlaptop\ncomputer\nN_2mWHO7UAUGZsLk7EjExm5kHZKy6iEi3oLZWd1C7GY\neBuWZF5g5ujjCRk8eowdiEyXlC71d4zbX4Dnssomf-A\n1",
+    "mac": "halterio-account-approve-v1\nuser_01JVECTOR\n2\nmac\nmac\ncomputer\ndUdWZSWKgkgd-ynbH7183_8pNsWT_07d-cZFRVnTq2s\neIbcGJ0QzbvLJv80gNoZGX7Mp6a-kEQ_kU6F-ArkXN4\n1",
+    "old": "halterio-account-approve-v1\nuser_01JVECTOR\n2\nmac\nold\nphone\nDQfUCgNdcYTmlDY26qIY_yakF8PCTdKp7ZQ3VB5MviU\nmybJ0R61kxey7Q6IFlG9HBqYJyt11KVGMHLzkTJ21uQ\n1",
+    "orphan": "halterio-account-approve-v1\nuser_01JVECTOR\n2\nold\norphan\ncomputer\nzgfShqEPO6v2NzRX-S2pzvrSMb2mTdQ5IPG4fz5IsTs\n1R4zqPxG_GZxebVBUwPWWYQtndc7d3458TNGXXTQocU\n1",
+    "phone": "halterio-account-approve-v1\nuser_01JVECTOR\n2\nmac\nphone\nphone\natZo44abrMrFx6Ncun59sbRFudeu52lHfnWXVRQcSwE\nw_z93QHRJHmGq5CP7GtQSdjACWB63tVdoC3R7UCA5o0\n1",
+    "stale": "halterio-account-approve-v1\nuser_01JVECTOR\n1\nmac\nstale\ncomputer\nlI2tjkJuxVh1ESavWONtLQbc0EHhur_O_Iio8MB0o2U\nmpOZjEADdhHimUriqVxgLtxty5zqVTpyorhdqdv6GAM\n1"
+  },
+  "approved": [
+    "browser",
+    "cloud",
+    "laptop",
+    "mac",
+    "phone"
+  ],
+  "cosign": {
+    "message": "halterio-account-lock-cosign-v1\nuser_01JVECTOR\n3\n2\non\nmac\nxIQ0q9lHl5MO6sClxAX402QZEMLhrYxLrPoUhOCNWbM\nmac",
+    "sig": "x3uN5N1DdrJ3xacVJAlphMaxKTu4Z97CIJJlMUpNiOAScjuSWVJ457A8b2BCSDfq8s0rLqPz5YXXxF8X_FHBCw"
+  },
+  "decline": {
+    "deviceId": "phone",
+    "message": "halterio-account-lock-decline-v1\nuser_01JVECTOR\nphone",
+    "sig": "uZ0SSM9ew9UOQcXLSEWEIg2cMv-6kxOxuqLQ3NYCuylVIGRrXiWDlrss3dvoVnH6CUQXFbnzkXIkCyV_29pWBQ"
+  },
+  "entries": [
+    {
+      "admission": 1,
+      "approvedBy": {
+        "deviceId": "mac",
+        "generation": 2,
+        "sig": "HK1Y4uuhQz4T3QZBXs6zra_nW_N4DNk7IBxs8xnI9JcBjIWzRcANDk-_BIdc9PYBhLMGkyWx6OEyfIaHaPIQBw"
+      },
+      "deviceId": "mac",
+      "kind": "computer",
+      "publicKey": "dUdWZSWKgkgd-ynbH7183_8pNsWT_07d-cZFRVnTq2s",
+      "revoked": false,
+      "signingKey": "eIbcGJ0QzbvLJv80gNoZGX7Mp6a-kEQ_kU6F-ArkXN4"
+    },
+    {
+      "admission": 1,
+      "approvedBy": {
+        "deviceId": "mac",
+        "generation": 2,
+        "sig": "h8XOSMeUmyHOSeldWbG14Hru6_0DYX7z1CjgQJW4e8xiAMpd5H9cBLiVlaPcjFFjGFqFRxYI3B0lUik9dtG-AQ"
+      },
+      "deviceId": "phone",
+      "kind": "phone",
+      "publicKey": "atZo44abrMrFx6Ncun59sbRFudeu52lHfnWXVRQcSwE",
+      "revoked": false,
+      "signingKey": "w_z93QHRJHmGq5CP7GtQSdjACWB63tVdoC3R7UCA5o0"
+    },
+    {
+      "admission": 1,
+      "approvedBy": {
+        "deviceId": "phone",
+        "generation": 2,
+        "sig": "tOAkK7dfo5IKPGk56ICQvoCWeMpRnYyK1ulhynwqKiAv0o4K1joatpda2nPfwDNO-x-uWZlii3rQExLiQYXoCg"
+      },
+      "deviceId": "browser",
+      "kind": "browser",
+      "publicKey": "2eJIcDE8ylIDXTrXARNLaMH7GH6CRHuvAXNKwwAYfyU",
+      "revoked": false,
+      "signingKey": "4QEEP5zAkdxIgd_uNzjxqVgvOTOAZy43KT5bsCBOu64"
+    },
+    {
+      "admission": 1,
+      "approvedBy": {
+        "deviceId": "mac",
+        "generation": 2,
+        "sig": "2dztLifRnZaP9kdsGJflNkF-DX1LJAHcXZGgyiTzuNLYnBbcvJDus4Qsoz4UDijqOh7DjhGb982pbT-alNiGDg"
+      },
+      "deviceId": "cloud",
+      "kind": "cloud",
+      "publicKey": "RVLGMMEnugiHMJmFyrJ0YzC-aR8fmfCvL2Yj5HxxBU8",
+      "revoked": false
+    },
+    {
+      "admission": 1,
+      "approvedBy": {
+        "deviceId": "recovery",
+        "generation": 2,
+        "sig": "S3fNbbqB7Qc8-63RTXvcPMm15so8FBBYBUr_MeIX7XeC0ZuLZPbgN9l3AVbyNgO7tc-3VwJS8hXVzo9zos5uCA"
+      },
+      "deviceId": "laptop",
+      "kind": "computer",
+      "publicKey": "N_2mWHO7UAUGZsLk7EjExm5kHZKy6iEi3oLZWd1C7GY",
+      "revoked": false,
+      "signingKey": "eBuWZF5g5ujjCRk8eowdiEyXlC71d4zbX4Dnssomf-A"
+    },
+    {
+      "admission": 1,
+      "approvedBy": {
+        "deviceId": "intruder",
+        "generation": 2,
+        "sig": "oS0ydTZS9Dtino2LwMLDi7FgtjhjTXigs76zLaG9G84pg-A0RD2_pKpScqYEgztEtyOQqcnNL-tUJa_UdJfaDg"
+      },
+      "deviceId": "intruder",
+      "kind": "computer",
+      "publicKey": "ivONHotdhruEiQO88x7zaUMbEvZf1MNYtJOfq3GrtzE",
+      "revoked": false,
+      "signingKey": "b1IpGjIyUvIs40nhRJp5_KQrZsVTEIsOMkjijzxNU8g"
+    },
+    {
+      "admission": 1,
+      "approvedBy": {
+        "deviceId": "mac",
+        "generation": 1,
+        "sig": "WbHeh1b_7A7d18tsS6js3HZq7LCFT5jKeFImPV6CKtVsz81etOzDIQkGqzTIjHaARCuyCLVduO3X9WhKxWJpCg"
+      },
+      "deviceId": "stale",
+      "kind": "computer",
+      "publicKey": "lI2tjkJuxVh1ESavWONtLQbc0EHhur_O_Iio8MB0o2U",
+      "revoked": false,
+      "signingKey": "mpOZjEADdhHimUriqVxgLtxty5zqVTpyorhdqdv6GAM"
+    },
+    {
+      "admission": 1,
+      "approvedBy": {
+        "deviceId": "mac",
+        "generation": 2,
+        "sig": "U1MRIo7sqos1_R4hwk9eiRXsNUamOfurj71CGU6t21aVRMxo6abhHuM8bMm4YpdUuWR26WJ-KukHbaGItE4VAQ"
+      },
+      "deviceId": "old",
+      "kind": "phone",
+      "publicKey": "DQfUCgNdcYTmlDY26qIY_yakF8PCTdKp7ZQ3VB5MviU",
+      "revoked": true,
+      "signingKey": "mybJ0R61kxey7Q6IFlG9HBqYJyt11KVGMHLzkTJ21uQ"
+    },
+    {
+      "admission": 1,
+      "approvedBy": {
+        "deviceId": "old",
+        "generation": 2,
+        "sig": "EFrHB6jUj96U-tS5vEcuTRLtPqR4OnocLz345ynCcVJTY9uWNrs2x72OCdJFJp2pVuB3dTfTRWF61Ij9digBCw"
+      },
+      "deviceId": "orphan",
+      "kind": "computer",
+      "publicKey": "zgfShqEPO6v2NzRX-S2pzvrSMb2mTdQ5IPG4fz5IsTs",
+      "revoked": false,
+      "signingKey": "1R4zqPxG_GZxebVBUwPWWYQtndc7d3458TNGXXTQocU"
+    }
+  ],
+  "joinCodes": {
+    "browser": "2310-2042-5331-8326",
+    "cloud": "1130-1818-1708-5750",
+    "intruder": "3992-9951-6019-0471",
+    "laptop": "0495-1735-7779-5920",
+    "mac": "5447-4373-0906-9363",
+    "old": "8276-6775-7246-6489",
+    "orphan": "7325-9950-9648-8169",
+    "phone": "9061-4046-3567-8594",
+    "stale": "9783-4659-8779-4244"
+  },
+  "lock": {
+    "by": "mac",
+    "enabled": true,
+    "generation": 2,
+    "recoveryKey": "xIQ0q9lHl5MO6sClxAX402QZEMLhrYxLrPoUhOCNWbM",
+    "rootDeviceId": "mac",
+    "seq": 3,
+    "sig": "Hl8puXO3Xs9LLNRe3uQ2ZhNqmYpOU-fqVr5wvq7A5dcXe3-2HLZsaeYty1FhK0DRo8w21rELAom6JX_Cb2NOCg"
+  },
+  "lockMessage": "halterio-account-lock-v1\nuser_01JVECTOR\n3\n2\non\nmac\nxIQ0q9lHl5MO6sClxAX402QZEMLhrYxLrPoUhOCNWbM\nmac",
+  "readmit": {
+    "approval": {
+      "deviceId": "mac",
+      "generation": 2,
+      "sig": "FagBWODMD23YlXBOJou1C9A5cJhU7qDG9VofZQTfW8-QDTRHQs_FPqfE_ykbbMD9BG-6nON36_Esm75BwFIkBA"
+    },
+    "message": "halterio-account-approve-v1\nuser_01JVECTOR\n2\nmac\nphone\nphone\natZo44abrMrFx6Ncun59sbRFudeu52lHfnWXVRQcSwE\nw_z93QHRJHmGq5CP7GtQSdjACWB63tVdoC3R7UCA5o0\n2",
+    "subject": {
+      "admission": 2,
+      "deviceId": "phone",
+      "kind": "phone",
+      "publicKey": "atZo44abrMrFx6Ncun59sbRFudeu52lHfnWXVRQcSwE",
+      "signingKey": "w_z93QHRJHmGq5CP7GtQSdjACWB63tVdoC3R7UCA5o0"
+    }
+  },
+  "recovery": {
+    "code": "GJWC-XD5J-9GT7-C24X-VRKZ-XEC7",
+    "publicKey": "xIQ0q9lHl5MO6sClxAX402QZEMLhrYxLrPoUhOCNWbM",
+    "typed": "gjwc xd5j 9gt7 c24x vrkz xec7"
+  },
+  "revocation": {
+    "admission": 1,
+    "by": "mac",
+    "deviceId": "old",
+    "message": "halterio-account-revoke-v1\nuser_01JVECTOR\nold\n1\nmac",
+    "sig": "J4c1WUitu6_g7n4c_HjkapNpwGd-NOV15ont11c3lkEjDRu5-_kZ1hV1DukKnjJiUgltIgb2Q3eVncL_-mcPDQ"
+  },
+  "signingSeeds": {
+    "browser": "ea88a455e174dd1a348f60e8a50518db193eb3154c87b9a54d259f6d338abca6",
+    "intruder": "aa18d585ab7d7a98fe42140b4ddb2a96035d06397537f9cb592d9987c7fe1e82",
+    "laptop": "a4c854c43bdb073b113a0c0ab6174f9a69b65040b84925f5eae805988b2ed550",
+    "mac": "85ea5b95f60eb1f1c406244206966ef852ff81b117c19279bb03ccf09365bdd8",
+    "old": "c39f7393bf95ec19bcad03fabb9fd71c0ff5b4b36a92afe397a059fef542ab8c",
+    "orphan": "6db8f7f0e7172fcc3ff351759bdd8374c74e5104619b4d2b69c400b21a4446f0",
+    "phone": "43342746025848de73614ea7cb31f5cda8ad0f7bb9cca5dddcdb31c351d705bc",
+    "stale": "606950c981a83143b7a232fa9dacccb9114dfa3c00610a236a95656cf8d467a9"
+  },
+  "userId": "user_01JVECTOR"
+}

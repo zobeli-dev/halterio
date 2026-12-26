@@ -1,0 +1,7 @@
+{
+  "id": "own-rows",
+  "name": "Own rows",
+  "description": "Sidebar rows and the session's title drawn its own way, in place of Halterio's, and a quieter new-session canvas.",
+  "version": "1.0.0",
+  "api": 1
+}

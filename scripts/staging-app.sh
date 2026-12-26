@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# This checkout's app against the staging edge: the whole stack production
+# runs (edge, vault, Durable Objects, Workflows, R2 on Cloudflare; WorkOS
+# sign-in in its test environment),
+# deployed beside production as `--env staging` (edge/wrangler.jsonc).
+# Nothing here runs on this Mac but the app, so a session, a tunnel or a
+# terminal going away stops nothing.
+#
+# The app is the dev bundle (scripts/run-macos-dev.sh) with its own data dir
+# and engine port, so it runs beside your installed Halterio. Sign in as usual;
+# Cloud and Providers → Cloud talk to staging. Cloud machines are real and are
+# made in the cloud provider account you connect in Settings → Cloud, which
+# bills you for them.
+#
+#   scripts/staging-app.sh            # build and open
+#   HALTERIO_DEV_BUILD_ONLY=1 scripts/staging-app.sh
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+: "${HALTERIO_EDGE_URL:?set HALTERIO_EDGE_URL to the staging worker (npx wrangler deploy --env staging)}"
+export HALTERIO_EDGE_URL
+export HALTERIO_DEV_DATA_DIR="${HALTERIO_DEV_DATA_DIR:-$HOME/.halterio-staging}"
+export HALTERIO_DEV_IPC_PORT="${HALTERIO_DEV_IPC_PORT:-27871}"
+# Staging signs in through WorkOS's test environment (its own users and
+# orgs), on a loopback callback of its own so it never contends with the
+# installed app's (27641). WorkOS → test → Redirects must list
+# http://127.0.0.1:27642/callback.
+: "${HALTERIO_WORKOS_CLIENT_ID:?set HALTERIO_WORKOS_CLIENT_ID to the WorkOS test environment client id}"
+export HALTERIO_WORKOS_CLIENT_ID
+export HALTERIO_CALLBACK_PORT="${HALTERIO_CALLBACK_PORT:-27642}"
+# One valid Apple Development identity by hash: several certificates share a
+# name, which `codesign` refuses as ambiguous (revoked ones are skipped).
+if [[ -z "${HALTERIO_DEV_CODESIGN_IDENTITY:-}" ]]; then
+  HALTERIO_DEV_CODESIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null |
+    awk '/Apple Development/ && !/REVOKED/ { print $2; exit }')"
+  export HALTERIO_DEV_CODESIGN_IDENTITY="${HALTERIO_DEV_CODESIGN_IDENTITY:--}"
+fi
+
+health="$(curl -fsS --max-time 10 "$HALTERIO_EDGE_URL/health" || true)"
+case "$health" in
+  *'"ok":true'*) ;;
+  *) echo "staging edge not answering at $HALTERIO_EDGE_URL ($health)" >&2; exit 1 ;;
+esac
+echo "staging: $HALTERIO_EDGE_URL · data $HALTERIO_DEV_DATA_DIR · engine :$HALTERIO_DEV_IPC_PORT" >&2
+exec "$ROOT/scripts/run-macos-dev.sh" "$@"

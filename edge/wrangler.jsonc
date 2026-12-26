@@ -1,0 +1,239 @@
+{
+  // Halterio edge: per-session + per-workspace Loro sync DOs, per-device
+  // relay DOs, R2 blobs, the absorbed WorkOS auth routes, and the Cloud
+  // control plane (CloudAccount/CloudIndex DOs, per-session lifecycle Workflows,
+  // machines in each person's own cloud provider account;
+  // docs/design/cloud-providers.md) in front of the vault.
+  // Design: loro-sessions §2 (topology), §3 (persistence), §6.1 (diff
+  // sidecar), §8 (device-room streams), §1.2 (R2 attachments), §3.3 (R2
+  // backups); ARCHITECTURE.md §6.
+  // NOTE: Durable Object storage is bound to the script name — never rename
+  // the worker once deployed, or every session/registry/chat room is orphaned.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Deploy (docs/guides/self-hosting-edge.md): vault first, then
+  // `npx wrangler deploy [--env staging]`.
+  "name": "halterio-edge",
+  "account_id": "d9f2594b1c577f2c3563010f7034bfb1",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-07-01",
+  // Served on api.halterio.com (halterio.com's zone is on this account) and
+  // on its workers.dev name, which every release up to 0.6.x has built in:
+  // keep workers_dev on, or those installs lose sign-in, sync and updates.
+  // Both names reach the same Worker and Durable Objects.
+  "workers_dev": true,
+  "routes": [{ "pattern": "api.halterio.com", "custom_domain": true }],
+  // Serve src/install.sh as a string (the /install.sh route).
+  "rules": [{ "type": "Text", "globs": ["**/*.sh"], "fallthrough": true }],
+  // loro-crdt's default entry loads its WASM via URL fetch, which workerd
+  // cannot do at runtime; the base64 entry inlines the module instead.
+  "alias": {
+    "loro-crdt": "loro-crdt/base64"
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "SESSION_ROOMS", "class_name": "SessionRoom" },
+      { "name": "DEVICE_ROOMS", "class_name": "DeviceRoom" },
+      { "name": "PREVIEW_ROOMS", "class_name": "PreviewRoom" },
+      { "name": "REGISTRY_ROOMS", "class_name": "RegistryRoom" },
+      { "name": "CHAT_ROOMS", "class_name": "ChatRoom" },
+      // Cloud control plane (docs/design/cloud-device.md):
+      // cloud1/{orgId}/{userId} — the account, its projects, and every
+      // session's machine (own sandbox, runner key, lifecycle).
+      { "name": "CLOUD_ACCOUNTS", "class_name": "CloudAccount" },
+      // index1 — every user who ever had Cloud (the hourly walk).
+      { "name": "CLOUD_INDEX", "class_name": "CloudIndex" },
+      // bot1 — the Halterio bot's identity links, sealed Linear app tokens
+      // and task → account (src/bot/bot-index.ts). Idle unless BOT_INTAKE=on.
+      { "name": "BOT_INDEX", "class_name": "BotIndex" }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["SessionRoom", "DeviceRoom"]
+    },
+    {
+      // Workspace registry (docs/registry-sync.md) — the row-table sidebar
+      // sync that replaces the Loro workspace doc rooms.
+      "tag": "v2",
+      "new_sqlite_classes": ["RegistryRoom"]
+    },
+    {
+      // chat2 session rooms (docs/chat2-sync.md) — dumb log relays that
+      // replace SessionRoom's loro-aware s2 rooms.
+      "tag": "v3",
+      "new_sqlite_classes": ["ChatRoom"]
+    },
+    { "tag": "v4", "new_sqlite_classes": ["PreviewRoom"] },
+    { "tag": "v5", "new_sqlite_classes": ["CloudAccount", "CloudIndex"] },
+    // The Halterio bot (docs/design/halterio-bot.md §11).
+    { "tag": "v6", "new_sqlite_classes": ["BotIndex"] }
+  ],
+  // Cloud device lifecycle (src/cloud/workflows.ts). Workflow names are
+  // account-wide: the dev/test wrangler configs must never reuse them.
+  "workflows": [
+    { "name": "halterio-cloud-provision", "binding": "CLOUD_PROVISION", "class_name": "ProvisionWorkflow" },
+    { "name": "halterio-cloud-wake", "binding": "CLOUD_WAKE", "class_name": "WakeWorkflow" },
+    { "name": "halterio-cloud-sleep", "binding": "CLOUD_SLEEP", "class_name": "SleepWorkflow" },
+    { "name": "halterio-cloud-delete", "binding": "CLOUD_DELETE", "class_name": "DeleteWorkflow" },
+    { "name": "halterio-cloud-computer", "binding": "CLOUD_COMPUTER", "class_name": "ComputerWorkflow" },
+    // Cloud sandboxes (src/cloud/sandboxes.ts, sandbox-workflow.ts).
+    { "name": "halterio-cloud-sandbox", "binding": "CLOUD_SANDBOX", "class_name": "SandboxWorkflow" }
+  ],
+  // The credential vault (edge/vault, deployed by its own job BEFORE this
+  // worker: a service binding to a missing worker fails the deploy). It has
+  // no routes; this binding is the only way in.
+  "services": [{ "binding": "VAULT", "service": "halterio-vault", "entrypoint": "VaultApi" }],
+  // Hourly: each Cloud account's alarm backstop, and a daily orphan scan of
+  // Halterio's own Boat account (00:17 UTC; src/cloud/cron.ts).
+  "triggers": { "crons": ["17 * * * *"] },
+  // Limits per caller address and minute (src/rate-limits.ts): on the routes
+  // that answer before a sign-in is checked, and on making workspaces. The web
+  // app's server signs everyone in from one address, so these are far above
+  // what one person needs. The namespace ids are ours to choose and must be
+  // unique in the account.
+  "ratelimits": [
+    { "name": "RATE_SIGN_IN", "namespace_id": "4101", "simple": { "limit": 600, "period": 60 } },
+    { "name": "RATE_WORKSPACES", "namespace_id": "4102", "simple": { "limit": 30, "period": 60 } }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "BLOBS",
+      "bucket_name": "halterio-blobs"
+    },
+    {
+      // Release artifacts for /releases/* (curl-install + dmg downloads).
+      "binding": "RELEASES",
+      "bucket_name": "halterio-releases"
+    }
+  ],
+  "vars": {
+    // WorkOS AuthKit client id (Production environment) — JWTs verified
+    // against its JWKS. Set AUTH_MODE=dev locally to
+    // accept bearer==userId. WORKOS_API_KEY is a wrangler secret
+    // (`wrangler secret put WORKOS_API_KEY`) powering the /auth/* routes.
+    // Session push notifications (registry-room.ts) need two more secrets:
+    // `wrangler secret put APNS_KEY_P8` (the AuthKey_XXXX.p8 file's contents)
+    // and `wrangler secret put APNS_KEY_ID`. Unset ⇒ decided and logged on
+    // /registry/:org/stats, not sent.
+    //
+    // Cloud device secrets (unset ⇒ /cloud answers `available: false`):
+    //   BOAT_API_KEY            Halterio's own Boat account, for the machines
+    //                           made there before people connected their own
+    //                           (start, stop, delete, exec, list). Nothing new
+    //                           is made on it; delete it once it is empty.
+    //   BOAT_BASE_SHARE         share code of the prepared Boat image
+    //                           (scripts/build-base-image.sh). Unset ⇒ a plain
+    //                           machine and a full install.
+    //   RUNNER_JWT_PRIVATE_KEY  ES256 private JWK (JSON) that signs runner JWTs
+    //   RUNNER_JWT_PUBLIC_KEY   the matching public JWK (JSON); add a "kid" to
+    //                           rotate later
+    // The Halterio bot (src/bot/, docs/design/halterio-bot.md §11), off
+    // unless the var BOT_INTAKE is "on". Its secrets:
+    //   LINEAR_BOT_CLIENT_ID      the Linear OAuth app "Halterio" (public,
+    //   LINEAR_BOT_CLIENT_SECRET  actor app), callback <edge>/bot/linear/callback
+    //   LINEAR_BOT_WEBHOOK_SECRET its webhook (<edge>/bot/linear/webhook,
+    //                             Agent session events)
+    //   GITHUB_APP_WEBHOOK_SECRET the Halterio GitHub App's webhook
+    //                             (<edge>/bot/github/webhook; Issue comment,
+    //                             Pull request review comment)
+    // Optional vars: GITHUB_APP_SLUG (`@<slug>` summons the bot too),
+    // BOT_CONNECT_URL (where people link; default
+    // https://app.halterio.com/settings/integrations).
+    // Optional var CLOUD_EDGE_URL overrides the origin session engines are
+    // pointed at (default: the origin of the request that created the session).
+    "WORKOS_CLIENT_ID": "client_01M5VYEARPK8GTADHY01FMACQX",
+    "AUTH_MODE": "workos",
+    // How long idle machines run, how many agents may run and how long a
+    // stopped sandbox is kept is each person's setting (src/cloud/cloud-use.ts),
+    // not a var.
+    // Optional CLOUD_TTL_SECONDS: machine auto-stop, seconds. Unset: idle
+    // stops are ours, and an account whose provider insists on auto-stop gets
+    // the longest it takes, pushed out while the machine is to stay up.
+    // Session machine size: small · default · large.
+    "CLOUD_MACHINE": "default",
+    // The cloud providers people may connect: "boat", and later others, by
+    // spaces. Only ones that passed the live check
+    // (docs/design/cloud-providers.md §8). To withdraw one, take it out here
+    // and deploy; never roll back to an edge older than 0.13.0 (§9).
+    "CLOUD_PROVIDERS": "boat",
+    // Where the end of a provider's browser sign-in may return to (the web
+    // app); without it, it ends on this edge's own page.
+    "CLOUD_RETURN_ORIGINS": "https://app.halterio.com",
+    "BOAT_API_BASE": "https://boat.dev/api/v1",
+    // Where session engines reach the edge when no request names it (a wake
+    // that re-provisions a session whose first provision failed).
+    "CLOUD_EDGE_URL": "https://api.halterio.com",
+    // Apps up to 0.13.0 do not say which GitHub repositories a Cloud computer
+    // may reach. Until this day (UTC) it may still name them itself, so many a
+    // day; from then on it gets only what an app allowed (C-02).
+    "OPEN_COMPUTER_REPOS_UNTIL": "2027-02-28",
+    // github.com/apps/halterio: `@halterio` summons the bot (off until BOT_INTAKE=on).
+    "GITHUB_APP_SLUG": "halterio"
+  },
+  // Staging: the whole stack beside production on this account — its own
+  // Workers, Durable Objects, R2 buckets and Workflows (Workflow names are
+  // account-wide, hence the prefix), WorkOS's test environment (its own
+  // users and orgs). Deploy: `npx wrangler deploy --env staging` (vault first).
+  // Secrets: as production's Cloud list above, set with `--env staging`.
+  "env": {
+    "staging": {
+      "name": "halterio-edge-staging",
+      // Also on its workers.dev name.
+      "workers_dev": true,
+      "routes": [{ "pattern": "api-staging.halterio.com", "custom_domain": true }],
+      "durable_objects": {
+        "bindings": [
+          { "name": "SESSION_ROOMS", "class_name": "SessionRoom" },
+          { "name": "DEVICE_ROOMS", "class_name": "DeviceRoom" },
+          { "name": "PREVIEW_ROOMS", "class_name": "PreviewRoom" },
+          { "name": "REGISTRY_ROOMS", "class_name": "RegistryRoom" },
+          { "name": "CHAT_ROOMS", "class_name": "ChatRoom" },
+          { "name": "CLOUD_ACCOUNTS", "class_name": "CloudAccount" },
+          { "name": "CLOUD_INDEX", "class_name": "CloudIndex" },
+          { "name": "BOT_INDEX", "class_name": "BotIndex" }
+        ]
+      },
+      "workflows": [
+        { "name": "halterio-staging-cloud-provision", "binding": "CLOUD_PROVISION", "class_name": "ProvisionWorkflow" },
+        { "name": "halterio-staging-cloud-wake", "binding": "CLOUD_WAKE", "class_name": "WakeWorkflow" },
+        { "name": "halterio-staging-cloud-sleep", "binding": "CLOUD_SLEEP", "class_name": "SleepWorkflow" },
+        { "name": "halterio-staging-cloud-delete", "binding": "CLOUD_DELETE", "class_name": "DeleteWorkflow" },
+        { "name": "halterio-staging-cloud-computer", "binding": "CLOUD_COMPUTER", "class_name": "ComputerWorkflow" },
+        { "name": "halterio-staging-cloud-sandbox", "binding": "CLOUD_SANDBOX", "class_name": "SandboxWorkflow" }
+      ],
+      "services": [{ "binding": "VAULT", "service": "halterio-vault-staging", "entrypoint": "VaultApi" }],
+      "triggers": { "crons": ["17 * * * *"] },
+      "ratelimits": [
+        { "name": "RATE_SIGN_IN", "namespace_id": "4201", "simple": { "limit": 600, "period": 60 } },
+        { "name": "RATE_WORKSPACES", "namespace_id": "4202", "simple": { "limit": 30, "period": 60 } }
+      ],
+      "r2_buckets": [
+        { "binding": "BLOBS", "bucket_name": "halterio-staging-blobs" },
+        { "binding": "RELEASES", "bucket_name": "halterio-staging-releases" }
+      ],
+      "vars": {
+        // WorkOS Staging environment (sandbox: its own users and orgs).
+        "WORKOS_CLIENT_ID": "client_01M5VYE9FWA2S6P0382VX2AC3K",
+        "AUTH_MODE": "workos",
+        "CLOUD_MACHINE": "default",
+        "CLOUD_PROVIDERS": "boat",
+        // The staging web app, and one run locally against staging.
+        "CLOUD_RETURN_ORIGINS": "https://halterio-app-staging.up.railway.app http://localhost:3000",
+        "CLOUD_EDGE_URL": "https://api-staging.halterio.com",
+        "OPEN_COMPUTER_REPOS_UNTIL": "2027-02-28",
+        "BOAT_API_BASE": "https://boat.dev/api/v1",
+        // Staging has no releases of its own: Cloud computers install the
+        // production edge's.
+        "CLOUD_RELEASES_URL": "https://api.halterio.com",
+        // The Halterio bot (src/bot/) is on here for the live run before
+        // production; the app is github.com/apps/halterio.
+        "BOT_INTAKE": "on",
+        "GITHUB_APP_SLUG": "halterio"
+      }
+    }
+  },
+  "observability": {
+    "enabled": true
+  }
+}

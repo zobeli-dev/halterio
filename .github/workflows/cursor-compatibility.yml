@@ -1,0 +1,43 @@
+name: Cursor compatibility
+on:
+  # Manual only until plan task F2 brings this workflow up (docs/IMPLEMENTATION_PLAN.md).
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  cursor-compatibility:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Dependency updater validation
+        run: python3 scripts/test-update-cursor-sdk.py
+      - name: Install the exact SDK selected by this engine
+        run: |
+          # As the app installs it: from the lockfile built into it.
+          cp -r crates/harness/src/adapter_locks/cursor__sdk "$RUNNER_TEMP/cursor-sdk-contract"
+          npm ci --prefix "$RUNNER_TEMP/cursor-sdk-contract" --ignore-scripts --no-audit --no-fund
+      - name: Actual SDK token expiry, stream invalidation, and transient auth recovery
+        run: node scripts/test-cursor-sdk-auth.mjs "$RUNNER_TEMP/cursor-sdk-contract/node_modules/@cursor/sdk"
+
+  # The Rust half (harness compatibility, steering, session recovery, durable
+  # commands, message delivery, native Pi RPC) is part of the `core-tests` job
+  # of ui-tests.yml, which already runs on pull requests and on main with a
+  # superset of this workflow's paths. Run it here only for the callers that
+  # do not get that: release.yml (tag push), cursor-sdk-update.yml (manual
+  # dispatch on the update branch) and manual runs.
+  rust-tests:
+    if: ${{ github.event_name != 'pull_request' && !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/linux-ci
+        with:
+          rust-cache: core # saved by core-tests in ui-tests.yml
+      - name: Harness, engine, sync, update, doc and preview tests
+        run: scripts/ci/test-core.sh

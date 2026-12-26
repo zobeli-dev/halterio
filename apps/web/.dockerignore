@@ -1,0 +1,7 @@
+node_modules
+dist
+.vite
+*.tsbuildinfo
+**/*.md
+.DS_Store
+server/test

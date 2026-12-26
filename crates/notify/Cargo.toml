@@ -1,0 +1,23 @@
+[package]
+name = "halterio-notify"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tracing.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc = "0.2"
+
+# Banners with a click action and the launcher count over the session bus.
+# The same zbus (async-io, no Tokio) the UI already links through ashpd/atspi.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5.13", default-features = false, features = ["async-io", "blocking-api"] }
+
+# Toasts (WinRT) and the taskbar overlay (ITaskbarList3); the windows 0.61
+# that gpui_windows and the UI already link.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-registry = "0.5"

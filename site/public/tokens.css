@@ -1,0 +1,42 @@
+:root {
+  --space-3xs: 2px; --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px; --space-3xl: 96px; --space-4xl: 144px;
+  --text-xs: 0.8125rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.25rem; --text-xl: 1.5625rem; --text-2xl: 1.953rem; --text-3xl: 2.441rem;
+  --text-display-s: clamp(2.25rem, 4vw + 0.5rem, 3.75rem); --text-display: clamp(2.75rem, 5vw + 1rem, 5.25rem);
+  --text-section: clamp(2rem, 2.5vw + 1rem, 3.5rem); --text-title: clamp(1.25rem, 0.75vw + 0.875rem, 1.625rem); --text-lead: clamp(1.125rem, 0.35vw + 1rem, 1.375rem);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0); --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-micro: 120ms; --dur-short: 220ms; --dur-long: 420ms;
+  --color-error: oklch(76% 0.15 27); --color-success: oklch(76% 0.13 150);
+  --container: 1440px; --gutter: 64px; --gap-columns: 32px; --section-gap-s: 120px; --section-gap: 144px; --section-gap-l: 176px;
+  --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
+  color-scheme: dark;
+  /* Halterio Dark, "Wings" (docs/design/halterio-identity.md §2, crates/theme/src/builtins/halterio.rs): a calm
+     Dracula-like gray, not indigo (the owner's call, 2026-11-12). The page is a step deeper than anything in the
+     app (the desk the window sits on), so the product is the lightest thing on it; cards are a step up, plates two.
+     The app's own planes (--app-*) are the theme's values, for the live window and the fragments. */
+  --color-paper: #0b0b0d; --color-paper-2: #141417; --color-paper-3: #1c1c20;
+  --app-bg: #21222c; --app-shell: #282a36; --app-card: #2e303d; --app-raised: #3b3e4f; --app-input: #323442;
+  --color-ink: #fafafa; --color-ink-2: #c3c3ca; --color-muted: #a0a0aa; --color-faint: #8e8e99;
+  --color-rule: rgb(255 255 255 / 0.08); --color-rule-2: rgb(255 255 255 / 0.15);
+  /* Amber is the accent (focus, caret, selection, "yours"); the primary action is one flat amber plate with Ink on it,
+     a step lighter on hover and darker while pressed. Never a gradient. */
+  --color-accent: #ff9f23; --color-accent-ink: #0d0f3a; --color-focus: #ff9f23;
+  --color-plate: #ff9f23; --color-plate-hover: #ffac42; --color-plate-pressed: #f98c00; --color-on-plate: #0d0f3a;
+  /* Periwinkle, the second brand hue: eyebrows, links, ticks, tags. Never for actions. */
+  --color-second: #a5b4fc; --color-second-wash: rgb(165 180 252 / 0.16); --color-on-second: #0d0f3a;
+  /* A quiet gray step for the closing band: the app's card over its shell. */
+  --color-step-top: #1e1e22; --color-step-bottom: #141417;
+  --color-claude: oklch(67% 0.13 40); --color-warning: oklch(85% 0.16 95);
+  /* The three states an agent can be in. Amber is "Needs you" and nothing else; periwinkle is "Running". */
+  --color-needs: #fdba0c; --color-running: #a5b4fc; --color-done: #5fd3a0; --color-failed: #f58a8a;
+  /* The app's floats, for the product surfaces and the nav pill */
+  --color-frost: rgb(11 11 13 / 0.85); --color-frost-line: oklch(100% 0 0 / 0.09); --color-wash-1: oklch(100% 0 0 / 0.04); --color-wash-2: oklch(100% 0 0 / 0.08); --color-wash-3: oklch(100% 0 0 / 0.12);
+  --color-shade: rgb(13 14 18 / 0.7);
+  --font-display: "Hanken Grotesk", ui-sans-serif, system-ui, sans-serif; --font-body: "Hanken Grotesk", ui-sans-serif, system-ui, sans-serif; --font-outlier: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  /* Doto: figures drawn in dots, like the working wings. Only for the few numbers the page counts out loud. */
+  --font-dots: "Doto", "JetBrains Mono", ui-monospace, monospace;
+  --radius-card: 16px; --radius-inner: 10px; --radius-pill: 999px; --radius-btn: 10px; --rule-hair: 1px; --shadow-card: none;
+  /* Tuned for Hanken Grotesk: it sets tighter than Geist and its Medium is lighter at display sizes. Its zero is
+     narrower too (0.56em against Geist's 0.66em), so every max-width in ch was scaled by about 1.15 to keep the measure. */
+  --tracking-display: -0.03em; --display-weight: 600;
+  --blur: blur(40px) saturate(1.6);
+}

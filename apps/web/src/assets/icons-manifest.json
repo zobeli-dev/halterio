@@ -1,0 +1,48 @@
+{
+  "source": "crates/ui/assets/icons/*.svg (IBM Carbon, @carbon/icons 11.92.0); the ones used here are copied unchanged",
+  "destination": "apps/web/public/icons/",
+  "render": "inline <svg> or CSS mask; every glyph paints with currentColor",
+  "fixedColor": [],
+  "sidebar": {
+    "nav.newSession": "pen-new-square", "nav.automations": "clock-circle", "nav.pullRequests": "pull-request", "nav.codeReview": "checklist",
+    "projectFilter": "folder", "row.branch": "git-branch", "row.done": "check", "row.settle": "check", "row.reopen": "archive-up-minimalistic",
+    "row.remoteDevice": "remote-server", "row.cloudMachine": "cloud", "row.automationRun": "clock-circle", "row.pin": "pin",
+    "section.options": "more-horizontal", "section.add": "plus", "section.chevron": "alt-arrow-down",
+    "footer.usage": "gauge", "footer.settings": "settings", "footer.agentUpdate": "download", "footer.signOut": "logout-2", "offline": "wifi-off"
+  },
+  "titlebar": {
+    "back": "arrow-left", "forward": "arrow-right", "newSession": "plus", "sidebarOptions": "more-horizontal",
+    "toggleFiles": "folder-tree", "expandPane": "expand-arrows", "collapsePane": "collapse-arrows",
+    "drawnInCode": ["sidebar toggle (icons.rs sidebar_glyph)", "right pane toggle (sidebar_glyph right=true)", "terminal toggle (bottom_panel_glyph)", "session details (corner_card_glyph)"]
+  },
+  "composer": {
+    "attach": "paperclip", "send": "arrow-up", "stop": "(11px rounded square drawn in code)", "dictate": "microphone", "dictateOff": "microphone-off", "cancel": "close",
+    "chip.project": "folder", "chip.checkoutLocal": "folder", "chip.checkoutWorktree": "worktree", "chip.cloud": "cloud", "chip.branch": "git-branch", "chip.caret": "alt-arrow-down",
+    "picker.search": "magnifer", "picker.starred": "star-bold", "picker.star": "star", "picker.fast": "fast-tier", "picker.fastOn": "fast-tier-bold", "picker.back": "alt-arrow-left", "picker.check": "check",
+    "queue.drag": "queue-drag-handle", "queue.send": "queue-send", "queue.check": "queue-check", "queue.remove": "queue-close", "queue.attachment": "queue-paperclip", "todo": "checklist"
+  },
+  "toolChips": {
+    "exec": "terminal", "readFile": "document", "applyPatch": "document", "writeFile": "document-add", "editFile": "pen", "search": "magnifer", "glob": "folder-with-files",
+    "webFetch": "global", "webSearch": "global", "todo": "checklist", "agent": "bot", "mcp": "widget", "unknown": "widget",
+    "cloudSetup": "cloud", "cloudClone": "git-branch", "groupChevron": "alt-arrow-down", "opensElsewhere": "arrow-up-right",
+    "question": "chat-round-line", "result.done": "check", "result.blocked": "danger-triangle", "result.failed": "close-circle", "copy": "copy", "wrap": "wrap-text"
+  },
+  "status": { "done": "check", "warning": "danger-triangle", "error": "close-circle", "info": "info-circle", "offline": "wifi-off", "working": "(2x3 pixel glyph drawn in code, loaders.rs mini_glyph_spinner)" },
+  "rightPaneTabs": {
+    "file": "document", "diff": "list", "history": "git-branch", "sideChat": "chat-round-line", "subagent": "bot", "terminal": "terminal", "browser": "globe", "page": "globe",
+    "pullRequest": "pull-request", "pullRequestDraft": "pull-request-draft", "computer": "laptop", "design": "widget", "simulators": "smartphone", "sandbox": "sandbox", "picker": "plus", "close": "close",
+    "diff.split": "split-columns", "diff.wrap": "wrap-text", "diff.foldAll": "fold-vertical", "diff.refresh": "refresh", "diff.discard": "trash-bin-minimalistic"
+  },
+  "agentMarks": {
+    "claudeCode": { "file": "claude-mark", "tint": "#D97757" }, "codex": { "file": "openai-mark" }, "cursor": { "file": "cursor-mark" }, "devin": { "file": "devin-mark" },
+    "grok": { "file": "grok-mark" }, "hermes": { "file": "hermes-mark" }, "pi": { "file": "pi-mark" }, "opencode": { "file": "opencode-mark" }, "antigravity": { "file": "antigravity-mark" }, "copilot": { "file": "copilot-mark" }, "oh-my-pi": { "file": "oh-my-pi-mark" },
+    "mock": { "file": "claude-mark", "tint": "#D97757" }
+  },
+  "serviceMarks": ["github-mark", "slack-mark", "linear-mark", "sentry-mark", "notion-mark", "vscode-mark", "zed-mark"],
+  "brand": {
+    "mono": "crates/ui/assets/icons/halterio-logo.svg -> apps/web/public/icons/halterio-logo.svg (currentColor, viewBox 150 30 1130 980)",
+    "color": "dist/halterio-mark.svg -> apps/web/public/brand/halterio-mark.svg (orange gradient butterfly H)",
+    "tile": "dist/halterio.svg -> apps/web/public/brand/halterio-tile.svg (1024 navy tile app icon)",
+    "favicons": "site/public/favicon.ico, apple-touch-icon.png, assets/icon-16|32|180|192|512.png -> apps/web/public/brand/"
+  }
+}

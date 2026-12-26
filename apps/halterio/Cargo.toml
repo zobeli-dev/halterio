@@ -1,0 +1,70 @@
+[package]
+name = "halterio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Shared by both binaries; the UI is referenced only by `halterio`, so the
+# background engine links without it.
+[lib]
+name = "halterio_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "halterio"
+path = "src/main.rs"
+
+[[bin]]
+name = "halterio-engine"
+path = "src/bin/halterio-engine.rs"
+
+# The engine's macOS menu bar icon (shipped in Contents/Helpers).
+[[bin]]
+name = "halterio-menubar"
+path = "src/bin/halterio-menubar.rs"
+
+[dependencies]
+halterio-engine.workspace = true
+halterio-proto.workspace = true
+chrono.workspace = true
+halterio-rpc.workspace = true
+halterio-remote.workspace = true
+halterio-ui.workspace = true
+# `halterio transcribe-worker`: Parakeet for recordings a phone sends (already linked through halterio-ui).
+halterio-voice = { path = "../../crates/voice" }
+halterio-update.workspace = true
+halterio-mcp.workspace = true
+# `halterio sessions log --follow` folds transcript frames (already linked through halterio-mcp).
+halterio-doc.workspace = true
+# `halterio triage` redacts its bundle with the harnesses' redactor (already linked through the engine).
+halterio-harness.workspace = true
+halterio-notify.workspace = true
+halterio-tray.workspace = true
+tokio.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+# `halterio automations deliver` sends the body as base64 (already in the tree).
+base64 = "0.22"
+libc.workspace = true
+# `halterio remote pair` draws the offer as a terminal QR (core only, no image).
+qrcode = { version = "0.14", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+# The custom allocator is macOS-only (see main.rs): glibc measured flat on the
+# same streaming/scroll workloads, so Linux keeps the system allocator.
+[target.'cfg(target_os = "macos")'.dependencies]
+mimalloc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+uuid.workspace = true
+
+[build-dependencies]
+embed-resource = "3.0.11"

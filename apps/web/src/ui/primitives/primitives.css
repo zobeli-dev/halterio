@@ -1,0 +1,742 @@
+/* Primitives. Anatomy from specs/theme-assets.md §3; values are tokens from tokens.css. */
+
+/* ── Icon ── */
+.icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
+.icon > svg {
+  width: 100%;
+  height: 100%;
+}
+.agent-mark {
+  opacity: 0.8;
+}
+.agent-mark-claude {
+  color: var(--claude-brand);
+  opacity: 1;
+}
+
+/* ── Button: padding 12 × 6, radius 8, 13px ── */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--radius-row);
+  font-size: var(--text-13);
+  line-height: 18px;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-hover) var(--ease-tailwind),
+    color var(--dur-hover) var(--ease-tailwind),
+    opacity var(--dur-hover) var(--ease-tailwind);
+}
+.btn-sm {
+  padding: 3px 8px;
+  border-radius: var(--radius-chip);
+  font-size: var(--text-12);
+}
+.btn:disabled {
+  opacity: 0.45;
+}
+.btn-primary {
+  background: var(--plate);
+  color: var(--on-plate);
+  font-weight: 500;
+}
+.btn-primary:hover:not(:disabled) {
+  background: var(--plate-hover);
+}
+.btn-primary:active:not(:disabled) {
+  background: var(--plate-pressed);
+}
+.btn-danger {
+  background: var(--danger);
+  color: #fff;
+  font-weight: 500;
+}
+.btn-danger:hover:not(:disabled) {
+  opacity: 0.9;
+}
+.btn-ghost {
+  color: var(--text-muted);
+}
+.btn-ghost:hover:not(:disabled) {
+  background: var(--ink-06);
+  color: var(--text);
+}
+.btn-subtle {
+  background: var(--ink-06);
+  color: var(--text);
+}
+.btn-subtle:hover:not(:disabled) {
+  background: var(--ink-10);
+}
+.btn:focus-visible {
+  outline-offset: 2px;
+}
+
+/* ── IconButton: 28 × 28, radius 6, hover wash(0.11) ── */
+.icon-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-chip);
+  color: var(--text-muted);
+  transition:
+    background-color var(--dur-hover) var(--ease-tailwind),
+    color var(--dur-hover) var(--ease-tailwind);
+}
+.icon-btn:hover:not(:disabled) {
+  background: var(--selected);
+  color: var(--text);
+}
+.icon-btn[aria-pressed="true"] {
+  background: var(--wash-09);
+  color: var(--text);
+}
+.icon-btn:disabled {
+  opacity: 0.35;
+}
+.icon-btn-round {
+  border-radius: var(--radius-full);
+}
+.icon-btn-round:hover:not(:disabled) {
+  background: var(--ink-10);
+}
+
+/* ── Tooltip ── */
+.tooltip-anchor {
+  display: inline-flex;
+}
+.tooltip {
+  position: fixed;
+  z-index: 400;
+  max-width: 320px;
+  padding: 6px 9px;
+  border-radius: var(--radius-chip);
+  color: var(--text-popup-muted);
+  font-size: var(--text-11);
+  line-height: 15px;
+  pointer-events: none;
+  animation: float-in var(--dur-menu-in) var(--ease);
+}
+
+/* ── Popover and Menu ── */
+.popover {
+  position: fixed;
+  z-index: 300;
+  display: flex;
+  flex-direction: column;
+  min-width: 160px;
+  padding: 4px;
+  overflow: hidden;
+  font-size: var(--text-13);
+  color: var(--text);
+  animation: float-in var(--dur-menu-in) var(--ease);
+}
+.popover[data-placement^="top"] {
+  animation-name: float-in-up;
+}
+@keyframes float-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+@keyframes float-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+.menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  /* A separator's negative margins would otherwise make the list scroll sideways. */
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+  padding: 6px 8px;
+  border-radius: var(--radius-menu-item);
+  color: color-mix(in srgb, var(--text) 90%, transparent);
+  cursor: pointer;
+  user-select: none;
+}
+.menu-item:focus,
+.menu-item:focus-visible {
+  outline: none;
+  background: var(--selected);
+  color: var(--text);
+}
+.menu-item[aria-disabled="true"] {
+  opacity: 0.45;
+}
+.menu-item-danger {
+  color: var(--danger-muted);
+}
+.menu-item-icon {
+  color: var(--text-popup-muted);
+}
+.menu-item-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.menu-item-desc {
+  color: var(--text-popup-faint);
+  font-size: var(--text-11);
+  line-height: 15px;
+}
+.menu-item-hint {
+  flex: none;
+  color: var(--text-popup-faint);
+  font-size: var(--text-11);
+}
+.menu-item-check {
+  flex: none;
+  color: var(--text-popup-muted);
+}
+.menu-heading {
+  padding: 6px 8px 4px;
+  color: var(--text-popup-muted);
+  font-size: var(--text-10);
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.menu-separator {
+  height: 1px;
+  margin: 2px -4px;
+  background: var(--hairline-07);
+}
+.menu-empty {
+  padding: 10px 8px;
+  color: var(--text-popup-muted);
+}
+
+/* ── Dialog ── */
+.dialog-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 350;
+  display: grid;
+  /* One column no wider than the screen, so a dialog's max-width: 100% holds on a phone. */
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  padding: 16px;
+  background: var(--scrim);
+  animation: fade-in var(--dur-dialog-in) var(--ease-out);
+}
+.dialog {
+  max-width: 100%;
+  padding: 20px;
+  animation: dialog-in var(--dur-dialog-in) var(--ease-out);
+}
+.dialog-title {
+  font-size: var(--text-15);
+  font-weight: 600;
+  line-height: 20px;
+}
+.dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 8px;
+  color: var(--text-muted);
+  font-size: var(--text-13);
+  line-height: var(--leading-dialog);
+}
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+}
+
+/* ── Toast ── */
+.toast-host {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 380;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-end;
+  pointer-events: none;
+}
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 420px;
+  padding: 10px 12px;
+  font-size: var(--text-13);
+  line-height: 18px;
+  pointer-events: auto;
+  animation: float-in-up var(--dur-dialog-in) var(--ease-out);
+}
+.toast-danger .toast-message {
+  color: var(--danger-muted);
+}
+
+/* ── ScrollArea ── */
+.scroll-area {
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.scroll-area[data-fade] {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--fade-top),
+    #000 calc(100% - var(--fade-bottom)),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--fade-top),
+    #000 calc(100% - var(--fade-bottom)),
+    transparent
+  );
+}
+
+/* ── Resizer: a hairline with a wide grab area ── */
+.resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 20;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.resizer-right {
+  right: -5px;
+}
+.resizer-left {
+  left: -5px;
+}
+.resizer::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 1px;
+  background: transparent;
+  content: "";
+  transition: background-color var(--dur-hover) var(--ease-tailwind);
+}
+.resizer:hover::after,
+.resizer:focus-visible::after,
+body.is-resizing .resizer:active::after {
+  background: var(--border-strong);
+}
+.resizer:focus-visible {
+  outline: none;
+}
+body.is-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+/* ── TextField ── */
+.field-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.field-label {
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  font-weight: 500;
+}
+.field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--hairline-08);
+  background: var(--ink-04);
+  transition: border-color var(--dur-hover) var(--ease-tailwind);
+}
+.field:focus-within {
+  border-color: var(--accent);
+}
+.field-md {
+  padding: 8px 12px;
+  border-radius: var(--radius-row);
+  font-size: var(--text-14);
+}
+.field-sm {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-chip);
+  background: var(--ink-035);
+  font-size: var(--text-11-5);
+}
+.field-bare {
+  height: 40px;
+  padding: 0 10px;
+  border: 0;
+  border-bottom: 1px solid var(--hairline-08);
+  border-radius: 0;
+  background: none;
+  font-size: var(--text-13);
+}
+.field-icon {
+  color: var(--text-muted);
+}
+.field-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  caret-color: var(--caret);
+}
+
+/* ── SegmentedControl ── */
+.segmented {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-row);
+  background: var(--ink-05);
+}
+.segmented-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: var(--radius-chip);
+  color: var(--text-muted);
+  font-size: var(--text-13);
+  line-height: 18px;
+  transition:
+    background-color var(--dur-hover) var(--ease-tailwind),
+    color var(--dur-hover) var(--ease-tailwind);
+}
+.segmented-option:hover {
+  color: var(--text);
+}
+.segmented-option[aria-checked="true"] {
+  background: var(--wash-12);
+  color: var(--text);
+  font-weight: 500;
+}
+
+/* ── Spinner and the working wings ── */
+.spinner {
+  display: inline-block;
+  flex: none;
+  border: 1.5px solid var(--ink-16);
+  border-top-color: var(--text-muted);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/*
+ * The working wings (Wings.tsx; desktop loaders/wings.rs + motion/wings.rs): the mark as a
+ * 5 × 5 dot matrix. Slots: glyph 10 × 10 (2 px pitch), square 12.5 × 12.5 (2.5 px pitch).
+ * One number drives a beat: --wings-fold, 0 open → 1 folded → 0 over 1.4 s, a raised cosine
+ * (ease-in-out-sine on each half). The dots do not move. From the fold, as in
+ * motion::wing_dot_light: the light reaches 1.2 − 0.7 × fold wing spans from the centre
+ * line with an edge 0.4 wide, so a dot `u` spans out is lit (reach − u) / 0.4 + ½, clamped;
+ * its opacity runs from the 0.16 floor to 1. The middle column is always lit, the inner
+ * column (u = ½) 2.25 − 1.75 × fold, the tips (u = 1) 1 − 1.75 × fold.
+ * Rows take the glyph tones, light at the top through mid to deep at the bottom.
+ * Wings.tsx puts the beat on the document clock; --wings-delay only offsets it (test sheets).
+ */
+@property --wings-fold {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+.wings {
+  /* The resting value, for browsers that ignore @property (an unregistered property has none). */
+  --wings-fold: 0;
+  --wings-light: var(--glyph-light);
+  --wings-mid: var(--glyph-mid);
+  --wings-deep: var(--glyph-deep);
+  display: inline-block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  line-height: 0;
+  vertical-align: middle;
+  animation: wings-beat 1.4s cubic-bezier(0.37, 0, 0.63, 1) var(--wings-delay, 0ms) infinite;
+}
+.wings-square {
+  width: 12.5px;
+  height: 12.5px;
+}
+/* mono_tones: one tint, the lower half a little lighter in weight. */
+.wings-mono {
+  --wings-light: currentColor;
+  --wings-mid: currentColor;
+  --wings-deep: color-mix(in srgb, currentColor 70%, transparent);
+}
+.wings-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.wings-row-0 {
+  fill: var(--wings-light);
+}
+.wings-row-1 {
+  fill: color-mix(in srgb, var(--wings-light), var(--wings-mid));
+}
+.wings-row-2 {
+  fill: var(--wings-mid);
+}
+.wings-row-3 {
+  fill: color-mix(in srgb, var(--wings-mid), var(--wings-deep));
+}
+.wings-row-4 {
+  fill: var(--wings-deep);
+}
+.wings-reach-1 {
+  opacity: calc(0.16 + 0.84 * clamp(0, 2.25 - 1.75 * var(--wings-fold), 1));
+}
+.wings-reach-2 {
+  opacity: calc(0.16 + 0.84 * clamp(0, 1 - 1.75 * var(--wings-fold), 1));
+}
+@keyframes wings-beat {
+  50% {
+    --wings-fold: 1;
+  }
+}
+/*
+ * Reduced motion, and browsers without @property (Wings.tsx adds .wings-still; there the
+ * dots would switch on and off): every dot stays lit and only the brightness breathes,
+ * 1 → 0.7 over 2.4 s.
+ */
+.wings.wings-still {
+  animation: wings-glow 2.4s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wings {
+    animation: wings-glow 2.4s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+  }
+}
+@keyframes wings-glow {
+  50% {
+    opacity: 0.7;
+  }
+}
+
+/* ── Badge, Pill, Kbd ── */
+.badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+.badge-count {
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--ink-08);
+  color: var(--text);
+  font-size: var(--text-11);
+  font-weight: 600;
+}
+.badge-mono {
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+  background: var(--ink-06);
+  color: color-mix(in srgb, var(--text-muted) 70%, transparent);
+  font-family: var(--font-mono);
+  font-size: var(--text-10);
+  font-weight: 500;
+}
+.pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--radius-chip);
+  background: var(--ink-06);
+  color: var(--text-muted);
+  font-size: var(--text-11);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.pill-accent {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+.pill-success {
+  background: color-mix(in srgb, var(--success) 14%, transparent);
+  color: var(--success-muted);
+}
+.pill-warning {
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+  color: var(--warning-muted);
+}
+.pill-danger {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger-muted);
+}
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--ink-05);
+  color: var(--text-popup-muted);
+  font-family: var(--font-keys);
+  font-size: var(--text-11);
+}
+
+/* ── EmptyState ── */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+}
+.empty-state-logo {
+  margin-bottom: 24px;
+  color: color-mix(in srgb, var(--text) 9%, transparent);
+}
+.empty-state-title {
+  font-size: var(--text-16);
+  font-weight: 500;
+}
+.empty-state-desc {
+  max-width: 360px;
+  margin-top: 6px;
+  color: color-mix(in srgb, var(--text-muted) 70%, transparent);
+  font-size: var(--text-13);
+  line-height: 19px;
+}
+.empty-state-action {
+  margin-top: 20px;
+}
+.empty-state-compact {
+  padding: 16px;
+}
+.empty-state-compact .empty-state-title {
+  color: var(--text-muted);
+  font-size: var(--text-13);
+  font-weight: 400;
+}
+
+/* ── PanelGlyph ── */
+.panel-glyph-inner {
+  transition:
+    width var(--dur-glyph) var(--ease-out-quint),
+    x var(--dur-glyph) var(--ease-out-quint);
+}
+
+.error-boundary {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  color: var(--text-muted);
+  font-size: var(--text-13);
+}
+/* The page is older than the server: say so, with the one thing that helps. */
+.error-boundary-stale {
+  flex-direction: column;
+  gap: 12px;
+  text-align: center;
+}
+.error-boundary-compact {
+  flex: none;
+  gap: 8px;
+  justify-content: flex-start;
+  padding: 6px 0;
+  font-size: var(--text-12);
+}
+
+/* ── Touch (pointer: coarse): every control takes taps in at least 44 × 44 px. The box keeps
+   its design size; an invisible ::after centred on it reaches the rest. Neighbours sit at
+   least 44px apart on touch (each feature's own coarse block), so no area covers another
+   control. `:where` keeps this at zero specificity: a control positioned on purpose stays. ── */
+@media (pointer: coarse) {
+  :where(.icon-btn, .btn, .segmented-option) {
+    position: relative;
+  }
+  :where(.icon-btn, .btn, .segmented-option)::after {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+    content: "";
+  }
+  .menu-item {
+    min-height: 44px;
+  }
+  /* A resizer takes a finger: 20px to grab, all of it outside its panel (over the next
+     column's gutter), so it never covers the panel's own buttons at its edge. */
+  .resizer {
+    width: 20px;
+  }
+  .resizer-right {
+    right: -20px;
+  }
+  .resizer-right::after {
+    left: -1px;
+  }
+  .resizer-left {
+    left: -20px;
+  }
+  .resizer-left::after {
+    left: 20px;
+  }
+}

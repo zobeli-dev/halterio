@@ -1,0 +1,519 @@
+[package]
+name = "halterio-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+voice-experimental = [] # Compatibility flag; native subscription voice uses Codex's packaged helper.
+project-palette-fixture = ["gpui_platform/test-support"]
+computer-use-fixture = ["gpui_platform/test-support"]
+computer-pane-fixture = ["gpui_platform/test-support"]
+design-fixture = ["gpui/bench"]
+# Also opens `ViewPolicy::pages_supported` on Linux and Windows: the fixture is
+# how a platform earns it. Never in a shipped build.
+html-page-fixture = []
+simulators-fixture = ["gpui_platform/test-support"]
+composer-images-fixture = []
+composer-polish-fixture = []
+# IM21: the prompt library over a composer.
+prompt-library-fixture = []
+question-panel-fixture = []
+composer-footer-fixture = []
+secret-request-fixture = []
+limit-resume-fixture = ["gpui_platform/test-support"]
+# IM20: the retry row after a provider error.
+turn-retry-fixture = ["gpui_platform/test-support"]
+# Stop on a live subagent's tab (Claude Code, Codex).
+subagent-controls-fixture = ["gpui_platform/test-support"]
+# IM1: the card that asks before resuming a large idle session.
+idle-resume-fixture = ["gpui_platform/test-support"]
+# A session's goal strip at the composer (IM3).
+goal-strip-fixture = ["gpui_platform/test-support"]
+# What the agent waits on: the "Waiting on" line.
+waiting-line-fixture = ["gpui_platform/test-support"]
+# Cloud sandboxes: the line above the composer, the Sandbox pane, the Cloud
+# page, and the transcript's `sandbox_run` card.
+sandbox-line-fixture = ["gpui_platform/test-support"]
+sandbox-pane-fixture = ["gpui_platform/test-support"]
+cloud-page-fixture = ["gpui_platform/test-support"]
+sandbox-card-fixture = ["gpui_platform/test-support"]
+# DAN-118: a run refused for its access level, and the Full access notice.
+level-refusal-fixture = ["sandbox-card-fixture"]
+# Diff review comforts in the Changes pane (IM16), and its open/scroll bench.
+diff-review-fixture = ["gpui_platform/test-support"]
+# Send later: the send menu and scheduled messages in the queue (IM14).
+send-later-fixture = ["gpui_platform/test-support"]
+composer-flip-frames = ["resource-profile"]
+projects-settings-fixture = ["gpui_platform/test-support"]
+notifications-settings-fixture = ["gpui_platform/test-support"]
+# Settings → Providers: installs running, agents that need a sign-in.
+providers-settings-fixture = ["gpui_platform/test-support"]
+# IM42: Settings → Voice with dictation on and a vocabulary.
+voice-settings-fixture = []
+# Settings → Annotate beside the capsule in each state.
+annotate-fixture = ["gpui_platform/test-support"]
+about-settings-fixture = ["gpui_platform/test-support"]
+devices-settings-fixture = ["gpui_platform/test-support"]
+archived-settings-fixture = ["gpui_platform/test-support"]
+storage-fixture = ["gpui_platform/test-support"]
+# Halterio: customizations (docs/customizations.md).
+customizations-fixture = ["gpui_platform/test-support"]
+cloud-computers-fixture = ["gpui_platform/test-support"]
+# Settings → Cloud → Cloud provider, and the composer's notices about it.
+cloud-provider-fixture = ["gpui_platform/test-support"]
+# Opens a real native page for the stream, like the browser fixture.
+cloud-screen-fixture = ["gpui/bench", "gpui_platform/test-support"]
+account-sign-in-fixture = ["gpui_platform/test-support"]
+usage-page-fixture = []
+# IM43: the Files editor's CSV/TSV (and PDF) viewers.
+files-viewers-fixture = []
+account-picker-fixture = ["compact-picker-fixture"]
+terminal-shell-fixture = ["gpui_platform/test-support"]
+# IM19: terminal find bar and link underline.
+terminal-comforts-fixture = ["gpui_platform/test-support"]
+keep-awake-fixture = ["gpui_platform/test-support"]
+# IM9: Settings → Connectors.
+connectors-fixture = ["gpui_platform/test-support"]
+# IM37: Settings → Skills.
+skills-fixture = ["gpui_platform/test-support"]
+compact-picker-fixture = ["gpui_platform/test-support"]
+
+# Native captures explicitly present the freshly drawn scene, including when
+# a nested Wayland compositor has stopped requesting idle frames.
+browser-fixture = ["gpui/bench"]
+windows-render-fixture = []
+# Isolated native fixtures over the production shell (examples/*-fixture.rs).
+ui-fixture = ["gpui_platform/test-support"]
+pull-request-fixture = ["gpui_platform/test-support"]
+automations-fixture = ["gpui_platform/test-support"]
+remote-access-fixture = ["gpui_platform/test-support"]
+resource-profile = ["gpui/bench", "gpui_platform/test-support"]
+
+[[example]]
+name = "diff-review-fixture"
+required-features = ["diff-review-fixture"]
+
+[[example]]
+name = "remote-access-fixture"
+required-features = ["remote-access-fixture"]
+
+[[example]]
+name = "automations-fixture"
+required-features = ["automations-fixture"]
+
+[[example]]
+name = "computer-use-fixture"
+required-features = ["computer-use-fixture"]
+
+[[example]]
+name = "computer-pane-fixture"
+required-features = ["computer-pane-fixture"]
+
+[[example]]
+name = "cloud-screen-fixture"
+required-features = ["cloud-screen-fixture"]
+
+[[example]]
+name = "design-fixture"
+required-features = ["design-fixture"]
+
+[[example]]
+name = "landing-shot-fixture"
+required-features = ["design-fixture", "project-palette-fixture"]
+
+[[example]]
+name = "html-page-fixture"
+required-features = ["html-page-fixture"]
+
+[[example]]
+name = "simulators-fixture"
+required-features = ["simulators-fixture"]
+
+[[example]]
+name = "composer-flip-frames"
+required-features = ["composer-flip-frames"]
+
+[[example]]
+name = "composer-images-fixture"
+required-features = ["composer-images-fixture"]
+
+[[example]]
+name = "composer-polish-fixture"
+required-features = ["composer-polish-fixture"]
+
+[[example]]
+name = "prompt-library-fixture"
+required-features = ["prompt-library-fixture"]
+
+[[example]]
+name = "question-panel-fixture"
+required-features = ["question-panel-fixture"]
+
+[[example]]
+name = "composer-footer-fixture"
+required-features = ["composer-footer-fixture"]
+
+[[example]]
+name = "secret-request-fixture"
+required-features = ["secret-request-fixture"]
+
+[[example]]
+name = "limit-resume-fixture"
+required-features = ["limit-resume-fixture"]
+
+[[example]]
+name = "turn-retry-fixture"
+required-features = ["turn-retry-fixture"]
+
+[[example]]
+name = "subagent-controls-fixture"
+required-features = ["subagent-controls-fixture"]
+
+[[example]]
+name = "idle-resume-fixture"
+required-features = ["idle-resume-fixture"]
+
+[[example]]
+name = "goal-strip-fixture"
+required-features = ["goal-strip-fixture"]
+
+[[example]]
+name = "waiting-line-fixture"
+required-features = ["waiting-line-fixture"]
+
+[[example]]
+name = "sandbox-line-fixture"
+required-features = ["sandbox-line-fixture"]
+
+[[example]]
+name = "sandbox-pane-fixture"
+required-features = ["sandbox-pane-fixture"]
+
+[[example]]
+name = "cloud-page-fixture"
+required-features = ["cloud-page-fixture"]
+
+[[example]]
+name = "sandbox-card-fixture"
+required-features = ["sandbox-card-fixture"]
+
+[[example]]
+name = "level-refusal-fixture"
+required-features = ["level-refusal-fixture"]
+
+[[example]]
+name = "send-later-fixture"
+required-features = ["send-later-fixture"]
+
+[[example]]
+name = "projects-settings-fixture"
+required-features = ["projects-settings-fixture"]
+
+[[example]]
+name = "annotate-fixture"
+required-features = ["annotate-fixture"]
+
+[[example]]
+name = "notifications-settings-fixture"
+required-features = ["notifications-settings-fixture"]
+
+[[example]]
+name = "providers-settings-fixture"
+required-features = ["providers-settings-fixture"]
+
+[[example]]
+name = "voice-settings-fixture"
+required-features = ["voice-settings-fixture"]
+
+[[example]]
+name = "about-settings-fixture"
+required-features = ["about-settings-fixture"]
+
+[[example]]
+name = "devices-settings-fixture"
+required-features = ["devices-settings-fixture"]
+
+[[example]]
+name = "archived-settings-fixture"
+required-features = ["archived-settings-fixture"]
+
+[[example]]
+name = "recently-deleted-fixture"
+required-features = ["archived-settings-fixture"]
+
+[[example]]
+name = "storage-fixture"
+required-features = ["storage-fixture"]
+
+[[example]]
+name = "customizations-fixture"
+required-features = ["customizations-fixture"]
+
+[[example]]
+name = "cloud-computers-fixture"
+required-features = ["cloud-computers-fixture"]
+
+[[example]]
+name = "cloud-provider-fixture"
+required-features = ["cloud-provider-fixture"]
+
+[[example]]
+name = "cloud-boot-fixture"
+required-features = ["cloud-computers-fixture"]
+
+[[example]]
+name = "account-sign-in-fixture"
+required-features = ["account-sign-in-fixture"]
+
+[[example]]
+name = "usage-page-fixture"
+required-features = ["usage-page-fixture"]
+
+[[example]]
+name = "files-viewers-fixture"
+required-features = ["files-viewers-fixture"]
+
+[[example]]
+name = "account-picker-fixture"
+required-features = ["account-picker-fixture"]
+
+[[example]]
+name = "terminal-shell-fixture"
+required-features = ["terminal-shell-fixture"]
+
+[[example]]
+name = "terminal-comforts-fixture"
+required-features = ["terminal-comforts-fixture"]
+
+[[example]]
+name = "keep-awake-fixture"
+required-features = ["keep-awake-fixture"]
+
+[[example]]
+name = "connectors-fixture"
+required-features = ["connectors-fixture"]
+
+[[example]]
+name = "skills-fixture"
+required-features = ["skills-fixture"]
+
+[[example]]
+name = "macos-resource-profile"
+required-features = ["resource-profile"]
+
+[[example]]
+name = "frame-bench"
+required-features = ["resource-profile"]
+
+[[example]]
+name = "preview-fixture"
+required-features = ["browser-fixture"]
+
+[[example]]
+name = "browser-fixture"
+required-features = ["browser-fixture"]
+
+[[example]]
+name = "windows-render-fixture"
+required-features = ["windows-render-fixture"]
+
+[[example]]
+name = "program-status-fixture"
+required-features = ["ui-fixture", "resource-profile"]
+
+[[example]]
+name = "tool-images-fixture"
+required-features = ["ui-fixture"]
+
+[[example]]
+name = "chat-programs-fixture"
+required-features = ["ui-fixture"]
+
+[[example]]
+name = "session-git-fixture"
+required-features = ["ui-fixture"]
+
+[[example]]
+name = "side-result-fixture"
+required-features = ["ui-fixture"]
+
+[[example]]
+name = "integrations-fixture"
+required-features = ["ui-fixture"]
+
+[[example]]
+name = "find-in-chat-fixture"
+required-features = ["ui-fixture"]
+
+[[example]]
+name = "failure-feedback-fixture"
+required-features = ["ui-fixture"]
+
+[[example]]
+name = "settings-search-fixture"
+required-features = ["ui-fixture"]
+
+[[example]]
+name = "whats-new-fixture"
+required-features = ["ui-fixture"]
+
+[[example]]
+name = "http-request-fixture"
+required-features = ["ui-fixture"]
+
+[[example]]
+name = "import-sessions-fixture"
+required-features = ["ui-fixture"]
+
+[[example]]
+name = "q12-fork-fixture"
+required-features = ["ui-fixture"]
+
+[[example]]
+name = "notify-divider-fixture"
+required-features = ["ui-fixture"]
+
+[[example]]
+name = "html-row-fixture"
+required-features = ["ui-fixture"]
+
+[[example]]
+name = "pull-request-fixture"
+required-features = ["pull-request-fixture"]
+
+[[example]]
+name = "new-project-fixture"
+required-features = ["project-palette-fixture"]
+
+[[example]]
+name = "wing-frames"
+required-features = ["project-palette-fixture"]
+
+[[example]]
+name = "sidebar-fixture"
+required-features = ["project-palette-fixture"]
+
+[[example]]
+name = "compact-picker-fixture"
+required-features = ["compact-picker-fixture"]
+
+[dependencies]
+halterio-voice-media.workspace = true
+halterio-voice-session.workspace = true
+halterio-orb.workspace = true
+halterio-veil.workspace = true
+halterio-voice = { path = "../voice" }
+halterio-annotate.workspace = true
+# Round joins and caps for the Annotate ink (the version GPUI already uses).
+lyon = "1.0"
+url = "2"
+halterio-proto.workspace = true
+similar.workspace = true
+halterio-doc.workspace = true
+halterio-engine.workspace = true
+halterio-harness.workspace = true
+halterio-rpc.workspace = true
+# Direct Link scopes and bind modes for Settings → Remote access.
+halterio-remote.workspace = true
+halterio-update.workspace = true
+halterio-notify.workspace = true
+halterio-syntax.workspace = true
+halterio-theme.workspace = true
+halterio-visual.workspace = true
+# Customizations an agent writes (docs/customizations.md).
+halterio-customize.workspace = true
+halterio-visual-gpu.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+gpui_tokio.workspace = true
+tokio-util.workspace = true
+halterio-editor.workspace = true
+tokio.workspace = true
+futures.workspace = true
+reqwest.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+pulldown-cmark.workspace = true
+halterio-markdown.workspace = true
+zatex = { workspace = true, features = ["bundled"] }
+html5ever = "0.39"
+# GitHub `:shortcode:` emoji in pull request text (gemoji names).
+emojis = "0.9"
+alacritty_terminal.workspace = true
+base64 = "0.22"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "ico"] }
+usvg = "0.46"
+mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
+unicode-segmentation.workspace = true
+unicode-width.workspace = true
+fontdb.workspace = true
+ttf-parser.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+anyhow.workspace = true
+zip.workspace = true
+tracing.workspace = true
+sha2.workspace = true
+png = "0.18"
+thiserror.workspace = true
+rust-embed = "=8.7.2"
+# Simulators surface (simulators/stream.rs): the hub's input sockets and
+# Android Emulator video, which the hub only serves as H.264.
+tokio-tungstenite.workspace = true
+openh264 = "0.9"
+# The Remote access pairing QR code.
+qrcodegen = "1.8"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc.workspace = true
+objc = "0.2"
+wry = { version = "0.56", default-features = false, features = ["os-webview"] }
+raw-window-handle = "0.6"
+objc2 = "0.6"
+block2 = "0.6"
+objc2-app-kit = { version = "0.3.2", features = ["NSAppearance", "NSApplication", "NSHapticFeedback", "NSBitmapImageRep", "NSImage", "NSEvent", "NSMenu", "NSPasteboard", "NSResponder", "NSScreen", "NSView", "NSWindow"] }
+objc2-foundation = "0.3.2"
+objc2-web-kit = { version = "0.3.2", features = ["WKWebView", "WKNavigationDelegate", "WKNavigationAction", "WKPDFConfiguration", "WKPreferences", "WKUIDelegate", "WKWindowFeatures", "WKSnapshotConfiguration", "WKContentWorld", "WKFrameInfo", "WKScriptMessage", "WKScriptMessageHandler", "WKURLSchemeHandler", "WKURLSchemeTask", "WKUserContentController", "WKUserScript", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
+core-foundation = "0.10"
+# The CVPixelBuffer type GPUI paints as a surface.
+core-video = "0.5.2"
+# Video wallpapers: AVAssetReader decodes (in hardware for H.264/HEVC) into
+# scaled BGRA frames.
+objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "AVAsset", "AVAssetReader", "AVAssetReaderOutput", "AVAssetTrack", "AVMediaFormat", "AVAsynchronousKeyValueLoading", "objc2-core-foundation", "objc2-core-media", "objc2-core-video"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFString", "CFCGTypes"] }
+objc2-core-media = { version = "0.3.2", default-features = false, features = ["std", "CMBase", "CMSampleBuffer", "CMTime", "objc2-core-video"] }
+objc2-core-video = { version = "0.3.2", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
+core-graphics = { version = "0.24", features = ["elcapitan", "highsierra", "link"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.13.13", default-features = false, features = ["async-io", "global_shortcuts", "settings"] }
+url = "2"
+x11rb = { version = "0.14.0", features = ["shape", "xkb"] }
+# Annotate's native window handles (X11 ids).
+raw-window-handle = "0.6"
+# statfs: refuse folder links on network volumes (open_folder_link.rs).
+libc.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+mimalloc.workspace = true
+# The session export's secret test answers a real secret request (IM7).
+zeroize = "1"
+tracing-subscriber.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# Embedded browser: WebView2 in visual-hosting mode, composited by GPUI's
+# overlay plane. Same windows 0.61 as gpui_windows, so COM types interoperate.
+webview2-com = "0.38"
+# Annotate's pop-ups and shortcut (src/annotate/windows_*.rs) add Dwm,
+# LibraryLoader, Threading and HiDpi.
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_DirectComposition", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-core = "0.61"
+raw-window-handle = "0.6"
+reqwest.workspace = true
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }

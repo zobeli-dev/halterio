@@ -1,0 +1,485 @@
+/* The Sandbox surface (Sandbox.tsx). Prefix sbx-. Quiet by default: muted text, the accent
+   only while something runs, danger only for an error and a destructive confirm. */
+
+/* A session with several sandboxes: one compact button each, the one shown pressed. */
+.sbx-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 10px 16px 0;
+}
+.sbx-switch-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  max-width: 100%;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--text-12);
+  cursor: pointer;
+}
+.sbx-switch-item:hover:not([aria-pressed="true"]) {
+  background: var(--ink-05);
+}
+.sbx-switch-item[aria-pressed="true"] {
+  background: var(--ink-09);
+  color: var(--text);
+  font-weight: 500;
+  cursor: default;
+}
+.sbx-switch-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.sbx-switch-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sbx-switch-more {
+  align-self: center;
+  padding: 0 8px;
+  color: var(--text-faint);
+  font-size: var(--text-12);
+}
+.sbx-switch-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+.sbx-switch-dot[data-tone="running"] {
+  background: var(--accent);
+}
+.sbx-switch-dot[data-tone="ready"] {
+  background: var(--success);
+}
+.sbx-switch-dot[data-tone="error"] {
+  background: var(--danger);
+}
+.sbx-name {
+  color: var(--text);
+}
+
+.sbx-head,
+.sbx-section {
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.sbx-section:last-child {
+  border-bottom: 0;
+}
+.sbx-head-top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  align-items: flex-start;
+}
+.sbx-tile {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-row);
+  background: var(--ink-05);
+  color: var(--text-muted);
+}
+.sbx-tile[data-tone="running"] {
+  color: var(--accent);
+}
+.sbx-tile[data-tone="running"] .spinner,
+.sbx-status[data-kind="running"] .spinner {
+  border-top-color: var(--accent);
+}
+.sbx-tile[data-tone="error"] {
+  color: var(--danger);
+}
+.sbx-head-text {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.sbx-state {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--text-14, 0.875rem);
+  font-weight: 600;
+  line-height: 20px;
+}
+.sbx-size {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+.sbx-facts {
+  margin: 2px 0 0;
+  color: var(--text-faint);
+  font-size: var(--text-12);
+  line-height: 17px;
+}
+.sbx-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+.sbx-quiet-danger:hover:not(:disabled) {
+  color: var(--danger);
+}
+.sbx-explain,
+.sbx-note {
+  margin: 10px 0 0;
+  color: var(--text-faint);
+  font-size: var(--text-12);
+  line-height: 17px;
+}
+.sbx-message {
+  margin: 8px 0 0;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  line-height: 17px;
+}
+.sbx-error {
+  margin: 8px 0 0;
+  color: var(--danger);
+  font-size: var(--text-12);
+  line-height: 17px;
+}
+.sbx-heading {
+  margin: 0 0 8px;
+  color: var(--text-subline);
+  font-size: var(--text-12);
+  font-weight: 600;
+}
+.sbx-held .sbx-heading {
+  color: var(--text);
+}
+.sbx-quiet {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+  color: var(--text-faint);
+  font-size: var(--text-12);
+}
+.sbx-row-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+/* Files: a path and what happened to it. */
+.sbx-files {
+  display: flex;
+  flex-direction: column;
+  margin: 8px 0 0;
+  padding: 4px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-row);
+  list-style: none;
+}
+.sbx-file {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  min-width: 0;
+  padding: 2px 10px;
+  font-size: var(--text-12);
+  line-height: 18px;
+}
+.sbx-file-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--text-11);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+}
+.sbx-file-kind {
+  flex: none;
+  color: var(--text-faint);
+}
+
+/* Ports. */
+.sbx-ports {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sbx-port {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  min-height: 40px;
+}
+.sbx-port-icon {
+  flex: none;
+  color: var(--text-faint);
+}
+.sbx-port-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.sbx-port-head {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-size: var(--text-12);
+}
+.sbx-port-number {
+  color: var(--text);
+  font-weight: 500;
+}
+.sbx-port-label {
+  color: var(--text-faint);
+}
+.sbx-port-url {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-11);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Runs. */
+.sbx-runs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sbx-run {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-row);
+  background: var(--ink-03);
+}
+.sbx-run-head {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+  padding-right: 6px;
+}
+.sbx-run-toggle {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 8px 4px 8px 10px;
+  border-radius: var(--radius-row);
+  text-align: left;
+}
+.sbx-run-toggle:hover {
+  background: var(--ink-03);
+}
+.sbx-chevron {
+  flex: none;
+  margin-top: 4px;
+  color: var(--text-faint);
+  transition: transform var(--dur-chevron) var(--ease-out);
+}
+.sbx-run-toggle[aria-expanded="false"] .sbx-chevron {
+  transform: rotate(-90deg);
+}
+.sbx-run-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.sbx-run-cmd {
+  overflow: hidden;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--text-12);
+  line-height: 17px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sbx-run[data-open] .sbx-run-cmd {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sbx-run-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  align-items: center;
+  color: var(--text-faint);
+  font-size: var(--text-11);
+  line-height: 16px;
+}
+.sbx-run-fact {
+  white-space: nowrap;
+}
+.sbx-status {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  color: var(--text-muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.sbx-status[data-kind="running"] {
+  color: var(--accent);
+}
+.sbx-exit {
+  display: inline-block;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.sbx-status[data-kind="ok"] .sbx-exit {
+  background: color-mix(in srgb, var(--success) 14%, transparent);
+  color: var(--success);
+}
+.sbx-status[data-kind="failed"] .sbx-exit {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+}
+.sbx-run-body {
+  padding: 0 10px 10px;
+}
+/* A run's notes: why its changes weren't applied or brought back, what it made executable. */
+.sbx-notes {
+  margin-top: 8px;
+}
+.sbx-notes .sbx-note {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+}
+.sbx-note-path {
+  font-family: var(--font-mono);
+  font-size: var(--text-11);
+  overflow-wrap: anywhere;
+}
+
+/* Output: monospace, selectable, only the lines that show in the DOM. */
+.sbx-out-wrap {
+  position: relative;
+  margin-top: 8px;
+}
+.sbx-out {
+  max-height: min(360px, 55vh);
+  overflow: auto;
+  border-radius: var(--radius-row);
+  background: var(--bg-terminal);
+  color: var(--term-fg);
+  font-family: var(--font-mono);
+  font-size: var(--text-11);
+  overscroll-behavior: contain;
+  user-select: text;
+}
+.sbx-out:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.sbx-out-space {
+  position: relative;
+  min-width: max-content;
+}
+.sbx-out-lines {
+  padding: 0 10px;
+}
+.sbx-out-line {
+  height: 18px;
+  line-height: 18px;
+  white-space: pre;
+}
+.sbx-out-note {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+  color: var(--text-faint);
+  font-size: var(--text-12);
+}
+.sbx-more {
+  margin-top: 8px;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.sbx-more:hover:not(:disabled) {
+  color: var(--text);
+  text-decoration: underline;
+}
+.sbx-jump {
+  position: absolute;
+  right: 12px;
+  bottom: 10px;
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--popover-bg);
+  box-shadow: var(--shadow-popover, 0 4px 12px rgb(0 0 0 / 0.25));
+  color: var(--text);
+  font-size: var(--text-12);
+}
+.sbx-b {
+  font-weight: 700;
+}
+.sbx-dim {
+  opacity: 0.7;
+}
+.sbx-fg-0 { color: var(--ansi-black); }
+.sbx-fg-1 { color: var(--ansi-red); }
+.sbx-fg-2 { color: var(--ansi-green); }
+.sbx-fg-3 { color: var(--ansi-yellow); }
+.sbx-fg-4 { color: var(--ansi-blue); }
+.sbx-fg-5 { color: var(--ansi-magenta); }
+.sbx-fg-6 { color: var(--ansi-cyan); }
+.sbx-fg-7 { color: var(--ansi-white); }
+.sbx-fg-8 { color: var(--ansi-bright-black); }
+.sbx-fg-9 { color: var(--ansi-bright-red); }
+.sbx-fg-10 { color: var(--ansi-bright-green); }
+.sbx-fg-11 { color: var(--ansi-bright-yellow); }
+.sbx-fg-12 { color: var(--ansi-bright-blue); }
+.sbx-fg-13 { color: var(--ansi-bright-magenta); }
+.sbx-fg-14 { color: var(--ansi-bright-cyan); }
+.sbx-fg-15 { color: var(--ansi-bright-white); }
+
+@media (pointer: coarse) {
+  .sbx-run-toggle {
+    min-height: 44px;
+  }
+  .sbx-port {
+    min-height: 48px;
+  }
+  .sbx-jump,
+  .sbx-more {
+    min-height: 36px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sbx-chevron {
+    transition: none;
+  }
+}

@@ -1,0 +1,360 @@
+name: Windows tests
+
+on:
+  # Manual only until plan task F2 brings this workflow up (docs/IMPLEMENTATION_PLAN.md).
+  workflow_dispatch:
+    inputs:
+      native_gui:
+        description: 'Run native GUI/pixel probes (requires a usable desktop and Direct3D)'
+        type: boolean
+        default: false
+      wsl_live:
+        description: 'Run only the WSL live test (W6): a WSL 1 Ubuntu, the Linux engine installed and paired in it'
+        type: boolean
+        default: false
+      annotate:
+        description: 'Run only the Annotate checks: unit tests, hot key, capture and excluded windows on the desktop, a headless recording, Parakeet'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  # One job, not one per suite: every suite compiles the same dependency graph
+  # (gpui, tokio, ...), and Windows minutes count twice against the Actions
+  # quota. Four parallel jobs built it four times; one job builds it once. Each
+  # suite still runs after an earlier one fails.
+  #
+  # Windows and macOS run on GitHub-hosted runners, Linux on Blacksmith: two
+  # separate free quotas, and Blacksmith's stays for the automatic Linux CI.
+  windows:
+    if: ${{ !inputs.wsl_live && !inputs.annotate }}
+    runs-on: windows-2022
+    # Two cores: a cold build of every suite takes well over an hour.
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - id: setup
+        uses: ./.github/actions/windows-ci-setup
+      # ort-sys 2.0.0-rc.13's copy_dylibs symlinks DirectML.dll into
+      # target/release/build{,/examples,/deps} and panics when one of the
+      # directories is missing, which happens on a cold runner. Every suite
+      # below that builds the app's crates needs them.
+      - name: Directories ort-sys expects
+        run: New-Item -ItemType Directory -Force target\release\build\examples, target\release\build\deps, target\release\examples, target\release\deps | Out-Null
+      - name: UI tests
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        env:
+          RUST_BACKTRACE: '1'
+        run: |
+          # Native platform initialization runs in its own process. Keep the
+          # real-font assertion and the complete headless suite mandatory.
+          cargo test --release --locked -p halterio-ui --lib native_diff_font_geometry -- --test-threads=1 --nocapture
+          $nativeResult = $LASTEXITCODE
+          cargo test --release --locked -p halterio-ui --lib -- --test-threads=1 --skip native_diff_font_geometry --nocapture
+          $headlessResult = $LASTEXITCODE
+          cargo test --release --locked -p halterio-editor --lib
+          $editorResult = $LASTEXITCODE
+          if ($nativeResult -ne 0 -or $headlessResult -ne 0 -or $editorResult -ne 0) { exit 1 }
+      - name: Native harness security and integration tests
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: cargo test --release --locked -p halterio-harness --features native-fixture --lib --test codex_availability --test windows_native
+      # The driver suites whose fixtures run without a POSIX shell: an in-test
+      # HTTP/SSE server (OpenCode), node (the Cursor shim) and a Rust peer
+      # (Pi). The shell- and python-fixture suites are unix-only.
+      - name: Portable harness integration tests
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: cargo test --release --locked -p halterio-harness --features native-fixture --test opencode --test cursor_shim --test pi_rpc
+      - name: Shader layout tests
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: cargo test --release --locked -p gpui_windows --lib layout
+      - name: Application and updater tests
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: cargo test --release --locked -p halterio -p halterio-update -p halterio-notify -p halterio-customize
+      - name: Worktree path compatibility
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          cargo test --release --locked -p halterio-proto --lib device_paths
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release --locked -p halterio-engine --test worktree_on_run worktree_location_
+      - name: Engine unit tests
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: cargo test --release --locked -p halterio-engine --lib
+      - name: Harness catalog and login tests
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: cargo test --release --locked -p halterio-engine --test codex_catalog --test codex_login_resolution
+      - name: Auth integration tests
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: cargo test --release --locked -p halterio-engine --test auth
+      - name: Build application
+        id: build
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: cargo build --release --locked -p halterio
+      - name: Verify portable and installer packaging
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: ./scripts/package-windows.ps1 -NoBuild -ReleasesUrl "https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download"
+      - name: Installer install/uninstall
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: ./scripts/test-windows-installer.ps1
+      - name: GUI subsystem and redirected CLI output
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: ./scripts/test-windows-startup.ps1
+      - name: CLI startup without HOME
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          # Exercise real path resolution without touching the runner's account.
+          # Port zero cannot connect to another running engine.
+          $env:HOME = $null
+          $env:HALTERIO_DATA_DIR = $null
+          $env:HALTERIO_EDGE_TOKEN = $null
+          $env:HALTERIO_IPC_PORT = '0'
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP "halterio smoke O'Brien 日本語"
+          $expected = Join-Path $env:LOCALAPPDATA 'Halterio'
+          $probe = [Diagnostics.ProcessStartInfo]::new()
+          $probe.FileName = (Resolve-Path -LiteralPath './target/release/halterio.exe').Path
+          $probe.Arguments = 'status'
+          $probe.UseShellExecute = $false
+          $probe.CreateNoWindow = $true
+          $probe.RedirectStandardOutput = $true
+          $probe.RedirectStandardError = $true
+          $process = [Diagnostics.Process]::Start($probe)
+          try {
+            $stdout = $process.StandardOutput.ReadToEndAsync()
+            $stderr = $process.StandardError.ReadToEndAsync()
+            if (-not $process.WaitForExit(10000)) {
+              $process.Kill()
+              throw 'Isolated status probe timed out'
+            }
+            if ($process.ExitCode -ne 0) { throw "Status failed: $($stderr.Result)" }
+            $output = $stdout.Result -split '\r?\n'
+          } finally { $process.Dispose() }
+          $output
+          if (-not ($output -contains "Data dir: $expected")) {
+            throw 'Windows startup did not select LOCALAPPDATA/Halterio'
+          }
+          if (-not ($output -match '^Mode:\s+local only$')) {
+            throw 'An isolated Windows startup must select local-only mode'
+          }
+      - name: Build rendering fixture
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.native_gui }}
+        run: cargo build --release --locked -p halterio-ui --example windows-render-fixture --features windows-render-fixture
+      - name: Upload GUI test binaries
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.native_gui }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-gui-binaries
+          path: |
+            target/release/halterio.exe
+            target/release/examples/windows-render-fixture.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  native-gui:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.native_gui && !inputs.wsl_live }}
+    needs: windows
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-gui-binaries
+          path: target/release
+      - name: App lifecycle tests
+        run: ./scripts/test-windows-lifecycle.ps1
+      - name: Rendering tests
+        run: ./scripts/test-windows-rendering.ps1
+      - name: Upload GUI test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-native-probes
+          path: |
+            target/windows-render-*/capture.png
+            target/windows-render-*/measurements.json
+            target/windows-render-*/stdout.txt
+            target/windows-render-*/stderr.txt
+            target/windows-lifecycle-*/result.txt
+            target/windows-lifecycle-*/run-*.txt
+          if-no-files-found: warn
+
+  # Annotate on Windows (docs/design/annotate.md): the pure parts' unit tests,
+  # then what needs the runner's desktop session: the shortcut's press and
+  # release through RegisterHotKey, a GDI capture that leaves out a window
+  # marked WDA_EXCLUDEFROMCAPTURE, a headless recording through the example,
+  # and the dictation model (Parakeet) transcribing speech that Windows' own
+  # synthesizer says. The recording is uploaded to look at.
+  annotate:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.annotate }}
+    runs-on: windows-2022
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - id: setup
+        uses: ./.github/actions/windows-ci-setup
+      - name: Annotate and voice unit tests
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: cargo test --release --locked -p halterio-annotate -p halterio-voice
+      - name: Capture on the desktop
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: cargo test --release --locked -p halterio-annotate --lib -- --ignored --test-threads=1 --nocapture
+      - name: UI tests (shortcut on the desktop)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          cargo test --release --locked -p halterio-ui --lib annotate -- --test-threads=1
+          $unit = $LASTEXITCODE
+          cargo test --release --locked -p halterio-ui --lib annotate -- --ignored --test-threads=1 --nocapture
+          $desktop = $LASTEXITCODE
+          if ($unit -ne 0 -or $desktop -ne 0) { exit 1 }
+      - name: Headless recording
+        id: record
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          cargo build --release --locked -p halterio-annotate --example annotate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $out = Join-Path $env:RUNNER_TEMP 'annotations'
+          ./target/release/examples/annotate.exe record $out 3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $frames = @(Get-ChildItem -Recurse -Filter 'frame-*.png' $out)
+          if ($frames.Count -eq 0) { throw 'The recording has no keyframes' }
+          "$($frames.Count) keyframe(s)"
+      - name: Parakeet on Windows
+        if: ${{ !cancelled() && steps.record.outcome == 'success' }}
+        run: |
+          $model = Join-Path $env:RUNNER_TEMP 'parakeet'
+          ./target/release/examples/annotate.exe fetch $model
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Add-Type -AssemblyName System.Speech
+          $wav = Join-Path $env:RUNNER_TEMP 'speech.wav'
+          $voice = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $format = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)
+          $voice.SetOutputToWaveFile($wav, $format)
+          $voice.Speak('This toggle should say on, but when I click it, nothing happens.')
+          $voice.Dispose()
+          $words = ./target/release/examples/annotate.exe words $model $wav
+          $code = $LASTEXITCODE
+          $words
+          if ($code -ne 0) { exit $code }
+          if (-not ($words -match 'toggle')) { throw 'Parakeet did not hear "toggle"' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ always() }}
+        with:
+          name: windows-annotate
+          path: ${{ runner.temp }}/annotations
+          if-no-files-found: warn
+          retention-days: 3
+
+  # W6 (docs/design/wsl.md §6): the WSL code on real Windows. The Linux engine
+  # the distro runs is built here, on the glibc the release's engine tarball
+  # builds on (Ubuntu 22.04), and packed the same way
+  # (scripts/package-linux-engine.sh).
+  wsl-linux-engine:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.wsl_live }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: gpui system deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libx11-dev libxcb1-dev libx11-xcb-dev \
+            libfontconfig1-dev libfreetype-dev libasound2-dev \
+            libvulkan-dev pkg-config cmake libwebkit2gtk-4.1-dev libjson-glib-dev
+      - name: Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Build and pack the engine
+        env:
+          # As release.yml: 22.04's g++ 11 needs <limits> for Luau.
+          LUAU_CXXFLAGS: -include limits
+          # Not the shipped binary: no LTO, so it builds in a fraction of the time.
+          CARGO_PROFILE_RELEASE_LTO: 'false'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+          PACKAGE_DIR: target/wsl
+        run: |
+          scripts/package-linux-engine.sh
+          ls -l target/wsl
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: wsl-linux-engine
+          path: target/wsl/*.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  # The Windows engine turns a WSL 1 Ubuntu on through the RPC and checks
+  # detection, install from a release feed, pairing, the folder handoff, a
+  # terminal and a run in the distro (crates/engine/tests/wsl_live.rs). It
+  # builds while the Linux job does, then waits for its tarball.
+  wsl-live:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.wsl_live }}
+    runs-on: windows-2022
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - id: setup
+        uses: ./.github/actions/windows-ci-setup
+      # GitHub's runners have no nested virtualization, so WSL 1.
+      - uses: Vampire/setup-wsl@4c48163d9f981914dd8caa0fc335fe19cca5bff4 # v7.2.0
+        with:
+          distribution: Ubuntu-22.04
+          wsl-version: 1
+          additional-packages: git procps
+      - name: WSL as Windows sees it
+        run: |
+          wsl.exe --list --verbose
+          wsl.exe -d Ubuntu-22.04 --exec sh -c 'id; echo "HOME=$HOME"; uname -a; getconf GNU_LIBC_VERSION; echo "PATH=$PATH"'
+          # Which `--cd` spellings this wsl.exe takes (the engine doesn't use it;
+          # the WSL terminal shell does, with a Windows folder).
+          foreach ($cd in @('~', '/root', 'C:\')) {
+            Write-Host "--cd $($cd):"
+            wsl.exe -d Ubuntu-22.04 --cd $cd --exec pwd
+            Write-Host "exit $LASTEXITCODE"
+          }
+          exit 0
+      - name: Build the test
+        run: cargo test --release --locked -p halterio-engine --test wsl_live --no-run
+      - name: Wait for the Linux engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $deadline = (Get-Date).AddMinutes(60)
+          while ((Get-Date) -lt $deadline) {
+            $names = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID/artifacts" --jq '.artifacts[].name'
+            if ($names -contains 'wsl-linux-engine') { exit 0 }
+            $job = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID/jobs" --jq '.jobs[] | select(.name == "wsl-linux-engine") | .conclusion'
+            if ($job -and $job -ne 'success') { throw "The Linux engine job ended: $job" }
+            Start-Sleep -Seconds 30
+          }
+          throw 'No Linux engine within an hour'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: wsl-linux-engine
+          path: target/wsl
+      - name: WSL live test
+        env:
+          RUST_BACKTRACE: '1'
+          RUST_LOG: 'halterio_engine::wsl=debug,halterio_engine::remote_peers=debug,info'
+          HALTERIO_TEST_WSL_DISTRO: Ubuntu-22.04
+        run: |
+          $env:HALTERIO_TEST_WSL_TARBALL = (Get-ChildItem target/wsl/*.tar.gz | Select-Object -First 1).FullName
+          cargo test --release --locked -p halterio-engine --test wsl_live -- --ignored --nocapture
+      - name: The distro engine's log
+        if: ${{ always() }}
+        run: |
+          wsl.exe -d Ubuntu-22.04 --exec sh -c 'ls -la ~/.halterio/wsl-host ~/.halterio/wsl-host/data/logs 2>/dev/null; tail -n 200 ~/.halterio/wsl-host/data/logs/*.log 2>/dev/null'

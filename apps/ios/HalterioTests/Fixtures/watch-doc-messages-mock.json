@@ -1,0 +1,72 @@
+{
+ "reset": [
+  {
+   "id": "14ce90ce-45f1-470c-8ba7-1a3eff2ef4f6",
+   "role": "user",
+   "parts": [
+    {
+     "kind": "text",
+     "id": "t0",
+     "text": "Explain how the streaming pipeline works"
+    }
+   ],
+   "createdAt": 1793204236104,
+   "deviceId": "c137b79b-99c8-4edf-a087-181d056aaecc",
+   "status": "complete"
+  },
+  {
+   "id": "bac6ca34-9563-40cd-bcb2-1d018049e023",
+   "role": "assistant",
+   "parts": [
+    {
+     "kind": "text",
+     "id": "t0",
+     "text": "## Streaming pipeline\n\nEvery turn flows through the same path:\n\n1. **Doc command** — the composer queues a durable `run` entry\n2. **Host executor** — the chat's host device marks it processed, then dispatches\n3. **Fold** — events fold into parts and diff into the Loro doc every 120ms\n\n"
+    },
+    {
+     "kind": "tool",
+     "id": "mock-tool-1",
+     "call": {
+      "kind": "exec",
+      "command": "cargo test --workspace"
+     },
+     "isError": false,
+     "resolved": true
+    },
+    {
+     "kind": "tool",
+     "id": "mock-tool-2",
+     "call": {
+      "kind": "exec",
+      "command": "git log -5 --oneline --decorate && git merge-base HEAD origin/main"
+     },
+     "isError": false,
+     "resolved": true
+    },
+    {
+     "kind": "text",
+     "id": "t3",
+     "text": "The `SegmentWriter` appends into `LoroText` so the oplog stays RLE-merged:\n\n```rust\nfolded = fold_event_into_parts(&folded, &event);\nwriter.sync(&folded)?; // 120ms coalesced commits\n```\n\nSynced to every device through the session room. *Mock harness reporting in.*"
+    }
+   ],
+   "createdAt": 1793204236208,
+   "deviceId": "c137b79b-99c8-4edf-a087-181d056aaecc",
+   "status": "complete",
+   "durationMs": 2
+  }
+ ],
+ "contextUsage": null,
+ "replayBaseline": {
+  "entries": {
+   "bac6ca34-9563-40cd-bcb2-1d018049e023": {
+    "t0": 292,
+    "t3": 265,
+    "mock-tool-1": 0,
+    "mock-tool-2": 0
+   },
+   "14ce90ce-45f1-470c-8ba7-1a3eff2ef4f6": {
+    "t0": 40
+   }
+  }
+ }
+}

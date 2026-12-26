@@ -1,0 +1,36 @@
+name: Bug report
+description: Something in Halterio doesn't work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you saw. A screenshot helps.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Halterio version
+      description: Settings → About, or `halterio --version`
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: Where
+      options: [Windows, macOS, Linux, Web app, iPhone or iPad, Android]
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Agent
+      description: The agent you used and its version, if one was involved (Claude Code, Codex, …)
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: "`halterio triage` collects the logs and can draft this report. Remove tokens, paths and anything private first."
+      render: text

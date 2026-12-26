@@ -1,0 +1,39 @@
+[package]
+name = "halterio-rpc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+halterio-proto.workspace = true
+halterio-sync.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+async-trait.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+# OS CSPRNG for the localhost IPC bearer (already in the tree via uuid).
+getrandom = "0.4"
+# The engine proves it holds the IPC token (LO-9).
+hmac = "0.12"
+sha2.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+# O_NOFOLLOW for reading private files (private_fs).
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# The data folder's access list (private_fs/windows.rs).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading"] }
+
+[dev-dependencies]
+halterio-doc.workspace = true
+tempfile.workspace = true
+
+# Deterministic stalled-transport deadlines.
+tokio = { workspace = true, features = ["test-util"] }

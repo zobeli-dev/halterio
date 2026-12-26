@@ -1,0 +1,65 @@
+<!doctype html>
+<!-- Source artwork for the landing page and link preview. Save the canvas as flight.png. -->
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Halterio wings</title>
+  <style>
+    body {
+      background: #0b0b0d;
+    }
+    canvas {
+      display: block;
+      max-width: 100%;
+      margin: auto;
+      mix-blend-mode: screen;
+    }
+  </style>
+  <canvas></canvas>
+  <script type="module">
+    import { drawWings } from "../public/flight-particles.js";
+
+    const canvas = document.querySelector("canvas");
+    const ctx = canvas.getContext("2d", { alpha: false });
+    const S = 2;
+    canvas.width = 920 * S;
+    canvas.height = 620 * S;
+    ctx.scale(S, S);
+    ctx.translate(460, 322);
+    ctx.rotate(-0.16);
+    ctx.globalCompositeOperation = "lighter";
+    function spark(x, y, r, alpha, heat = 1) {
+      ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+      ctx.fillStyle = "rgb(255," + Math.round(35 + heat * 109) + "," + Math.round(heat * 21) + ")";
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    function thread(path, width, alpha, red) {
+      ctx.globalAlpha = alpha;
+      ctx.lineWidth = width;
+      ctx.strokeStyle = red ? "#ff5005" : "#ffaf20";
+      ctx.beginPath();
+      for (const [x, y] of path) ctx.lineTo(x, y);
+      ctx.stroke();
+    }
+    drawWings(spark, thread);
+
+    // Add the light scattered around the brighter points at five distances.
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const copy = document.createElement("canvas");
+    copy.width = canvas.width;
+    copy.height = canvas.height;
+    copy.getContext("2d").drawImage(canvas, 0, 0);
+    for (const [r, a] of [
+      [1.5, 0.51],
+      [6, 0.48],
+      [19, 0.48],
+      [41, 0.46],
+      [84, 0.55],
+    ]) {
+      ctx.filter = "blur(" + S * r + "px)";
+      ctx.globalAlpha = a;
+      ctx.drawImage(copy, 0, 0);
+    }
+  </script>
+</html>

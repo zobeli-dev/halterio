@@ -1,0 +1,248 @@
+/* Side chat surface. Classes: sc-. The session's transcript and composer run inside it,
+   narrowed through their own custom properties rather than forked. */
+
+.sc {
+  /* The pane is narrower than the conversation column: smaller gutters, same reading width. */
+  --transcript-gutter: 24px;
+  container: side-chat / inline-size;
+}
+
+/* ── one side chat: a 38px header over the transcript and composer ── */
+.sc-head {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+  height: 38px;
+  padding: 0 8px 0 6px;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.sc-head-title {
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--text-12);
+  font-weight: 500;
+}
+.sc-spacer {
+  flex: 1;
+}
+/* The simpler interface: no header; the list and open-as-session buttons float in the
+   corner, over the transcript's gutter. */
+.sc[data-simple] {
+  position: relative;
+}
+.sc-actions {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  z-index: 2;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-row);
+  background: var(--bg-pane);
+}
+.sc-conversation {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+/* The composer's footer and trays wrap sooner in a narrow pane. */
+@container side-chat (max-width: 420px) {
+  .sc .cmp-footer-note {
+    max-width: 55%;
+  }
+}
+
+/* ── the list ── */
+.sc-home {
+  display: flex;
+  flex-direction: column;
+}
+.sc-home-scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 12px 10px 16px;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+}
+.sc-section + .sc-section {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.sc-heading {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 4px 0 8px;
+}
+.sc-heading-label {
+  flex: 1;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-11);
+  font-weight: 500;
+}
+.sc-stop-all {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 5px;
+  color: var(--text-muted);
+  font-size: var(--text-11);
+}
+.sc-stop-all:hover,
+.sc-stop-all:focus-visible {
+  background: var(--wash-06);
+  color: var(--text);
+}
+.sc-empty {
+  margin: 4px 8px 0;
+  color: var(--text-faint);
+  font-size: var(--text-12);
+  line-height: 17px;
+}
+.sc-list {
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.sc-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 8px;
+  border-radius: var(--radius-row);
+  color: var(--text);
+  font-size: var(--text-13);
+  text-align: left;
+  transition: background-color var(--dur-hover) var(--ease-tailwind);
+}
+.sc-row:hover,
+.sc-row:focus-visible {
+  background: var(--wash-06);
+}
+.sc-mark {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+}
+.sc-check {
+  color: var(--status-done);
+}
+.sc-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--status-idle);
+}
+.sc-dot[data-status="awaitingInput"] {
+  background: var(--status-needs-you);
+}
+.sc-dot[data-status="errored"] {
+  background: var(--status-failed);
+}
+.sc-row-agent {
+  flex: none;
+  color: var(--text-muted);
+}
+.sc-row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.sc-row-title {
+  line-height: 17px;
+}
+.sc-row-sub {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  color: var(--text-muted);
+  font-size: var(--text-11);
+  line-height: 14px;
+}
+.sc-time {
+  flex: none;
+  color: var(--text-muted);
+  font-size: var(--text-11);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A status in its color: what the sidebar's corner says. */
+.sc-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 16px;
+  padding: 0 6px;
+  border-radius: var(--radius-row);
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  font-size: var(--text-10);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.sc-pill[data-status="working"] {
+  color: var(--status-running);
+}
+.sc-pill[data-status="awaitingInput"] {
+  color: var(--status-needs-you);
+}
+.sc-pill[data-status="errored"] {
+  color: var(--status-failed);
+}
+.sc-pill[data-status="completed"] {
+  color: var(--status-done);
+}
+
+/* ── a new side chat: the composer under the list ── */
+.sc-new {
+  flex: none;
+  padding: 0 8px 6px;
+}
+.sc-new-line {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 8px;
+  color: var(--text-faint);
+  font-size: var(--text-11);
+}
+.sc-new-failure {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  color: var(--danger-muted);
+}
+.sc-new-dismiss {
+  display: flex;
+  flex: none;
+  padding: 3px;
+  border-radius: 4px;
+  color: var(--text-faint);
+}
+.sc-new-dismiss:hover {
+  color: var(--text);
+}
+
+/* A fork cut off on the way: Try again (the same id) or close the tab. */
+.sc-retry {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}

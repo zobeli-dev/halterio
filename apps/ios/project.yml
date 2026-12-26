@@ -1,0 +1,193 @@
+# XcodeGen spec. Generate the project with `scripts/ios/generate.sh`; the
+# .xcodeproj is not committed.
+name: Halterio
+options:
+  bundleIdPrefix: com.halterio
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    # The app's version follows the desktop release; bump the build for every upload.
+    MARKETING_VERSION: "0.13.0"
+    CURRENT_PROJECT_VERSION: "9"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    SWIFT_STRICT_CONCURRENCY: complete
+targets:
+  Halterio:
+    type: application
+    platform: iOS
+    dependencies:
+      # crates/mobile-link, built by scripts/ios/build-link.sh (not committed).
+      - framework: Frameworks/HalterioLink.xcframework
+        embed: false
+      # The Live Activity's views (docs/design/mobile-app.md §4.9).
+      - target: HalterioWidgets
+    preBuildScripts:
+      - name: Rust Direct Link
+        script: |
+          "$SRCROOT/../../scripts/ios/build-link.sh" "$PLATFORM_NAME"
+        basedOnDependencyAnalysis: false
+    sources:
+      - path: Halterio
+        excludes: ["Info.plist"]
+      # The Live Activity's attributes, shared with HalterioWidgets.
+      - path: Shared
+      # The desktop's bundled faces (crates/ui/assets/fonts), not copies.
+      - path: ../../crates/ui/assets/fonts/HankenGrotesk-Regular.ttf
+        group: Halterio/Resources/Fonts
+        buildPhase: resources
+      - path: ../../crates/ui/assets/fonts/HankenGrotesk-Medium.ttf
+        group: Halterio/Resources/Fonts
+        buildPhase: resources
+      - path: ../../crates/ui/assets/fonts/HankenGrotesk-SemiBold.ttf
+        group: Halterio/Resources/Fonts
+        buildPhase: resources
+      - path: ../../crates/ui/assets/fonts/HankenGrotesk-Bold.ttf
+        group: Halterio/Resources/Fonts
+        buildPhase: resources
+      - path: ../../crates/ui/assets/fonts/JetBrainsMonoNL-Regular.ttf
+        group: Halterio/Resources/Fonts
+        buildPhase: resources
+      - path: ../../crates/ui/assets/fonts/JetBrainsMonoNL-Medium.ttf
+        group: Halterio/Resources/Fonts
+        buildPhase: resources
+    info:
+      path: Halterio/Info.plist
+      properties:
+        CFBundleDisplayName: Halterio
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIUserInterfaceStyle: Dark
+        # The phone stays upright; an iPad turns every way and resizes in Split
+        # View and Stage Manager (the split layout, docs/design/mobile-app.md §3).
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIAppFonts:
+          - HankenGrotesk-Regular.ttf
+          - HankenGrotesk-Medium.ttf
+          - HankenGrotesk-SemiBold.ttf
+          - HankenGrotesk-Bold.ttf
+          - JetBrainsMonoNL-Regular.ttf
+          - JetBrainsMonoNL-Medium.ttf
+        NSCameraUsageDescription: Halterio uses the camera to scan the pairing code shown on your computer, and to take photos you attach to a message.
+        # Phone voice mode: dictation into the composers.
+        NSMicrophoneUsageDescription: Halterio records what you say when you dictate a message, and turns it into text.
+        NSSpeechRecognitionUsageDescription: Halterio turns what you dictate into text on this phone.
+        # Settings → Security: the optional app lock.
+        NSFaceIDUsageDescription: Halterio uses Face ID to unlock when you turn on its lock in Settings.
+        # Direct Link dials the computer on the LAN or tailnet.
+        NSLocalNetworkUsageDescription: Halterio connects directly to the computers you pair with on your network.
+        NSBonjourServices: [_halterio._tcp]
+        CFBundleURLTypes:
+          - CFBundleURLName: com.halterio.pair
+            CFBundleURLSchemes: [halterio]
+        ITSAppUsesNonExemptEncryption: false
+        # The running-sessions Live Activity (HalterioWidgets).
+        NSSupportsLiveActivities: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.halterio
+        PRODUCT_NAME: Halterio
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic
+        # Simulator builds sign locally: the Keychain (Direct Link identity)
+        # needs a signed app even there. Device builds need a team.
+        "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
+        # The Rust build phase writes into target/ and apps/ios/Frameworks.
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+  # The Live Activity: the lock screen and Dynamic Island views. The app
+  # starts and updates it; this extension only draws it.
+  HalterioWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: HalterioWidgets
+        excludes: ["Info.plist"]
+      - path: Shared
+      # The app's palette and faces, not copies.
+      - path: Halterio/Design/Tokens.swift
+      - path: Halterio/Design/Typography.swift
+      - path: Halterio/Resources/Assets.xcassets/HalterioLogo.imageset/logo.png
+        group: HalterioWidgets/Resources
+        buildPhase: resources
+      - path: ../../crates/ui/assets/fonts/HankenGrotesk-Regular.ttf
+        group: Halterio/Resources/Fonts
+        buildPhase: resources
+      - path: ../../crates/ui/assets/fonts/HankenGrotesk-Medium.ttf
+        group: Halterio/Resources/Fonts
+        buildPhase: resources
+      - path: ../../crates/ui/assets/fonts/HankenGrotesk-SemiBold.ttf
+        group: Halterio/Resources/Fonts
+        buildPhase: resources
+      - path: ../../crates/ui/assets/fonts/JetBrainsMonoNL-Regular.ttf
+        group: Halterio/Resources/Fonts
+        buildPhase: resources
+      - path: ../../crates/ui/assets/fonts/JetBrainsMonoNL-Medium.ttf
+        group: Halterio/Resources/Fonts
+        buildPhase: resources
+    info:
+      path: HalterioWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Halterio
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+        UIAppFonts:
+          - HankenGrotesk-Regular.ttf
+          - HankenGrotesk-Medium.ttf
+          - HankenGrotesk-SemiBold.ttf
+          - JetBrainsMonoNL-Regular.ttf
+          - JetBrainsMonoNL-Medium.ttf
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.halterio.widgets
+        PRODUCT_NAME: HalterioWidgets
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
+        SKIP_INSTALL: YES
+  HalterioTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [HalterioTests]
+    dependencies:
+      - target: Halterio
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.halterio.tests
+        GENERATE_INFOPLIST_FILE: YES
+  HalterioUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [HalterioUITests]
+    dependencies:
+      - target: Halterio
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.halterio.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Halterio
+schemes:
+  Halterio:
+    build:
+      targets:
+        Halterio: all
+        HalterioTests: [test]
+        HalterioUITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets: [HalterioTests, HalterioUITests]

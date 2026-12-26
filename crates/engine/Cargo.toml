@@ -1,0 +1,98 @@
+[package]
+name = "halterio-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+halterio-agent-desktop.workspace = true
+halterio-preview.workspace = true
+halterio-proto.workspace = true
+halterio-doc.workspace = true
+halterio-sync.workspace = true
+halterio-harness.workspace = true
+halterio-rpc.workspace = true
+halterio-remote.workspace = true
+halterio-update.workspace = true
+halterio-notify.workspace = true
+halterio-tray.workspace = true
+halterio-visual.workspace = true
+# Customizations: manifest, guard, service runtime (docs/customizations.md).
+halterio-customize.workspace = true
+loro.workspace = true
+tokio.workspace = true
+futures.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rusqlite.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+croner.workspace = true
+chrono-tz.workspace = true
+regex.workspace = true
+notify.workspace = true
+portable-pty.workspace = true
+vte.workspace = true
+base64 = "0.22"
+# Cloud runner identity: Ed25519 device key (already in the tree via rustls).
+ring = "0.17"
+toml = "0.8"
+libc.workspace = true
+gethostname.workspace = true
+tokio-util = { workspace = true, features = ["rt"] }
+sha2.workspace = true
+# Webhook signatures (automations/webhook.rs); already in the tree.
+hmac = "0.12"
+reqwest.workspace = true
+ignore.workspace = true
+fff-search.workspace = true
+
+same-file = "1"
+tempfile.workspace = true
+# Computer Use frames (computer_use/pixels.rs).
+png = "0.18"
+# Header-only size of an image an agent shows (rpc/shown_images.rs); already in the tree.
+imagesize = { version = "0.14", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+# Secret values in memory (secret_requests.rs).
+zeroize = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Computer Use capture and input (computer_use/macos.rs).
+block2 = "0.6"
+core-foundation = "0.10"
+core-graphics = { version = "0.24", features = ["elcapitan", "highsierra"] }
+foreign-types = "0.5"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSError", "NSString", "NSEnumerator"] }
+
+[target.'cfg(windows)'.dependencies]
+dunce = "1"
+# Graphics_Dwm, Graphics_Gdi, Storage_Xps, System_Registry, UI_HiDpi,
+# UI_Input_KeyboardAndMouse, UI_Shell, UI_WindowsAndMessaging: Computer Use
+# capture, input and app launching (computer_use/windows.rs, windows_apps.rs).
+windows-sys = { version = "0.61", features = ["Wdk_System_Threading", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_Storage_Xps", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# UI Automation for Computer Use: focused password fields and app mode.
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Accessibility"] }
+
+# Keep awake (keep_awake/sys.rs): a logind idle inhibitor. The same zbus
+# halterio-notify already links.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5.13", default-features = false, features = ["async-io", "blocking-api"] }
+
+[dev-dependencies]
+# Signed rows: a phone's sealed QueueCommand, end to end (tests/signed_rows.rs).
+halterio-mobile-link.workspace = true
+tracing-subscriber.workspace = true
+halterio-mcp.workspace = true
+halterio-harness = { workspace = true, features = ["installer-fixture"] }
+# Paused-clock tests (the 30-minute idle reaper).
+tokio = { workspace = true, features = ["test-util"] }
+zip.workspace = true
+tokio-tungstenite.workspace = true
+# In-process registry server for the two-engine workspace integration tests.
+halterio-sync = { workspace = true, features = ["mock-server"] }

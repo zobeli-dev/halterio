@@ -1,0 +1,579 @@
+/* The Changes surface: file list and unified diff. specs/theme-assets.md §3.6, §1.7. Uses the
+   right pane's surface kit (right-pane.css) for its toolbar, centre and strips. */
+
+/* ── file list ── */
+.rp-files {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  min-height: 0;
+  border-bottom: 1px solid var(--border);
+}
+.rp-files-head {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  height: 30px;
+  padding: 0 12px;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  text-align: left;
+}
+.rp-files-head:hover {
+  color: var(--text);
+}
+.rp-files-count {
+  flex: none;
+  color: var(--text);
+  font-weight: 500;
+}
+.rp-files-tail {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-faint);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The share of additions and deletions, as one slim bar. */
+.rp-stat {
+  display: flex;
+  flex: none;
+  gap: 1px;
+  width: 44px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+}
+.rp-stat > [data-kind="add"] {
+  background: var(--diff-add);
+}
+.rp-stat > [data-kind="del"] {
+  background: var(--diff-del);
+}
+.rp-files-list {
+  max-height: 164px;
+  padding: 0 4px 6px;
+}
+.rp-files-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--radius-chip);
+  text-align: left;
+}
+.rp-files-row:hover {
+  background: var(--ink-05);
+}
+.rp-files-row .rp-path {
+  flex: 0 1 auto;
+}
+.rp-files-tag {
+  flex: none;
+  color: var(--text-faint);
+  font-size: var(--text-11);
+}
+.rp-path {
+  flex: 0 1 auto;
+}
+.rp-files-tag {
+  flex: none;
+  color: var(--text-faint);
+  font-size: var(--text-11);
+}
+.rp-status {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-xs);
+  background: var(--ink-06);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-10);
+  font-weight: 500;
+}
+.rp-status[data-status="added"] {
+  background: color-mix(in srgb, var(--diff-add) 13%, transparent);
+  color: var(--diff-add);
+}
+.rp-status[data-status="deleted"] {
+  background: color-mix(in srgb, var(--diff-del) 13%, transparent);
+  color: var(--diff-del);
+}
+.rp-status[data-status="renamed"],
+.rp-status[data-status="copied"] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+.rp-path {
+  display: flex;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-11-5);
+  white-space: nowrap;
+}
+/* Right-to-left only so the ellipsis lands at the start: the folder gives way, the name stays. */
+.rp-path-dir {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-faint);
+  direction: rtl;
+  text-overflow: ellipsis;
+}
+.rp-path-name {
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── diff ── */
+.rp-diff {
+  flex: 1;
+  min-height: 0;
+  /* Keeps the scroll position when rows above the viewport are swapped for a spacer. */
+  overflow-anchor: none;
+}
+.rp-file-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  height: var(--diff-file-header-h, 38px);
+  padding-right: 12px;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-pane) 72%, transparent);
+  -webkit-backdrop-filter: blur(var(--frost-blur, 16px));
+  backdrop-filter: blur(var(--frost-blur, 16px));
+}
+:root[data-theme="light"] .rp-file-head {
+  background: color-mix(in srgb, var(--bg-pane) 85%, transparent);
+}
+.rp-file:first-of-type > .rp-file-head {
+  border-top-color: transparent;
+}
+.rp-file-toggle {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  padding-left: 12px;
+  text-align: left;
+}
+.rp-file-tag {
+  flex: none;
+  padding: 0 5px;
+  border-radius: var(--radius-xs);
+  background: var(--ink-06);
+  color: var(--text-muted);
+  font-size: var(--text-10);
+  line-height: 16px;
+}
+.rp-file-tag[data-status="added"] {
+  background: color-mix(in srgb, var(--diff-add) 13%, transparent);
+  color: var(--diff-add);
+}
+.rp-file-tag[data-status="deleted"] {
+  background: color-mix(in srgb, var(--diff-del) 13%, transparent);
+  color: var(--diff-del);
+}
+.rp-commit {
+  flex: none;
+  margin-right: 2px;
+}
+/* A narrow pane keeps the scope names whole: Commit falls back to its glyph, the bar goes. */
+.cx-changes {
+  container-type: inline-size;
+}
+@container (max-width: 440px) {
+  .rp-commit {
+    padding: 5px;
+  }
+  .rp-commit-label {
+    display: none;
+  }
+}
+@container (max-width: 330px) {
+  .rp-stat {
+    display: none;
+  }
+}
+.rp-file-actions {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity var(--dur-hover) var(--ease-tailwind);
+}
+.rp-file-head:hover .rp-file-actions,
+.rp-file-head:focus-within .rp-file-actions {
+  opacity: 1;
+}
+@media (hover: none) {
+  .rp-file-actions {
+    opacity: 1;
+  }
+}
+.rp-file-body {
+  position: relative;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+}
+.rp-file-inner {
+  position: relative;
+  /* gutter (3 + two number columns + the marker) + the longest line + the code's padding */
+  min-width: calc(3px + var(--diff-marker-w, 22px) + 2 * var(--num-w, 36px) + var(--cols, 0) * 1ch + 32px);
+  font-family: var(--font-mono);
+  font-size: var(--diff-size, 12px);
+  tab-size: 4;
+}
+.rp-rows {
+  position: absolute;
+  top: 0;
+  left: 0;
+  min-width: 100%;
+}
+.rp-line {
+  --tint: transparent;
+  display: flex;
+  width: max-content;
+  min-width: 100%;
+  height: var(--leading-diff, 21px);
+  background: var(--tint);
+  line-height: var(--leading-diff, 21px);
+  white-space: pre;
+}
+.rp-line[data-kind="add"] {
+  --tint: var(--diff-add-bg);
+  --bar: var(--diff-add-bar);
+}
+.rp-line[data-kind="del"] {
+  --tint: var(--diff-del-bg);
+  --bar: var(--diff-del-bar);
+}
+/* Line numbers stay put while the code scrolls sideways. */
+.rp-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  display: flex;
+  flex: none;
+  border-left: var(--diff-accent-bar-w, 3px) solid var(--bar, transparent);
+  background:
+    linear-gradient(var(--tint), var(--tint)),
+    var(--bg-pane);
+  user-select: none;
+}
+.rp-num {
+  flex: none;
+  width: var(--num-w, var(--diff-gutter-w, 36px));
+  padding-right: 8px;
+  overflow: hidden;
+  color: var(--diff-context-number);
+  font-size: var(--text-11);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.rp-line[data-kind="add"] .rp-num {
+  color: var(--diff-add-number);
+}
+.rp-line[data-kind="del"] .rp-num {
+  color: var(--diff-del-number);
+}
+.rp-marker {
+  flex: none;
+  width: var(--diff-marker-w, 22px);
+  color: var(--diff-context-marker);
+  text-align: center;
+}
+.rp-line[data-kind="add"] .rp-marker {
+  color: var(--diff-add);
+}
+.rp-line[data-kind="del"] .rp-marker {
+  color: var(--diff-del);
+}
+.rp-code {
+  padding: 0 24px 0 8px;
+}
+/* highlight.js scopes on the desktop's syntax palette (theme-assets §1.6). */
+.rp-code .hljs-comment,
+.rp-code .hljs-quote {
+  color: var(--syn-comment);
+}
+.rp-code .hljs-keyword,
+.rp-code .hljs-operator,
+.rp-code .hljs-selector-tag,
+.rp-code .hljs-doctag {
+  color: var(--syn-keyword);
+}
+.rp-code .hljs-string,
+.rp-code .hljs-regexp,
+.rp-code .hljs-addition {
+  color: var(--syn-string);
+}
+.rp-code .hljs-number,
+.rp-code .hljs-literal {
+  color: var(--syn-number);
+}
+.rp-code .hljs-type,
+.rp-code .hljs-built_in,
+.rp-code .hljs-title.class_ {
+  color: var(--syn-type);
+}
+.rp-code .hljs-title,
+.rp-code .hljs-title.function_,
+.rp-code .hljs-section {
+  color: var(--syn-function);
+}
+.rp-code .hljs-attr,
+.rp-code .hljs-property {
+  color: var(--syn-property);
+}
+.rp-code .hljs-variable,
+.rp-code .hljs-params,
+.rp-code .hljs-template-variable {
+  color: var(--syn-variable);
+}
+.rp-code .hljs-punctuation {
+  color: var(--syn-punctuation);
+}
+.rp-code .hljs-tag,
+.rp-code .hljs-name,
+.rp-code .hljs-selector-id,
+.rp-code .hljs-selector-class {
+  color: var(--syn-tag);
+}
+.rp-code .hljs-attribute,
+.rp-code .hljs-meta,
+.rp-code .hljs-symbol,
+.rp-code .hljs-bullet,
+.rp-code .hljs-subst,
+.rp-code .hljs-char.escape_ {
+  color: var(--syn-attribute);
+}
+.rp-code .hljs-deletion {
+  color: var(--syn-invalid);
+}
+.rp-code .hljs-link {
+  color: var(--syn-markup-link);
+}
+.rp-code .hljs-strong {
+  font-weight: 600;
+}
+.rp-code .hljs-emphasis {
+  font-style: italic;
+}
+.rp-word {
+  border-radius: 2px;
+  color: inherit;
+}
+.rp-line[data-kind="add"] .rp-word {
+  background: color-mix(in srgb, var(--diff-add) 24%, transparent);
+}
+.rp-line[data-kind="del"] .rp-word {
+  background: color-mix(in srgb, var(--diff-del) 24%, transparent);
+}
+.rp-nonl {
+  margin-left: 14px;
+  color: var(--text-faint);
+  font-family: var(--font-sans);
+  font-size: var(--text-11);
+  user-select: none;
+}
+.rp-hunk-head,
+.rp-file-note {
+  display: flex;
+  align-items: center;
+  min-width: 100%;
+  white-space: pre;
+}
+.rp-hunk-head {
+  height: var(--diff-hunk-header-h, 26px);
+  background: var(--diff-hunk-bg);
+  color: var(--text-faint);
+  font-size: var(--text-11);
+}
+/* What git names for the hunk (a function, a heading) reads clearer than its range. */
+.rp-hunk-context {
+  margin-left: 10px;
+  color: var(--text-muted);
+}
+.rp-file-note {
+  height: 30px;
+  color: var(--text-faint);
+  font-family: var(--font-sans);
+  font-size: var(--text-12);
+}
+.rp-sticky {
+  position: sticky;
+  left: 0;
+  padding: 0 16px;
+}
+
+/* ── commit dialog (CommitDialog.tsx) ── */
+.cx-commit-actions {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.cx-commit-summary {
+  margin-top: -4px;
+  font-variant-numeric: tabular-nums;
+}
+.cx-commit-message {
+  width: 100%;
+  min-height: 134px;
+  resize: vertical;
+  padding: 8px 12px;
+  border: 1px solid var(--hairline-08);
+  border-radius: var(--radius-row);
+  background: var(--ink-04);
+  color: var(--text);
+  caret-color: var(--caret);
+  font: inherit;
+  font-size: var(--text-13);
+  line-height: 19px;
+  transition: border-color var(--dur-hover) var(--ease-tailwind);
+}
+.cx-commit-message:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.cx-commit-message:disabled {
+  opacity: 0.6;
+}
+.cx-commit-note {
+  font-size: var(--text-12);
+  line-height: 17px;
+  color: var(--text-muted);
+}
+.cx-commit-note[data-error] {
+  color: var(--danger);
+}
+
+/* ── History (History.tsx) and the Commit view ── */
+.cx-commit-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-12);
+  font-weight: 500;
+}
+.cx-sha {
+  flex: none;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: var(--text-11-5);
+}
+.cx-history-branch {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: var(--text-11-5);
+}
+.cx-history-cmp {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-muted);
+  font-size: var(--text-11-5);
+  white-space: nowrap;
+}
+.cx-history-list {
+  margin: 0;
+  padding: 4px 6px;
+  list-style: none;
+}
+.cx-history-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: var(--radius-row);
+  text-align: left;
+}
+.cx-history-row:hover {
+  background: var(--ink-04);
+}
+.cx-history-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.cx-history-subject {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--text-13);
+}
+.cx-history-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cx-history-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--text-11-5);
+}
+.cx-history-author {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cx-history-time {
+  flex: none;
+  margin-left: auto;
+}
+.cx-ref {
+  flex: none;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 5px;
+  border: 1px solid var(--hairline-08);
+  border-radius: var(--radius-chip);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-11);
+  line-height: 16px;
+}
+.cx-ref[data-kind="head"],
+.cx-ref[data-kind="branch"] {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.cx-history-more {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0 16px;
+}

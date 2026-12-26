@@ -1,0 +1,107 @@
+{
+  "providers": [
+    {
+      "id": "boat",
+      "name": "Boat",
+      "uses": [
+        "computers",
+        "sandboxes"
+      ],
+      "connect": [
+        "browser",
+        "key"
+      ],
+      "about": "Linux machines that sleep when idle. Leave Personal ticked at Boat’s sign-in.",
+      "keyUrl": "https://boat.dev/dashboard?tab=api-keys",
+      "keyPlaceholder": "boat_…"
+    },
+    {
+      "id": "sprites",
+      "name": "Fly.io Sprites",
+      "uses": [
+        "computers",
+        "sandboxes"
+      ],
+      "connect": [
+        "key"
+      ],
+      "about": "Machines at Fly.io that keep their disk and sleep between runs.",
+      "keyUrl": "https://fly.io/dashboard"
+    },
+    {
+      "id": "freestyle",
+      "name": "Freestyle",
+      "uses": [
+        "computers",
+        "sandboxes"
+      ],
+      "connect": [
+        "key"
+      ],
+      "about": "Linux machines that pause and resume with what was running.",
+      "keyUrl": "https://dash.freestyle.sh"
+    },
+    {
+      "id": "railway",
+      "name": "Railway",
+      "uses": [
+        "sandboxes"
+      ],
+      "connect": [
+        "browser",
+        "key"
+      ],
+      "about": "Sandboxes next to what you already run on Railway.",
+      "keyUrl": "https://railway.com/account/tokens"
+    },
+    {
+      "id": "daytona",
+      "name": "Daytona",
+      "uses": [
+        "sandboxes"
+      ],
+      "connect": [
+        "key"
+      ],
+      "about": "Sandboxes that start quickly.",
+      "keyUrl": "https://app.daytona.com/dashboard/keys",
+      "keyHint": "Allow sandboxes: write and delete."
+    }
+  ],
+  "connections": [
+    {
+      "id": "cx-demo-boat",
+      "provider": "boat",
+      "account": "dani@halterio-demo.dev",
+      "kind": "browser",
+      "status": "connected",
+      "connectedAt": 1793000000000,
+      "computers": 2,
+      "sandboxes": 0
+    },
+    {
+      "id": "cx-demo-sprites",
+      "provider": "sprites",
+      "account": "halterio-demo",
+      "kind": "key",
+      "status": "connected",
+      "connectedAt": 1793100000000,
+      "computers": 0,
+      "sandboxes": 0
+    },
+    {
+      "id": "cx-demo-daytona",
+      "provider": "daytona",
+      "account": "Halterio Demo",
+      "kind": "key",
+      "status": "connected",
+      "connectedAt": 1793200000000,
+      "computers": 0,
+      "sandboxes": 0
+    }
+  ],
+  "defaults": {
+    "computers": "cx-demo-boat",
+    "sandboxes": "cx-demo-boat"
+  }
+}

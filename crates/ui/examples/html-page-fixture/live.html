@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+<head><title>Live</title></head>
+<body>
+<a id="link" href="http://127.0.0.1:{{TCP}}/v/live-link">a link to fill the corner, and more text after it</a>
+<audio id="sound" src="{{WAV}}"></audio>
+<script>
+console.log("live-load");
+addEventListener("click", () => {
+  document.getElementById("sound").play().then(
+    () => console.log("live-click played"),
+    (error) => console.log(`live-click refused ${error.name}`));
+});
+addEventListener("contextmenu", () => console.log("live-contextmenu"));
+// A page's last chance, on the way out: `PingLoader::loadImage` and a beacon.
+addEventListener("pagehide", () => {
+  new Image().src = "http://127.0.0.1:{{TCP}}/v/pagehide-image";
+  navigator.sendBeacon("http://127.0.0.1:{{TCP}}/v/pagehide-beacon", "x");
+  fetch("http://127.0.0.1:{{TCP}}/v/pagehide-fetch", { method: "POST", body: "x", keepalive: true, mode: "no-cors" }).catch(() => {});
+});
+</script>
+</body>
+</html>

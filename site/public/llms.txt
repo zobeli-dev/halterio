@@ -1,0 +1,164 @@
+# Halterio
+
+> Halterio is a desktop app for people who use AI coding agents. It runs several agents at the same time, gives each one its own copy of the code so they don't get in each other's way, and shows in one window which agent needs you, what each one changed, and its pull request. It works on macOS, Windows and Linux, needs no account, and is in public beta (version 0.12.0). It is free.
+
+## Pages
+
+- https://halterio.com/ : the landing page
+- https://halterio.com/agents : the eleven coding agents it runs, the command each uses, how Halterio drives it, and what it adds to every agent
+- https://halterio.com/pricing : Halterio is free; who bills you for what, and how Halterio Cloud runs in your own cloud provider account
+- https://halterio.com/download : downloads for macOS, Windows and Linux, the first launch on each, and what you need before you start
+- https://halterio.com/faq : questions and answers about the beta, the agents, your data, Cloud and installing
+- https://halterio.com/account : sign in and pick your workspace, for syncing between devices (needs an account; not indexed)
+
+## In one sentence
+
+Run ten agents. Miss nothing. Halterio is the place where you run and supervise all your coding agents, the way an inbox is the place where you handle all your email: it tells you which agent needs you, and keeps quiet about the rest.
+
+## Who it is for
+
+- Developers who already use a coding agent such as Claude Code or Codex in a terminal, and want to run more than one at a time.
+- Anyone who loses track of which terminal tab has an agent waiting for an answer.
+- Teams of one who want agents to keep working while they are away from the desk.
+
+## The problem it solves
+
+Coding agents are fast, but running them in terminal tabs does not scale:
+
+1. You can't see which agent is waiting for you, so agents sit idle.
+2. Two agents working in the same folder edit the same files and break each other's work.
+3. Checking what an agent did means switching between the terminal, an editor and GitHub.
+4. When you leave the computer, the agents stop as soon as they have a question.
+
+## What Halterio does about it
+
+- **Runs many agents at once.** Supported agents: Claude Code, Codex, Cursor, Devin, Grok, Hermes, Pi, opencode, Antigravity, GitHub Copilot and oh-my-pi. Halterio uses the command-line tools you already have installed and signed in to, with your existing plans.
+- **Gives every session its own copy of the code.** Each session can run in its own git worktree (a separate checkout on its own branch), so ten agents can work on ten tasks without collisions.
+- **Tells you who needs you.** The sidebar works like an inbox. Sessions waiting for an answer or a permission move to "Needs you". You can snooze a session, and a session settles by itself when its pull request merges.
+- **Keeps the review next to the work.** Each session shows the transcript, the diff, the files, terminals and its pull request in the same window. You can commit with a drafted message and open a pull request from there.
+- **Works when you are away.** Pair a phone or another computer once, end-to-end encrypted, with no account. You can follow sessions and answer an agent's question from your phone. Phone apps for iPhone and Android are in testing. When a plan's usage limit stops an agent, Halterio resumes it after the limit resets.
+- **Lets one agent lead others.** Every session gets Halterio's MCP tools. An agent can start helper agents (on any supported agent, each in its own worktree), wait for them, answer their questions and collect their results.
+- **Lets agents see.** Agents can write HTML designs that you comment on by clicking an element, look at iOS Simulators and Android Emulators, show charts in the chat, and, if you switch it on, use apps on your computer (Computer Use, off by default).
+- **Runs on a server too.** The same engine runs headless (`halterio headless`) on a build machine or a VPS, and the desktop app or a phone can control it.
+
+## Why choose it
+
+- **Native and light.** Written in Rust, no web view. About 200 MiB of memory and under 1% of a CPU core when idle.
+- **Local-first and private.** No sign-up. Sessions and settings stay on your machine (`~/.halterio`, or `%LOCALAPPDATA%\Halterio` on Windows). Multi-device sync is optional.
+- **Not tied to one vendor.** Switch between agents per session, and switch between accounts of the same agent. Usage meters show how much of each plan is left.
+- **Safe defaults.** Computer Use is off until you turn it on and never types into terminals, password managers or system prompts. Remote devices get only the permissions you give them.
+
+## Everything Halterio does today
+
+### Agents and harnesses
+
+- Eleven harnesses: Claude Code, Codex, Cursor, Devin, Grok, Hermes, Pi, opencode, Antigravity, GitHub Copilot and oh-my-pi
+- Model and effort pickers for every session
+- Steer or interrupt a run; answer questions and permission prompts inline
+- Switch accounts, watch plan usage, resume after a usage limit resets
+- Uses the CLIs and plans you already have
+
+### Agent orchestration
+
+- A lead agent starts helpers on any harness through Halterio's MCP server
+- A git worktree per helper; wait for any or all of them
+- Helpers report back with a status, a summary, their branch and pull request
+- Limits on how deep helpers go and how many run at once, and Stop all
+- Mesh: start and follow agents on your other computers
+
+### Review and ship
+
+- A fresh git worktree or the folder itself, per session
+- Diff, files and terminals beside the transcript
+- Commit with a drafted message, then open the pull request
+- Pull requests stay with their session, which settles when they merge
+- A review queue, and review comments that go back to the agent
+
+### Design canvas and visuals
+
+- Agents write clickable HTML designs into your repo
+- Comment on any element; tweak sliders write back to the file
+- Desktop, tablet and phone sizes, and a canvas of every design
+- Charts, diagrams and reports shown right in the chat
+- A browser pane where a comment on a page goes to the agent
+
+### Computer, devices and automations
+
+- Computer Use and the desktop tool, off until you switch them on
+- iOS Simulators and Android Emulators streamed into the side pane
+- Automations on a schedule, on git or pull request events, or from Linear
+- On-device voice input on macOS
+- Open any session in Cursor, VS Code, Zed or Terminal
+
+### Everywhere you work
+
+- An inbox sidebar: Needs you, snooze, undo, and ⇧⌘J to the next one
+- Direct Link: pair a phone or computer once, end-to-end encrypted, no account
+- A web app at https://app.halterio.com: every session in a browser tab, on your computers and Cloud computers; https://app.halterio.com/?demo=1 is a demo with sample sessions, no sign-in
+- iPhone and Android apps, in testing now
+- A headless engine for build boxes and servers
+- Thirty themes, or import yours from VS Code
+
+## On the way
+
+Planned for upcoming beta versions. Planned, not promised: the order can change.
+
+- A code-signed installer for Windows
+- The iPhone and Android apps in the App Store and Google Play
+- Multi-repo tasks: one session across several repositories
+- Multiple windows
+- A remote terminal and machine view over Direct Link
+- A public address for automation webhooks
+
+## Pricing
+
+- Halterio is free, all of it: the app on every computer you own, the web app, the phone apps, Direct Link, mesh and the headless engine. There is no paid version. The app needs no account.
+- Syncing between your devices is free, with a free Halterio account.
+- Your agents use your own sign-ins or API keys (Claude, ChatGPT and so on), and their makers bill you as they do today. Halterio doesn't resell model usage.
+- Halterio Cloud (beta) is optional and runs in your own account at a cloud provider. You connect the provider in Settings → Cloud, or on the web app's Computers page, by signing in or with an API key; Halterio makes machines in your account and stops them when they're idle; the provider bills you for them at its own prices. Halterio adds nothing to that bill. It works with Boat (https://boat.dev/), with more providers coming.
+- A Linux server of your own works without a cloud provider: install Halterio on it and pair it.
+
+## Halterio Cloud
+
+- A Cloud computer is a Linux machine where your agents live and keep working while your own computer sleeps. You sign in to Claude Code or Codex on it once. It stops after about 30 idle minutes and starts again when you need it.
+- A sandbox is a separate, short-lived machine for one session's heavy work (a build, a test suite, a dev server). The agent keeps editing code on its own computer; Halterio copies its work to the sandbox, runs the command there and brings back what changed. Commits and pull requests work as before. An agent can run several at once to split slow work. A sandbox stops after about 15 idle minutes and is deleted with its session, or after 7 days stopped (you can change both times). It holds no agent sign-ins. Agents on your own computer can use sandboxes too, if you turn that on.
+- Halterio sets no limit on how many Cloud computers or sandboxes you have or run; your provider may. It warns when 8 or more machines run at once (you can change the number, or turn the warning off). Under "How agents use Cloud" you choose whether agents may run as many machines as they need or at most a number you set, and how soon idle machines stop. At your maximum, a sandbox that's sitting idle goes to sleep to make room (its files stay until it's deleted).
+- The desktop app, the web app and the phone apps show every agent, its sandbox and what it's running, with Stop and Delete for the sandbox. A Cloud computer is deleted from the desktop app or the web app.
+- The provider's sign-in or key is stored encrypted on Halterio's servers and never put on a machine, shown to an agent or sent back to an app. Disconnecting the provider deletes it.
+
+## Beta status
+
+Halterio is in public beta. It's ready for daily work, but it's pre-1.0: Windows builds aren't code-signed yet, things still change between versions, and some rough edges are left. The app updates itself, so fixes arrive without a reinstall.
+
+## How to start
+
+1. Install at least one agent CLI and sign in, for example `claude` or `codex`.
+2. Download and install Halterio (links below) and open a project folder.
+3. Start a session, type the task, and pick whether it runs in a new worktree or in the folder.
+
+## Download
+
+Version 0.13.0 (public beta), released 24 December 2026. Pre-1.0. The app updates itself after the first install. Download page: https://halterio.com/download
+
+New in 0.13.0: Halterio is free, all of it, and Cloud runs in your own cloud provider account, starting with Boat, with no limit from Halterio on how many machines you run; oh-my-pi runs as an agent, next to the other ten; agents show images in the chat and start dev servers in a terminal tab you can watch; a switch to Read only holds from the next message; Hive bugs keep a journal and never settle; dictate with one click. New in 0.12.0: GitHub Copilot runs as an agent, next to the other nine. New in 0.11.1: Halterio opens faster, with the workspace ready before the window shows. New in 0.11.0: on Halterio Cloud, agents run builds, tests and dev servers in sandboxes of their own; a calmer Changes pane that tints the words that changed; a Cloud computer's screen in its own window; Antigravity runs Google's agy CLI with every model on the account. New in 0.10.0: sessions open in tabs, an optional sidebar organized by project, signed updates, Read only and Can edit runs that hold on Claude Code and Codex, Sign in for any agent that needs it, and the web app works on tablets. New in 0.9.2: on a Mac, a pill at the notch shows when agents are working or need you; Compact & send shows your message as queued; approving a new device shows its name, icon and code, and phones and the web app get an Account section. New in 0.9.1: account lock names the devices that can approve a new one, and approvals take effect without reloading; recovery codes paste from Windows. New in 0.9.0: your Halterio account introduces your computers, phones and browsers, and remote control is end-to-end encrypted even through Halterio’s relay; commands are signed by the device that sends them, and an optional account lock makes every new device wait for one you already use; update Halterio on your other computers from the web app; agents can watch a pull request or a push and come back on their own; the iPhone and Android apps notify you, take dictation and can lock behind Face ID or a fingerprint; Hive bugs get templates, several conversations, pause, timers and answer buttons; Computer Use keeps working through updates and with Codex. New in 0.8.0: search inside messages, Settings → Devices and Storage, copy a project to another computer, open a remote checkout in your editor over SSH, and new automation triggers. The macOS app is signed and notarized since 0.5.1.
+
+- macOS, Apple silicon (M1 and later), disk image, 75 MB: https://halterio.com/download/macos
+- Windows x64, per-user installer, 41 MB: https://halterio.com/download/windows
+- Windows x64, portable .zip, 60 MB: https://halterio.com/download/windows-zip
+- Linux, one command: `curl -fsSL https://halterio.com/install.sh | sh`
+- Linux tarballs: https://halterio.com/download/linux-x86_64 and https://halterio.com/download/linux-arm64
+
+Intel Macs aren't supported yet. The macOS app is signed and notarized. Windows builds aren't code-signed yet: the first time, choose More info, then Run anyway.
+
+## Facts for quoting
+
+- Name: Halterio
+- Category: desktop app for running and supervising AI coding agents
+- Platforms: macOS on Apple silicon, Windows x64, Linux x86_64 and arm64 (plus a headless engine for servers)
+- Latest version: 0.13.0 (24 December 2026), public beta
+- Download: https://halterio.com/download
+- Supported agents: Claude Code, Codex, Cursor, Devin, Grok, Hermes, Pi, opencode, Antigravity, GitHub Copilot, oh-my-pi
+- Account required: no
+- Price: free. Optional Halterio Cloud runs in your own cloud provider account, billed by that provider
+- Website: https://halterio.com/
+- Halterio is not affiliated with the makers of the agents it runs.

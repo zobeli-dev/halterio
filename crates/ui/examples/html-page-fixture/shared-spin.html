@@ -1,0 +1,24 @@
+<!doctype html>
+<html>
+<head><title>Shared spin</title></head>
+<body>
+<script>
+// WebKit hosts a shared worker in a process of its own, which the view's pid
+// doesn't name, so the kill can't reach it. A catastrophic regex runs inside
+// the regex engine, where a worker's termination has to wait. So: no such thing
+// as a shared worker for a page, which is why this expects to throw.
+const code = `onconnect = (event) => {
+  event.ports[0].postMessage("ran");
+  /(a|a?)+$/.test("a".repeat(64) + "b");
+  for (;;);
+};`;
+try {
+  const shared = new SharedWorker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+  shared.port.onmessage = (event) => console.log(`shared ${event.data}`);
+  shared.onerror = () => console.log("shared error");
+} catch (error) {
+  console.log(`shared threw ${error.name}`);
+}
+</script>
+</body>
+</html>

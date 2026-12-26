@@ -1,0 +1,38 @@
+[package]
+name = "halterio-mobile-link"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The iOS and Android apps' connection to computers: Direct Link pairing and resume, account sign-in and the account relay, exported with UniFFI"
+
+[lib]
+crate-type = ["lib", "staticlib", "cdylib"]
+name = "halterio_mobile_link"
+
+[[bin]]
+# `cargo run -p halterio-mobile-link --bin uniffi-bindgen -- generate …`
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
+[dependencies]
+base64 = "0.22"
+chrono.workspace = true
+futures.workspace = true
+# OS CSPRNG for sign-in nonces and PKCE verifiers (already in the tree).
+getrandom = "0.4"
+halterio-proto.workspace = true
+halterio-remote.workspace = true
+halterio-rpc.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uniffi = { version = "0.32", features = ["cli"] }
+
+[dev-dependencies]
+# The proposal part's kind and its knownParts param are the doc crate's.
+halterio-doc.workspace = true

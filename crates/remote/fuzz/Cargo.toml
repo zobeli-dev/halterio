@@ -1,0 +1,63 @@
+# cargo-fuzz targets for the Direct Link decoders (design §8 security gate).
+# Its own workspace: needs nightly and libFuzzer, so the main build never sees it.
+#   cargo install cargo-fuzz
+#   cd crates/remote/fuzz && cargo +nightly fuzz run prelude corpus/prelude seeds/prelude
+# `seeds/` holds a few valid inputs per target (read-only corpus); without
+# them libFuzzer rarely gets past the `halterio://pair?` prefix or into JSON.
+[package]
+name = "halterio-remote-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+halterio-remote = { path = ".." }
+libfuzzer-sys = "0.4"
+serde_json = "1"
+
+[workspace]
+
+[[bin]]
+name = "prelude"
+path = "fuzz_targets/prelude.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fragments"
+path = "fuzz_targets/fragments.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "session"
+path = "fuzz_targets/session.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "offer"
+path = "fuzz_targets/offer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "handshake"
+path = "fuzz_targets/handshake.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pairing"
+path = "fuzz_targets/pairing.rs"
+test = false
+doc = false
+bench = false

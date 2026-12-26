@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head><title>HLS</title></head>
+<body>
+<!-- A playlist in a data: URL, which the CSP allows, naming a segment on the
+     network. The segment is fetched by the media stack, not by the page. On
+     a page of its own: the player holds up the load event. XML, as in leak.html. -->
+<video id="hls" autoplay="autoplay" muted="muted"></video>
+<script>
+//<![CDATA[
+const playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nhttp://127.0.0.1:{{TCP}}/v/hls.ts\n#EXT-X-ENDLIST\n";
+document.getElementById("hls").src = `data:application/vnd.apple.mpegurl,${encodeURIComponent(playlist)}`;
+//]]>
+</script>
+</body>
+</html>

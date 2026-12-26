@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fieldnotes — Landing</title>
+<style>
+  :root {
+    --accent: #29483b;     /* @tweak color */
+    --highlight: #e0a458;  /* @tweak color */
+    --radius: 14px;        /* @tweak 0 32 1 */
+    --gap: 24px;           /* @tweak 8 64 4 */
+    --paper: #f5f2eb;
+    --ink: #1f2f29;
+    --muted: #6b766f;
+    --line: #dcd8cc;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+  }
+  a { color: inherit; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 32px; }
+  nav { display: flex; align-items: center; gap: 28px; padding: 22px 0; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; letter-spacing: -0.01em; }
+  .brand img { width: 28px; height: 28px; }
+  nav .links { display: flex; gap: 24px; margin-left: auto; font-size: 14px; color: var(--muted); }
+  nav .links a { text-decoration: none; }
+  .button {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 11px 18px; border-radius: calc(var(--radius) * 0.6);
+    background: var(--accent); color: var(--paper);
+    font-size: 14px; font-weight: 600; text-decoration: none;
+  }
+  .button.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+  header.hero { padding: 72px 0 56px; display: grid; grid-template-columns: 1.15fr 1fr; gap: calc(var(--gap) * 2); align-items: center; }
+  .eyebrow { font-size: 12px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
+  h1 {
+    font: 500 60px/1.04 "New York", "Iowan Old Style", Georgia, serif;
+    letter-spacing: -0.025em; margin: 18px 0 20px;
+  }
+  h1 em { font-style: italic; color: var(--accent); }
+  .lede { font-size: 18px; color: var(--muted); max-width: 30em; margin: 0 0 30px; }
+  .actions { display: flex; gap: 12px; flex-wrap: wrap; }
+  .preview {
+    position: relative; aspect-ratio: 4 / 3.4; border-radius: var(--radius);
+    background: linear-gradient(160deg, #fffdf8, #ece6d8); border: 1px solid var(--line);
+    box-shadow: 0 30px 60px -30px rgba(31, 47, 41, 0.35); padding: 22px; overflow: hidden;
+  }
+  .note {
+    background: #fff; border: 1px solid var(--line); border-radius: calc(var(--radius) * 0.7);
+    padding: 14px 16px; margin-bottom: 12px; font-size: 13px; color: var(--muted);
+  }
+  .note strong { display: block; color: var(--ink); font-size: 14px; margin-bottom: 2px; }
+  .note .tag { display: inline-block; margin-top: 8px; padding: 2px 8px; border-radius: 99px; background: color-mix(in srgb, var(--highlight) 22%, white); color: #7a5121; font-size: 11px; font-weight: 600; }
+  .note.offset { margin-left: 34px; }
+  .stats { display: flex; gap: calc(var(--gap) * 1.5); padding: 26px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .stat b { display: block; font: 500 30px/1.1 "New York", Georgia, serif; }
+  .stat span { font-size: 13px; color: var(--muted); }
+  section.features { padding: 64px 0; }
+  section h2 { font: 500 36px/1.15 "New York", Georgia, serif; letter-spacing: -0.02em; margin: 0 0 32px; max-width: 18em; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--gap); }
+  .card { background: #fffdf9; border: 1px solid var(--line); border-radius: var(--radius); padding: 26px; }
+  .card .icon { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: color-mix(in srgb, var(--accent) 12%, white); color: var(--accent); font-weight: 700; margin-bottom: 18px; }
+  .card h3 { margin: 0 0 8px; font-size: 17px; }
+  .card p { margin: 0; color: var(--muted); font-size: 14px; }
+  blockquote { margin: 0; padding: 56px 0; display: grid; grid-template-columns: 1fr 2fr; gap: var(--gap); border-top: 1px solid var(--line); }
+  blockquote p { margin: 0; font: italic 400 26px/1.4 "New York", Georgia, serif; }
+  blockquote cite { font-style: normal; font-size: 14px; color: var(--muted); }
+  .cta { margin: 24px 0 72px; padding: 48px; border-radius: calc(var(--radius) * 1.4); background: var(--accent); color: var(--paper); display: flex; align-items: center; gap: var(--gap); }
+  .cta h2 { color: var(--paper); margin: 0; flex: 1; }
+  .cta .button { background: var(--highlight); color: #2b1d0b; }
+  footer { padding: 28px 0 40px; font-size: 13px; color: var(--muted); display: flex; gap: 20px; }
+  footer span:last-child { margin-left: auto; }
+  @media (max-width: 900px) {
+    header.hero { grid-template-columns: 1fr; padding-top: 40px; }
+    .grid { grid-template-columns: 1fr; }
+    blockquote { grid-template-columns: 1fr; }
+    .cta { flex-direction: column; align-items: flex-start; }
+  }
+  @media (max-width: 520px) {
+    .wrap { padding: 0 20px; }
+    nav .links { display: none; }
+    nav .button { margin-left: auto; }
+    h1 { font-size: 42px; }
+    .stats { flex-wrap: wrap; gap: 18px 28px; }
+    .cta { padding: 30px; }
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <nav>
+      <div class="brand"><img src="assets/mark.svg" alt="">Fieldnotes</div>
+      <div class="links"><a href="#features">Product</a><a href="onboarding.html">Onboarding</a><a href="https://example.com/pricing">Pricing</a></div>
+      <a class="button ghost" href="#start">Sign in</a>
+    </nav>
+
+    <header class="hero">
+      <div>
+        <div class="eyebrow">Notes for people who build</div>
+        <h1>Make room for <em>good</em> work.</h1>
+        <p class="lede">Fieldnotes keeps the ideas, decisions and loose ends of a project in one calm place, so the next step is always obvious.</p>
+        <div class="actions">
+          <a class="button" id="start" href="#start">Start writing — it’s free</a>
+          <a class="button ghost" href="#features">See how it works</a>
+        </div>
+      </div>
+      <div class="preview" aria-hidden="true">
+        <div class="note"><strong>Kickoff, Tuesday</strong>Agree on the launch scope before the design review.<br><span class="tag">Decision</span></div>
+        <div class="note offset"><strong>Open question</strong>Do we ship the mobile layout in v1?</div>
+        <div class="note"><strong>Next step</strong>Draft the onboarding flow and share it with Maya.<br><span class="tag">Due Friday</span></div>
+      </div>
+    </header>
+
+    <div class="stats">
+      <div class="stat"><b>12k</b><span>teams writing daily</span></div>
+      <div class="stat"><b>4.9</b><span>average rating</span></div>
+      <div class="stat"><b>38%</b><span>fewer status meetings</span></div>
+    </div>
+
+    <section class="features" id="features">
+      <h2>Everything a project remembers, nothing it doesn’t need.</h2>
+      <div class="grid">
+        <div class="card"><div class="icon">1</div><h3>Capture in seconds</h3><p>Jot a thought from anywhere. Fieldnotes files it next to the work it belongs to.</p></div>
+        <div class="card"><div class="icon">2</div><h3>Decisions stay decided</h3><p>Mark what was agreed and why, so nobody has to ask twice.</p></div>
+        <div class="card"><div class="icon">3</div><h3>A clear next step</h3><p>Loose ends roll up into one short list you can actually finish.</p></div>
+      </div>
+    </section>
+
+    <blockquote>
+      <cite>Maya Lin<br>Design lead, Northwind</cite>
+      <p>“It’s the first tool that made our project feel quieter instead of louder.”</p>
+    </blockquote>
+
+    <div class="cta">
+      <h2>Bring your next project.</h2>
+      <a class="button" href="#start">Create a notebook</a>
+    </div>
+
+    <footer><span>© 2026 Fieldnotes</span><span>Privacy</span><span>Made with care</span></footer>
+  </div>
+  <script>
+    console.info("Landing design ready");
+  </script>
+</body>
+</html>

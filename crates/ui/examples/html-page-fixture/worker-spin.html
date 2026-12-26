@@ -1,0 +1,14 @@
+<!doctype html>
+<html>
+<head><title>Worker spin</title></head>
+<body>
+<script>
+// Every core at once: dedicated workers die with the page's process.
+const code = `postMessage("ran"); for (;;);`;
+for (let i = 0; i < navigator.hardwareConcurrency; i++) {
+  new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+}
+console.log(`workers ${navigator.hardwareConcurrency}`);
+</script>
+</body>
+</html>

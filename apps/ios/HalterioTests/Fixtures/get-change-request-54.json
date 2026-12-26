@@ -1,0 +1,357 @@
+{
+  "title": "iOS app, phase iOS-1: design and every screen on demo data",
+  "body": "## Summary\n\n- **Design** (`docs/design/mobile-app.md`, mockups in `docs/design/mockups/mobile`): a native SwiftUI app that controls agents on paired computers. It matches the running desktop: matte graphite frosted glass and the new-session background image (fade, composer cutout, the four effects).\n- **App** (`apps/ios`, XcodeGen, iOS 18+), phase iOS-1. It has every screen on a scripted demo workspace: Threads (attention groups, inline Allow/Deny), Thread (activity rail, request card, queue/steer/stop), Changes, Review, New thread canvas, Computers, Settings \u2192 Appearance (Photos picker, effects, pan/zoom framing, glass tint), and Pair (QR scanner and typed code; no handshake yet).\n- **Ports with tests** from the Rust originals: `halterio_proto::view` attention grouping, `new_thread_background_effects.rs` rasterizers, `new_thread_background_mask.rs` framing, and `crates/remote/src/offer.rs` offer and code parsers (the same accept and reject cases).\n- **Scripts:** `scripts/ios/generate.sh` (project) and `scripts/ios/capture.sh` (simulator captures through `-screen` launch arguments, like the desktop fixtures).\n\nThe next phase, iOS-2, adds `crates/mobile-link` and `crates/wallpaper` (UniFFI): real pairing and live data, and the Swift effect port is replaced by the Rust code.\n\n## Test plan\n\n- [x] `xcodebuild \u2026 test` on the iPhone 17 Pro simulator: 23 Swift Testing tests pass\n- [x] Clean build with Swift 6 strict concurrency: no warnings\n- [x] `scripts/ios/capture.sh`: every screen captured and checked against the mockups\n- [ ] Pairing deep link (`halterio://pair?\u2026`): the parser is covered by tests, but tapping through iOS's \"Open in Halterio?\" prompt wasn't checked\n- No Rust changes; CI's Linux jobs don't build iOS\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- codesmith:footer -->\n---\n<a href=\"https://app.blacksmith.sh/zobeli-dev/codesmith/halterio/pr/54?autoLogin=true&ref=codesmith_pr_footer\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/view-with-codesmith-dark-v3.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/view-with-codesmith-light-v3.svg\"><img alt=\"View with [code]smith\" src=\"https://pr-comments-assets.blacksmith.sh/codesmith/view-with-codesmith-dark-v3-3x.png\" width=\"162\" height=\"28\"></picture></a> <a href=\"https://backend.blacksmith.sh/track/enable-autofix?expires=1795792375&installation_model_id=445589&pr_number=54&ref=codesmith_pr_footer&repository=zobeli-dev%2Fhalterio&return_to=https%3A%2F%2Fgithub.com%2Fzobeli-dev%2Fhalterio%2Fpull%2F54&signature=3cd0c9462559ee5c3dac6e2bd73ba6621630e30a5f80284826cad925db45534d\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/autofix-with-codesmith-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://pr-comments-assets.blacksmith.sh/codesmith/autofix-with-codesmith-light.svg\"><img alt=\"Autofix with [code]smith\" src=\"https://pr-comments-assets.blacksmith.sh/codesmith/autofix-with-codesmith-dark-3x.png\" width=\"190\" height=\"28\"></picture></a>\n<sup>Need help on this PR? Tag <code>@codesmith</code> with what you need.</sup>\n\n<!-- codesmith:autofix:disabled -->\n<!-- /codesmith:footer -->",
+  "url": "https://github.com/zobeli-dev/halterio/pull/54",
+  "number": 54,
+  "author": {
+    "login": "danielss-dev"
+  },
+  "baseRefName": "main",
+  "baseRefOid": "b7a28bd62bfb25fe4994a8ff5ff367801a475b25",
+  "headRefName": "feat/ios-app",
+  "headRefOid": "62f8d50f267c9095e60a38e49abbbc5768cd2524",
+  "ci": {
+    "state": "noChecks",
+    "totalCount": 0
+  },
+  "viewerDidAuthor": true,
+  "viewerReviewRequested": false,
+  "state": "MERGED",
+  "isDraft": false,
+  "reviewDecision": "",
+  "mergeable": "UNKNOWN",
+  "additions": 6324,
+  "deletions": 56,
+  "comments": [],
+  "reviews": [],
+  "reviewThreads": [],
+  "files": [
+    {
+      "path": ".gitignore",
+      "additions": 3,
+      "deletions": 0
+    },
+    {
+      "path": "AGENTS.md",
+      "additions": 3,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/App/AppModel.swift",
+      "additions": 108,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/App/HalterioApp.swift",
+      "additions": 44,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Design/Components.swift",
+      "additions": 247,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Design/MatteGlass.swift",
+      "additions": 86,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Design/ScreenHeader.swift",
+      "additions": 67,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Design/Tokens.swift",
+      "additions": 90,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Design/Typography.swift",
+      "additions": 34,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Model/AttentionGroup.swift",
+      "additions": 89,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Model/DemoBackend.swift",
+      "additions": 280,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Model/Entities.swift",
+      "additions": 210,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Model/Formatting.swift",
+      "additions": 35,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Model/Workspace.swift",
+      "additions": 222,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Pairing/PairingOffer.swift",
+      "additions": 187,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Resources/Assets.xcassets/AppIcon.appiconset/Contents.json",
+      "additions": 14,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Resources/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
+      "additions": 0,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Resources/Assets.xcassets/Contents.json",
+      "additions": 6,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Resources/Assets.xcassets/HalterioLogo.imageset/Contents.json",
+      "additions": 12,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Resources/Assets.xcassets/HalterioLogo.imageset/logo.png",
+      "additions": 0,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Resources/Assets.xcassets/LaunchBackground.colorset/Contents.json",
+      "additions": 20,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Resources/Assets.xcassets/Marks/Contents.json",
+      "additions": 9,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Resources/Assets.xcassets/Marks/claude-mark.imageset/Contents.json",
+      "additions": 16,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Resources/Assets.xcassets/Marks/claude-mark.imageset/claude-mark.svg",
+      "additions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Resources/Assets.xcassets/Marks/cursor-mark.imageset/Contents.json",
+      "additions": 16,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Resources/Assets.xcassets/Marks/cursor-mark.imageset/cursor-mark.svg",
+      "additions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Resources/Assets.xcassets/Marks/grok-mark.imageset/Contents.json",
+      "additions": 16,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Resources/Assets.xcassets/Marks/grok-mark.imageset/grok-mark.svg",
+      "additions": 3,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Resources/Assets.xcassets/Marks/openai-mark.imageset/Contents.json",
+      "additions": 16,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Resources/Assets.xcassets/Marks/openai-mark.imageset/openai-mark.svg",
+      "additions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Resources/Assets.xcassets/Marks/opencode-mark.imageset/Contents.json",
+      "additions": 16,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Resources/Assets.xcassets/Marks/opencode-mark.imageset/opencode-mark.svg",
+      "additions": 4,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Resources/Assets.xcassets/Marks/pi-mark.imageset/Contents.json",
+      "additions": 16,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Resources/Assets.xcassets/Marks/pi-mark.imageset/pi-mark.svg",
+      "additions": 3,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Resources/Assets.xcassets/SampleWallpaper.imageset/Contents.json",
+      "additions": 12,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Resources/Assets.xcassets/SampleWallpaper.imageset/sample-wallpaper.jpg",
+      "additions": 0,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Screens/Changes/ChangesSheet.swift",
+      "additions": 221,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Screens/Computers/ComputersScreen.swift",
+      "additions": 291,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Screens/NewThread/NewThreadScreen.swift",
+      "additions": 198,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Screens/Pair/PairFlow.swift",
+      "additions": 360,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Screens/Review/ReviewScreen.swift",
+      "additions": 71,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Screens/Root/RootView.swift",
+      "additions": 129,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Screens/Settings/SettingsScreen.swift",
+      "additions": 288,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Screens/Thread/ThreadDock.swift",
+      "additions": 312,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Screens/Thread/ThreadScreen.swift",
+      "additions": 224,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Screens/Threads/ThreadRow.swift",
+      "additions": 139,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Screens/Threads/ThreadsScreen.swift",
+      "additions": 165,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Wallpaper/WallpaperEffect.swift",
+      "additions": 248,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Wallpaper/WallpaperHero.swift",
+      "additions": 146,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/Halterio/Wallpaper/WallpaperStore.swift",
+      "additions": 205,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/HalterioTests/ModelTests.swift",
+      "additions": 129,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/HalterioTests/PairingTests.swift",
+      "additions": 69,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/HalterioTests/WallpaperTests.swift",
+      "additions": 99,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/README.md",
+      "additions": 50,
+      "deletions": 0
+    },
+    {
+      "path": "apps/ios/project.yml",
+      "additions": 91,
+      "deletions": 0
+    },
+    {
+      "path": "docs/design/mobile-app.md",
+      "additions": 422,
+      "deletions": 56
+    },
+    {
+      "path": "docs/design/mockups/mobile/index.html",
+      "additions": 541,
+      "deletions": 0
+    },
+    {
+      "path": "docs/design/mockups/mobile/screens.png",
+      "additions": 0,
+      "deletions": 0
+    },
+    {
+      "path": "docs/design/mockups/mobile/wallpaper/ascii.jpg",
+      "additions": 0,
+      "deletions": 0
+    },
+    {
+      "path": "docs/design/mockups/mobile/wallpaper/dither.jpg",
+      "additions": 0,
+      "deletions": 0
+    },
+    {
+      "path": "docs/design/mockups/mobile/wallpaper/halftone.jpg",
+      "additions": 0,
+      "deletions": 0
+    },
+    {
+      "path": "docs/design/mockups/mobile/wallpaper/none.jpg",
+      "additions": 0,
+      "deletions": 0
+    },
+    {
+      "path": "docs/design/mockups/mobile/wallpaper/scanlines.jpg",
+      "additions": 0,
+      "deletions": 0
+    },
+    {
+      "path": "scripts/ios/capture.sh",
+      "additions": 32,
+      "deletions": 0
+    },
+    {
+      "path": "scripts/ios/generate.sh",
+      "additions": 7,
+      "deletions": 0
+    }
+  ],
+  "statusCheckRollup": [],
+  "viewerLogin": "danielss-dev"
+}
