@@ -371,18 +371,18 @@ describe("the Cloud of someone who deletes their account", () => {
     expect(await ask()).toMatchObject({ status: 503, body: { error: "unavailable" } });
     expect(await holdOf(u)).toBeUndefined();
 
-    // Nobody knows while the directory can't be told.
-    const away = {
+    // Nobody knows while the directory can't be told, or doesn't say.
+    const dropping = (answer: () => Promise<Response>) => ({
       idFromName: (name: string) => env.REGISTRY_ROOMS.idFromName(name),
-      get: (room: DurableObjectId) => ({
-        fetch: (url: string, init: RequestInit) => (url.endsWith("/deletion/drop") ? Promise.reject(new Error("moved")) : env.REGISTRY_ROOMS.get(room).fetch(url, init))
-      })
-    };
-    const unsure = await ask(undefined, { REGISTRY_ROOMS: away });
-    expect(unsure).toMatchObject({ status: 503, body: { error: "unsure" } });
-    expect(await holdOf(u)).toMatchObject({ id: unsure.id, until: expect.any(Number) });
-    expect(await dropClaim(env, u.userId, unsure.id)).toBe(true);
-    await account(u).release(u, unsure.id);
+      get: (room: DurableObjectId) => ({ fetch: (url: string, init: RequestInit) => (url.endsWith("/deletion/drop") ? answer() : env.REGISTRY_ROOMS.get(room).fetch(url, init)) })
+    });
+    for (const answer of [() => Promise.reject(new Error("moved")), async () => Response.json({ ok: true })]) {
+      const unsure = await ask(undefined, { REGISTRY_ROOMS: dropping(answer) });
+      expect(unsure).toMatchObject({ status: 503, body: { error: "unsure" } });
+      expect(await holdOf(u)).toMatchObject({ id: unsure.id, until: expect.any(Number) });
+      expect(await dropClaim(env, u.userId, unsure.id)).toBe(true);
+      await account(u).release(u, unsure.id);
+    }
 
     // The work got as far as the mark: it is on its way, and so they are told.
     const begun = await ask((id) => markAccount(env, u.userId, id));

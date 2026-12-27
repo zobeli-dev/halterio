@@ -23,7 +23,12 @@ export const askDirectory = async <T>(env: Rooms, userId: string, what: string, 
 export const claimDeletion = (env: Rooms, userId: string, id: string): Promise<{ id: string; started?: true }> => askDirectory(env, userId, "claim", { id });
 
 /** `id` doesn't begin: from now on it can't. False: it already has. */
-export const dropClaim = async (env: Rooms, userId: string, id: string): Promise<boolean> => !(await askDirectory<{ started: boolean }>(env, userId, "drop", { id })).started;
+export const dropClaim = async (env: Rooms, userId: string, id: string): Promise<boolean> => {
+  const { started } = await askDirectory<{ started?: boolean }>(env, userId, "drop", { id });
+  // A room that still runs the code from before doesn't say.
+  if (started === undefined) throw new Error("the directory's drop: it didn't say whether it has begun");
+  return !started;
+};
 
 /** Mark the account as going, by deletion `id`; whether it is. Not if that
  * had no claim any more. */
