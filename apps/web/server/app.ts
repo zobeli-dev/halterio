@@ -12,7 +12,7 @@
 //   POST /api/workspace               {organizationId} | {name}: choose or create one
 //   ALL  /api/edge/*                  allowlisted edge routes, with the session's bearer
 
-import { isSignInUrl, matchEdgeRoute } from "./allowlist";
+import { isSignInUrl, matchEdgeRoute, publishesBrowser } from "./allowlist";
 import { ID, type Config } from "./config";
 import { EdgeError, UNREACHABLE, claims, edgeCall, endSignIn, listOrgs, refreshTokens, scopedTokens, type Tokens } from "./edge";
 import {
@@ -527,6 +527,7 @@ ${problem ? `<p role="alert" style="margin:0 0 16px">${esc(problem)}</p>` : ""}
       body = await readCapped(request, MAX_PROXY_BODY);
       if (body === undefined) return fail(413, "too_large", "That request is too large.");
     }
+    if (match.publishes && !publishesBrowser(body ?? "")) return fail(403, "forbidden", "Only a browser can join your account from here.");
 
     const auth = await authed(request, stored.session);
     if ("response" in auth) return auth.response;
