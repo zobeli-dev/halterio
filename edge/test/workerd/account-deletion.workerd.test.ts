@@ -257,16 +257,48 @@ describe("deleting an account", () => {
     expect(both.map((one) => one.id).sort()).toEqual([twice, undefined]);
     expect((await start(user, wanted(user, { id: twice }))).status).toBe(403);
     expect(await deletionState(env, user, twice)).toBe("claimed");
-    // Its time being over is the same, and so is being called off before it
-    // was heard of.
+    // Its time being over is the same.
     await expire(user);
-    const early = crypto.randomUUID();
-    await dropClaim(env, user, early);
-    for (const used of [id, twice, early]) expect([await claimDeletion(env, user, used), await markAccount(env, user, used)]).toEqual([{}, false]);
+    for (const used of [id, twice]) expect([await claimDeletion(env, user, used), await markAccount(env, user, used)]).toEqual([{}, false]);
     const next = crypto.randomUUID();
     expect(await claimDeletion(env, user, next)).toEqual({ id: next });
     expect(await claimDeletion(env, user, id)).toEqual({ id: next });
     expect(await markAccount(env, user, next)).toBe(true);
+  });
+
+  it("is left alone by another request under its name", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const [user, id] = [newUser(), crypto.randomUUID()];
+    const caller: Verified = { userId: user, kind: "user", sessionId: "s1", orgId: "org1" };
+    const there = new URL("https://edge.test/account/deletion");
+    const done: string[] = [];
+    const cloud = { leavingMachines: async () => [], hold: async () => done.push("hold") > 0, release: async () => void done.push("release") };
+    /** `lost`: the directory's answer about the claim. */
+    const ask = async (lost: boolean) => {
+      const rooms = {
+        idFromName: (name: string) => env.REGISTRY_ROOMS.idFromName(name),
+        get: (room: DurableObjectId) => ({
+          fetch: async (url: string, init: RequestInit) => {
+            const answer = await env.REGISTRY_ROOMS.get(room).fetch(url, init);
+            if (!lost || !url.endsWith("/deletion/claim")) return answer;
+            await answer.text();
+            throw new Error("lost");
+          }
+        })
+      };
+      const workflow = { create: async () => void done.push("create") };
+      const request = new Request(there, { method: "POST", body: JSON.stringify(wanted(user, { id })) });
+      const res = (await deletionRoute(request, { ...env, REGISTRY_ROOMS: rooms, CLOUD_ACCOUNTS: { idFromName: () => "x", get: () => cloud }, ACCOUNT_DELETE: workflow } as never, caller, there))!;
+      return [res.status, await res.json()];
+    };
+    // The first has the claim, and this one doesn't hear that it was refused.
+    expect(await claimDeletion(env, user, id)).toEqual({ id });
+    expect(await ask(true)).toMatchObject([503, { error: "unavailable" }]);
+    expect(await deletionState(env, user, id)).toBe("claimed");
+    // The first has begun: with its own answers, whatever this one says.
+    expect(await markAccount(env, user, id)).toBe(true);
+    expect(await ask(false)).toEqual([202, { id }]);
+    expect(done).toEqual([]);
   });
 
   it("waits for a room that comes to the list last", async () => {

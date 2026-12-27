@@ -90,9 +90,8 @@ class DeletionClaim {
     return id;
   }
 
-  /** Also when it never had it: what asked for that may still be on its way. */
   drop(id: string): void {
-    this.sql.exec("INSERT OR REPLACE INTO deletion_claim (id, until) VALUES (?, 0)", id);
+    this.sql.exec("UPDATE deletion_claim SET until = 0 WHERE id = ?", id);
   }
 }
 

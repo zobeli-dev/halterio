@@ -133,8 +133,9 @@ sign-in, never a machine's token:
   **An `id` gets the claim once, ever.** The work of a deletion that was called off can still turn up,
   much later, with the answers it was given. If its `id` had the claim again by then, it would begin in
   the new one's place and could delete a machine the person has since chosen to keep. So the directory
-  room remembers each `id` that had the claim or was called off, until it is emptied, and answers 403
-  `sign_in_again` to one that comes back.
+  room remembers each `id` that had the claim, until it is emptied, and one that comes back is a 403
+  `sign_in_again`. A second request under the `id` of one that is under way changes nothing about it: it
+  only calls off a claim it was given itself, and once the deletion has begun, it gets its `id`.
 - The website stands in between ([delete-account.ts](../../site/delete-account.ts)). It keeps the unspent
   code in an encrypted cookie, for the person who was signed in when they asked and with the `id`. The
   page sends back whom it shows and that `id`. If somebody else has signed in since, or the same person

@@ -127,16 +127,16 @@ export const deletionRoute = async (request: Request, env: Env, auth: Verified, 
     const clouds = await cloudsOf(env, auth);
     if (!answered(machinesIn(clouds), { keep, delete: remove })) return undecided(machinesIn(clouds));
     if (!(await signedInAgain(env, auth, code, codeVerifier))) return signInAgain();
-    // One at a time, or two sets of answers would be true at once.
-    open.clouds = [];
+    // One at a time, or two sets of answers would be true at once. Without an
+    // answer there is nothing to call off: the claim may be somebody else's,
+    // who asked under the same name, and one nobody uses ends by itself.
     const claimed = await claimDeletion(env, userId, id);
-    if (claimed.id !== id) {
-      open.clouds = undefined;
-      if (claimed.started) return json({ id: claimed.id }, 202);
-      // Each sign-in made for this has one name, and one try.
-      if (claimed.id === undefined) return signInAgain();
-      return json({ error: "under_way", message: "Your account is being deleted from another page. If it isn’t in a quarter of an hour, try again." }, 409);
-    }
+    // Begun already, even if under this name: with the answers given then.
+    if (claimed.started) return json({ id: claimed.id }, 202);
+    // Each sign-in made for this has one name, and one try.
+    if (claimed.id === undefined) return signInAgain();
+    if (claimed.id !== id) return json({ error: "under_way", message: "Your account is being deleted from another page. If it isn’t in a quarter of an hour, try again." }, 409);
+    open.clouds = [];
     // Things may have moved meanwhile. Each Cloud checks the answers about
     // its machines and sticks to them in one go.
     const orgs = (open.clouds = clouds.map((cloud) => cloud.orgId));
