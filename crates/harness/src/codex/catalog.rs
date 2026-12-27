@@ -5,7 +5,9 @@
 //! (experimentalApi). This snapshot is the failure/offline fallback, kept in
 //! newest-first order so a picker remains useful when discovery cannot run.
 
-use halterio_proto::{Model, ModelOption, ModelOptionChoice, ReasoningLevel, SandboxLevel};
+use halterio_proto::{
+    Model, ModelOption, ModelOptionChoice, ReasoningLevel, RunRequest, SandboxLevel,
+};
 
 /// The unified reasoning ladder Codex accepts (`minimal` is offered but clamped
 /// on the wire — see [`to_effort`]).
@@ -33,6 +35,41 @@ pub(crate) fn to_effort(reasoning: Option<ReasoningLevel>) -> Option<&'static st
         ReasoningLevel::Max => "max",
         ReasoningLevel::Ultra => "ultra",
     })
+}
+
+/// Codex's `persistent` effort ("Keep working on long-running tasks"), which
+/// only some models list. It is a switch beside the ladder and not a
+/// [`ReasoningLevel`]: apps up to 0.13.0 read a model list and a session's
+/// config strictly, so one level they don't know would cost them the whole
+/// list. They draw any switch.
+pub(crate) const PERSISTENT: &str = "persistent";
+
+pub(crate) fn persistent() -> ModelOption {
+    ModelOption {
+        id: PERSISTENT.into(),
+        label: "Persistent".into(),
+        choices: vec![
+            ModelOptionChoice {
+                id: "off".into(),
+                label: "Off".into(),
+            },
+            ModelOptionChoice {
+                id: "on".into(),
+                label: "On".into(),
+            },
+        ],
+        default_choice: "off".into(),
+    }
+}
+
+/// The `effort` a request's turns run at: `persistent` with its switch on
+/// (Codex takes one effort, so it stands in for the picked level), else the
+/// level.
+pub(crate) fn effort(request: &RunRequest) -> Option<&'static str> {
+    match request.model_options.get(PERSISTENT) {
+        Some(switch) if switch == "on" => Some(PERSISTENT),
+        _ => to_effort(request.reasoning),
+    }
 }
 
 /// `thread/start`'s `sandbox` param (kebab-case wire words).
@@ -286,6 +323,23 @@ mod tests {
         assert_eq!(to_effort(Some(ReasoningLevel::Ultrathink)), Some("xhigh"));
         assert_eq!(to_effort(Some(ReasoningLevel::Max)), Some("max"));
         assert_eq!(to_effort(Some(ReasoningLevel::Ultra)), Some("ultra"));
+    }
+
+    #[test]
+    fn the_persistent_switch_stands_in_for_the_level() {
+        let request = |switch: Option<&str>| -> RunRequest {
+            serde_json::from_value(serde_json::json!({
+                "prompt": "go", "model": "gpt-6.3-astra", "reasoning": "high",
+                "modelOptions": switch.map_or(serde_json::json!({}), |on| {
+                    serde_json::json!({ PERSISTENT: on })
+                }),
+                "cwd": "", "sandbox": "read-only",
+            }))
+            .unwrap()
+        };
+        assert_eq!(effort(&request(None)), Some("high"));
+        assert_eq!(effort(&request(Some("off"))), Some("high"));
+        assert_eq!(effort(&request(Some("on"))), Some("persistent"));
     }
 
     #[test]

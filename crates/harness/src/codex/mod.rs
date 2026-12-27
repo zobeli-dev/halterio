@@ -84,8 +84,8 @@ use crate::jsonrpc::{Incoming, RpcClient, transport_lost};
 use crate::process::{Child, Command, Stdio};
 use crate::{Harness, HarnessError, RunControls};
 use catalog::{
-    REASONING_LEVELS, held_run_overrides, sandbox_mode, sandbox_policy_value, static_models,
-    to_effort,
+    PERSISTENT, REASONING_LEVELS, effort, held_run_overrides, persistent, sandbox_mode,
+    sandbox_policy_value, static_models,
 };
 use normalize::{
     ChildRoute, Phase, ReasoningStream, delta_text, item_id, item_type, notification_thread_id,
@@ -585,7 +585,7 @@ fn parse_model_list_page(result: &Value) -> (Vec<(Model, bool)>, Option<String>)
             )),
             None => description,
         };
-        let reasoning_levels = item
+        let efforts: Vec<&str> = item
             .get("supportedReasoningEfforts")
             .and_then(Value::as_array)
             .into_iter()
@@ -595,10 +595,13 @@ fn parse_model_list_page(result: &Value) -> (Vec<(Model, bool)>, Option<String>)
                     .get("reasoningEffort")
                     .and_then(Value::as_str)
                     .or_else(|| effort.as_str())
-                    .and_then(reasoning_level)
             })
             .collect();
-        let options = model_service_tier(item).into_iter().collect();
+        let reasoning_levels = efforts.iter().copied().filter_map(reasoning_level).collect();
+        let options = model_service_tier(item)
+            .into_iter()
+            .chain(efforts.contains(&PERSISTENT).then(persistent))
+            .collect();
         models.push((
             Model {
                 id: id.to_owned(),
@@ -715,7 +718,7 @@ impl Harness for CodexHarness {
         live.cwd == next.cwd
             && live.enforced_sandbox() == next.enforced_sandbox()
             && live.model == next.model
-            && to_effort(live.reasoning) == to_effort(next.reasoning)
+            && effort(live) == effort(next)
             && service_tier(live) == service_tier(next)
             && live.auto_approve == next.auto_approve
     }
@@ -729,7 +732,7 @@ impl Harness for CodexHarness {
             && live.enforced_sandbox() == next.enforced_sandbox()
             && live.auto_approve == next.auto_approve
             && (next.model.is_some() || live.model.is_none())
-            && (to_effort(next.reasoning).is_some() || to_effort(live.reasoning).is_none())
+            && (effort(next).is_some() || effort(live).is_none())
             && (service_tier(next).is_some() || service_tier(live).is_none())
     }
 
@@ -1798,7 +1801,7 @@ async fn run_session(session: Session) {
         if let Some(model) = &live.model {
             p.insert("model".into(), Value::String(model.clone()));
         }
-        if let Some(effort) = to_effort(live.reasoning) {
+        if let Some(effort) = effort(live) {
             p.insert("effort".into(), effort.into());
         }
         if let Some(tier) = service_tier(live) {
@@ -3246,6 +3249,23 @@ mod tests {
         assert!(*is_default);
         assert_eq!(astra.options[0].choices.len(), 2);
         assert_eq!(astra.options[0].choices[1].id, "fast");
+    }
+
+    #[test]
+    fn a_model_that_lists_persistent_offers_its_switch() {
+        let page = json!({"data": [
+            {"model": "gpt-6.3-astra", "supportedReasoningEfforts": [
+                {"reasoningEffort": "ultra"},
+                {"reasoningEffort": "persistent", "description": "Keep working on long-running tasks"}
+            ], "serviceTiers": [{"id": "priority", "name": "Fast"}]},
+            {"model": "gpt-6.2-astra", "supportedReasoningEfforts": [{"reasoningEffort": "ultra"}]}
+        ]});
+        let (models, _) = parse_model_list_page(&page);
+        // Never a level: older apps can't read a list with one they don't know.
+        assert_eq!(models[0].0.reasoning_levels, vec![ReasoningLevel::Ultra]);
+        assert_eq!(models[0].0.options[0].id, "serviceTier");
+        assert_eq!(models[0].0.options[1], persistent());
+        assert!(models[1].0.options.is_empty());
     }
 
     #[test]
