@@ -20,6 +20,7 @@ import { createBlobStore, getJsonBlob, putJsonBlob, type BlobStore } from "./blo
 import { SessionWatch, socketSession, type SocketSession } from "./ended-sessions";
 import { AUTH_USER_HEADER, type Env } from "./env";
 import { readJsonBody } from "./http";
+import { RoomListing } from "./owned-rooms";
 
 export interface DeviceFrameHeader {
   /** Stream id, unique per (connId, logical stream). */
@@ -105,10 +106,12 @@ export class DeviceRoom implements DurableObject {
   private readonly ctx: DurableObjectState;
   private readonly blobs: BlobStore;
   private readonly sessions: SessionWatch;
+  private readonly listing: RoomListing;
 
   constructor(ctx: DurableObjectState, env: Env) {
     this.ctx = ctx;
     this.sessions = new SessionWatch(ctx, env);
+    this.listing = new RoomListing(ctx, env, "device");
     ctx.storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
     );
@@ -128,6 +131,14 @@ export class DeviceRoom implements DurableObject {
       key,
       value
     );
+  }
+
+  /** `userId` has this room, or takes it when nobody does yet. */
+  private claim(owner: string | undefined, userId: string): boolean {
+    if (!owner) this.setMeta("owner", userId);
+    else if (owner !== userId) return false;
+    this.listing.note(userId);
+    return true;
   }
 
   /** The host socket to route to: the freshest one that has proven itself
@@ -156,19 +167,21 @@ export class DeviceRoom implements DurableObject {
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    const asked = await this.listing.route(request, url, () => this.getMeta("owner"));
+    if (asked) return asked;
     const userId = request.headers.get(AUTH_USER_HEADER);
     if (!userId) return new Response("unauthenticated", { status: 401 });
     const ended = await this.sessions.route(request, url);
     if (ended) return ended;
     const owner = this.getMeta("owner");
+    if (owner === userId) this.listing.note(userId);
 
     if (url.pathname === "/ws") {
       const role = url.searchParams.get("role") === "host" ? "host" : "client";
       if (role === "host") {
         // The device's own backend claims the room; the claim is the identity
         // anchor every later client join is checked against.
-        if (!owner) this.setMeta("owner", userId);
-        else if (owner !== userId) return new Response("forbidden", { status: 403 });
+        if (!this.claim(owner, userId)) return new Response("forbidden", { status: 403 });
       } else {
         if (!owner || owner !== userId) return new Response("forbidden", { status: 403 });
       }
@@ -233,8 +246,7 @@ export class DeviceRoom implements DurableObject {
     // the moment the edge mints it, so a send made while its machine is
     // still booting queues here instead of 404ing on an unclaimed room.
     if (url.pathname === "/claim" && request.method === "POST") {
-      if (!owner) this.setMeta("owner", userId);
-      else if (owner !== userId) return json({ error: "forbidden" }, 403);
+      if (!this.claim(owner, userId)) return json({ error: "forbidden" }, 403);
       return json({ ok: true });
     }
 

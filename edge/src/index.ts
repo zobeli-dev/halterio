@@ -57,6 +57,9 @@
  *   GET  /bot/linear/install, GET|PUT /bot/settings, GET /bot/tasks[/pending],
  *   POST /bot/links/github, DELETE /bot/links/:source — user bearer
  *
+ * Upkeep (owned-rooms.ts; 404 unless MAINTENANCE_KEY is set):
+ *   POST /maintenance/rooms — pre-bearer (that key)
+ *
  * Connection tickets (E-02, tickets.ts):
  *   POST /ticket {path} — user bearer → a single-use `?ticket=` for one upgrade
  */
@@ -87,6 +90,7 @@ import {
 } from "./cloud/routes";
 import { runCloudCron } from "./cloud/cron";
 import { handleHookPublicRoute } from "./cloud/hook-routes";
+import { maintenanceRoute } from "./owned-rooms";
 import { fakeCloud } from "./cloud/providers/fake";
 import { fakeSignInPage, handleProviderCallback } from "./cloud/provider-routes";
 import { BotIndex } from "./bot/bot-index";
@@ -148,6 +152,9 @@ export default {
     }
     const runnerRouted = await handleRunnerPublicRoute(request, env, url);
     if (runnerRouted) return runnerRouted;
+    // The owner's upkeep (pre-bearer: its own key; 404 unless that is set).
+    const maintained = await maintenanceRoute(request, env, url);
+    if (maintained) return maintained;
     // Outside calls to webhooks (pre-bearer; 404 unless HOOKS_INTAKE=on).
     const hookRouted = await handleHookPublicRoute(request, env, url);
     if (hookRouted) return hookRouted;

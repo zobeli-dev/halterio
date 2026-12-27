@@ -1,5 +1,6 @@
 import { SessionWatch, socketSession, type SocketSession } from "./ended-sessions";
 import { AUTH_USER_HEADER, type Env } from "./env";
+import { RoomListing } from "./owned-rooms";
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const HOST = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.localhost$/;
@@ -56,18 +57,25 @@ export function previewSignal(value: unknown): object | undefined {
  * metadata and SDP/ICE coordination live here; binary preview frames are rejected. */
 export class PreviewRoom {
   private readonly sessions: SessionWatch;
+  private readonly listing: RoomListing;
   constructor(private state: DurableObjectState, env: Env) {
     this.sessions = new SessionWatch(state, env);
+    this.listing = new RoomListing(state, env, "preview");
     state.storage.sql.exec("CREATE TABLE IF NOT EXISTS preview_catalog (device TEXT PRIMARY KEY, services TEXT NOT NULL)");
     state.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
   async fetch(request: Request): Promise<Response> {
-    if (!request.headers.get(AUTH_USER_HEADER)) return new Response("Unauthorized", { status: 401 });
+    const asked = await this.listing.route(request, new URL(request.url));
+    if (asked) return asked;
+    const userId = request.headers.get(AUTH_USER_HEADER);
+    if (!userId) return new Response("Unauthorized", { status: 401 });
     const ended = await this.sessions.route(request, new URL(request.url));
     if (ended) return ended;
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("Expected WebSocket", { status: 426 });
     const device = new URL(request.url).searchParams.get("device") ?? "";
     if (!ID.test(device)) return new Response("Invalid device", { status: 400 });
+    // The Worker names the room after its caller: this is theirs.
+    this.listing.note(userId);
     const existing = this.sockets().find(ws => this.info(ws).device === device);
     if (!existing && this.sockets().length >= 16) return new Response("Device limit reached", { status: 429 });
     if (existing) { existing.serializeAttachment({ ...this.info(existing), device: "" }); existing.close(1000, "Device reconnected"); }

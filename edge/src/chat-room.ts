@@ -34,6 +34,7 @@ import { decodeFrame, encodeFrame, FRAME } from "./chat-frames";
 import { SessionWatch, socketSession, type SocketSession } from "./ended-sessions";
 import { AUTH_USER_HEADER, type Env } from "./env";
 import { readBody } from "./http";
+import { RoomListing } from "./owned-rooms";
 import { inertContentType, inertHeaders } from "./inert-content";
 import {
   ensureChatWakes, finishChatWake, MAX_WAKE_ATTEMPTS, PERMANENT_WAKE_REJECTIONS,
@@ -89,11 +90,13 @@ export class ChatRoom implements DurableObject {
   private readonly quotas = new Map<string, QuotaWindow>();
   private wakeFlight?: Promise<void>;
   private readonly sessions: SessionWatch;
+  private readonly listing: RoomListing;
 
   constructor(ctx: DurableObjectState, env: Env) {
     this.ctx = ctx;
     this.env = env;
     this.sessions = new SessionWatch(ctx, env);
+    this.listing = new RoomListing(ctx, env, "chat");
     ensureChatLog(ctx.storage.sql);
     ensureChatWakes(ctx.storage.sql);
     this.blobs = createBlobStore(ctx.storage.sql);
@@ -102,23 +105,32 @@ export class ChatRoom implements DurableObject {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
 
+  /** `userId` has this room, or takes it when nobody does yet. */
+  private claim(owner: string | undefined, userId: string): boolean {
+    if (!owner) setMeta(this.ctx.storage.sql, "owner", userId);
+    else if (owner !== userId) return false;
+    this.listing.note(userId);
+    return true;
+  }
+
   // ── HTTP surface (only reachable through the authed Worker) ──────────────
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    const sql = this.ctx.storage.sql;
+    const asked = await this.listing.route(request, url, () => getMeta(sql, "owner"));
+    if (asked) return asked;
     const userId = request.headers.get(AUTH_USER_HEADER);
     if (!userId) return json({ error: "unauthenticated" }, 401);
     this.sessions.checkDue();
 
-    const sql = this.ctx.storage.sql;
     const owner = getMeta(sql, "owner");
 
     if (url.pathname === "/ws") {
       // Claim-on-first-join ownership, then owner-only forever (the s2
       // discipline: chat ids are client-minted, the first authed user to
       // dial one owns it).
-      if (!owner) setMeta(sql, "owner", userId);
-      else if (owner !== userId) return json({ error: "forbidden" }, 403);
+      if (!this.claim(owner, userId)) return json({ error: "forbidden" }, 403);
       const device = url.searchParams.get("device") ?? "";
       const chatId = url.searchParams.get("chatId") ?? "";
       // An unroutable wake hint never refuses the push: the rows are the
@@ -134,8 +146,7 @@ export class ChatRoom implements DurableObject {
     }
 
     if (url.pathname === "/checkpoint" && request.method === "POST") {
-      if (!owner) setMeta(sql, "owner", userId);
-      else if (owner !== userId) return json({ error: "forbidden" }, 403);
+      if (!this.claim(owner, userId)) return json({ error: "forbidden" }, 403);
       const seqCovered = Number(url.searchParams.get("seqCovered") ?? "");
       if (!Number.isInteger(seqCovered) || seqCovered < 0) {
         return json({ error: "bad_seq_covered" }, 400);
@@ -163,8 +174,7 @@ export class ChatRoom implements DurableObject {
     // transport and 404'd an unclaimed room, which deadlocked a brand-new
     // chat on WS-hostile networks: the sender's push 404s, the host's pull
     // 404s, and the only claimants (WS join, checkpoint heal) never run.
-    if (!owner) setMeta(sql, "owner", userId);
-    else if (owner !== userId) return json({ error: "forbidden" }, 403);
+    if (!this.claim(owner, userId)) return json({ error: "forbidden" }, 403);
 
     if (url.pathname === "/checkpoint" && request.method === "GET") {
       const bytes = this.blobs.get(CHECKPOINT_BLOB);

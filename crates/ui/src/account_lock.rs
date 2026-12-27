@@ -247,8 +247,8 @@ pub const RESET_HERE_COPY: &str = "This computer forgets the account lock it has
 /// its title and copy.
 pub const OFF_ELSEWHERE_COPY: (&str, &str) = (
     "Did you turn account lock off?",
-    "Your account lists it as off, by a device that isn\u{2019}t on your account any more, so this \
-     computer can\u{2019}t check it. Only if you turned it off yourself, reset it here too. If you \
+    "Your account lists it as off, but this computer can\u{2019}t verify the device that did it: it \
+     may have left your account. Only if you turned it off yourself, reset it here too. If you \
      didn\u{2019}t, leave it on: someone else may have tried to.",
 );
 
