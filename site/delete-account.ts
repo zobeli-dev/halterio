@@ -94,8 +94,8 @@ export const handleDeleteAccount = async (request: Request, path: string, config
     if (!(err instanceof EdgeError)) return errorJson(err, cookies);
     // This edge doesn't delete accounts yet.
     if (err.status === 404 && request.method === "GET") return json({ signedIn: true, user: session.user, open: false }, 200, cookies);
-    // A machine was made since the page asked. The code is still good.
-    if (err.status === 409) return json({ error: "machines", message: "Your Cloud machines have changed. Look through them once more.", machines: err.body.machines ?? [] }, 409, cookies);
+    // A machine was made since the page asked. (`busy` and `under_way` say what they are.)
+    if (err.code === "machines") return json({ error: "machines", message: "Your Cloud machines have changed. Look through them once more.", machines: err.body.machines ?? [] }, 409, cookies);
     if (err.code === "sign_in_again") {
       return json({ error: "sign_in_again", message: `That sign-in has expired or was for another account. Sign in again as ${session.user.email}.` }, 403, [...cookies, forget]);
     }

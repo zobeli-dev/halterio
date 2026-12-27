@@ -139,6 +139,17 @@ test("a machine made meanwhile is asked about, with the same sign-in", async () 
   expect((await b.remove({ ...ALL, delete: [...ALL.delete, "cc-2"] })).status).toBe(200);
 });
 
+test("says so when it can't begin for a moment, and keeps the sign-in made for it", async () => {
+  const b = await signedIn();
+  await b.signIn("for=delete");
+  for (const deletion of ["busy", "under_way"]) {
+    await setState({ deletion });
+    expect(await b.remove(ALL)).toEqual({ status: 409, body: { error: deletion, message: "Try again in a few minutes." } });
+  }
+  await setState({ deletion: "on" });
+  expect((await b.remove(ALL)).status).toBe(200);
+});
+
 test("only this site's pages may ask for it, and with both lists", async () => {
   const b = await signedIn();
   await b.signIn("for=delete");

@@ -206,6 +206,10 @@
           return show("done");
         }
         if (data.state === "failed") return show("failed");
+        if (data.state === "not_begun") {
+          notice("It couldn’t be started, so nothing was deleted. Try again.", "error");
+          return load();
+        }
       } catch {
         // Asked again after the wait.
       }

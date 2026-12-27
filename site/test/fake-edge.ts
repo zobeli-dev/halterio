@@ -42,7 +42,7 @@ export const startFakeEdge = (port = 0) => {
     signInAs: "user_1",
     who: new Map<string, string>(),
     /** `off`: accounts can't be deleted at this edge yet. */
-    deletion: "off" as "off" | "on" | "down",
+    deletion: "off" as "off" | "on" | "down" | "busy" | "under_way",
     machines: [] as Machine[],
     deletionState: { state: "running" } as Record<string, unknown>,
     /** Accounts that are deleted. */
@@ -132,6 +132,7 @@ export const startFakeEdge = (port = 0) => {
         if (req.method === "GET") return json({ machines });
         const { confirm, code, codeVerifier, keep, delete: remove } = body as { confirm?: string; code?: string; codeVerifier?: string; keep: string[]; delete: string[] };
         if (confirm !== "delete my account") return json({ error: "bad_request" }, 400);
+        if (state.deletion !== "on") return json({ error: state.deletion, message: "Try again in a few minutes." }, 409);
         if (!machines.every((m) => (m.keepable && keep.includes(m.id)) !== remove.includes(m.id))) return json({ error: "machines", message: "Say for each.", machines }, 409);
         if (spend(code, codeVerifier) !== "user_1") return json({ error: "sign_in_again", message: "Sign in again to delete your account." }, 403);
         state.deleted = true;

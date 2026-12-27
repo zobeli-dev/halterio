@@ -198,6 +198,9 @@ async function serve(req: Request, file: string, status = 200, noindex = false):
 }
 
 Bun.serve({
+  // Longer than any answer of the edge may take (delete-account.ts): the default drops the
+  // connection after 10 s without a byte.
+  idleTimeout: 60,
   port: PORT,
   async fetch(req) {
     const url = new URL(req.url);
