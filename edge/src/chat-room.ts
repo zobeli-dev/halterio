@@ -34,7 +34,7 @@ import { decodeFrame, encodeFrame, FRAME } from "./chat-frames";
 import { SessionWatch, socketSession, type SocketSession } from "./ended-sessions";
 import { AUTH_USER_HEADER, type Env } from "./env";
 import { readBody } from "./http";
-import { RoomListing } from "./owned-rooms";
+import { RoomListing, ownedBackup } from "./owned-rooms";
 import { inertContentType, inertHeaders } from "./inert-content";
 import {
   ensureChatWakes, finishChatWake, MAX_WAKE_ATTEMPTS, PERMANENT_WAKE_REJECTIONS,
@@ -96,7 +96,7 @@ export class ChatRoom implements DurableObject {
     this.ctx = ctx;
     this.env = env;
     this.sessions = new SessionWatch(ctx, env);
-    this.listing = new RoomListing(ctx, env, "chat", () => [this.backupKey()]);
+    this.listing = new RoomListing(ctx, env, "chat", (owner) => Object.values(this.backupKeys(owner)));
     ensureChatLog(ctx.storage.sql);
     ensureChatWakes(ctx.storage.sql);
     this.blobs = createBlobStore(ctx.storage.sql);
@@ -105,8 +105,8 @@ export class ChatRoom implements DurableObject {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
 
-  private backupKey(): string {
-    return `backup/chat2/${this.ctx.id.toString()}/latest.json`;
+  private backupKeys(owner: string) {
+    return ownedBackup(`backup/chat2/${this.ctx.id.toString()}`, owner, "latest.json");
   }
 
   /** `userId` has this room, or takes it when nobody does yet; else the
@@ -696,8 +696,9 @@ export class ChatRoom implements DurableObject {
       }));
       const checkpoint = this.blobs.get(CHECKPOINT_BLOB);
       const frontier = this.blobs.get(FRONTIER_BLOB);
+      const { now, before } = this.backupKeys(getMeta(sql, "owner") ?? "nobody");
       await this.env.BLOBS.put(
-        this.backupKey(),
+        now,
         JSON.stringify({
           at: Date.now(),
           ...logStats(sql),
@@ -706,6 +707,7 @@ export class ChatRoom implements DurableObject {
           rows
         })
       );
+      await this.env.BLOBS.delete(before);
       setMeta(sql, "backupSeq", String(head));
     }
     if (headSeq(sql) === head) {

@@ -34,6 +34,7 @@ import {
 import { SCREEN_BUDGET_MS, SCREEN_RETRY_MS, withinBudget, type ComputerScreen } from "./computers";
 import { machineSizes, notConnected, providerRefusal, type ConnectionBook, type MachineHandle, type MachineSize } from "./connections";
 import { recordCreateKey, type OpenCreate, type OpenCreates } from "./creates";
+import { accountLeaving } from "./leaving";
 import { appendLedger, markSandboxDeleted, recordSandbox, type LedgerEntry, type LedgerEvent, type SandboxRef } from "./ledger";
 import type { LeasePurpose } from "./leased-provider";
 import { PARALLEL, PASS_SHARE, busyRecheckMs, mapLimit, toLookUp, type Pass } from "./pace";
@@ -168,6 +169,9 @@ export interface SandboxHost {
   /** The person's account is being deleted: nothing begins by itself any
    * more (leaving.ts). */
   onHold(): boolean;
+  /** Whether a delete of this sandbox may begin: on hold, only of one they
+   * said to delete. */
+  mayGo(id: string): boolean;
   /** Persist the account record and arm the alarm. */
   saveAccount(): Promise<void>;
   armAlarm(): Promise<void>;
@@ -666,17 +670,19 @@ export class SandboxBook {
     await this.save(s);
   }
 
-  /** Begin a delete from any state but `deleting`. */
-  private async beginDelete(s: CloudSandboxRecord): Promise<void> {
+  /** Begin a delete from any state but `deleting`. The refusal, if any. */
+  private async beginDelete(s: CloudSandboxRecord): Promise<BookResult<never> | undefined> {
+    if (!this.host.mayGo(s.id)) return accountLeaving();
     // One on Halterio's own account outlived the key to it: only the record
     // is left.
     if (!s.sandboxId || (s.connectionId === undefined && !this.provider(s))) {
       this.ledger("delete", s, { detail: s.sandboxId ? "its account is closed" : "no machine" });
       await this.drop(s);
       this.host.register();
-      return;
+      return undefined;
     }
     await this.startWorkflow(s, "delete", "deleting");
+    return undefined;
   }
 
   /** Start one lifecycle action under a fresh generation. `state` moves
@@ -892,6 +898,7 @@ export class SandboxBook {
     const allowed = await this.host.connections.forNew("sandboxes");
     if (!allowed.ok) return allowed;
     // That awaited: from here to the record in the map, nothing does.
+    if (this.host.onHold()) return accountLeaving();
     const meanwhile = this.existing(req);
     if (meanwhile) return meanwhile;
     const connection = this.host.connections.find(allowed.value.id);
@@ -1005,8 +1012,7 @@ export class SandboxBook {
         // One in an account that isn't connected would only be forgotten,
         // and go on costing there.
         if (s.sandboxId && s.connectionId !== undefined && !this.provider(s)) return this.host.connections.unreachable(s);
-        await this.beginDelete(s);
-        return { ok: true, value: this.records.has(s.id) ? this.view(s) : undefined };
+        return (await this.beginDelete(s)) ?? { ok: true, value: this.records.has(s.id) ? this.view(s) : undefined };
     }
   }
 
@@ -1045,6 +1051,7 @@ export class SandboxBook {
     const room = ran ? [] : this.host.room(caller, s);
     if (!Array.isArray(room)) return room;
     const replace = !resizeOnResume;
+    if (replace && !this.host.mayGo(s.id)) return accountLeaving();
     this.ledger("update", s, { detail: `resize ${s.machine} -> ${placed.size.id}${replace ? " (new machine)" : ""}` });
     s.machine = placed.size.id;
     s.clamped = placed.clamped || undefined;

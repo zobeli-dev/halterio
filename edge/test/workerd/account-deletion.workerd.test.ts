@@ -1,7 +1,8 @@
 import { SELF, env, introspectWorkflow, runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { deletionRoute, deletionStatusRoute, refuseUnchecked } from "../../src/account-deletion";
-import { authenticate, type Verified } from "../../src/auth";
+import { deletionRoute, deletionStatusRoute } from "../../src/account-deletion";
+import { SignInUnchecked, authenticate, unlessUnchecked, type Verified } from "../../src/auth";
+import { handleAuthRoute } from "../../src/auth-routes";
 import { chatRoute } from "../../src/chat-route";
 import { AccountDeletion, type DeletionParams } from "../../src/deletion-workflow";
 import type { Env } from "../../src/env";
@@ -43,8 +44,8 @@ afterEach(() => vi.unstubAllGlobals());
 
 const namespaces = { chat: env.CHAT_ROOMS, device: env.DEVICE_ROOMS, registry: env.REGISTRY_ROOMS, preview: env.PREVIEW_ROOMS };
 type Kind = keyof typeof namespaces;
-const inRoom = <T>(kind: Kind, name: string, run: (state: DurableObjectState) => T): Promise<T> =>
-  runInDurableObject(namespaces[kind].get(namespaces[kind].idFromName(name)), (_instance, s) => run(s));
+const inRoom = <T>(kind: Kind, name: string, run: (state: DurableObjectState, room: unknown) => T | Promise<T>): Promise<T> =>
+  runInDurableObject(namespaces[kind].get(namespaces[kind].idFromName(name)), (instance, s) => run(s, instance));
 const idOf = (kind: Kind, name: string) => namespaces[kind].idFromName(name).toString();
 /** The rows of every table a room has. */
 const stored = (kind: Kind, name: string) =>
@@ -243,6 +244,8 @@ describe("deleting an account", () => {
     const backup = `backup/chat2/${idOf("chat", `chat2/${chat}`)}/latest.json`;
     await env.BLOBS.put(backup, "backup");
     const world: World = { members: [member("m1", user, "org1", admin), member("m2", "x", "org1"), member("m3", user, "org2", admin)] };
+    const own = `backup/chat2/${idOf("chat", `chat2/${chat}`)}/${user}/latest.json`;
+    await env.BLOBS.put(own, "backup");
     const gone = { "GET /user_management/organization_memberships": () => (world.gone?.length && !world.members.length ? new Response("{}", { status: 404 }) : undefined) };
     workos(world, gone);
     // Rooms are erased and the user deleted, and then it fails for good.
@@ -253,12 +256,22 @@ describe("deleting an account", () => {
     expect(world.gone).toEqual([user]);
     expect(await stored("chat", `chat2/${chat}`)).toEqual({});
     expect(await env.BLOBS.head(backup)).not.toBeNull();
+    // Somebody else has a chat of that id by the time it goes on.
+    const next = newUser();
+    expect((await get(`/chat2/${chat}/stats`, next)).status).toBe(200);
+    const theirs = own.replace(user, next);
+    await inRoom("chat", `chat2/${chat}`, async (s, room) => {
+      s.storage.sql.exec("INSERT INTO meta (key, value) VALUES ('backupDirty', '1'), ('backupDue', '0'), ('backupSeq', '-1')");
+      await (room as unknown as { alarm(): Promise<void> }).alarm();
+    });
+    expect([await env.BLOBS.head(theirs), await env.BLOBS.head(backup)].map((it) => it !== null)).toEqual([true, false]);
 
     const calls = workos(world, gone);
     expect(await work({ userId: user }, id).run).toEqual({});
     expect(world.members).toEqual([member("m2", "x", "org1", admin)]);
     expect(calls).toContain("DELETE /organizations/org2");
-    expect(await env.BLOBS.head(backup)).toBeNull();
+    expect(await env.BLOBS.head(own)).toBeNull();
+    expect(await env.BLOBS.head(theirs)).not.toBeNull();
     expect(await stored("registry", `acct1/${user}`)).toEqual({ account_deletion: 1 });
   });
 
@@ -340,17 +353,19 @@ describe("while an account may just have been deleted", () => {
     const down = { idFromName: () => "x", get: () => ({ fetch: () => Promise.reject(new Error("moved")) }) };
     const away = { ...env, REGISTRY_ROOMS: down } as unknown as Env;
     for (const authorization of [`Bearer ${user}@org1#s1`, `Bearer runner:${user}@org1:m1`]) {
-      const there = "https://edge.test/chat2/c1/stats";
-      const auth = (await authenticate(away, new Request(there, { headers: { authorization } })))!;
-      expect(auth).toMatchObject({ userId: user, unchecked: true });
-      expect(refuseUnchecked(new Request(there, { method: "PUT" }), away, auth)?.status).toBe(503);
-      expect(refuseUnchecked(new Request(there), away, auth)).toBeUndefined();
-      expect(refuseUnchecked(new Request(there, { headers: { upgrade: "websocket" } }), away, auth)?.status).toBe(503);
-      expect(refuseUnchecked(new Request(there, { method: "PUT" }), { ...away, ACCOUNT_DELETION: undefined } as Env, auth)).toBeUndefined();
+      const request = () => new Request("https://edge.test/chat2/c1/stats", { headers: { authorization } });
+      await expect(authenticate(away, request())).rejects.toThrow(SignInUnchecked);
+      // Where accounts can't be deleted, it has the benefit of the doubt.
+      expect(await authenticate({ ...away, ACCOUNT_DELETION: undefined } as Env, request())).toMatchObject({ userId: user });
     }
-    const runner = new Request("https://edge.test/x", { headers: { authorization: `Bearer runner:${newUser()}@org1:m1` } });
-    // Where accounts can't be deleted, a machine isn't asked about.
-    expect(await authenticate({ ...away, ACCOUNT_DELETION: undefined } as Env, runner)).not.toHaveProperty("unchecked");
+    expect((await unlessUnchecked(Promise.reject(new SignInUnchecked()))).status).toBe(503);
+    await expect(unlessUnchecked(Promise.reject(new Error("another")))).rejects.toThrow("another");
+    // The routes that look at the sign-in themselves say so too.
+    const orgs = new URL("https://edge.test/auth/orgs");
+    const make = new Request(orgs, { method: "POST", headers: { authorization: `Bearer ${user}@org1#s1` }, body: JSON.stringify({ name: "New" }) });
+    const calls = workos({ members: [] });
+    await expect(handleAuthRoute(make, { ...away, WORKOS_API_KEY: "sk" } as Env, orgs)).rejects.toThrow(SignInUnchecked);
+    expect(calls).toEqual([]);
   });
 
   it("no room begins without its place on the list", async () => {

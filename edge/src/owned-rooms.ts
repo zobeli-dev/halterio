@@ -43,6 +43,14 @@ export interface OwnedRoom {
   readonly id: string;
 }
 
+/** Where a room keeps its backup: under its owner's id. Once it is erased,
+ * somebody else may have a room of the same id, before the backups of the
+ * deleted account go. `before`: where it was until 27 December 2026. */
+export const ownedBackup = (dir: string, owner: string, file: string): { readonly now: string; readonly before: string } => ({
+  now: `${dir}/${owner}/${file}`,
+  before: `${dir}/${file}`
+});
+
 /** One person's list, in their directory room. */
 export class OwnedRooms {
   constructor(private readonly sql: OwnedSql) {
@@ -84,12 +92,12 @@ export class RoomListing {
   private accountGone = false;
   private erased = false;
 
-  /** `backups`: the room's objects in R2. */
+  /** `backups`: the room's objects in R2, when it is `owner`'s. */
   constructor(
     private readonly ctx: DurableObjectState,
     private readonly env: Pick<Env, "REGISTRY_ROOMS">,
     private readonly kind: RoomKind,
-    private readonly backups: () => readonly string[] = () => []
+    private readonly backups: (owner: string) => readonly string[] = () => []
   ) {}
 
   /** `owner` has this room. The first time, it goes on their list, in the
@@ -124,7 +132,7 @@ export class RoomListing {
       const has = this.erased ? undefined : (knownOwner() ?? (await this.kept())?.owner);
       // One somebody else has since is left alone.
       const theirs = has === undefined || has === owner;
-      if (url.pathname === BACKUPS_PATH) return json({ backups: theirs && !this.erased ? this.backups() : [] });
+      if (url.pathname === BACKUPS_PATH) return json({ backups: theirs && !this.erased ? this.backups(owner) : [] });
       if (theirs) await this.erase();
       return json({ erased: theirs });
     }

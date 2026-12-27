@@ -53,7 +53,7 @@ import { appendUpdateRow, ensureUpdateLog, readUpdateRows } from "./update-log";
 import { SessionWatch, socketSession } from "./ended-sessions";
 import { AUTH_USER_HEADER, ROOM_KIND_HEADER, type Env } from "./env";
 import { readBody, readJsonBody } from "./http";
-import { RoomListing } from "./owned-rooms";
+import { RoomListing, ownedBackup } from "./owned-rooms";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RETAIN_MS = RETAIN_DAYS * DAY_MS;
@@ -193,9 +193,9 @@ export class SessionRoom implements DurableObject {
     this.ctx = ctx;
     this.env = env;
     this.sessions = new SessionWatch(ctx, env);
-    this.listing = new RoomListing(ctx, env, "session", () => {
+    this.listing = new RoomListing(ctx, env, "session", (owner) => {
       const chatId = this.getMeta("chatId");
-      return chatId ? [`backup/${chatId}/latest.loro`] : [];
+      return chatId ? Object.values(ownedBackup(`backup/${chatId}`, owner, "latest.loro")) : [];
     });
     ensureUpdateLog(ctx.storage.sql);
     ctx.storage.sql.exec(
@@ -1316,7 +1316,9 @@ export class SessionRoom implements DurableObject {
         } finally {
           vv.free();
         }
-        await this.env.BLOBS.put(`backup/${chatId}/latest.loro`, snapshot);
+        const backup = ownedBackup(`backup/${chatId}`, this.knownOwner() ?? "shared", "latest.loro");
+        await this.env.BLOBS.put(backup.now, snapshot);
+        await this.env.BLOBS.delete(backup.before);
         this.setMeta("backupVV", vvB64);
         this.setMeta("backupDirty", "0");
       }

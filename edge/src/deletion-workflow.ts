@@ -18,7 +18,7 @@ import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloud
 import { botIndexStub } from "./bot/bot-index";
 import { cloudAccountStub } from "./cloud/cloud-account-stub";
 import { cloudIndexStub } from "./cloud/cloud-index";
-import type { Choice, MachineLeft } from "./cloud/leaving";
+import type { Choice, Hold, MachineLeft } from "./cloud/leaving";
 import { mapLimit } from "./cloud/pace";
 import { NOTES_AT_ONCE, type Note, type NoteKind } from "./deletion-mark";
 import { SESSION_CHECK_MS } from "./ended-sessions";
@@ -76,9 +76,19 @@ const directory = async <T>(env: Pick<Env, "REGISTRY_ROOMS">, userId: string, wh
  * another one's when that came first. */
 export const markAccount = async (env: Env, userId: string, id: string): Promise<string> => (await directory<{ id: string }>(env, userId, "start", { id })).id;
 
-/** Stop everything the person's Clouds do by themselves (leaving.ts). */
-export const holdClouds = async (env: Env, userId: string, orgs: readonly string[]): Promise<void> => {
-  await Promise.all(orgs.map((orgId) => cloudAccountStub(env, orgId, userId)?.hold({ orgId, userId })));
+/** Hold the person's Clouds (leaving.ts); whether the answers fit each. */
+export const holdClouds = async (env: Env, userId: string, clouds: readonly { readonly orgId: string; readonly hold: Hold }[]): Promise<boolean> => {
+  // All of them are through before anybody lets go of one again.
+  const held = await Promise.allSettled(clouds.map(async ({ orgId, hold }) => (await cloudAccountStub(env, orgId, userId)?.hold({ orgId, userId }, hold)) ?? true));
+  for (const one of held) if (one.status === "rejected") throw one.reason;
+  return held.every((one) => one.status === "fulfilled" && one.value);
+};
+
+/** The deletion `id` doesn't begin. A Cloud that can't be told lets go of it
+ * by itself within the hour. */
+export const releaseClouds = async (env: Env, userId: string, orgs: readonly string[], id: string): Promise<void> => {
+  const told = await Promise.allSettled(orgs.map((orgId) => cloudAccountStub(env, orgId, userId)?.release({ orgId, userId }, id)));
+  for (const one of told) if (one.status === "rejected") console.warn("account deletion: a Cloud is still held", String(one.reason));
 };
 
 /** The workspaces the person's devices were last used in. */
@@ -119,8 +129,9 @@ export class AccountDeletion {
     const apiKey = env.AUTH_MODE === "dev" ? undefined : env.WORKOS_API_KEY;
     if (!apiKey && env.AUTH_MODE !== "dev") throw new Error("WORKOS_API_KEY isn't set");
     // First of all, and by itself: nothing else has to work for the machines
-    // they keep to be safe.
-    await step.do("hold", STEP, () => holdClouds(env, userId, this.params.orgs));
+    // they keep to be safe. From here on it is for good.
+    const hold: Hold = { id, choice: this.params.machines };
+    await step.do("hold", STEP, () => holdClouds(env, userId, this.params.orgs.map((orgId) => ({ orgId, hold }))));
     const by = await step.do("mark", STEP, () => markAccount(env, userId, id));
     if (by !== id) return { by };
     await step.sleep("settle", SETTLE);
@@ -130,7 +141,7 @@ export class AccountDeletion {
       await botIndexStub(env)?.forgetPerson(userId);
       await cloudIndexStub(env)?.forgetHooks(userId);
     });
-    await this.cloud(orgs);
+    await this.cloud(orgs, hold);
     await this.erase("named-rooms", await this.namedRooms(orgs));
     await this.listedRooms();
 
@@ -199,12 +210,12 @@ export class AccountDeletion {
 
   /** The person's machines as they chose, while the connections still work;
    * then all that is kept of their Cloud. */
-  private async cloud(orgs: readonly string[]): Promise<void> {
+  private async cloud(orgs: readonly string[], hold: Hold): Promise<void> {
     const { env, step } = this;
-    const { userId, machines } = this.params;
+    const { userId } = this.params;
     let left: readonly MachineLeft[] = [];
     for (let i = 1; env.CLOUD_ACCOUNTS; i++) {
-      const looks = await step.do(`machines-${i}`, STEP, () => Promise.all(orgs.map((orgId) => cloudAccountStub(env, orgId, userId)!.leave({ orgId, userId }, machines))));
+      const looks = await step.do(`machines-${i}`, STEP, () => Promise.all(orgs.map((orgId) => cloudAccountStub(env, orgId, userId)!.leave({ orgId, userId }, hold))));
       left = looks.flatMap((look) => look.left);
       if (i === LOOKS || !looks.some((look) => look.pending)) break;
       await step.sleep(`machines-wait-${i}`, i < QUICK_LOOKS ? "30 seconds" : "10 minutes");

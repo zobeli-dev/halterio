@@ -3,18 +3,21 @@
  * (docs/design/account-deletion.md §5): which machines they are asked about,
  * and each one going or staying as they said.
  *
- * Until it is over this Cloud is **held**: it does nothing by itself any more
- * but go on with deletes that had begun. A machine that was stopped long
- * enough to be deleted, or whose computer goes, may be one they keep.
+ * Until it is over this Cloud is **held** ([`Hold`]): it does nothing by
+ * itself any more but go on with deletes that had begun, nothing is made, and
+ * whoever asks, only what they said to delete is ([`mayGo`]). A machine that
+ * was stopped long enough to be deleted, or whose computer goes, may be one
+ * they keep.
  *
  * Only what they said to delete is deleted, the way it always is here: each
  * kind's own delete, its workflow and its retries. The deletion looks in every
  * now and then ([`leaveMachines`]) until nothing more can be done.
  */
-import type { ConnectionBook, MachineHandle } from "./connections";
+import type { ConnectionBook, MachineHandle, Refusal } from "./connections";
 import type { MachineKind, OpenCreate, OpenCreates } from "./creates";
 import { PARALLEL, PASS_SHARE, mapLimit } from "./pace";
 import { providerName } from "./providers";
+import { providerMachineName } from "./sandbox-provider";
 
 /** A machine as the person is asked about it. */
 export interface LeavingMachine {
@@ -36,6 +39,16 @@ export interface Choice {
   readonly delete: readonly string[];
 }
 
+/** What a deletion holds a Cloud by. */
+export interface Hold {
+  /** The deletion. */
+  readonly id: string;
+  readonly choice: Choice;
+  /** Only so long: the deletion may not begin after all. Without it, for
+   * good. */
+  readonly until?: number;
+}
+
 /** One that is still at its provider though they didn't say to keep it: it
  * wouldn't be deleted, or was made after they had chosen. */
 export interface MachineLeft {
@@ -43,6 +56,9 @@ export interface MachineLeft {
   readonly provider: string;
   /** What the provider calls it. */
   readonly id: string;
+  /** Nobody heard whether it was made, and the provider can't be asked any
+   * more; `id` is the name it would have there. */
+  readonly unsure?: true;
 }
 
 /** How far they are. */
@@ -65,6 +81,19 @@ const KIND_NAMES: Record<MachineKind, string> = { computer: "Cloud computer", sa
 /** On Halterio's own account, from before people connected theirs. */
 const ours = (m: MachineHandle): boolean => m.connectionId === undefined;
 
+/** Whether a delete of `m` may begin while this Cloud is held. */
+export const mayGo = (m: MachineHandle, chosen: ReadonlySet<string>): boolean => m.leaving || ours(m) || chosen.has(m.id);
+
+/** To whoever asks a held Cloud for something new. */
+export const accountLeaving = (): Refusal => ({ ok: false, status: 409, error: "account_leaving", message: "Your account is being deleted." });
+
+/** Whether `choice` says what becomes of each of `machines`, and names none to
+ * keep that isn't there. */
+export const answered = (machines: readonly LeavingMachine[], choice: Choice): boolean => {
+  const [keep, remove, there] = [new Set(choice.keep), new Set(choice.delete), new Set(machines.map((m) => m.id))];
+  return machines.every((m) => (m.keepable && keep.has(m.id)) !== remove.has(m.id)) && choice.keep.every((id) => there.has(id));
+};
+
 /** Every one there is, or is being made. Not one that is being deleted
  * already; and a record that never got a machine holds nothing. */
 export const leavingMachines = (host: LeavingHost): LeavingMachine[] =>
@@ -78,7 +107,7 @@ export const leavingMachines = (host: LeavingHost): LeavingMachine[] =>
 export const leaveMachines = async (host: LeavingHost, choice: Choice): Promise<Leaving> => {
   const { connections, creates } = host;
   const [chosen, keep] = [new Set(choice.delete), new Set(choice.keep)];
-  const goes = (m: MachineHandle) => m.leaving || ours(m) || chosen.has(m.id);
+  const goes = (m: MachineHandle) => mayGo(m, chosen);
   // A chat's own delete interrupts whatever is under way with it.
   const next = host.machines().filter((m) => goes(m) && !m.leaving && (!m.busy || m.kind === "session"));
   await mapLimit(next.slice(0, PASS_SHARE), PARALLEL, (m) => m.remove());
@@ -98,7 +127,8 @@ export const leaveMachines = async (host: LeavingHost, choice: Choice): Promise<
   for (const c of creates.all()) {
     // Still being made, looked for or deleted.
     pending ||= c.endedAt === undefined || ((c.sandboxId === undefined || host.mayDelete(c)) && (await connections.reachable(c)));
-    seen(c.provider, KIND_NAMES[c.kind], c.sandboxId);
+    if (c.sandboxId !== undefined) seen(c.provider, KIND_NAMES[c.kind], c.sandboxId);
+    else left.push({ name: KIND_NAMES[c.kind], provider: providerName(c.provider), id: providerMachineName(c.key), unsure: true });
   }
   return { pending, left };
 };

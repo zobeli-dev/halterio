@@ -137,9 +137,9 @@ export const socketSession = (request: Request, device?: string): { session?: So
   return { session: { user, sid, checkedAt: 0, ...(device && sid !== RUNNER_SIGN_IN ? { device } : {}) } };
 };
 
-/** Only a deleted account ends a machine's token: nothing to ask about where
- * accounts can't be deleted. */
-export const endsRunners = (env: Pick<Env, "ACCOUNT_DELETION">): boolean => env.ACCOUNT_DELETION === "on";
+/** Accounts can be deleted here. Only that ends a machine's token: elsewhere
+ * there is nothing to ask about it. */
+export const accountsGo = (env: Pick<Env, "ACCOUNT_DELETION">): boolean => env.ACCOUNT_DELETION === "on";
 
 const directory = (env: Pick<Env, "REGISTRY_ROOMS">, userId: string) =>
   env.REGISTRY_ROOMS.get(env.REGISTRY_ROOMS.idFromName(`acct1/${userId}`));
@@ -172,8 +172,8 @@ const remember = (userId: string, sid: string, ended: boolean, at: number): void
 /** Whether the caller's sign-in has ended. An answer counts for
  * [`SESSION_CHECK_MS`], unless `fresh` asks anew. Undefined: the directory is
  * out of reach. The sign-in then keeps the benefit of the doubt, as a
- * socket's does, except to change something where accounts can be deleted
- * (index.ts). */
+ * socket's does, except where accounts can be deleted (`SignInUnchecked` in
+ * auth.ts). */
 export const signInEnded = async (env: Pick<Env, "REGISTRY_ROOMS">, userId: string, sid: string, fresh = false, now = Date.now()): Promise<boolean | undefined> => {
   if (!SID_RE.test(sid)) return false;
   const known = asked.get(`${userId}\n${sid}`);
@@ -237,7 +237,7 @@ export class SessionWatch {
       const attachment = ws.deserializeAttachment() as WithSession | null;
       const session = attachment?.session;
       if (!session || session.ended || now - session.checkedAt < SESSION_CHECK_MS) continue;
-      if (session.sid === RUNNER_SIGN_IN && !endsRunners(this.env)) continue;
+      if (session.sid === RUNNER_SIGN_IN && !accountsGo(this.env)) continue;
       ws.serializeAttachment({ ...attachment, session: { ...session, checkedAt: now } });
       due.set(session.sid, session);
     }
