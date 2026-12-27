@@ -202,7 +202,8 @@ impl RemoteAccessPage {
         if let Some(code) = self.model.read(cx).recovery_code().map(str::to_string) {
             column = column.child(self.render_recovery_code(theme, &code, cx));
         }
-        if let Some(reason) = &status.refused {
+        // `OffElsewhere` says it on its card, with the way out.
+        if let Some(reason) = status.refused.as_ref().filter(|_| view != LockView::OffElsewhere) {
             column = column.child(widgets::warning_strip(
                 theme,
                 format!(
@@ -215,6 +216,10 @@ impl RemoteAccessPage {
             LockView::Hidden => return None,
             LockView::Off => self.render_off(theme, &status.listed, cx),
             LockView::Confirm { lock } => self.render_confirm(theme, lock, cx),
+            LockView::OffElsewhere => widgets::section_card(theme)
+                .mt(px(0.0))
+                .child(self.render_reset_here(theme, true, al::OFF_ELSEWHERE_COPY, cx))
+                .into_any_element(),
             LockView::Waiting { code } => self.render_waiting(theme, code, &status.approvers, cx),
             LockView::On { pending } => self.render_on(theme, &status, pending, cx),
         };
@@ -528,13 +533,29 @@ impl RemoteAccessPage {
                             }),
                     ),
             )
-            .child(self.render_reset_here(theme, cx))
+            .child(self.render_reset_here(
+                theme,
+                false,
+                (
+                    "Not your lock?",
+                    "If you didn\u{2019}t turn account lock on, reset it on this computer. No other \
+                     device is needed.",
+                ),
+                cx,
+            ))
             .into_any_element()
     }
 
     /// "Reset account lock on this computer" (EC-2): forget the lock this
-    /// computer pinned, with no approved device. It asks first.
-    fn render_reset_here(&mut self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+    /// computer pinned, with no approved device. The row says `why`, then
+    /// asks first.
+    fn render_reset_here(
+        &mut self,
+        theme: &Theme,
+        first_row: bool,
+        why: (&'static str, &'static str),
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         let confirming = self.lock.confirm == Some(LockConfirm::ResetHere);
         let busy = self.lock.busy;
         let actions = div().flex_none().flex().items_center().gap(px(4.0));
@@ -585,13 +606,9 @@ impl RemoteAccessPage {
         let (title, copy) = if confirming {
             ("Reset account lock on this computer?", al::RESET_HERE_COPY)
         } else {
-            (
-                "Not your lock?",
-                "If you didn\u{2019}t turn account lock on, reset it on this computer. No other \
-                 device is needed.",
-            )
+            why
         };
-        widgets::card_row(theme, false)
+        widgets::card_row(theme, first_row)
             .child(row_text(theme, title, copy))
             .child(actions)
     }

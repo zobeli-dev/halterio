@@ -18,7 +18,9 @@
 //! `lock-waiting-alone` (no device that could approve it), `lock-code`
 //! (a recovery code just made), `lock-off`, and the confirmations to turn it
 //! on (`lock-turn-on`, naming the devices that stay approved), turn it off
-//! (`lock-turn-off`) and reset it (`lock-reset`).
+//! (`lock-turn-off`) and reset it (`lock-reset`). `lock-off-elsewhere`: the
+//! account lists it as off and this computer keeps it on, and
+//! `lock-reset-here` asks before resetting it on this computer.
 //!
 //! `cargo run -p halterio-ui --example remote-access-fixture --features remote-access-fixture`
 
@@ -294,6 +296,7 @@ fn main() -> anyhow::Result<()> {
                                 "lock-turn-on" => page.fixture_lock_confirm("on", cx),
                                 "lock-turn-off" => page.fixture_lock_confirm("off", cx),
                                 "lock-reset" => page.fixture_lock_confirm("reset", cx),
+                                "lock-reset-here" => page.fixture_lock_confirm("reset-here", cx),
                                 _ => {}
                             }
                             let attempt = match shown.as_str() {
@@ -422,6 +425,11 @@ fn lock_state(what: &str) -> Option<(halterio_ui::account_lock::LockStatus, Opti
                 added_at: None,
             }],
             ..base
+        },
+        "lock-off-elsewhere" | "lock-reset-here" => LockStatus {
+            refused: Some("its signer isn't on the account".into()),
+            off_refused: true,
+            ..on
         },
         "lock-off" => base,
         "lock-code" | "lock-turn-off" | "lock-reset" => on,
