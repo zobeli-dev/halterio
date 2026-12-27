@@ -5,6 +5,7 @@
  * is cleared from the inbound request before the verified values are set.
  */
 import type { Verified } from "./auth";
+import { signInOf } from "./ended-sessions";
 import { AUTH_USER_HEADER, ROOM_KIND_HEADER, RUNNER_ACCOUNT_HEADER, RUNNER_DEVICE_HEADER, SESSION_HEADER, callerHeaders } from "./env";
 
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -34,7 +35,7 @@ export const forward = (
   // machine is calling (RegistryRoom narrows it to the rows it hosts).
   const headers = callerHeaders(request);
   headers.set(AUTH_USER_HEADER, auth.userId);
-  if (auth.kind === "user" && auth.sessionId) headers.set(SESSION_HEADER, auth.sessionId);
+  if (auth.kind === "user") headers.set(SESSION_HEADER, signInOf(auth));
   if (roomKind) headers.set(ROOM_KIND_HEADER, roomKind);
   // A runner without a device id (never minted) owns nothing: fail closed.
   if (auth.kind === "runner") {

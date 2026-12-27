@@ -73,14 +73,18 @@ export const holdClouds = async (env: Env, userId: string, clouds: readonly { re
 };
 
 /** The deletion `id` doesn't begin: first of all it can't any more, then the
- * Clouds go on as before. Whatever can't be told finds out by itself. */
-export const callOff = async (env: Env, userId: string, orgs: readonly string[], id: string): Promise<void> => {
+ * Clouds go on as before. One that can't be told finds out by itself. False:
+ * it had begun, and the Clouds stay held. So they do while nobody knows
+ * (undefined). */
+export const callOff = async (env: Env, userId: string, orgs: readonly string[], id: string): Promise<boolean | undefined> => {
+  let off: boolean | undefined;
   try {
-    await dropClaim(env, userId, id);
-    await Promise.all(orgs.map((orgId) => cloudAccountStub(env, orgId, userId)?.release({ orgId, userId }, id)));
+    off = await dropClaim(env, userId, id);
+    if (off) await Promise.all(orgs.map((orgId) => cloudAccountStub(env, orgId, userId)?.release({ orgId, userId }, id)));
   } catch (e) {
     console.warn("account deletion: calling it off", String(e));
   }
+  return off;
 };
 
 /** Delete every object under `blob/{userId}/`, some pages at a time; whether

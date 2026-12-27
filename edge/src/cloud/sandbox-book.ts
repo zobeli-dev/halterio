@@ -416,7 +416,7 @@ export class SandboxBook {
       running: SANDBOX_RUNNING.has(s.state),
       busy: SANDBOX_BUSY.has(s.state),
       leaving: this.leaving(s),
-      replacing: SANDBOX_BUSY.has(s.state) && s.workflow?.replaces === true,
+      replacing: SANDBOX_BUSY.has(s.state) && s.workflow?.action === "resize" && s.workflow.replaces !== false,
       provider: s.provider,
       ...(s.connectionId ? { connectionId: s.connectionId } : {}),
       ...(s.sandboxId ? { sandboxId: s.sandboxId } : {}),
@@ -701,7 +701,8 @@ export class SandboxBook {
     const now = Date.now();
     cleared(s);
     s.state = state;
-    s.workflow = { action, id, ...(opts.replace ? { replaces: true } : {}) };
+    const workflow: NonNullable<CloudSandboxRecord["workflow"]> = { action, id, ...(action === "resize" ? { replaces: opts.replace === true } : {}) };
+    s.workflow = workflow;
     s.error = undefined;
     s.failedAction = undefined;
     s.errorAt = undefined;
@@ -757,9 +758,13 @@ export class SandboxBook {
     try {
       await binding.create({ id, params });
     } catch (e) {
-      if (!/exist/i.test(String(e))) {
+      // It may have got through all the same: "already exists" says so, or the
+      // workflow itself, which has asked meanwhile (`wfReplacing`).
+      if (!/exist/i.test(String(e)) && !workflow.begun) {
         if (makes) await this.host.creates.end(makes);
         console.error("cloud sandbox workflow create failed", action, id, String(e));
+        // It is about something else by now, such as being deleted.
+        if (this.records.get(s.id) !== s || s.generation !== generation) return this.forgotten(s);
         return this.failNow(s, action, 503, "workflow_failed", "Couldn't start the Cloud sandbox workflow; try again.");
       }
     }
@@ -1302,6 +1307,18 @@ export class SandboxBook {
     if (!s || s.state !== "stopping") return false;
     this.markStopped(s, Date.now());
     this.ledger("stop", s);
+    await this.save(s);
+    return true;
+  }
+
+  /** Whether a resize may delete the machine it replaces, asked right before.
+   * Not one that was given up because nobody heard that it had started
+   * (`startWorkflow`): the person may have been told since that they keep
+   * that machine (leaving.ts). */
+  async wfReplacing(id: string, generation: number): Promise<boolean> {
+    const s = this.current(id, generation);
+    if (s?.state !== "starting" || s.workflow?.action !== "resize") return false;
+    s.workflow.begun = true;
     await this.save(s);
     return true;
   }

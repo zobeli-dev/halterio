@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import type { Verified } from "./auth";
+import { RUNNER_SIGN_IN } from "./ended-sessions";
 import { forward } from "./forward";
 
 const capture = () => {
@@ -29,5 +31,17 @@ describe("forward", () => {
     const request = new Request("https://edge.test/device/d1/ws", { headers: { upgrade: "websocket" } });
     await forward(ns, "d2/d1", request, { userId: "u1", kind: "user" }, "/ws", "?role=client&token=secret");
     expect(new URL(seen[0]!.url).search).toBe("?role=client");
+  });
+
+  it("says which sign-in is behind it, also when the token names none", async () => {
+    const { ns, seen } = capture();
+    const signIn = async (auth: Verified) => {
+      await forward(ns, "d2/d1", new Request("https://edge.test/device/d1/ws", { headers: { "x-halterio-session": "mine" } }), auth, "/ws");
+      return seen.at(-1)!.headers.get("x-halterio-session");
+    };
+    expect(await signIn({ userId: "u1", kind: "user", sessionId: "s1" })).toBe("s1");
+    for (const sessionId of [undefined, "", "not a name", RUNNER_SIGN_IN]) expect(await signIn({ userId: "u1", kind: "user", ...(sessionId === undefined ? {} : { sessionId }) })).toBe(RUNNER_SIGN_IN);
+    // A machine's device says it already.
+    expect(await signIn({ userId: "u1", kind: "runner", deviceId: "m1" })).toBeNull();
   });
 });

@@ -22,8 +22,8 @@ export const askDirectory = async <T>(env: Rooms, userId: string, what: string, 
  * one that is: another, when that came first, which may have `started`. */
 export const claimDeletion = (env: Rooms, userId: string, id: string): Promise<{ id: string; started?: true }> => askDirectory(env, userId, "claim", { id });
 
-/** `id` doesn't begin: from now on it can't. */
-export const dropClaim = (env: Rooms, userId: string, id: string): Promise<unknown> => askDirectory(env, userId, "drop", { id });
+/** `id` doesn't begin: from now on it can't. False: it already has. */
+export const dropClaim = async (env: Rooms, userId: string, id: string): Promise<boolean> => !(await askDirectory<{ started: boolean }>(env, userId, "drop", { id })).started;
 
 /** Mark the account as going, by deletion `id`; whether it is. Not if that
  * had no claim any more. */

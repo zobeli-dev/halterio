@@ -325,8 +325,16 @@ describe("the Cloud of someone who deletes their account", () => {
     await connectBoat(u);
     const theirs = await sandbox(u, true);
     const record = (change: Partial<Sandbox>) => inside(u, (it) => void Object.assign(it.sandboxBook.records.get(theirs.id)!, change));
-    await record({ state: "starting", workflow: { action: "resize", id: "w", replaces: true } });
-    expect(await machines(u)).toMatchObject([{ id: theirs.id, replacing: true }]);
+    for (const [workflow, replacing] of [
+      [{ action: "start" }, false],
+      [{ action: "resize", replaces: false }, false],
+      // From before it was written down: it may.
+      [{ action: "resize" }, true],
+      [{ action: "resize", replaces: true }, true]
+    ] as const) {
+      await record({ state: "starting", workflow: { id: "w", ...workflow } });
+      expect((await machines(u))[0]!.replacing ?? false, JSON.stringify(workflow)).toBe(replacing);
+    }
     const res = await start(u, { keep: [theirs.id] });
     expect([res.status, await res.json()]).toMatchObject([409, { error: "busy" }]);
     await claim(u);
@@ -340,6 +348,47 @@ describe("the Cloud of someone who deletes their account", () => {
       return it.sandboxBook.resize(u, theirs.id, { needs: { cpu: 8, memoryGb: 16 } }, "https://edge.test");
     });
     expect(answer).toMatchObject({ ok: false, error: "account_leaving" });
+  });
+
+  it("goes on as before only when it is certain that the deletion won't begin", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const u = newUser();
+    await connectBoat(u);
+    const theirs = await sandbox(u, true);
+    /** Ask for it, and never hear of the work that was asked for. */
+    const ask = async (meanwhile: (id: string) => unknown = () => undefined, more: object = {}) => {
+      const there = new URL("https://edge.test/account/deletion");
+      const body = { confirm: "delete my account", code: `dev:${u.userId}`, codeVerifier: "v", keep: [theirs.id] };
+      let id = "";
+      const create = async (options: { id: string }) => {
+        await meanwhile((id = options.id));
+        throw new Error("lost");
+      };
+      const res = await deletionRoute(new Request(there, { method: "POST", body: JSON.stringify(body) }), { ...env, ...more, ACCOUNT_DELETE: { create } } as never, { userId: u.userId, orgId: u.orgId, kind: "user", sessionId: "s1" }, there);
+      return { id, status: res!.status, body: await res!.json() };
+    };
+    expect(await ask()).toMatchObject({ status: 503, body: { error: "unavailable" } });
+    expect(await holdOf(u)).toBeUndefined();
+
+    // Nobody knows while the directory can't be told.
+    const away = {
+      idFromName: (name: string) => env.REGISTRY_ROOMS.idFromName(name),
+      get: (room: DurableObjectId) => ({
+        fetch: (url: string, init: RequestInit) => (url.endsWith("/deletion/drop") ? Promise.reject(new Error("moved")) : env.REGISTRY_ROOMS.get(room).fetch(url, init))
+      })
+    };
+    const unsure = await ask(undefined, { REGISTRY_ROOMS: away });
+    expect(unsure).toMatchObject({ status: 503, body: { error: "unsure" } });
+    expect(await holdOf(u)).toMatchObject({ id: unsure.id, until: expect.any(Number) });
+    expect(await dropClaim(env, u.userId, unsure.id)).toBe(true);
+    await account(u).release(u, unsure.id);
+
+    // The work got as far as the mark: it is on its way, and so they are told.
+    const begun = await ask((id) => markAccount(env, u.userId, id));
+    expect(begun).toMatchObject({ status: 202, body: { id: begun.id } });
+    expect(await holdOf(u)).toMatchObject({ id: begun.id, choice: { keep: [theirs.id], delete: [] } });
+    expect(await dropClaim(env, u.userId, begun.id)).toBe(false);
   });
 
   it("isn't asked about machines that Cloud's own end has begun to take", async () => {

@@ -106,37 +106,38 @@ export const deletionRoute = async (request: Request, env: Env, auth: Verified, 
 
   const body = ((await readJsonBody(request, MAX_BODY)) ?? {}) as { confirm?: unknown; code?: unknown; codeVerifier?: unknown; keep?: unknown; delete?: unknown };
   const [keep, remove] = [ids(body.keep), ids(body.delete)];
+  const { code, codeVerifier } = body;
   if (body.confirm !== CONFIRM) return json({ error: "bad_request", message: "Confirm that the account should be deleted." }, 400);
-  if (!keep || !remove || typeof body.code !== "string" || typeof body.codeVerifier !== "string") return json({ error: "bad_request" }, 400);
+  if (!keep || !remove || typeof code !== "string" || typeof codeVerifier !== "string") return json({ error: "bad_request" }, 400);
   // Each machine is somebody's decision: one that isn't in either list was
   // made after the page asked, and one to keep that isn't there any more is
   // being deleted already.
   const undecided = (machines: LeavingMachine[]) =>
     machines.some((m) => m.replacing)
-      ? json({ error: "busy", message: "A Cloud sandbox is moving to a machine of another size. Try again in a few minutes.", machines }, 409)
+      ? json({ error: "busy", message: "A Cloud sandbox is moving to a machine of another size. Try again in a few minutes, or delete that sandbox first.", machines }, 409)
       : json({ error: "machines", message: "Say for each of your Cloud machines whether to delete or keep it.", machines }, 409);
   const id = crypto.randomUUID();
   const { userId } = auth;
-  /** Set once there is a claim to drop, and Clouds to let go of, unless it
-   * begins. */
-  let held: string[] | undefined;
-  try {
+  /** What there is to call off unless it begins: the claim, with the Clouds
+   * that may be held by it, and the work, once somebody asked for that. */
+  const open: { clouds?: string[]; work?: true } = {};
+  const begin = async (): Promise<Response> => {
     const clouds = await cloudsOf(env, auth);
     if (!answered(machinesIn(clouds), { keep, delete: remove })) return undecided(machinesIn(clouds));
-    if (!(await signedInAgain(env, auth, body.code, body.codeVerifier))) {
+    if (!(await signedInAgain(env, auth, code, codeVerifier))) {
       return json({ error: "sign_in_again", message: "Sign in again to delete your account." }, 403);
     }
     // One at a time, or two sets of answers would be true at once.
-    held = [];
+    open.clouds = [];
     const claimed = await claimDeletion(env, userId, id);
     if (claimed.id !== id) {
-      held = undefined;
+      open.clouds = undefined;
       if (claimed.started) return json({ id: claimed.id }, 202);
       return json({ error: "under_way", message: "Your account is being deleted from another page. If it isn’t in a quarter of an hour, try again." }, 409);
     }
     // Things may have moved meanwhile. Each Cloud checks the answers about
     // its machines and sticks to them in one go.
-    const orgs = (held = clouds.map((cloud) => cloud.orgId));
+    const orgs = (open.clouds = clouds.map((cloud) => cloud.orgId));
     const until = Date.now() + CLAIM_MS;
     const fits = await holdClouds(env, userId, clouds.map(({ orgId, machines }) => {
       const here = (ids: readonly string[]) => ids.filter((id) => machines.some((m) => m.id === id));
@@ -145,17 +146,23 @@ export const deletionRoute = async (request: Request, env: Env, auth: Verified, 
     if (!fits) return undecided(machinesIn(await cloudsOf(env, auth)));
     // Then the workflow, which marks the account as well: with the mark
     // alone, the person could neither sign in nor try again.
+    open.work = true;
     await env.ACCOUNT_DELETE!.create({ id, params: { userId, orgs, machines: { keep, delete: remove } } });
     const begun = await markAccount(env, userId, id).catch((e: unknown) => {
       console.warn("account deletion: left the mark to the workflow", String(e));
       return true;
     });
     if (!begun) throw new Error("it took longer than its claim");
-    held = undefined;
+    open.clouds = undefined;
     return json({ id }, 202);
-  } catch (e) {
-    return unavailable("starting", e);
-  } finally {
-    if (held) await callOff(env, userId, held, id);
+  };
+  const answer = await begin().catch((e: unknown) => unavailable("starting", e));
+  if (!open.clouds) return answer;
+  const off = await callOff(env, userId, open.clouds, id);
+  // The work may have been told to begin though nobody heard that it was.
+  if (off === false) return json({ id }, 202);
+  if (off === undefined && open.work) {
+    return json({ error: "unsure", message: "It isn’t clear yet whether your account is being deleted. Look here again in a quarter of an hour." }, 503);
   }
+  return answer;
 };

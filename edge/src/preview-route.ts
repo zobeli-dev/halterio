@@ -17,8 +17,7 @@ export function previewRoute(request: Request, env: Pick<Env, "PREVIEW_ROOMS">, 
   url.pathname = "/ws"; url.search = `?device=${device}`;
   const headers = callerHeaders(request);
   headers.set(AUTH_USER_HEADER, auth.userId);
-  const signIn = signInOf(auth);
-  if (signIn) headers.set(SESSION_HEADER, signIn);
+  headers.set(SESSION_HEADER, signInOf(auth));
   if (runner) headers.set(PREVIEW_PUBLISHER_HEADER, "1");
   return room.fetch(new Request(url, { method: request.method, headers }));
 }

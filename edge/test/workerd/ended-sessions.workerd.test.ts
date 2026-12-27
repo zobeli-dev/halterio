@@ -4,7 +4,7 @@ import { revocationMessage } from "../../src/account-lock";
 import { proofMessage } from "../../src/account-devices";
 import { FRAME, encodeFrame } from "../../src/chat-frames";
 import { encodeDeviceFrame } from "../../src/device-room";
-import { ENDED_RETAIN_MS, MAX_SESSIONS_PER_DEVICE, SESSION_CHECK_MS, SIGNED_OUT_CLOSE, SessionStore } from "../../src/ended-sessions";
+import { ENDED_RETAIN_MS, MAX_SESSIONS_PER_DEVICE, RUNNER_SIGN_IN, SESSION_CHECK_MS, SIGNED_OUT_CLOSE, SessionStore } from "../../src/ended-sessions";
 
 /** Dev auth: `user@org#sid` is that user, signed in as `sid`. */
 const bearer = (user: string, sid?: string, org = "org1") => ({ authorization: `Bearer ${user}@${org}${sid ? `#${sid}` : ""}` });
@@ -173,6 +173,20 @@ describe("removing a device ends its sign-in (E-04)", () => {
     expect((await list(u, "s-x")).status).toBe(200);
   });
 
+  it("ends nobody else's when the removed device's token names no sign-in", async () => {
+    const u = user();
+    const [mac, phone] = [await newDevice(`mac-${u}`), await newDevice(`phone-${u}`, "phone")];
+    for (const d of [mac, phone]) await publish(u, d);
+    const sockets = [await open(`/registry/org1/ws?device=${mac.deviceId}`, bearer(u)), await open(`/registry/org1/ws?device=${phone.deviceId}`, bearer(u))];
+    for (const s of sockets) hello(s);
+    await until(() => sockets.every((s) => s.frames.length > 0));
+    for (const d of [mac, phone]) expect((await list(u, undefined, d.deviceId)).status).toBe(200);
+    expect((await remove(u, "s-x", phone.deviceId)).status).toBe(200);
+    await settle();
+    expect(sockets.map((s) => s.isClosed())).toEqual([false, false]);
+    expect((await list(u, undefined, mac.deviceId)).status).toBe(200);
+  });
+
   it("a chat's socket is found out at its next check, even one that only listens", async () => {
     const u = user();
     const phone = await newDevice(`phone-${u}`, "phone");
@@ -312,6 +326,14 @@ describe("SessionStore", () => {
       expect(store.untold()).toEqual(["s3"]);
       store.end(["s4"], 10 + 2 * ENDED_RETAIN_MS);
       expect([store.ended("s1"), store.ended("s3")]).toEqual([false, true]);
+    });
+  });
+
+  it("keeps no name that isn't a sign-in's", async () => {
+    await inStore("names", (store) => {
+      store.note("mac", RUNNER_SIGN_IN, 1);
+      expect(store.all()).toEqual([]);
+      expect(store.end([RUNNER_SIGN_IN, "not a name", "s1"], 2)).toEqual(["s1"]);
     });
   });
 

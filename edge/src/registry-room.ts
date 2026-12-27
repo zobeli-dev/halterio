@@ -602,7 +602,8 @@ export class RegistryRoom implements DurableObject {
     // The caller's own sign-in. One that ended reads and changes nothing more,
     // though its access token lives on for minutes: a removed device can't
     // use them to put itself back under another name.
-    const sid = request.headers.get(SESSION_HEADER) ?? "";
+    const signIn = request.headers.get(SESSION_HEADER);
+    const sid = signIn === null || signIn === RUNNER_SIGN_IN ? "" : signIn;
     const sub = url.pathname.slice("/account-devices".length);
     this.tellWorkos(signIns);
     const deletion = await deletionRoomRoute(sub, request, {
