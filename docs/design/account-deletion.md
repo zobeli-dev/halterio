@@ -123,7 +123,9 @@ sign-in, never a machine's token:
   the answers once more: if a machine was made or began to go since, that is a 409 too. So is a sandbox
   that is just being exchanged for a bigger machine (`busy`), since its disk is about to go. The work and
   the mark only begin with every Cloud held. If they don't, the claim is dropped and the Clouds are let
-  go.
+  go. Starting the work can fail and still have started it, so dropping the claim says whether the
+  deletion has begun: then the Clouds stay held, and the answer is its id as usual. If the directory
+  can't be asked, they stay held too, and the person is told that it isn't clear yet (503 `unsure`).
 - `GET /account/deletion/{id}`: `running`, `done` (with `left`, machines a provider wouldn't delete),
   `failed`, or `not_begun` when the claim was over before the work got to it and nothing was deleted, for
   whoever has the random id that starting it answered. No sign-in works by then.
@@ -142,7 +144,9 @@ restarts, and each step can run again:
    isn't on the list to delete is refused where deletes begin, also one that was let in before and got
    there late. A Cloud takes the directory's word for which deletion to listen to. One that is held and
    hears nothing more asks it after a quarter of an hour, and lets go only when that deletion can't begin
-   any more. While it can't ask, it stays held.
+   any more. While it can't ask, it stays held. A resize that exchanges the machine asks its Cloud right
+   before it deletes the old one. One whose start seemed to fail was given up, and may do so no more: by
+   the time it comes after all, the person may have been told that they keep that machine.
 3. **A wait of eleven minutes**, for what was let in just before: an answer about a sign-in counts for
    one, a request's body is in after two, and connecting a Cloud provider in the browser takes ten. Where
    accounts can be deleted, someone whose sign-in can't be checked gets a 503 for everything, reads too:
@@ -150,6 +154,8 @@ restarts, and each step can run again:
    without an answer. A token refresh does, because WorkOS has spent the old token by then and refusing
    the new one would sign the person out; whatever is asked with the new one is checked. And a socket
    that is open stays open until the next check, at the latest until its room is emptied, which closes it.
+   A token that names no sign-in is asked about as a machine's is, on requests and on sockets: only
+   deleting the account ends it.
 4. The bot's and the webhooks' rows.
 5. **Cloud**, while the connections still work. The machines to delete are deleted as they always are,
    with the same retries; the others aren't touched. The work looks in for ten minutes and then for six
