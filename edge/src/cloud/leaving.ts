@@ -31,6 +31,9 @@ export interface LeavingMachine {
   /** In the person's own account there, so they may keep it. Otherwise it is
    * on Halterio's, and goes. */
   readonly keepable: boolean;
+  /** It is just being exchanged for one of another size, which deletes it:
+   * nothing can be said about it until that is over. */
+  readonly replacing?: true;
 }
 
 /** The ids of their machines, each in one of the two. */
@@ -44,8 +47,8 @@ export interface Hold {
   /** The deletion. */
   readonly id: string;
   readonly choice: Choice;
-  /** Only so long: the deletion may not begin after all. Without it, for
-   * good. */
+  /** The deletion hasn't begun, and may not after all: from then on the
+   * directory is asked (deletion-directory.ts). Without it, for good. */
   readonly until?: number;
 }
 
@@ -88,10 +91,10 @@ export const mayGo = (m: MachineHandle, chosen: ReadonlySet<string>): boolean =>
 export const accountLeaving = (): Refusal => ({ ok: false, status: 409, error: "account_leaving", message: "Your account is being deleted." });
 
 /** Whether `choice` says what becomes of each of `machines`, and names none to
- * keep that isn't there. */
+ * keep that isn't there, or won't be in a moment. */
 export const answered = (machines: readonly LeavingMachine[], choice: Choice): boolean => {
   const [keep, remove, there] = [new Set(choice.keep), new Set(choice.delete), new Set(machines.map((m) => m.id))];
-  return machines.every((m) => (m.keepable && keep.has(m.id)) !== remove.has(m.id)) && choice.keep.every((id) => there.has(id));
+  return machines.every((m) => !m.replacing && (m.keepable && keep.has(m.id)) !== remove.has(m.id)) && choice.keep.every((id) => there.has(id));
 };
 
 /** Every one there is, or is being made. Not one that is being deleted
@@ -100,7 +103,7 @@ export const leavingMachines = (host: LeavingHost): LeavingMachine[] =>
   host
     .machines()
     .filter((m) => !m.leaving && (m.sandboxId !== undefined || m.busy))
-    .map((m) => ({ id: m.id, kind: m.kind, name: m.name, provider: providerName(m.provider), running: m.running, keepable: !ours(m) }));
+    .map((m) => ({ id: m.id, kind: m.kind, name: m.name, provider: providerName(m.provider), running: m.running, keepable: !ours(m), ...(m.replacing ? { replacing: true } : {}) }));
 
 /** Delete what they said to delete, and touch nothing else. Again and again,
  * until nothing is `pending`. */

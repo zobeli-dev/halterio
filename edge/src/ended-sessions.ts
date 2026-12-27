@@ -39,6 +39,10 @@ export const SIGNED_OUT_CLOSE = 4401;
  * account, which ends every sign-in, whatever its name (account-deletion.ts). */
 export const RUNNER_SIGN_IN = "runner";
 
+/** The name of `auth`'s own sign-in; none for a machine, or a token that
+ * names none. */
+export const namedSignIn = ({ kind, sessionId }: Verified): string | undefined => (kind !== "runner" && sessionId !== undefined && SID_RE.test(sessionId) ? sessionId : undefined);
+
 /** Sign-ins kept per device, the newest first. */
 export const MAX_SESSIONS_PER_DEVICE = 8;
 /** An ended sign-in is remembered this long: far past any token of it. */

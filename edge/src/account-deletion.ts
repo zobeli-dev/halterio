@@ -5,8 +5,9 @@
  *   GET  /account/deletion       → {machines}: what to ask the person about
  *   POST /account/deletion       {confirm, code, codeVerifier, keep, delete}
  *                                → {id}: it has begun
- *   GET  /account/deletion/{id}  → {state: running|done|failed, left?}, for
- *                                whoever has the id: by then no sign-in works
+ *   GET  /account/deletion/{id}  → {state: running|done|failed|not_begun,
+ *                                left?}, for whoever has the id: by then no
+ *                                sign-in works
  *
  * A bearer alone deletes nothing, since one can be copied. `code` is what a
  * sign-in made for this just now came back with: it works once, for ten
@@ -20,8 +21,9 @@ import type { Verified } from "./auth";
 import { cloudAccountStub } from "./cloud/cloud-account-stub";
 import { cloudIndexStub } from "./cloud/cloud-index";
 import { answered, type LeavingMachine } from "./cloud/leaving";
-import { DELETION_ID_RE } from "./deletion-mark";
-import { holdClouds, markAccount, releaseClouds, workspacesSeen, type DeletionResult } from "./deletion-workflow";
+import { claimDeletion, markAccount, workspacesSeen } from "./deletion-directory";
+import { CLAIM_MS, DELETION_ID_RE } from "./deletion-mark";
+import { callOff, holdClouds, type DeletionResult } from "./deletion-workflow";
 import type { Env } from "./env";
 import { json, readJsonBody } from "./http";
 import { WorkOsAuthFailed, exchange, signedInAt } from "./workos";
@@ -31,9 +33,6 @@ export const CONFIRM = "delete my account";
 /** How long ago "just now" may be: the ten minutes of a code, and some for a
  * slow sign-in and clocks that differ. */
 const JUST_NOW_MS = 15 * 60_000;
-/** The workflow makes its hold one for good within seconds, or once
- * Cloudflare gets to it. */
-const HOLD_MS = 60 * 60_000;
 /** Thousands of machines' ids. */
 const MAX_BODY = 512 * 1024;
 
@@ -49,14 +48,12 @@ export const deletionStatusRoute = async (request: Request, env: Env, url: URL):
   if (root !== "account" || what !== "deletion" || id === undefined) return undefined;
   if (!enabled(env) || rest.length > 0 || request.method !== "GET" || !DELETION_ID_RE.test(id)) return json({ error: "not_found" }, 404);
   try {
-    let { status, output } = await (await env.ACCOUNT_DELETE!.get(id)).status();
-    // Begun twice at once: the other one does it.
-    const { by } = (output ?? {}) as DeletionResult;
-    if (status === "complete" && by) ({ status, output } = await (await env.ACCOUNT_DELETE!.get(by)).status());
+    const { status, output } = await (await env.ACCOUNT_DELETE!.get(id)).status();
     if (status === "unknown") return json({ error: "not_found" }, 404);
     if (status === "errored" || status === "terminated") return json({ state: "failed" });
     if (status !== "complete") return json({ state: "running" });
-    const { left = [] } = (output ?? {}) as DeletionResult;
+    const { left = [], begun } = (output ?? {}) as DeletionResult;
+    if (begun === false) return json({ state: "not_begun" });
     return json({ state: "done", ...(left.length > 0 ? { left } : {}) });
   } catch (e) {
     // The binding throws for an id it doesn't know.
@@ -115,20 +112,32 @@ export const deletionRoute = async (request: Request, env: Env, auth: Verified, 
   // made after the page asked, and one to keep that isn't there any more is
   // being deleted already.
   const undecided = (machines: LeavingMachine[]) =>
-    json({ error: "machines", message: "Say for each of your Cloud machines whether to delete or keep it.", machines }, 409);
+    machines.some((m) => m.replacing)
+      ? json({ error: "busy", message: "A Cloud sandbox is moving to a machine of another size. Try again in a few minutes.", machines }, 409)
+      : json({ error: "machines", message: "Say for each of your Cloud machines whether to delete or keep it.", machines }, 409);
   const id = crypto.randomUUID();
   const { userId } = auth;
-  let held: string[] = [];
+  /** Set once there is a claim to drop, and Clouds to let go of, unless it
+   * begins. */
+  let held: string[] | undefined;
   try {
     const clouds = await cloudsOf(env, auth);
     if (!answered(machinesIn(clouds), { keep, delete: remove })) return undecided(machinesIn(clouds));
     if (!(await signedInAgain(env, auth, body.code, body.codeVerifier))) {
       return json({ error: "sign_in_again", message: "Sign in again to delete your account." }, 403);
     }
+    // One at a time, or two sets of answers would be true at once.
+    held = [];
+    const claimed = await claimDeletion(env, userId, id);
+    if (claimed.id !== id) {
+      held = undefined;
+      if (claimed.started) return json({ id: claimed.id }, 202);
+      return json({ error: "under_way", message: "Your account is being deleted from another page. If it isn’t in a quarter of an hour, try again." }, 409);
+    }
     // Things may have moved meanwhile. Each Cloud checks the answers about
     // its machines and sticks to them in one go.
     const orgs = (held = clouds.map((cloud) => cloud.orgId));
-    const until = Date.now() + HOLD_MS;
+    const until = Date.now() + CLAIM_MS;
     const fits = await holdClouds(env, userId, clouds.map(({ orgId, machines }) => {
       const here = (ids: readonly string[]) => ids.filter((id) => machines.some((m) => m.id === id));
       return { orgId, hold: { id, until, choice: { keep: here(keep), delete: here(remove) } } };
@@ -137,13 +146,16 @@ export const deletionRoute = async (request: Request, env: Env, auth: Verified, 
     // Then the workflow, which marks the account as well: with the mark
     // alone, the person could neither sign in nor try again.
     await env.ACCOUNT_DELETE!.create({ id, params: { userId, orgs, machines: { keep, delete: remove } } });
-    held = [];
-    await markAccount(env, userId, id).catch((e: unknown) => console.warn("account deletion: left the mark to the workflow", String(e)));
+    const begun = await markAccount(env, userId, id).catch((e: unknown) => {
+      console.warn("account deletion: left the mark to the workflow", String(e));
+      return true;
+    });
+    if (!begun) throw new Error("it took longer than its claim");
+    held = undefined;
     return json({ id }, 202);
   } catch (e) {
     return unavailable("starting", e);
   } finally {
-    // Nothing begins: their Cloud goes on as before.
-    if (held.length > 0) await releaseClouds(env, userId, held, id);
+    if (held) await callOff(env, userId, held, id);
   }
 };

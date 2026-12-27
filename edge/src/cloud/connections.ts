@@ -178,6 +178,9 @@ export interface MachineHandle {
   readonly busy: boolean;
   /** Its delete is under way, or runs again by itself. */
   readonly leaving: boolean;
+  /** What is under way makes a new machine in its place, and deletes this
+   * one. */
+  readonly replacing?: boolean;
   readonly provider: string;
   /** Absent: made on Halterio's own account, before connections. */
   readonly connectionId?: string;

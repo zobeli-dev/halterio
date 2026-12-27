@@ -33,6 +33,7 @@
 import { directoryListing, publishCloudComputer, registryListsDevice, revokeCloudComputer } from "../account-route";
 import { approvedIds } from "../account-lock";
 import { DurableObject } from "cloudflare:workers";
+import { deletionState } from "../deletion-directory";
 import { AUTH_USER_HEADER, type Env } from "../env";
 import type { ErrorDetails } from "../http";
 import { encodeHlc } from "../registry-core";
@@ -422,6 +423,8 @@ const RETIRED_DEVICES_KEPT = 8;
 const ALARM_FLOOR_MS = 1_000;
 /** ... nor than this once something in a pass threw: it may do so again. */
 const ALARM_TROUBLED_MS = 60_000;
+/** How often a Cloud that is held asks whether that deletion has begun. */
+const HOLD_ASK_MS = 5 * 60_000;
 /** Whether a busy machine became idle meanwhile is looked at this often while
  * a message waits for room. One that stops makes room at once. */
 const ROOM_CHECK_MS = 60_000;
@@ -529,9 +532,9 @@ export class CloudAccount extends DurableObject<Env> {
   private use: CloudUse = cloudUse(undefined);
   private alarmNotBefore = 0;
   /** The person's account is being deleted (leaving.ts). */
-  private held: Hold | undefined;
+  private held: (Hold & Pick<CloudCaller, "userId">) | undefined;
   /** What the index is still being told (`register`). */
-  private registering: Promise<unknown> = Promise.resolve();
+  private readonly registering = new Set<Promise<void>>();
   /** The Halterio bot's tasks (bot/bot-book.ts). */
   private readonly bot: BotBook;
   private tablesReady = false;
@@ -610,7 +613,7 @@ export class CloudAccount extends DurableObject<Env> {
       await this.creates.load();
       await this.sandboxBook.load();
       this.acct = (await ctx.storage.get<AccountRecord>(ACCOUNT_KEY)) ?? freshAccount(0);
-      this.held = await ctx.storage.get<Hold>(HOLD_KEY);
+      this.held = await ctx.storage.get(HOLD_KEY);
       this.setUse((await ctx.storage.get<StoredUse>(USE_KEY)) ?? {});
       for (const [, session] of await ctx.storage.list<SessionRecord>({ prefix: SESSION_PREFIX })) {
         this.sessions.set(session.chatId, session);
@@ -697,12 +700,12 @@ export class CloudAccount extends DurableObject<Env> {
   }
 
   private get onHold(): boolean {
-    return this.held !== undefined && Date.now() < (this.held.until ?? Infinity);
+    return this.held !== undefined;
   }
 
   /** Whether a delete of this machine may begin now. */
   private mayGo(id: string | undefined): boolean {
-    if (!this.held || !this.onHold) return true;
+    if (!this.held) return true;
     const machine = this.machines().find((m) => m.id === id);
     return machine === undefined || mayGo(machine, new Set(this.held.choice.delete));
   }
@@ -1053,8 +1056,11 @@ export class CloudAccount extends DurableObject<Env> {
     const index = cloudIndexStub(this.env);
     const { orgId, userId, deviceId } = this.acct;
     if (!index || !orgId || !userId) return;
-    const told = index.register({ orgId, userId, deviceId, sandboxes }).catch((e: unknown) => console.warn("cloud.index register failed", String(e)));
-    this.registering = Promise.all([this.registering, told]);
+    const told: Promise<void> = index
+      .register({ orgId, userId, deviceId, sandboxes })
+      .catch((e: unknown) => console.warn("cloud.index register failed", String(e)))
+      .then(() => void this.registering.delete(told));
+    this.registering.add(told);
     this.ctx.waitUntil(told);
   }
 
@@ -2221,8 +2227,7 @@ export class CloudAccount extends DurableObject<Env> {
   async alarm(): Promise<void> {
     const pass = new Pass(Date.now());
     const { now } = pass;
-    // The deletion that took it never began.
-    if (this.held && !this.onHold) await this.letGo();
+    await this.askAboutHold();
     await this.creates.alarm(pass);
     await this.retryDeletes(pass);
     if (this.onHold) {
@@ -2365,10 +2370,16 @@ export class CloudAccount extends DurableObject<Env> {
     const host = this.leavingHost(caller);
     // Not in the middle of a disconnect: its machines' records go with it.
     return this.connections.inTurn(async () => {
-      // A deletion that has begun isn't replaced.
-      if (this.held && this.held.until === undefined && this.held.id !== hold.id) return true;
-      if (hold.until !== undefined && !answered(leavingMachines(host), hold.choice)) return false;
-      await this.setHold(hold);
+      // One deletion at a time has the directory's word, so another that held
+      // this Cloud before is over.
+      const state = await deletionState(this.env, caller.userId, hold.id);
+      if (state === "gone" || (state === "claimed" && hold.until === undefined)) throw new Error("that deletion isn't under way");
+      if (hold.until !== undefined) {
+        // It got here after the work.
+        if (this.held?.id === hold.id && this.held.until === undefined) return true;
+        if (!answered(leavingMachines(host), hold.choice)) return false;
+      }
+      await this.setHold(caller, hold);
       return true;
     });
   }
@@ -2379,9 +2390,21 @@ export class CloudAccount extends DurableObject<Env> {
     if (this.held?.id === id && this.held.until !== undefined) await this.letGo();
   }
 
-  private async setHold(hold: Hold): Promise<void> {
-    this.held = hold;
-    await this.ctx.storage.put(HOLD_KEY, hold);
+  /** The deletion that holds this Cloud should have begun by now. It lets go
+   * only of one that never will: not knowing, it stays held. */
+  private async askAboutHold(): Promise<void> {
+    const { held } = this;
+    if (held?.until === undefined || Date.now() < held.until) return;
+    const state = await deletionState(this.env, held.userId, held.id).catch((e: unknown) => void console.warn("cloud: whether an account is being deleted", String(e)));
+    if (this.held !== held) return;
+    if (state === "gone") return this.letGo();
+    const { until: _, ...forGood } = held;
+    await this.setHold(held, state === "started" ? forGood : { ...forGood, until: Date.now() + HOLD_ASK_MS });
+  }
+
+  private async setHold({ userId }: Pick<CloudCaller, "userId">, hold: Hold): Promise<void> {
+    this.held = { ...hold, userId };
+    await this.ctx.storage.put(HOLD_KEY, this.held);
     await this.armAlarm();
   }
 
@@ -2395,7 +2418,7 @@ export class CloudAccount extends DurableObject<Env> {
    * pending, by the deletion whose mark the account has. */
   async leave(caller: CloudCaller, hold: Hold): Promise<Leaving> {
     const host = this.leavingHost(caller);
-    if (this.held?.id !== hold.id || this.held.until !== undefined) await this.setHold(hold);
+    if (this.held?.id !== hold.id || this.held.until !== undefined) await this.setHold(caller, hold);
     return leaveMachines(host, hold.choice);
   }
 
@@ -2405,7 +2428,7 @@ export class CloudAccount extends DurableObject<Env> {
     // The index forgets the person right after this. Nothing that is still on
     // its way there, or comes yet, may bring them back.
     this.acct = freshAccount(0);
-    await this.registering;
+    await Promise.all(this.registering);
     await eraseObject(this.ctx, "this Cloud was erased");
   }
 

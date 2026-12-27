@@ -19,7 +19,7 @@ import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import type { Env } from "./env";
 import { json } from "./http";
 import { claimsRunnerIssuer, parseDevRunnerBearer, verifyRunnerJwt, type RunnerScope } from "./runner-token";
-import { accountsGo, RUNNER_SIGN_IN, signInEnded } from "./ended-sessions";
+import { accountsGo, namedSignIn, RUNNER_SIGN_IN, signInEnded } from "./ended-sessions";
 import { TICKET_PARAM, verifyTicket } from "./tickets";
 
 export interface Verified {
@@ -134,10 +134,11 @@ export const verifyToken = async (env: Env, token: string): Promise<Verified | u
 
 /** `caller`, unless its sign-in has ended: the token of a removed device or a
  * signed-out app lives on for minutes, and gets nothing in them (E-04). A
- * machine has no sign-in to end, but its person's account can be deleted.
- * Where that can be, one that can't be checked throws. */
+ * machine has no sign-in to end, nor has a token that names none, but the
+ * person's account can be deleted. Where that can be, one that can't be
+ * checked throws. */
 export const stillSignedIn = async (env: Env, caller: Verified | undefined): Promise<Verified | undefined> => {
-  const signIn = caller?.kind !== "runner" ? caller?.sessionId : accountsGo(env) ? RUNNER_SIGN_IN : undefined;
+  const signIn = caller && (namedSignIn(caller) ?? (accountsGo(env) ? RUNNER_SIGN_IN : undefined));
   if (!caller || signIn === undefined) return caller;
   const ended = await signInEnded(env, caller.userId, signIn);
   if (ended === undefined && accountsGo(env)) throw new SignInUnchecked();

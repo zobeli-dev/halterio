@@ -416,6 +416,7 @@ export class SandboxBook {
       running: SANDBOX_RUNNING.has(s.state),
       busy: SANDBOX_BUSY.has(s.state),
       leaving: this.leaving(s),
+      replacing: SANDBOX_BUSY.has(s.state) && s.workflow?.replaces === true,
       provider: s.provider,
       ...(s.connectionId ? { connectionId: s.connectionId } : {}),
       ...(s.sandboxId ? { sandboxId: s.sandboxId } : {}),
@@ -700,7 +701,7 @@ export class SandboxBook {
     const now = Date.now();
     cleared(s);
     s.state = state;
-    s.workflow = { action, id };
+    s.workflow = { action, id, ...(opts.replace ? { replaces: true } : {}) };
     s.error = undefined;
     s.failedAction = undefined;
     s.errorAt = undefined;
@@ -1051,7 +1052,7 @@ export class SandboxBook {
     const room = ran ? [] : this.host.room(caller, s);
     if (!Array.isArray(room)) return room;
     const replace = !resizeOnResume;
-    if (replace && !this.host.mayGo(s.id)) return accountLeaving();
+    if (replace && this.host.onHold()) return accountLeaving();
     this.ledger("update", s, { detail: `resize ${s.machine} -> ${placed.size.id}${replace ? " (new machine)" : ""}` });
     s.machine = placed.size.id;
     s.clamped = placed.clamped || undefined;

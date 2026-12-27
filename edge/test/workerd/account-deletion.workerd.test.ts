@@ -4,6 +4,7 @@ import { deletionRoute, deletionStatusRoute } from "../../src/account-deletion";
 import { SignInUnchecked, authenticate, unlessUnchecked, type Verified } from "../../src/auth";
 import { handleAuthRoute } from "../../src/auth-routes";
 import { chatRoute } from "../../src/chat-route";
+import { claimDeletion, deletionState, dropClaim, markAccount } from "../../src/deletion-directory";
 import { AccountDeletion, type DeletionParams } from "../../src/deletion-workflow";
 import type { Env } from "../../src/env";
 import { readBody } from "../../src/http";
@@ -25,7 +26,8 @@ const state = async (id: string) => ((await (await SELF.fetch(`https://edge.test
 const anew = () => new Promise((resolve) => setTimeout(resolve, 50));
 /** An edge with the WorkOS of `workos()`. */
 const real = { ...env, AUTH_MODE: "workos", WORKOS_API_KEY: "sk" } as unknown as Env;
-/** The work, one step after another, without waiting. `names`: its steps. */
+/** The work, one step after another, without waiting, once it has the claim.
+ * `names`: its steps. */
 const work = (params: Partial<DeletionParams> & { userId: string }, id: string, at: (name: string) => unknown = () => undefined) => {
   const names: string[] = [];
   const step = {
@@ -37,8 +39,11 @@ const work = (params: Partial<DeletionParams> & { userId: string }, id: string, 
     },
     sleep: async (name: string) => (names.push(name), anew())
   };
-  return { names, run: new AccountDeletion(real, step as never, { orgs: [], machines: { keep: [], delete: [] }, ...params }).run(id) };
+  const run = () => new AccountDeletion(real, step as never, { orgs: [], machines: { keep: [], delete: [] }, ...params }).run(id);
+  return { names, run: claimDeletion(env, params.userId, id).then(run) };
 };
+/** The time of whichever deletion has the claim is over. */
+const expire = (user: string) => inRoom("registry", `acct1/${user}`, (s) => void s.storage.sql.exec("UPDATE deletion_claim SET until = ?", Date.now() - 1));
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -170,29 +175,47 @@ describe("deleting an account", () => {
       await m.disableRetryDelays();
     });
     const user = newUser();
+    // Another one is just beginning, and then doesn't.
+    const other = crypto.randomUUID();
+    expect(await claimDeletion(env, user, other)).toEqual({ id: other });
+    const refused = await start(user);
+    expect([refused.status, await refused.json()]).toMatchObject([409, { error: "under_way" }]);
+    expect(await deletionState(env, user, other)).toBe("claimed");
+    await dropClaim(env, user, other);
+    expect(await deletionState(env, user, other)).toBe("gone");
+
     const answers = await Promise.all([start(user), start(user)]);
-    expect(answers.map((r) => r.status)).toEqual([202, 202]);
-    // Whoever asks about the other one hears of the one that does it.
-    const ids = ((await Promise.all(answers.map((r) => r.json()))) as { id: string }[]).map((r) => r.id);
-    for (const id of ids) await vi.waitFor(async () => expect(await state(id)).toBe("done"), { timeout: 20_000 });
-    const outputs = (await Promise.all(ids.map(async (id) => (await (await env.ACCOUNT_DELETE.get(id)).status()).output))) as { by?: string }[];
-    const [done, other] = outputs[0]!.by === undefined ? [0, 1] : [1, 0];
-    expect(outputs[done]).toEqual({});
-    expect(outputs[other]).toEqual({ by: ids[done] });
+    const bodies = (await Promise.all(answers.map((r) => r.json()))) as { id?: string; error?: string }[];
+    const id = bodies.find((b) => b.id !== undefined)!.id!;
+    // The other is told so, or is given the one that does it, as whoever
+    // comes later is.
+    for (const body of bodies) expect([{ id }, expect.objectContaining({ error: "under_way" })]).toContainEqual(body);
+    expect(await (await start(user)).json()).toEqual({ id });
+    await vi.waitFor(async () => expect(await state(id)).toBe("done"), { timeout: 20_000 });
+    expect((await (await env.ACCOUNT_DELETE.get(id)).status()).output).toEqual({});
   });
 
-  it("isn't done while the one that does it isn't", async () => {
-    const ids = [crypto.randomUUID(), crypto.randomUUID()] as const;
-    const at = async (states: Record<string, unknown>) => {
-      const there = new URL(`https://edge.test/account/deletion/${ids[0]}`);
-      const workflow = { get: async (id: string) => ({ status: async () => states[id] }) };
-      return (await deletionStatusRoute(new Request(there), { ...env, ACCOUNT_DELETE: workflow } as never, there))!.json();
-    };
-    const mine = { status: "complete", output: { by: ids[1] } };
-    expect(await at({ [ids[0]]: mine, [ids[1]]: { status: "running" } })).toEqual({ state: "running" });
-    expect(await at({ [ids[0]]: mine, [ids[1]]: { status: "errored" } })).toEqual({ state: "failed" });
-    const left = [{ name: "dev", provider: "Boat", id: "sb-1" }];
-    expect(await at({ [ids[0]]: mine, [ids[1]]: { status: "complete", output: { left } } })).toEqual({ state: "done", left });
+  it("does nothing at all when it comes too late to begin", async () => {
+    const user = newUser();
+    const [late, id] = [crypto.randomUUID(), crypto.randomUUID()];
+    // Its time is over before the work gets to it, and another one begins.
+    const { names, run } = work({ userId: user }, late, () => expire(user));
+    expect(await run).toEqual({ begun: false });
+    expect(names).toEqual(["mark"]);
+    expect(await deletionState(env, user, late)).toBe("gone");
+    expect((await get("/account/devices", user)).status).toBe(200);
+    expect(await claimDeletion(env, user, id)).toEqual({ id });
+    expect(await markAccount(env, user, late)).toBe(false);
+    expect(await markAccount(env, user, id)).toBe(true);
+    expect([await deletionState(env, user, late), await deletionState(env, user, id)]).toEqual(["gone", "started"]);
+    // One that has begun has no claim to lose, and the late one says so.
+    await dropClaim(env, user, id);
+    expect(await claimDeletion(env, user, late)).toEqual({ id, started: true });
+
+    const there = new URL(`https://edge.test/account/deletion/${late}`);
+    const at = async (status: object) => (await deletionStatusRoute(new Request(there), { ...env, ACCOUNT_DELETE: { get: async () => ({ status: async () => status }) } } as never, there))!.json();
+    expect(await at({ status: "complete", output: { begun: false } })).toEqual({ state: "not_begun" });
+    expect(await at({ status: "errored" })).toEqual({ state: "failed" });
   });
 
   it("waits for a room that comes to the list last", async () => {
@@ -203,8 +226,11 @@ describe("deleting an account", () => {
       return { status: res.status, body: (await res.json()) as Record<string, unknown> };
     };
     // Nothing of it can be asked of an account that isn't marked.
+    const id = crypto.randomUUID();
+    expect((await ask("deletion/claim", { id })).body).toEqual({ id });
     for (const step of ["rooms", "erased", "finish", "note", "notes", "drop-notes", "forget-notes"]) expect((await ask(`deletion/${step}`, { kind: "backup" })).status, step).toBe(409);
-    await ask("deletion/start", { id: crypto.randomUUID() });
+    for (const step of ["claim", "start", "drop", "state"]) expect((await ask(`deletion/${step}`, { id: "x" })).status, step).toBe(400);
+    expect((await ask("deletion/start", { id })).body).toEqual({ id });
     expect((await ask("deletion/rooms")).body).toEqual({ rooms: [] });
     // A room from before the list, found by the sweep; a new one is refused.
     const old: OwnedRoom = { kind: "chat", id: "a".repeat(64) };
@@ -230,7 +256,7 @@ describe("deleting an account", () => {
     expect(await run).toEqual({});
     expect(world.members).toEqual([member("m2", "x", "org1", admin)]);
     expect(calls.filter((c) => c.startsWith("DELETE /organizations"))).toEqual(["DELETE /organizations/org2"]);
-    expect(steps.slice(0, 3)).toEqual(["hold", "mark", "settle"]);
+    expect(steps.slice(0, 3)).toEqual(["mark", "hold", "settle"]);
     expect(calls).toContain(`DELETE /user_management/users/${user}`);
     expect(await stored("chat", `chat2/${chat}`)).toEqual({});
     expect(steps.indexOf("vault")).toBeLessThan(steps.indexOf("named-rooms-erase"));
@@ -352,7 +378,8 @@ describe("while an account may just have been deleted", () => {
     const user = newUser();
     const down = { idFromName: () => "x", get: () => ({ fetch: () => Promise.reject(new Error("moved")) }) };
     const away = { ...env, REGISTRY_ROOMS: down } as unknown as Env;
-    for (const authorization of [`Bearer ${user}@org1#s1`, `Bearer runner:${user}@org1:m1`]) {
+    // A person's, a machine's, and tokens that name no sign-in.
+    for (const authorization of [`Bearer ${user}@org1#s1`, `Bearer runner:${user}@org1:m1`, `Bearer ${user}@org1`, `Bearer ${user}@org1#not a name`]) {
       const request = () => new Request("https://edge.test/chat2/c1/stats", { headers: { authorization } });
       await expect(authenticate(away, request())).rejects.toThrow(SignInUnchecked);
       // Where accounts can't be deleted, it has the benefit of the doubt.
@@ -366,6 +393,15 @@ describe("while an account may just have been deleted", () => {
     const calls = workos({ members: [] });
     await expect(handleAuthRoute(make, { ...away, WORKOS_API_KEY: "sk" } as Env, orgs)).rejects.toThrow(SignInUnchecked);
     expect(calls).toEqual([]);
+  });
+
+  it("a token that names no sign-in ends with the account", async () => {
+    const [user, id] = [newUser(), crypto.randomUUID()];
+    await claimDeletion(env, user, id);
+    await markAccount(env, user, id);
+    for (const token of [`${user}@org1`, `${user}@org1#not a name`]) {
+      expect(await authenticate(env as never, new Request("https://edge.test/chat2/c1/stats", { headers: { authorization: `Bearer ${token}` } })), token).toBeUndefined();
+    }
   });
 
   it("no room begins without its place on the list", async () => {
