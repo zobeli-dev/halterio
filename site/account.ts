@@ -313,9 +313,10 @@ export const handleAccount = async (request: Request, url: URL, config: AccountC
     const clear = clearCookie(config, names.pending);
     const code = url.searchParams.get("code");
     const state = url.searchParams.get("state");
-    if (!pending?.verifier || Date.now() - pending.at > PENDING_MS || !state || state !== pending.state) {
-      return redirect("/account?error=expired", [clear]);
-    }
+    if (!pending?.verifier || Date.now() - pending.at > PENDING_MS) return redirect("/account?error=expired", [clear]);
+    // Another tab started a sign-in since, or this link isn't ours: the
+    // sign-in that is under way goes on.
+    if (!state || state !== pending.state) return redirect("/account?error=expired", []);
     if (!code || url.searchParams.get("error")) return redirect("/account?error=denied", [clear]);
     try {
       const signedIn = await edgeCall<{ user: { id: string; email: string; firstName: string | null; lastName: string | null } } & Tokens>(
@@ -339,7 +340,8 @@ export const handleAccount = async (request: Request, url: URL, config: AccountC
       }
       return redirect(pending.next, [clear, ...(await sessionCookies(config, session))]);
     } catch (err) {
-      console.error(`sign-in failed: ${err instanceof Error ? err.message : err}`);
+      // Not the message: it is the sign-in service's, about somebody's sign-in.
+      console.error(`sign-in failed: ${err instanceof EdgeError ? `HTTP ${err.status}` : err instanceof Error ? err.name : "unknown"}`);
       return redirect("/account?error=signin", [clear]);
     }
   }

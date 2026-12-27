@@ -110,6 +110,17 @@ describe("account", () => {
     expect((await theirs.account()).signedIn).toBe(false);
   });
 
+  test("a sign-in in an older tab doesn't end the newer one", async () => {
+    const b = new Browser();
+    const begin = async () => new URL((await b.go("/auth/sign-in")).headers.get("location")!);
+    const finish = async (authorize: URL) => (await b.go((await fetch(authorize, { redirect: "manual" })).headers.get("location")!)).headers.get("location");
+    const [older, newer] = [await begin(), await begin()];
+    expect(await finish(older)).toBe("/account?error=expired");
+    expect((await b.account()).signedIn).toBe(false);
+    expect(await finish(newer)).toBe("/account");
+    expect((await b.account()).signedIn).toBe(true);
+  });
+
   test("only this site's pages may post", async () => {
     const b = new Browser();
     await b.signIn();
