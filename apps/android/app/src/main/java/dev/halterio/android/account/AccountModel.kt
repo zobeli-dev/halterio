@@ -82,7 +82,6 @@ class AccountModel private constructor(
     var onJoinRequest: ((JoinRequest) -> Unit)? = null
     private val joinAlerts = JoinAlerts()
     private var lockPoll: Job? = null
-    private var lockTurnedOn = false
 
     /** The app is in front: the lock poll reads only then. */
     var inForeground = true
@@ -164,18 +163,13 @@ class AccountModel private constructor(
         }
         if (this.account !== account) return
         apply(read)
-        // A new account: its first device turns the lock on and shows the code once.
-        if (lock?.turnsOnByItself == true && !lockTurnedOn) {
-            lockTurnedOn = true
-            enableLock()
-        }
     }
 
     private fun apply(read: dev.halterio.android.link.ffi.AccountLock) {
         val state = AccountLockState(
             available = read.available, enabled = read.enabled, approved = read.approved, joinCode = read.joinCode,
             pending = read.pending.map { JoinRequest(it.deviceId, it.name, it.kind, it.platform, it.joinCode) },
-            offer = read.offer, hasRecoveryCode = read.hasRecoveryCode, devices = read.devices.toInt(),
+            hasRecoveryCode = read.hasRecoveryCode, devices = read.devices.toInt(),
             members = read.deviceList.map(::accountMember),
             approvers = read.approvers.map(::accountMember),
             confirm = read.confirm?.let { LockConfirmCard(it.sig, it.title, it.body) },
@@ -209,10 +203,7 @@ class AccountModel private constructor(
         null
     }
 
-    suspend fun declineLock() = lockAction { account, key, seed ->
-        account.declineAccountLock(key, seed)
-        null
-    }
+    suspend fun disableLock() = lockAction { account, key, seed -> account.disableAccountLock(key, seed) }
 
     /** Accept a lock this phone held back (F3-4). */
     suspend fun confirmLock(card: LockConfirmCard) = lockAction { account, key, _ -> account.confirmAccountLock(card.sig, key) }

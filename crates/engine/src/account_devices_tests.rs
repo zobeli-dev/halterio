@@ -33,8 +33,6 @@ struct EdgeState {
     /// The account lock record, as the edge lists it (P5). The mock stores
     /// what it's given: the engine's own checks are what's under test.
     lock: Option<Value>,
-    /// More listing fields (`lockOffer`, `lockOfferTo`).
-    extra: serde_json::Map<String, Value>,
 }
 
 /// The edge's directory routes, in memory: `GET`/`POST /account/devices`
@@ -142,9 +140,6 @@ fn route(state: &mut EdgeState, method: &str, target: &str, body: Value) -> (u16
             if let Some(lock) = &state.lock {
                 listing["lock"] = lock.clone();
             }
-            for (k, v) in &state.extra {
-                listing[k] = v.clone();
-            }
             (200, listing)
         }
         ("POST", "/account/lock") => {
@@ -214,7 +209,6 @@ fn route(state: &mut EdgeState, method: &str, target: &str, body: Value) -> (u16
                 None => (404, json!({ "error": "unknown_device" })),
             }
         }
-        ("POST", "/account/lock/decline") => (200, json!({ "ok": true, "recorded": true })),
         _ => (404, json!({ "error": "not_found" })),
     }
 }
@@ -1107,32 +1101,6 @@ async fn a_computer_removed_by_another_device_stays_removed() {
     rig.directory.sync().await.unwrap();
     assert_eq!(rig.edge.requests("POST", "/account/devices").len(), 1);
     assert!(entry_of(&rig, "mac-1").revoked_at.is_some());
-}
-
-/// F3-5: the lock prompt shows only on a device that can turn it on, and
-/// "Not now" is signed by this computer (F3-3).
-#[tokio::test(flavor = "multi_thread")]
-async fn the_lock_offer_shows_only_where_it_can_be_acted_on_and_not_now_is_signed() {
-    let rig = rig().await;
-    rig.edge.state.lock().unwrap().extra.insert("lockOffer".into(), json!("existing"));
-    rig.directory.sync().await.unwrap();
-    assert_eq!(rig.directory.status.borrow().offer.as_deref(), Some("existing"));
-    rig.edge.state.lock().unwrap().extra.insert("lockOfferTo".into(), json!(["pixel-9"]));
-    rig.directory.sync().await.unwrap();
-    assert_eq!(rig.directory.status.borrow().offer, None);
-    rig.edge.state.lock().unwrap().extra.insert("lockOfferTo".into(), json!(["mac-1"]));
-    rig.directory.sync().await.unwrap();
-    assert_eq!(rig.directory.status.borrow().offer.as_deref(), Some("existing"));
-
-    change(&rig, json!({ "action": "decline" })).await;
-    let sent = rig.edge.requests("POST", "/account/lock/decline");
-    assert_eq!(sent[0]["deviceId"], "mac-1");
-    let own = Identity::load_or_create(rig._dir.path()).unwrap();
-    assert!(halterio_remote::account_lock::verify_b64(
-        &URL_SAFE_NO_PAD.encode(own.signing().public_key()),
-        &halterio_remote::account_lock::decline_message(USER, "mac-1"),
-        sent[0]["sig"].as_str().unwrap()
-    ));
 }
 
 /// F3-9: the guard holds from engine start, from the saved pin and copy.

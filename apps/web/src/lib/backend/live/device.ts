@@ -18,9 +18,9 @@
 //   signed by a device the directory lists), the browser dials only computers the approval
 //   chain approves, and `lock` says whether this browser waits for an approval (with its join
 //   code) or, approved, which devices wait for one; `approve`, `deny` and `recover` sign
-//   and post. A new account's first device turns the lock on (`enable`, the recovery code
-//   shown once); an older account is asked once, on a device that can act on it
-//   (`lockOfferTo`, F3-5; `decline` for not now, signed).
+//   and post. It's off until the person turns it on (`enable`, the recovery code shown
+//   once), so signing in is enough to join the account; an approved browser turns it off
+//   again (`disable`).
 // - **Its pin** (lock-pin.ts, F3-4): the browser keeps the lock record it took and the
 //   devices it saw while the lock was off, in localStorage per user. A lock turned on by a
 //   device it didn't see isn't taken: it keeps working as before and `lock.confirm` shows
@@ -40,7 +40,6 @@ import {
   RECOVERY_APPROVER,
   approvalMessage,
   approvedIds,
-  declineMessage,
   joinCode,
   lockMessage,
   lockSigned,
@@ -123,8 +122,6 @@ export interface AccountLockView {
   joinCode?: string;
   /** Devices waiting for an approval (shown while this browser is approved). */
   pending: PendingDevice[];
-  /** The lock prompt is due: `new` (turn it on) or `existing` (ask once). */
-  offer?: "new" | "existing";
   hasRecoveryCode: boolean;
   /** While on: the other approved devices that can approve one, so a waiting browser
    * can say where to go. */
@@ -274,9 +271,6 @@ export class BrowserDevice {
   private readonly lockStore = createStore<AccountLockView>(NO_LOCK, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   /** The lock record the directory lists (taken or not). */
   private lockRecord: LockRecord | undefined;
-  private lockOffer: "new" | "existing" | undefined;
-  /** The devices that can act on the lock prompt (F3-5); undefined from an older edge. */
-  private lockOfferTo: string[] | undefined;
   /** This browser's pin (F3-4). */
   private pin: LockPin = EMPTY_PIN;
   private readonly pinStorage: { load(): string | null; save(text: string): void };
@@ -347,10 +341,8 @@ export class BrowserDevice {
       const listing = await this.options.edge("GET", `/account/devices?device=${encodeURIComponent(keys.deviceId)}`);
       if (this.stopped) return;
       if (listing.status !== 200) throw new Error(`HTTP ${listing.status}`);
-      const body = listing.body as { devices?: unknown; lock?: unknown; lockOffer?: unknown; lockOfferTo?: unknown } | undefined;
+      const body = listing.body as { devices?: unknown; lock?: unknown } | undefined;
       const devices = body?.devices;
-      this.lockOffer = body?.lockOffer === "new" || body?.lockOffer === "existing" ? body.lockOffer : undefined;
-      this.lockOfferTo = Array.isArray(body?.lockOfferTo) ? body.lockOfferTo.filter((id): id is string => typeof id === "string") : undefined;
       this.applyDirectory(devices, body?.lock ?? null);
       this.lastRead = this.now();
       if (keys.unclaimed && !this.directory.has(keys.deviceId)) {
@@ -475,9 +467,6 @@ export class BrowserDevice {
       approved: on && !!me && !!approved?.has(me),
       ...(own && !own.revoked ? { joinCode: joinCode(own.chain) } : {}),
       pending,
-      // Offered once this browser is listed, and only where it can turn the lock on
-      // (F3-5): turning it on approves the listed devices.
-      ...(!record && !held && this.lockOffer && own && !own.revoked && (!this.lockOfferTo || (!!me && this.lockOfferTo.includes(me))) ? { offer: this.lockOffer } : {}),
       hasRecoveryCode: on && !!record?.recoveryKey,
       ...(approvers.length > 0 ? { approvers } : {}),
       ...(devices.length > 0 ? { devices } : {}),
@@ -569,11 +558,16 @@ export class BrowserDevice {
     return code.match(/.{4}/g)!.join("-");
   }
 
-  /** Not now: the lock prompt doesn't come back on this browser (signed, F3-3). */
-  async decline(): Promise<void> {
+  /** Turn the lock off (this browser must be approved): any device the person signs in on
+   * joins at once, the ones waiting now too. */
+  async disable(): Promise<void> {
+    await this.sync();
+    await this.lockComputed;
     const me = this.keys?.deviceId;
-    if (!me) throw new Error("this browser has no device key");
-    await this.post("/account/lock/decline", { deviceId: me, sig: await this.signWithDevice(declineMessage(this.options.userId, me)) });
+    const current = this.lockRecord;
+    if (!me || !current?.enabled || !this.lockStore.get().approved) throw new Error("this browser isn’t approved");
+    const unsigned = { enabled: false, generation: current.generation, seq: current.seq + 1, rootDeviceId: current.rootDeviceId, by: me };
+    await this.post("/account/lock", { lock: { ...unsigned, sig: await this.signWithDevice(lockMessage(this.options.userId, unsigned)) } });
     await this.sync();
   }
 

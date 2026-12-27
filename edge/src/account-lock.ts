@@ -86,10 +86,6 @@ export const cosignMessage = (userId: string, r: Omit<LockRecord, "sig">): strin
     "\n"
   );
 
-/** What a device signs to say "not now" to the account lock prompt: it
- * silences the prompt on that device only (F3-3). */
-export const declineMessage = (userId: string, deviceId: string): string => ["halterio-account-lock-decline-v1", userId, deviceId].join("\n");
-
 const fromB64url = (text: string): Uint8Array => {
   const b64 = text.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (text.length % 4)) % 4);
   const raw = atob(b64);

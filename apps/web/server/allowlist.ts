@@ -84,11 +84,10 @@ export const ROUTES: readonly Route[] = [
   route("GET POST", "/account/devices", { query: ["device"] }),
   route("POST", "/account/devices/{id}/revoke"),
   // Account lock (edge/src/account-lock-routes.ts): approve a waiting device (or this one
-  // with the recovery code), turn the lock on, or say not now. Each change is signed by a
-  // device key; the edge checks the signature and the lock's rules.
+  // with the recovery code), turn the lock on or off. Each change is signed by a device
+  // key; the edge checks the signature and the lock's rules.
   route("POST", "/account/devices/{id}/approve"),
   route("POST", "/account/lock"),
-  route("POST", "/account/lock/decline"),
   // The Halterio bot (edge/src/bot/routes.ts), Settings → Integrations: the account's links,
   // where tasks run and its recent tasks. Not here on purpose: /bot/tasks/pending, ack and
   // events, which only a computer calls.

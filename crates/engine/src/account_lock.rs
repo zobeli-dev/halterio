@@ -30,7 +30,7 @@
 use std::collections::BTreeSet;
 
 use halterio_remote::account_lock::{
-    RECOVERY_APPROVER, RecoveryCode, approved_ids, sign_approval, sign_decline, sign_revocation,
+    RECOVERY_APPROVER, RecoveryCode, approved_ids, sign_approval, sign_revocation,
 };
 
 use super::*;
@@ -55,11 +55,6 @@ pub(super) struct LockState {
     pub(super) pin: LockPin,
     /// The record the edge listed last, taken or not.
     pub(super) offered: Option<LockRecord>,
-    /// The edge's `lockOffer`.
-    pub(super) offer: Option<String>,
-    /// The edge's `lockOfferTo`: the devices that can act on the offer
-    /// (F3-5). `None` from an edge before it: every device.
-    pub(super) offer_to: Option<Vec<String>>,
     pub(super) refused: Option<Refusal>,
 }
 
@@ -138,9 +133,6 @@ pub struct LockStatus {
     pub has_recovery_code: bool,
     /// Devices waiting for an approval (while `enabled`).
     pub pending: Vec<PendingDevice>,
-    /// `new` (turn it on and show the code) or `existing` (ask once).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub offer: Option<String>,
     /// The edge listed a lock record this computer didn't take, and why.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<String>,
@@ -212,8 +204,6 @@ pub enum LockChange {
     Recover {
         code: String,
     },
-    /// Not now: the prompt doesn't come back.
-    Decline,
     /// Accept the lock record with signature `sig` that the account lists,
     /// turned on by a device this computer didn't know from before (EC-2).
     #[serde(rename_all = "camelCase")]
@@ -362,7 +352,6 @@ impl AccountDevices {
         user_id: &str,
         devices: &mut [DirectoryDevice],
         offered: Option<LockRecord>,
-        offer: Offer,
         before: &[DirectoryDevice],
     ) -> Option<BTreeSet<String>> {
         let controllers = self.controllers();
@@ -392,8 +381,6 @@ impl AccountDevices {
                 &controllers,
             );
             state.offered = offered;
-            state.offer = offer.offer;
-            state.offer_to = offer.to;
             state.refused = applied.refused;
             if changed || applied.changed {
                 state.save(&self.data_dir);
@@ -521,16 +508,6 @@ impl AccountDevices {
                 .map(|d| d.chain().join_code()),
             has_recovery_code: enabled && record.is_some_and(|r| r.recovery_key.is_some()),
             pending,
-            // Offered once this computer is listed, and only when it can turn
-            // the lock on itself (F3-5): turning it on approves it first.
-            offer: if state.pin.record.is_none()
-                && live().any(|d| &d.device_id == me)
-                && state.offer_to.as_ref().is_none_or(|ids| ids.contains(me))
-            {
-                state.offer.clone()
-            } else {
-                None
-            },
             refused: state
                 .refused
                 .filter(|_| confirm.is_none())
@@ -952,17 +929,6 @@ impl AccountDevices {
                     &own.chain().subject(),
                 );
                 self.post_approval(&me, &approval).await?;
-            }
-            LockChange::Decline => {
-                // Signed: the edge silences the prompt on this computer only
-                // (F3-3).
-                let sig = sign_decline(signing, &user_id, &me);
-                self.post(
-                    &bearer,
-                    "/account/lock/decline",
-                    serde_json::json!({ "deviceId": me, "sig": sig }),
-                )
-                .await?;
             }
             LockChange::ConfirmLock { .. } | LockChange::ResetHere => {
                 unreachable!("handled above")

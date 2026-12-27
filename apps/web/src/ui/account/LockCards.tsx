@@ -4,8 +4,7 @@
 // - JoinRequestCard: a device waiting to join, in the amber "needs you" treatment: its
 //   kind in a tile, its name, the join code large on an inset plate, Deny and Approve.
 // - WaitingCard: this browser waits; where to approve it, its code, the recovery code.
-// - RecoveryCodeCard: a recovery code just made, shown once.
-// - OfferCard: "Turn on account lock", once, for an account from before the lock.
+// - RecoveryCodeCard: a recovery code just made, shown once (Settings → Account).
 // - ConfirmLockCard: a lock turned on by a device this browser didn't know (F3-4), with
 //   Accept.
 // - WaitingPill: the waiting card put away with Later.
@@ -204,33 +203,6 @@ export function RecoveryCodeCard({ code, onSaved }: { code: string; onSaved: () 
           </Button>
           <Button variant="primary" onClick={onSaved}>
             I saved it
-          </Button>
-        </div>
-      </footer>
-    </Card>
-  );
-}
-
-/** Turn on account lock (an account from before it), asked once. */
-export function OfferCard({ copy, busy, onDecline, onEnable }: { copy: string; busy: boolean; onDecline: () => void; onEnable: () => void }) {
-  return (
-    <Card
-      icon={
-        <span className="al-tile" aria-hidden="true">
-          <Icon name="key-minimalistic" size={17} />
-        </span>
-      }
-      title="Turn on account lock"
-      sub={copy}
-    >
-      <footer className="al-foot">
-        <span className="al-hint" />
-        <div className="al-actions">
-          <Button variant="subtle" disabled={busy} onClick={onDecline}>
-            Not now
-          </Button>
-          <Button variant="primary" disabled={busy} onClick={onEnable}>
-            Turn on
           </Button>
         </div>
       </footer>

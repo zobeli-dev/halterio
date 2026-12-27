@@ -383,7 +383,6 @@ pub struct RemoteAccess {
     /// A recovery code just made, until the person says they saved it.
     recovery_code: Option<String>,
     lock_task: Option<Task<()>>,
-    enable_task: Option<Task<()>>,
     /// Looks at Cloud computer requests again after their grace
     /// ([`crate::account_lock::CLOUD_GRACE_MS`]).
     recheck_task: Option<Task<()>>,
@@ -403,7 +402,6 @@ impl RemoteAccess {
             lock: None,
             recovery_code: None,
             lock_task: None,
-            enable_task: None,
             recheck_task: None,
             _observe: Some(observe),
         };
@@ -428,7 +426,6 @@ impl RemoteAccess {
             lock: None,
             recovery_code: None,
             lock_task: None,
-            enable_task: None,
             recheck_task: None,
             _observe: None,
         }
@@ -491,8 +488,8 @@ impl RemoteAccess {
     }
 
     /// Toasts for the lock: a device asking to join (with Review), this
-    /// computer waiting, the one-time prompt; and a new account's lock
-    /// turned on, its recovery code kept to show.
+    /// computer waiting, and a lock to accept. Never one to turn it on:
+    /// signing in is enough until the person turns the lock on in Settings.
     fn announce_lock(&mut self, lock: &crate::account_lock::LockStatus, cx: &mut Context<Self>) {
         use crate::account_lock as al;
         let review = |window: &mut gpui::Window, cx: &mut gpui::App| {
@@ -533,16 +530,6 @@ impl RemoteAccess {
                     review,
                 );
             }
-            // A new account turns it on by itself only while this is its
-            // only device: with others listed, the person sees them first
-            // (RC-7), so a key planted before isn't approved unseen.
-            al::LockView::Offer { devices }
-                if lock.offer.as_deref() == Some("new") && devices.is_empty() =>
-            {
-                if al::first_time(&al::AUTO_ENABLED) {
-                    self.enable_lock_for_new_account(cx);
-                }
-            }
             al::LockView::Confirm { lock } if al::first_time(&al::CONFIRM_TOASTED) => {
                 crate::toast::show_with_action(
                     cx,
@@ -552,63 +539,8 @@ impl RemoteAccess {
                     review,
                 );
             }
-            al::LockView::Offer { .. } if al::first_time(&al::OFFER_TOASTED) => {
-                crate::toast::show_with_action(
-                    cx,
-                    crate::toast::ToastKind::Info,
-                    "Turn on account lock, so new devices need your approval.",
-                    "Review",
-                    review,
-                );
-            }
             _ => {}
         }
-    }
-
-    /// A new account: its first device turns the lock on (design §11) and
-    /// keeps the recovery code to show once.
-    fn enable_lock_for_new_account(&mut self, cx: &mut Context<Self>) {
-        let Some(engine) = self.engine.clone() else {
-            return;
-        };
-        self.enable_task = Some(cx.spawn(async move |this, cx| {
-            #[derive(Deserialize)]
-            #[serde(rename_all = "camelCase")]
-            struct Changed {
-                status: crate::account_lock::LockStatus,
-                recovery_code: Option<String>,
-            }
-            let changed = engine
-                .client()
-                .call_as::<Changed>(
-                    methods::CHANGE_ACCOUNT_LOCK,
-                    serde_json::json!({ "action": "enable" }),
-                )
-                .await;
-            this.update(cx, |this, cx| match changed {
-                Ok(changed) => {
-                    this.recovery_code = changed.recovery_code;
-                    this.set_lock(changed.status, cx);
-                    crate::toast::show_with_action(
-                        cx,
-                        crate::toast::ToastKind::Success,
-                        "Account lock is on. Save your recovery code.",
-                        "Show",
-                        |window, cx| {
-                            crate::waiting_line::open_settings_place(
-                                "halterio://settings/remote-access",
-                                window,
-                                cx,
-                            );
-                        },
-                    );
-                }
-                Err(err) => {
-                    let _ = crate::user_error::describe("turn on account lock", err);
-                }
-            })
-            .ok();
-        }));
     }
 
     fn watch_lock(&mut self, cx: &mut Context<Self>) {

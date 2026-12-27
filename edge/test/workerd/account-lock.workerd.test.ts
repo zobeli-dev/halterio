@@ -7,7 +7,6 @@ import {
   approvalMessage,
   approvedIds,
   cosignMessage,
-  declineMessage,
   lockMessage,
   revocationMessage,
   type ChainEntry,
@@ -73,8 +72,6 @@ interface Listing {
   userId: string;
   devices: (ChainEntry & { deviceId: string; admission?: number; selfRevoked?: boolean })[];
   lock?: LockRecord;
-  lockOffer?: string;
-  lockOfferTo?: string[];
 }
 const list = async (user: string): Promise<Listing> => {
   const res = await call(user, "GET", "/account/devices");
@@ -118,16 +115,25 @@ const approved = async (user: string) => {
 const user = () => `lock-${crypto.randomUUID().slice(0, 8)}`;
 
 describe("account lock", () => {
-  it("is offered to a new account, turned on by its first device, and approves the next one", async () => {
+  // Signing in is enough: apps up to 0.13.0 turned the lock on when the
+  // listing offered it, so it never does.
+  it("stays off, and is never offered, until a device turns it on", async () => {
     const u = user();
-    expect((await list(u)).lockOffer).toBeUndefined();
+    for (const d of [await newDevice("mac-1"), await newDevice("phone-1", "phone")]) {
+      expect((await publish(u, d)).status).toBe(200);
+      const l = await list(u);
+      expect(l.lock).toBeUndefined();
+      expect(Object.keys(l).sort()).toEqual(["devices", "userId"]);
+    }
+  });
+
+  it("is turned on by the account's first device, which approves the next one", async () => {
+    const u = user();
     const mac = await newDevice("mac-1");
     expect((await publish(u, mac)).status).toBe(200);
-    expect((await list(u)).lockOffer).toBe("new");
     const on = await turnOn(u, mac);
     expect(on.status, await on.clone().text()).toBe(200);
     const l = await list(u);
-    expect(l.lockOffer).toBeUndefined();
     expect(l.lock).toMatchObject({ enabled: true, generation: 1, seq: 1, rootDeviceId: "mac-1" });
     expect(await approved(u)).toEqual(["mac-1"]);
 
@@ -158,7 +164,7 @@ describe("account lock", () => {
     expect(await approved(u)).toEqual(["browser-1", "mac-1", "phone-1"]);
   });
 
-  it("approves every listed device when an existing account turns it on, and asks only once", async () => {
+  it("approves every listed device when it's turned on, all or none", async () => {
     const u = user();
     const [mac, phone] = [await newDevice("mac-1"), await newDevice("phone-1", "phone")];
     await publish(u, mac);
@@ -180,11 +186,6 @@ describe("account lock", () => {
     });
     expect(res.status).toBe(400);
     expect((await list(v)).lock).toBeUndefined();
-    // Not now: the prompt doesn't come back on that device (F3-3).
-    expect((await list(v)).lockOffer).toBe("new");
-    expect((await list(v)).lockOfferTo).toContain("a");
-    expect((await call(v, "POST", "/account/lock/decline", { deviceId: "a", sig: await a.sign(declineMessage(v, "a")) })).status).toBe(200);
-    expect((await list(v)).lockOfferTo ?? []).not.toContain("a");
   });
 
   // EC-2: a token holder publishes a device of its own and turns the lock on
@@ -504,7 +505,6 @@ describe("account lock", () => {
     await publish(u, mac);
     await new Promise((r) => setTimeout(r, 5));
     await publish(u, phone);
-    expect((await list(u)).lockOfferTo).toEqual(["old-laptop"]);
     // The phone removing it doesn't help the phone, or the mac.
     const w = user();
     const [d2, m2, p2] = [await newDevice("old-laptop"), await newDevice("mac-1"), await newDevice("phone-1", "phone")];
@@ -522,23 +522,8 @@ describe("account lock", () => {
     expect((await revoke(u, "old-laptop", mac)).status).toBe(200);
     // A signed removal by another device is final too, with the lock off.
     expect((await publish(u, dead)).status).toBe(409);
-    expect((await list(u)).lockOfferTo).toEqual(["mac-1"]);
     expect((await turnOn(u, phone)).status).toBe(403);
     expect((await turnOn(u, mac, [phone])).status).toBe(200);
-  });
-
-  it("silences the prompt only on the device that said not now, signed", async () => {
-    const u = user();
-    const [mac, other] = [await newDevice("mac-1"), await newDevice("other")];
-    await publish(u, mac);
-    await publish(u, other);
-    // Unsigned (an older app) or signed by another device: nothing changes.
-    expect(await (await call(u, "POST", "/account/lock/decline", {})).json()).toMatchObject({ recorded: false });
-    const forged = await call(u, "POST", "/account/lock/decline", { deviceId: "mac-1", sig: await other.sign(declineMessage(u, "mac-1")) });
-    expect(forged.status).toBe(400);
-    expect((await list(u)).lockOfferTo).toContain("mac-1");
-    expect((await call(u, "POST", "/account/lock/decline", { deviceId: "mac-1", sig: await mac.sign(declineMessage(u, "mac-1")) })).status).toBe(200);
-    expect((await list(u)).lockOfferTo ?? []).not.toContain("mac-1");
   });
 
   // F3-11: a push target belongs to a phone the lock approves.

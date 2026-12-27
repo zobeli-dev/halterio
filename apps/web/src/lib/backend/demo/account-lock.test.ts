@@ -34,9 +34,17 @@ describe("the demo's account lock", () => {
     await waiting.recover("gjwc xd5j 9gt7 c24x vrkz xec7");
     expect(waiting.view.get().approved).toBe(true);
 
-    const off = demoAccountLock("offer", now);
-    expect(off.view.get()).toMatchObject({ enabled: false, offer: "existing" });
+    const off = demoAccountLock("off", now);
+    expect(off.view.get()).toMatchObject({ enabled: false, approved: false });
     expect(await off.enable()).toMatch(/^[0-9A-Z]{4}(-[0-9A-Z]{4}){5}$/);
     expect(off.view.get()).toMatchObject({ enabled: true, approved: true, hasRecoveryCode: true });
+  });
+
+  test("Turn off lets a waiting device in; a waiting browser can't", async () => {
+    const lock = demoAccountLock("pending", now);
+    await lock.disable();
+    expect(lock.view.get()).toMatchObject({ enabled: false, pending: [], hasRecoveryCode: false });
+    expect(lock.view.get().devices?.find((d) => d.name === "Pixel 9")?.approved).toBe(true);
+    await expect(demoAccountLock("waiting", now).disable()).rejects.toThrow("isn’t approved");
   });
 });

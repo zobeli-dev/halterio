@@ -9,7 +9,6 @@
  *   POST /account/devices/{id}/revoke  {by?, admission?, sig?}
  *   POST /account/devices/{id}/approve {approval}
  *   POST /account/lock                 {lock, approvals?}
- *   POST /account/lock/decline         {deviceId, sig}
  *
  * The account lock's rules (P5) are in account-lock-routes.ts.
  *
@@ -46,7 +45,6 @@ export const accountRoute = (request: Request, env: Env, auth: Verified, url: UR
   if (parts[1] === "lock") {
     if (request.method !== "POST") return json({ error: "not_found" }, 404);
     if (parts.length === 2) return forward(env.REGISTRY_ROOMS, room, request, auth, "/account-devices/lock", org);
-    if (parts.length === 3 && parts[2] === "decline") return forward(env.REGISTRY_ROOMS, room, request, auth, "/account-devices/lock/decline", org);
     return json({ error: "not_found" }, 404);
   }
   if (parts.length === 2 && (request.method === "GET" || request.method === "POST")) {

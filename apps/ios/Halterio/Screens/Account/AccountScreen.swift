@@ -8,6 +8,7 @@ struct AccountScreen: View {
     @Environment(Workspace.self) private var workspace
     @State private var confirmSignOut = false
     @State private var busy = false
+    @State private var turningOff = false
     @State private var showsProviders = false
 
     var body: some View {
@@ -108,7 +109,7 @@ struct AccountScreen: View {
                     .frame(width: 22)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(lock.enabled ? "On" : "Off")
-                    Text(lock.enabled ? "New devices need approval from one of yours." : "Any device signed in to your account can join it.")
+                    Text(lock.enabled ? "New devices need approval from one of yours." : "A device joins as soon as you sign in on it. Turn this on so a new one also needs approval from one of yours.")
                         .font(.ui(12.5)).foregroundStyle(Palette.faint)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -121,8 +122,19 @@ struct AccountScreen: View {
                             busy = false
                         }
                     }
-                    .buttonStyle(CapsuleButtonStyle(kind: .primary))
+                    .buttonStyle(CapsuleButtonStyle(kind: .secondary))
                     .disabled(busy)
+                } else if lock.approved {
+                    Button("Turn off") { turningOff = true }
+                        .buttonStyle(CapsuleButtonStyle(kind: .secondary))
+                        .disabled(busy)
+                        .turnOffLockDialog(isPresented: $turningOff) {
+                            busy = true
+                            Task {
+                                await account.disableLock()
+                                busy = false
+                            }
+                        }
                 }
             }
             .padding(.vertical, 6)

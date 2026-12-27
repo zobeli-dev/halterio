@@ -2,12 +2,14 @@ import SwiftUI
 
 /// Account lock on the phone (docs/design/one-connection-model.md §6), as
 /// cards that need the person, on top of Settings and on the Account screen:
-/// a device waiting to join with its code, Deny and Approve; this phone's
-/// own wait with its code, where to approve it and a recovery code field;
-/// the one-time prompt for an older account; a new recovery code, shown once.
+/// a device waiting to join with its code, Deny and Approve, and "Turn off
+/// account lock" for who would rather not be asked; this phone's own wait
+/// with its code, where to approve it and a recovery code field; a new
+/// recovery code, shown once.
 struct AccountAttention: View {
     @Environment(AccountModel.self) private var account
     @State private var denying: JoinRequest?
+    @State private var turningOff = false
     @State private var busy = false
 
     var body: some View {
@@ -25,14 +27,16 @@ struct AccountAttention: View {
                             run { await account.approveJoin(request) }
                         }
                     }
+                    if !requests.isEmpty {
+                        Button("Turn off account lock") { turningOff = true }
+                            .buttonStyle(CapsuleButtonStyle(kind: .ghost))
+                            .disabled(busy)
+                            .turnOffLockDialog(isPresented: $turningOff) {
+                                run { await account.disableLock() }
+                            }
+                    }
                 case let .waiting(code):
                     WaitingCard(code: code, approvers: lock.approvers)
-                case let .offer(devices):
-                    OfferCard(devices: devices, busy: busy) {
-                        run { await account.declineLock() }
-                    } turnOn: {
-                        run { await account.enableLock() }
-                    }
                 case let .confirm(card):
                     ConfirmLockCard(card: card, busy: busy) {
                         run { await account.confirmLock(card) }
@@ -68,6 +72,17 @@ struct AccountAttention: View {
         Task {
             await work()
             busy = false
+        }
+    }
+}
+
+extension View {
+    /// "Turn off account lock?", asked before it's turned off.
+    func turnOffLockDialog(isPresented: Binding<Bool>, turnOff: @escaping () -> Void) -> some View {
+        confirmationDialog("Turn off account lock?", isPresented: isPresented, titleVisibility: .visible) {
+            Button("Turn off", action: turnOff)
+        } message: {
+            Text(accountLockOffCopy)
         }
     }
 }
@@ -195,7 +210,7 @@ struct WaitingCard: View {
         let names = approverNames(approvers)
         AttentionCard {
             DeviceHeading(symbol: "iphone", title: "Approve this phone", subtitle: "Account lock is on for your account")
-            Text(names.map { "Open Halterio on \($0) and approve this phone under Account lock. Check that it shows this code." }
+            Text(names.map { "Open Halterio on \($0) and approve this phone under Account lock. Check that it shows this code. If you’d rather not approve new devices, turn account lock off there instead." }
                 ?? "None of your devices that could approve this phone is signed in. Use your recovery code.")
                 .font(.ui(13.5))
                 .foregroundStyle(Palette.muted)
@@ -241,31 +256,6 @@ struct WaitingCard: View {
         Task {
             await account.recoverLock(code: code)
             busy = false
-        }
-    }
-}
-
-/// The one-time prompt for an account from before the lock.
-struct OfferCard: View {
-    var devices: Int
-    var busy: Bool
-    var notNow: () -> Void
-    var turnOn: () -> Void
-
-    var body: some View {
-        AttentionCard {
-            DeviceHeading(symbol: "lock.shield", title: "Turn on account lock", subtitle: "New devices need your approval")
-            Text(accountLockOfferCopy(devices: devices))
-                .font(.ui(13.5))
-                .foregroundStyle(Palette.muted)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 10) {
-                Button("Not now", action: notNow)
-                    .buttonStyle(CapsuleButtonStyle(kind: .secondary, height: 44, expand: true))
-                Button("Turn on", action: turnOn)
-                    .buttonStyle(CapsuleButtonStyle(kind: .primary, height: 44, expand: true))
-            }
-            .disabled(busy)
         }
     }
 }

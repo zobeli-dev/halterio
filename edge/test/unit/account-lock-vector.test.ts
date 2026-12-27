@@ -8,7 +8,6 @@ import {
   approvalMessage,
   approvedIds,
   cosignMessage,
-  declineMessage,
   lockMessage,
   parseApproval,
   parseLockRecord,
@@ -28,7 +27,6 @@ interface Vector {
   readmit: { subject: ChainEntry; message: string; approval: { deviceId: string; generation: number; sig: string } };
   revocation: { deviceId: string; admission: number; by: string; message: string; sig: string };
   cosign: { message: string; sig: string };
-  decline: { deviceId: string; message: string; sig: string };
 }
 
 const vector = JSON.parse(
@@ -49,13 +47,11 @@ describe("the account lock vector", () => {
     const r = vector.revocation;
     expect(revocationMessage(vector.userId, r.deviceId, r.admission, r.by)).toBe(r.message);
     expect(cosignMessage(vector.userId, vector.lock)).toBe(vector.cosign.message);
-    expect(declineMessage(vector.userId, vector.decline.deviceId)).toBe(vector.decline.message);
   });
 
-  it("checks co-signatures and declines under their own domains", async () => {
+  it("checks co-signatures under their own domain", async () => {
     expect(await verifyB64(keyOf("mac")!, vector.cosign.message, vector.cosign.sig)).toBe(true);
     expect(await verifyB64(keyOf("mac")!, vector.lockMessage, vector.cosign.sig)).toBe(false);
-    expect(await verifyB64(keyOf("phone")!, vector.decline.message, vector.decline.sig)).toBe(true);
   });
 
   it("has signatures the edge accepts, for that user only", async () => {

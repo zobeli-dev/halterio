@@ -173,6 +173,9 @@
   font-size: var(--text-12);
   font-weight: 500;
 }
+.as-lock-state + button {
+  margin-left: 12px;
+}
 .as-lock-state .as-badge-dot {
   background: var(--text-faint);
 }

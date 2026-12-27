@@ -27,7 +27,7 @@ import { applyOp, validateOp, type Op, type Row } from "./registry-core";
 import { chatHost, parentOf, runnerCanSee, runnerOpRefusal, type RunnerScope } from "./registry-runner";
 import { DIRECTORY_NUDGE, DeviceDirectory, parsePublish, parseSystemPublish, verifyProof, type AccountDevice } from "./account-devices";
 import { approvedIds, parseLockRecord } from "./account-lock";
-import { approveDevice, declineLock, lockCandidates, revokeDevice, setLock, type LockOutcome } from "./account-lock-routes";
+import { approveDevice, revokeDevice, setLock, type LockOutcome } from "./account-lock-routes";
 import { ticketRoomRoute } from "./tickets";
 import { readBody, readJsonBody } from "./http";
 import { revokeSession } from "./workos";
@@ -609,27 +609,14 @@ export class RegistryRoom implements DurableObject {
     if (sub === "" && request.method === "GET") {
       if (sid !== "") this.noteSignIn(directory, signIns, url.searchParams.get("self") ?? "", sid);
       const lock = directory.lock();
-      const offer = directory.lockOffer();
-      const devices = directory.list();
-      // F3-5: the prompt is for the devices that can turn the lock on now,
-      // and that haven't said not now (F3-3).
-      const declined = directory.declinedBy();
-      const offerTo = offer ? lockCandidates(devices, Date.now()).filter((id) => !declined.has(id)) : [];
-      return json({
-        userId,
-        devices,
-        ...(lock ? { lock } : {}),
-        ...(offer && offerTo.length > 0 ? { lockOffer: offer, lockOfferTo: offerTo } : {})
-      });
+      // No `lockOffer`: apps up to 0.13.0 turn the lock on when they see one.
+      return json({ userId, devices: directory.list(), ...(lock ? { lock } : {}) });
     }
     if (sub === "/approve" && request.method === "POST") {
       return this.lockChange(directory, userId, request, (body) => approveDevice(directory, userId, url.searchParams.get("device") ?? "", body, Date.now()));
     }
     if (sub === "/lock" && request.method === "POST") {
       return this.lockChange(directory, userId, request, (body) => setLock(directory, userId, body, Date.now()));
-    }
-    if (sub === "/lock/decline" && request.method === "POST") {
-      return this.lockChange(directory, userId, request, (body) => declineLock(directory, userId, body, Date.now()));
     }
     if (sub === "" && request.method === "POST") {
       return this.publishDevice(directory, request, userId, false, sid === "" ? undefined : (deviceId) => signIns.note(deviceId, sid, Date.now()));

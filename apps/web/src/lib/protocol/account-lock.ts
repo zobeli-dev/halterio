@@ -53,9 +53,6 @@ export const lockMessage = (userId: string, r: Omit<LockRecord, "sig">): string 
 export const revocationMessage = (userId: string, deviceId: string, admission: number, by: string): string =>
   ["halterio-account-revoke-v1", userId, deviceId, String(Math.max(1, admission)), by].join("\n");
 
-/** "Not now" to the lock prompt, signed by the device that says it (F3-3). */
-export const declineMessage = (userId: string, deviceId: string): string => ["halterio-account-lock-decline-v1", userId, deviceId].join("\n");
-
 /** MB-3: why an Approve was refused: the device's keys aren't the ones its code showed. */
 export const KEYS_CHANGED = "That device’s keys changed since its code was shown. Check the code on it again.";
 

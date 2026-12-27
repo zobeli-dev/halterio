@@ -178,6 +178,19 @@ private fun LockGroup(lock: AccountLockState) {
     val account = LocalApp.current.account
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
+    var turningOff by remember { mutableStateOf(false) }
+    if (turningOff) {
+        TurnOffLockDialog({ turningOff = false }) {
+            busy = true
+            scope.launch {
+                try {
+                    account.disableLock()
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
     GroupLabel("Account lock")
     SettingsGroup(
         rows = buildList {
@@ -191,7 +204,11 @@ private fun LockGroup(lock: AccountLockState) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(if (lock.enabled) "On" else "Off", style = ui(15f, FontWeight.Medium), color = Palette.text)
                             Text(
-                                if (lock.enabled) "New devices need approval from one of yours." else "Any device signed in to your account can join it.",
+                                if (lock.enabled) {
+                                    "New devices need approval from one of yours."
+                                } else {
+                                    "A device joins as soon as you sign in on it. Turn this on so a new one also needs approval from one of yours."
+                                },
                                 style = ui(12.5f), color = Palette.faint,
                             )
                         }
@@ -208,8 +225,10 @@ private fun LockGroup(lock: AccountLockState) {
                                         }
                                     }
                                 },
-                                kind = ButtonKind.Primary, enabled = !busy,
+                                kind = ButtonKind.Secondary, enabled = !busy,
                             )
+                        } else if (lock.approved) {
+                            CapsuleButton("Turn off", { turningOff = true }, kind = ButtonKind.Secondary, enabled = !busy)
                         }
                     }
                 }

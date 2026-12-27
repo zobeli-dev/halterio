@@ -11,7 +11,6 @@ export type LockBanner =
   | { kind: "waiting"; code: string; copy: string; elsewhere: boolean; hint?: string }
   /** Put away with Later: a one-line pill that opens it again, never gone until approved. */
   | { kind: "waitingPill"; code: string }
-  | { kind: "offer"; copy: string }
   /** A lock turned on by a device this browser didn't know (F3-4): Accept, or leave it. */
   | { kind: "confirm"; sig: string; title: string; body: string };
 
@@ -39,7 +38,7 @@ export function approverNames(approvers: readonly ApproverDevice[]): string | un
 export function waitingCopy(approvers: readonly ApproverDevice[]): string {
   const names = approverNames(approvers);
   return names
-    ? `Open Halterio on ${names} and approve this browser there.`
+    ? `Open Halterio on ${names} and approve this browser there. If you’d rather not approve new devices, turn account lock off there instead.`
     : "None of your devices that could approve this browser is signed in. Use your recovery code.";
 }
 
@@ -60,9 +59,6 @@ export function lockBanner(view: AccountLockView, hidden: boolean): LockBanner {
     return { kind: "waiting", code: view.joinCode, copy: waitingCopy(approvers), elsewhere: hint !== undefined, ...(hint ? { hint } : {}) };
   }
   if (!view.enabled && view.confirm) return { kind: "confirm", ...view.confirm };
-  if (!view.enabled && view.offer === "existing") {
-    return { kind: "offer", copy: "The devices signed in now stay approved. After that, a new device joins your account only once one of yours approves it." };
-  }
   return { kind: "none" };
 }
 

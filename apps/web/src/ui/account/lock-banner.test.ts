@@ -20,7 +20,7 @@ describe("the account lock banner", () => {
     expect(lockBanner({ ...base, enabled: true, joinCode: "1111-2222-3333-4444", approvers: [mac] }, false)).toEqual({
       kind: "waiting",
       code: "1111-2222-3333-4444",
-      copy: "Open Halterio on MacBook Pro and approve this browser there.",
+      copy: "Open Halterio on MacBook Pro and approve this browser there. If you’d rather not approve new devices, turn account lock off there instead.",
       elsewhere: true,
       hint: "Check that MacBook Pro shows the same code.",
     });
@@ -44,16 +44,12 @@ describe("the account lock banner", () => {
     expect(justApproved({ ...waiting, approved: true }, { ...waiting, approved: true })).toBe(false);
   });
 
-  test("an older account is asked once; a new one isn't asked (it turns on by itself)", () => {
-    const offer = lockBanner({ ...base, offer: "existing" }, false);
-    expect(offer.kind).toBe("offer");
-    if (offer.kind === "offer") expect(offer.copy).not.toContain("'");
-    expect(lockBanner({ ...base, offer: "new" }, false).kind).toBe("none");
+  test("with the lock off, nothing asks to turn it on", () => {
     expect(lockBanner(base, false).kind).toBe("none");
   });
 
   test("a lock this browser holds back asks the person first (F3-4)", () => {
     const confirm = { sig: "s", title: "Account lock was turned on from “Mac mini”", body: "…" };
-    expect(lockBanner({ ...base, offer: "existing", confirm }, false)).toEqual({ kind: "confirm", ...confirm });
+    expect(lockBanner({ ...base, confirm }, false)).toEqual({ kind: "confirm", ...confirm });
   });
 });

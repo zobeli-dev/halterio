@@ -16,6 +16,10 @@
 //! - **Approving.** An approved phone lists the devices waiting to join, and
 //!   approves or denies them with its signing key. The apps show a card in
 //!   Settings and a local notification for each new one.
+//! - **On and off.** The lock is off until the person turns it on
+//!   ([`Account::enable_account_lock`]): signing in is enough to join the
+//!   account. An approved phone also turns it off
+//!   ([`Account::disable_account_lock`]).
 //! - **Sign-out** revokes the phone's own entry with its signature
 //!   ([`Account::sign_out_device`]), so every computer drops its key.
 
@@ -24,7 +28,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use halterio_remote::SigningKey;
 use halterio_remote::account_lock::{
     self as lock, ChainEntry, LockPin, LockRecord, RECOVERY_APPROVER, RecoveryCode, Refusal,
-    approved_ids, sign_approval, sign_decline, sign_revocation,
+    approved_ids, sign_approval, sign_revocation,
 };
 use serde::{Deserialize, Serialize};
 
@@ -72,8 +76,6 @@ pub struct AccountLock {
     pub join_code: Option<String>,
     /// Devices waiting (filled while this phone is approved).
     pub pending: Vec<PendingJoin>,
-    /// `new` or `existing`: the lock prompt is due.
-    pub offer: Option<String>,
     pub has_recovery_code: bool,
     /// Devices listed now (what turning the lock on approves).
     pub devices: u32,
@@ -261,21 +263,6 @@ pub(crate) fn view(listing: &Listing, own_id: &str) -> AccountLock {
         } else {
             Vec::new()
         },
-        // Offered once this phone is listed, and only when it can turn the
-        // lock on itself (F3-5): turning it on approves the devices listed
-        // then, this one first.
-        offer: if listing.lock.is_none()
-            && listing.held.is_none()
-            && own.is_some()
-            && listing
-                .lock_offer_to
-                .as_ref()
-                .is_none_or(|ids| ids.iter().any(|id| id == own_id))
-        {
-            listing.lock_offer.clone()
-        } else {
-            None
-        },
         has_recovery_code: record.is_some_and(|r| r.recovery_key.is_some()),
         devices: live().count() as u32,
         device_list: device_list(listing, own_id, record.is_some(), &approved),
@@ -368,6 +355,26 @@ pub(crate) fn revocation_body(
         .map_or(1, |d| d.admission.max(1));
     let sig = sign_revocation(key, &listing.user_id, device_id, admission, by);
     serde_json::json!({ "by": by, "admission": admission, "sig": sig })
+}
+
+/// The record that turns the lock off, signed by `own` (an approved phone).
+fn off_record(listing: &Listing, own: &str, key: &SigningKey) -> Result<LockRecord, LinkError> {
+    let current = active_lock(listing).ok_or_else(|| failed("Account lock is off."))?;
+    if !trusts(listing, own) {
+        return Err(failed(
+            "This phone isn’t approved yet. Approve it from another device first.",
+        ));
+    }
+    Ok(LockRecord::signed(
+        &listing.user_id,
+        false,
+        current.generation,
+        current.seq + 1,
+        &current.root_device_id,
+        None,
+        own,
+        key,
+    ))
 }
 
 #[uniffi::export]
@@ -573,28 +580,27 @@ impl Account {
         .await
     }
 
-    /// Not now: the lock prompt doesn't come back on this phone. Signed, so
-    /// the edge takes it for this phone only (F3-3).
-    pub async fn decline_account_lock(
+    /// Turn account lock off (this phone must be approved): any device the
+    /// person signs in on joins at once, the ones waiting now too.
+    pub async fn disable_account_lock(
         &self,
         private_key: Vec<u8>,
         signing_seed: Vec<u8>,
-    ) -> Result<(), LinkError> {
+    ) -> Result<AccountLock, LinkError> {
         let inner = self.inner.clone();
         on_runtime(async move {
             let own = account_device_id(private_key)?;
             let key = signing(&signing_seed)?;
-            let listing = inner.directory().await?;
-            let sig = sign_decline(&key, &listing.user_id, &own);
+            let record = off_record(&inner.directory().await?, &own, &key)?;
             let token = inner.bearer().await?;
             send(
                 http()
-                    .post(endpoint(&inner.edge_url, "account/lock/decline"))
+                    .post(endpoint(&inner.edge_url, "account/lock"))
                     .bearer_auth(&token)
-                    .json(&serde_json::json!({ "deviceId": own, "sig": sig })),
+                    .json(&serde_json::json!({ "lock": record })),
             )
             .await?;
-            Ok(())
+            Ok(view(&inner.directory().await?, &own))
         })
         .await
     }
@@ -808,22 +814,55 @@ mod tests {
         ));
     }
 
+    /// Signing in is enough while the lock is off: every listed device is
+    /// trusted, and nothing waits or asks.
     #[test]
-    fn the_offer_shows_only_without_a_record() {
+    fn without_a_lock_every_signed_in_device_is_open() {
         let mac = dev("mac", "computer");
-        let mut l = listing(&[&mac], None);
-        l.lock_offer = Some("existing".into());
-        assert_eq!(view(&l, "mac").offer.as_deref(), Some("existing"));
-        assert_eq!(view(&l, "mac").devices, 1);
-        assert_eq!(view(&l, "mac").device_list[0].status, "open");
-        assert!(view(&l, "mac").approvers.is_empty());
-        // Not before this phone is listed: turning it on would fail.
-        assert_eq!(view(&l, "phone-1").offer, None);
-        // F3-5: only on a device that can turn it on.
-        l.lock_offer_to = Some(vec!["other".into()]);
-        assert_eq!(view(&l, "mac").offer, None);
-        l.lock_offer_to = Some(vec!["mac".into()]);
-        assert_eq!(view(&l, "mac").offer.as_deref(), Some("existing"));
+        let phone = dev("phone-1", "phone");
+        let l = listing(&[&mac, &phone], None);
+        let state = view(&l, "phone-1");
+        assert!(state.available && !state.enabled);
+        assert!(state.pending.is_empty() && state.approvers.is_empty());
+        assert_eq!(state.devices, 2);
+        assert!(state.device_list.iter().all(|d| d.status == "open"));
+        assert!(trusts(&l, "mac"));
+    }
+
+    /// An approved phone turns the lock off; a waiting one can't. Phones
+    /// that pinned the lock take the record, and the device that waited is
+    /// trusted from then on.
+    #[test]
+    fn an_approved_phone_turns_the_lock_off() {
+        let mut mac = dev("mac", "computer");
+        let mut phone = dev("phone-1", "phone");
+        let spare = dev("spare", "computer");
+        let own: DirectoryEntry = serde_json::from_value(mac.entry.clone()).unwrap();
+        mac.entry["approvedBy"] = serde_json::to_value(sign_approval(
+            &mac.key,
+            USER,
+            1,
+            "mac",
+            &own.chain().subject(),
+        ))
+        .unwrap();
+        approve(&mac, "mac", &mut phone);
+        let on = LockRecord::signed(USER, true, 1, 4, "mac", None, "mac", &mac.key);
+        let mut pin = PhoneLockPin::default();
+        let mut l = listing(&[&mac, &phone, &spare], Some(&on));
+        pin_listing(&mut pin, &mut l);
+        assert!(!trusts(&l, "spare"));
+
+        assert!(off_record(&l, "spare", &spare.key).is_err());
+        let off = off_record(&l, "phone-1", &phone.key).unwrap();
+        assert!(!off.enabled);
+        assert_eq!((off.generation, off.seq), (1, 5));
+
+        let mut l = listing(&[&mac, &phone, &spare], Some(&off));
+        pin_listing(&mut pin, &mut l);
+        assert!(!view(&l, "phone-1").enabled);
+        assert!(trusts(&l, "spare"));
+        assert!(off_record(&l, "phone-1", &phone.key).is_err(), "already off");
     }
 
     /// F3-4: a lock turned on by a device the phone didn't see while the

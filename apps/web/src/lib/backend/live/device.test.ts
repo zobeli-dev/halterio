@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { b64url, InsecureBrowserError, type DeviceKeyProvider } from "../../protocol/device-key";
 import { fixedDeviceKeys } from "../../protocol/device-key.fixed";
 import { BrowserDevice, type EdgeHttp } from "./device";
-import { approvalMessage, declineMessage, joinCode, lockMessage, recoveryKey, revocationMessage, verifyB64, type LockRecord } from "../../protocol/account-lock";
+import { approvalMessage, joinCode, lockMessage, recoveryKey, revocationMessage, verifyB64, type LockRecord } from "../../protocol/account-lock";
 import { userError } from "../errors";
 
 const HOST_KEY = new Uint8Array(32).fill(9);
@@ -15,7 +15,10 @@ function fakeDirectory(initial: Record<string, unknown>[] = [], lock?: LockRecor
   const edge: EdgeHttp = async (method, path, body) => {
     calls.push({ method, path, body });
     if (method === "GET" && path.split("?")[0] === "/account/devices") return { status: 200, body: { userId: "u1", devices, ...(state.lock ? { lock: state.lock } : {}), ...state.extra } };
-    if (method === "POST" && path === "/account/lock/decline") return { status: 200, body: { ok: true, recorded: true } };
+    if (method === "POST" && path === "/account/lock") {
+      state.lock = (body as { lock: LockRecord }).lock;
+      return { status: 200, body: { lock: state.lock, changed: true } };
+    }
     const approve = /^\/account\/devices\/([^/]+)\/approve$/.exec(path);
     if (method === "POST" && approve) {
       const d = devices.find((x) => x.deviceId === decodeURIComponent(approve[1]!));
@@ -252,6 +255,15 @@ describe("refusals read as sentences", () => {
     await device.deny("intruder");
     const denied = dir.calls.find((c) => c.path === "/account/devices/intruder/revoke")!.body as { by: string; sig: string };
     expect(await verifyB64(b64url(me.signingPublic), revocationMessage("u1", "intruder", 1, me.deviceId), denied.sig)).toBe(true);
+
+    // Turned off from here: signed by this browser, one step on, and signing in is enough.
+    await device.disable();
+    const { sig, ...off } = dir.state.lock!;
+    expect(off).toEqual({ enabled: false, generation: 1, seq: 2, rootDeviceId: "mac", by: me.deviceId });
+    expect(await verifyB64(b64url(me.signingPublic), lockMessage("u1", off), sig)).toBe(true);
+    await waitFor(() => !device.lock.get().enabled);
+    expect(device.lock.get().pending).toEqual([]);
+    await expect(device.disable()).rejects.toThrow("isn’t approved");
     device.stop();
   });
 
@@ -320,7 +332,6 @@ describe("refusals read as sentences", () => {
     expect(view.confirm!.body).toContain("This browser didn’t know “Studio” (computer) before");
     expect(view.confirm!.body).toContain("joined your account on");
     expect(view.confirm!.body).toContain("Another of your devices is also called “Studio”");
-    expect(view.offer).toBeUndefined();
 
     // A reload keeps the pin: still held back.
     const again = new BrowserDevice({ provider: keys, edge: dir.edge, userId: "u1", name: "Chrome on macOS", pinStorage });
@@ -340,24 +351,16 @@ describe("refusals read as sentences", () => {
     again.stop();
   });
 
-  // F3-5: the prompt shows only on a device that can turn the lock on; Not now is signed.
-  test("offers the lock only where lockOfferTo names it, and signs Not now", async () => {
+  // Signing in is enough: a server from 0.13.0 or before still offers the lock to a new account.
+  test("never turns the lock on by itself", async () => {
     const keys = fixedDeviceKeys();
-    const me = await keys.load("u1");
-    const dir = fakeDirectory([], undefined, { lockOffer: "existing", lockOfferTo: ["someone-else"] });
+    const dir = fakeDirectory([], undefined, { lockOffer: "new" });
     const device = new BrowserDevice({ provider: keys, edge: dir.edge, userId: "u1", name: "Chrome on macOS", pinStorage: { load: () => null, save: () => {} } });
     device.start();
     await settle();
     await waitFor(() => device.state.get().status === "ready");
-    expect(device.lock.get().offer).toBeUndefined();
-    dir.state.extra = { lockOffer: "existing", lockOfferTo: [me.deviceId] };
-    (device as unknown as { lastRead: number }).lastRead = 0;
-    await device.refresh();
-    await waitFor(() => device.lock.get().offer === "existing");
-    await device.decline();
-    const sent = dir.calls.find((c) => c.path === "/account/lock/decline")!.body as { deviceId: string; sig: string };
-    expect(sent.deviceId).toBe(me.deviceId);
-    expect(await verifyB64(b64url(me.signingPublic), declineMessage("u1", me.deviceId), sent.sig)).toBe(true);
+    expect(device.lock.get()).toMatchObject({ enabled: false, pending: [] });
+    expect(dir.calls.some((c) => c.path === "/account/lock")).toBe(false);
     device.stop();
   });
 });

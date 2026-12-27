@@ -84,11 +84,6 @@ export interface AccountDevice {
   readonly approvedBy?: Approval;
 }
 
-/** Whether the account lock prompt is due: `new` for an account whose
- * directory started on a P5 edge (turn it on and show the recovery code),
- * `existing` for one from before (ask once). */
-export type LockOffer = "new" | "existing";
-
 export interface PublishInput {
   readonly deviceId: string;
   readonly kind: DeviceKind;
@@ -113,12 +108,11 @@ export const MAX_REVOKED = 400;
  * that delay short while giving the person time to see the removal banner. */
 export const RECENT_REMOVAL_MS = 3 * 24 * 3600 * 1000;
 /** Per-account limits on directory changes (F3-1): new devices (and devices
- * signing in again after a sign-out), revokes, and "not now" answers, per hour and per day. Far
+ * signing in again after a sign-out) and revokes, per hour and per day. Far
  * above what a person setting up devices does. */
 export const CHANGE_LIMITS = {
   publish: { hour: 60, day: 200 },
-  revoke: { hour: 120, day: 400 },
-  decline: { hour: 20, day: 50 }
+  revoke: { hour: 120, day: 400 }
 } as const;
 export type ChangeKind = keyof typeof CHANGE_LIMITS;
 
@@ -333,10 +327,6 @@ export class DeviceDirectory {
     ][0];
     if (clash) return { ok: false, status: 409, code: "key_in_use", message: "This key already belongs to another device." };
     const live = Number([...this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM account_devices WHERE revoked = 0")][0]?.n ?? 0);
-    const any = Number([...this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM account_devices")][0]?.n ?? 0);
-    // A directory that starts on this edge belongs to a new account: its
-    // first device turns the lock on (§11).
-    if (any === 0 && this.getMeta("lock") === undefined) this.setMeta("fresh", "1");
     if (live >= MAX_DEVICES) {
       return { ok: false, status: 429, code: "too_many_devices", message: `An account keeps at most ${MAX_DEVICES} devices. Remove some first.` };
     }
@@ -398,30 +388,6 @@ export class DeviceDirectory {
 
   saveLock(record: LockRecord): void {
     this.setMeta("lock", JSON.stringify(record));
-  }
-
-  /** Whether to offer the lock, and how ([`LockOffer`]). An account-wide
-   * "not now" from before F3-3 still counts. */
-  lockOffer(): LockOffer | undefined {
-    if (this.getMeta("lock") !== undefined || this.getMeta("declined") !== undefined) return undefined;
-    const live = Number([...this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM account_devices WHERE revoked = 0")][0]?.n ?? 0);
-    if (live === 0) return undefined;
-    return this.getMeta("fresh") === "1" ? "new" : "existing";
-  }
-
-  /** Device `deviceId` said not now to the lock prompt: don't ask it again
-   * (F3-3: the prompt stays on the account's other devices). */
-  declineLock(deviceId: string, now: number): void {
-    if (this.getMeta("lock") === undefined) this.setMeta(`declined:${deviceId}`, String(now));
-  }
-
-  /** The devices that said not now to the lock prompt. */
-  declinedBy(): Set<string> {
-    const out = new Set<string>();
-    for (const row of this.sql.exec<{ k: string }>("SELECT k FROM account_lock WHERE k LIKE 'declined:%'")) {
-      out.add(row.k.slice("declined:".length));
-    }
-    return out;
   }
 
   /** Count a recovery-code attempt; false when the account is out of them. */

@@ -2,16 +2,17 @@
 //! P5): what the engine's `WatchAccountLock` says, what the app does with it,
 //! and the words it uses.
 //!
-//! - **A device asks to join.** Every approved computer shows "Pixel 9 wants
-//!   to join your account" with its code, as a toast with Review (once per
-//!   device per run) and as a row in Settings → Remote access with Approve
-//!   and Deny ([`crate::settings::RemoteAccessPage`]).
+//! - **Off until the person turns it on.** Signing in is enough for a device
+//!   to join the account, so nothing here turns the lock on by itself or asks
+//!   the person to. "Turn on" in Settings names the devices that stay
+//!   approved first (RC-7).
+//! - **A device asks to join** (lock on). Every approved computer shows
+//!   "Pixel 9 wants to join your account" with its code, as a toast with
+//!   Review (once per device per run) and as a row in Settings → Remote
+//!   access with Approve and Deny ([`crate::settings::RemoteAccessPage`]).
+//!   "Turn off" is right below, for who would rather not be asked.
 //! - **This computer is new.** While it waits, Settings shows "Approve this
 //!   sign-in on another device" with its code, and a recovery code field.
-//! - **A new account.** Its first device turns the lock on by itself and
-//!   shows the recovery code once, but only while it's the account's only
-//!   device; otherwise, and for an account from before P5, it asks once
-//!   ("Turn on account lock"), naming the devices that stay approved (RC-7).
 //! - **A lock this computer doesn't know.** A device it didn't know from
 //!   before turned the lock on: Settings asks the person to accept it, and
 //!   until then this computer works as without the lock (EC-2). "Reset
@@ -39,7 +40,6 @@ pub struct LockStatus {
     pub join_code: Option<String>,
     pub has_recovery_code: bool,
     pub pending: Vec<PendingDevice>,
-    pub offer: Option<String>,
     pub refused: Option<String>,
     pub devices: usize,
     /// The other approved devices that can approve this one.
@@ -92,12 +92,6 @@ pub struct PendingDevice {
 pub enum LockView {
     /// Signed out, or a server without the device directory.
     Hidden,
-    /// Off, and the person hasn't been asked (an account from before the
-    /// lock, or a new one with more than this device): the one-time prompt,
-    /// which approves this computer and the `devices` listed now.
-    Offer {
-        devices: Vec<PendingDevice>,
-    },
     Off,
     /// The account lists a lock turned on by a device this computer didn't
     /// know before: accept it here, or leave it (EC-2).
@@ -122,12 +116,7 @@ pub fn lock_view(status: Option<&LockStatus>) -> LockView {
         if let Some(lock) = &status.confirm {
             return LockView::Confirm { lock: lock.clone() };
         }
-        return match status.offer.as_deref() {
-            Some("existing") | Some("new") => LockView::Offer {
-                devices: status.listed.clone(),
-            },
-            _ => LockView::Off,
-        };
+        return LockView::Off;
     }
     if !status.approved {
         return LockView::Waiting {
@@ -139,11 +128,11 @@ pub fn lock_view(status: Option<&LockStatus>) -> LockView {
     }
 }
 
-/// The section asks for something: this computer waits, a device waits, or
-/// the person hasn't been asked yet. Settings puts it first then.
+/// The section asks for something: this computer waits, a device waits, or a
+/// lock waits to be accepted. Settings puts it first then.
 pub fn needs_attention(view: &LockView) -> bool {
     match view {
-        LockView::Waiting { .. } | LockView::Offer { .. } | LockView::Confirm { .. } => true,
+        LockView::Waiting { .. } | LockView::Confirm { .. } => true,
         LockView::On { pending } => !pending.is_empty(),
         LockView::Hidden | LockView::Off => false,
     }
@@ -189,7 +178,8 @@ pub fn waiting_copy(approvers: &[ApproverDevice]) -> String {
     match approver_names(approvers) {
         Some(names) => format!(
             "Your account has account lock on. Open Halterio on {names} and approve this computer \
-             there; it\u{2019}s listed under Account lock. Check that it shows this code."
+             there; it\u{2019}s listed under Account lock. Check that it shows this code. If you\u{2019}d \
+             rather not approve new devices, turn account lock off there instead."
         ),
         None => "Your account has account lock on, and none of your devices that could approve \
                  this computer is signed in. Use your recovery code below."
@@ -223,9 +213,10 @@ pub fn kind_label(device: &PendingDevice) -> String {
     }
 }
 
-/// The prompt's copy: which devices stay approved, named (RC-7), so one the
-/// person doesn't know is seen before the lock approves it.
-pub fn offer_copy(devices: &[PendingDevice]) -> String {
+/// What the lock does, said before it's turned on: which devices stay
+/// approved, named (RC-7), so one the person doesn't know is seen before the
+/// lock approves it.
+pub fn turn_on_copy(devices: &[PendingDevice]) -> String {
     let listed = if devices.is_empty() {
         "This computer stays approved".to_string()
     } else {
@@ -374,10 +365,6 @@ pub fn approval_changed(before: Option<&LockStatus>, after: &LockStatus) -> Opti
     Some(after.approved)
 }
 
-/// The new account's lock was turned on by this run (one window does it).
-pub(crate) static AUTO_ENABLED: AtomicBool = AtomicBool::new(false);
-/// The one-time prompt toast was shown.
-pub(crate) static OFFER_TOASTED: AtomicBool = AtomicBool::new(false);
 /// "Approve this sign-in on another device" was toasted.
 pub(crate) static WAIT_TOASTED: AtomicBool = AtomicBool::new(false);
 /// "Account lock was turned on from …" was toasted.
@@ -411,18 +398,14 @@ mod tests {
         assert_eq!(lock_view(None), LockView::Hidden);
         assert_eq!(lock_view(Some(&LockStatus::default())), LockView::Hidden);
         assert_eq!(lock_view(Some(&status())), LockView::Off);
-        let offered = LockStatus {
-            offer: Some("existing".into()),
-            devices: 2,
-            listed: vec![pending("pixel")],
-            ..status()
-        };
-        assert_eq!(
-            lock_view(Some(&offered)),
-            LockView::Offer {
-                devices: vec![pending("pixel")]
-            }
-        );
+        // Off asks for nothing, whatever an engine says: one up to
+        // 0.13.0 sends an `offer`.
+        let offered: LockStatus = serde_json::from_value(serde_json::json!({
+            "available": true, "offer": "new", "devices": 1,
+        }))
+        .unwrap();
+        assert_eq!(lock_view(Some(&offered)), LockView::Off);
+        assert!(!needs_attention(&LockView::Off));
         let held = LockToConfirm {
             by: pending("intruder"),
             sig: "sig".into(),
@@ -431,7 +414,7 @@ mod tests {
         };
         let asked = LockStatus {
             confirm: Some(held.clone()),
-            ..offered.clone()
+            ..status()
         };
         assert_eq!(lock_view(Some(&asked)), LockView::Confirm { lock: held });
         assert!(needs_attention(&lock_view(Some(&asked))));
@@ -477,10 +460,10 @@ mod tests {
             ..pending("c")
         };
         assert_eq!(kind_label(&cloud), "Cloud computer");
-        assert!(offer_copy(&[pending("p")]).starts_with("This computer and the devices below"));
-        assert!(offer_copy(&[]).starts_with("This computer stays approved."));
-        assert!(offer_copy(&[]).contains("can\u{2019}t"));
-        assert!(!offer_copy(&[pending("p")]).contains('\''));
+        assert!(turn_on_copy(&[pending("p")]).starts_with("This computer and the devices below"));
+        assert!(turn_on_copy(&[]).starts_with("This computer stays approved."));
+        assert!(turn_on_copy(&[]).contains("can\u{2019}t"));
+        assert!(!turn_on_copy(&[pending("p")]).contains('\''));
         let (title, body) = confirm_copy(&LockToConfirm {
             by: pending("intruder"),
             sig: String::new(),
