@@ -31,7 +31,15 @@ attached to an old engine. To rebuild and restart both in one step:
 ./scripts/run-windows-dev.ps1 -Release
 ```
 
-On macOS the equivalent is `scripts/run-macos-dev.sh`.
+On macOS the equivalent is `scripts/run-macos-dev.sh`, which always uses its own data
+folder and port. On Linux, or with a plain `cargo run`, set them yourself:
+
+```bash
+HALTERIO_DATA_DIR="$PWD/target/dev-data" HALTERIO_IPC_PORT=49777 cargo run -p halterio --bin halterio
+```
+
+Without that, your build shares an installed Halterio's sessions and settings, and
+attaches to its background engine when it is running.
 
 Computer Use on macOS needs Screen Recording and Accessibility, which macOS grants per
 app identity. Test it from the signed dev bundle (`scripts/run-macos-dev.sh`, which
