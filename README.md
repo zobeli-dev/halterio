@@ -17,7 +17,8 @@ worktree), with live transcripts, diffs, terminals and pull requests in one wind
 local-first: no account and no network service are needed, and sessions stay on your
 machine. It is free.
 
-> **Status: pre-1.0.** Halterio is released from this repository; v0.13.0 is the latest.
+> **Status: pre-1.0.** Download the latest version for macOS, Windows or Linux from
+> [halterio.com](https://halterio.com/#download); the app updates itself.
 > macOS builds are signed and notarized; Windows builds are unsigned. See
 > [CHANGELOG.md](CHANGELOG.md) and the [implementation plan](docs/IMPLEMENTATION_PLAN.md).
 
@@ -76,15 +77,18 @@ Linux: the GPUI system packages). Details: [docs/guides/development.md](docs/gui
 ```bash
 git clone https://github.com/zobeli-dev/halterio
 cd halterio
-cargo run -p halterio                # the desktop app
-cargo run -p halterio -- headless    # engine only (IPC on 127.0.0.1:28654)
+cargo run -p halterio --bin halterio                # the desktop app
+cargo run -p halterio --bin halterio -- headless    # engine only (IPC on 127.0.0.1:28654)
 ```
 
 You also need at least one agent CLI installed and signed in, for example `claude` or
 `codex`.
 
 Halterio keeps its data in `%LOCALAPPDATA%\Halterio` (Windows) or `~/.halterio`
-(macOS/Linux).
+(macOS/Linux). A build you make uses the same data and port as an installed Halterio. To
+keep them apart, use `./scripts/run-windows-dev.ps1 -Isolated`, `scripts/run-macos-dev.sh`,
+or set `HALTERIO_DATA_DIR` and `HALTERIO_IPC_PORT`
+([development guide](docs/guides/development.md#build-and-run)).
 
 ## Documentation
 

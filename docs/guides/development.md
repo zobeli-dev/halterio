@@ -31,7 +31,15 @@ attached to an old engine. To rebuild and restart both in one step:
 ./scripts/run-windows-dev.ps1 -Release
 ```
 
-On macOS the equivalent is `scripts/run-macos-dev.sh`.
+On macOS the equivalent is `scripts/run-macos-dev.sh`, which always uses its own data
+folder and port. On Linux, or with a plain `cargo run`, set them yourself:
+
+```bash
+HALTERIO_DATA_DIR="$PWD/target/dev-data" HALTERIO_IPC_PORT=49777 cargo run -p halterio --bin halterio
+```
+
+Without that, your build shares an installed Halterio's sessions and settings, and
+attaches to its background engine when it is running.
 
 Computer Use on macOS needs Screen Recording and Accessibility, which macOS grants per
 app identity. Test it from the signed dev bundle (`scripts/run-macos-dev.sh`, which
@@ -160,6 +168,13 @@ those suites don't depend on (`crates/ui`, mostly) or documentation skips the su
 `scripts/ci/affected.py` decides that from the crate graph in the manifests, so a new
 dependency needs no change there. Keep integration tests out of `crates/ui/tests`: one
 of them makes CI compile the whole UI crate a second time.
+
+`.github/workflows/service-tests.yml` covers the rest: the edge, the vault, the web app,
+the website and the Android app, each in its own job. A job runs only when the pull
+request changes its part or a file its tests read (`scripts/ci/changed-parts.sh`). When a
+test starts reading a file outside its own folder, add that file there. The iOS app needs
+a Mac and has no pull-request CI: build it and run its tests yourself when you change
+`apps/ios` or `crates/mobile-link`.
 
 On Windows, don't use `cargo check --workspace --all-targets`. A few
 integration tests are Unix-only (`crates/engine/tests/adapter_chaos_live.rs`, for
