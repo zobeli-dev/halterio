@@ -3,7 +3,8 @@
 // ACCOUNT_EDGE=http://localhost:4100 WORKOS_API_BASE=http://localhost:4100).
 //
 //   GET  /user_management/authorize   signs the configured user straight in
-//   POST /auth/exchange, /auth/refresh, GET|POST /auth/orgs
+//   POST /auth/exchange               needs the code's PKCE verifier, as the real edge does
+//   POST /auth/refresh, GET|POST /auth/orgs
 //   POST /__state                     {orgs?, tokenTtlS?, revoke?}
 //   GET  /__calls                     what the site sent
 
@@ -18,6 +19,8 @@ export const startFakeEdge = (port = 0) => {
     tokenTtlS: 300,
     /** Refresh tokens still good (each refresh rotates it). */
     live: new Set<string>(),
+    /** The `code_challenge` each code was asked for with. A code works once. */
+    codes: new Map<string, string>(),
     seq: 0,
   };
   const calls: { method: string; path: string; body?: unknown; auth?: string }[] = [];
@@ -62,12 +65,18 @@ export const startFakeEdge = (port = 0) => {
 
       if (url.pathname === "/user_management/authorize") {
         const back = new URL(url.searchParams.get("redirect_uri")!);
-        back.searchParams.set("code", "code_ok");
+        const code = `code_${++state.seq}`;
+        state.codes.set(code, url.searchParams.get("code_challenge_method") === "S256" ? (url.searchParams.get("code_challenge") ?? "") : "");
+        back.searchParams.set("code", code);
         back.searchParams.set("state", url.searchParams.get("state") ?? "");
         return Response.redirect(back.toString(), 302);
       }
       if (url.pathname === "/auth/exchange") {
-        if ((body as { code?: string })?.code !== "code_ok") return json({ error: "invalid code" }, 401);
+        const { code, codeVerifier } = (body ?? {}) as { code?: string; codeVerifier?: string };
+        if (codeVerifier === undefined) return json({ error: "pkce_required" }, 400);
+        const challenge = state.codes.get(code ?? "");
+        state.codes.delete(code ?? "");
+        if (!challenge || new Bun.CryptoHasher("sha256").update(codeVerifier).digest("base64url") !== challenge) return json({ error: "invalid code" }, 401);
         return json({ user: { id: "user_1", email: "ada@example.com", firstName: "Ada", lastName: null }, accessToken: token(), refreshToken: refreshToken() });
       }
       if (url.pathname === "/auth/refresh") {

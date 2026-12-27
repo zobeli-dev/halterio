@@ -667,6 +667,22 @@ describe("edge proxy", () => {
     expect(await none.json()).toEqual({ error: "not_found" });
   });
 
+  test("only a browser joins the account's devices from here; the edge never sees the rest", async () => {
+    const b = await signedIn();
+    const entry = { deviceId: "browser-0123456789abcdef", name: "Chrome", platform: "web" };
+    await setState({ resetCalls: true });
+    for (const body of [{ ...entry, kind: "computer" }, { ...entry, kind: "phone" }, { ...entry, kind: ["browser"] }, entry, null, [], "browser"]) {
+      expect((await b.post("/api/edge/account/devices", body)).status).toBe(403);
+    }
+    const raw = (body?: string) => b.go("/api/edge/account/devices", { method: "POST", headers: { ...APP, origin: b.base, "content-type": "application/json" }, body });
+    // The last of two keys counts, here as at the edge.
+    for (const body of ["", "{", '{"kind":"browser","kind":"computer"}', undefined]) expect((await raw(body)).status).toBe(403);
+    expect(await edgeCalls()).toEqual([]);
+
+    await b.post("/api/edge/account/devices", { ...entry, kind: "browser" });
+    expect(await edgeCalls()).toMatchObject([{ method: "POST", path: "/account/devices", body: { ...entry, kind: "browser" } }]);
+  });
+
   test("passes a Cloud computer's screen page through, uncached", async () => {
     const b = await signedIn();
     const cc = "cc-00000000-0000-4000-8000-000000000001";

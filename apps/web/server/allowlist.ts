@@ -13,6 +13,8 @@ interface Route {
   readonly query: readonly string[];
   /** A cloud provider's sign-in: the body's `returnTo` is ours, and the answered page is checked. */
   readonly signIn: boolean;
+  /** Publishing this browser to the account's devices: the body may only name a browser. */
+  readonly publishes: boolean;
 }
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -24,11 +26,12 @@ const PROVIDERS = new Set(["github", "anthropic-key", "openai-key"]);
 /** A cloud provider's id. The edge knows which it offers; these two words are routes beside it. */
 const CLOUD = /^(?!(?:default|flows)$)[a-z][a-z0-9-]{1,31}$/;
 
-const route = (methods: string, path: string, opts: { query?: string[]; signIn?: boolean } = {}): Route => ({
+const route = (methods: string, path: string, opts: { query?: string[]; signIn?: boolean; publishes?: boolean } = {}): Route => ({
   methods: methods.split(" "),
   segments: path.split("/").filter(Boolean),
   query: opts.query ?? [],
   signIn: opts.signIn ?? false,
+  publishes: opts.publishes ?? false,
 });
 
 export const ROUTES: readonly Route[] = [
@@ -81,7 +84,10 @@ export const ROUTES: readonly Route[] = [
   // The account device directory (edge/src/account-route.ts): this browser publishes its
   // keys, reads the computers' keys for Direct Link, and revokes itself at sign-out. The
   // edge checks each entry's proof and keeps a user's directory to that user.
-  route("GET POST", "/account/devices", { query: ["device"] }),
+  // A computer gets more access on the account's computers than a browser does, so this
+  // server never publishes one.
+  route("GET", "/account/devices", { query: ["device"] }),
+  route("POST", "/account/devices", { query: ["device"], publishes: true }),
   route("POST", "/account/devices/{id}/revoke"),
   // Account lock (edge/src/account-lock-routes.ts): approve a waiting device (or this one
   // with the recovery code), turn the lock on or off. Each change is signed by a device
@@ -107,7 +113,7 @@ export const ROUTES: readonly Route[] = [
 ];
 
 export type Match =
-  | { kind: "allow"; path: string; query: readonly string[]; signIn: boolean }
+  | { kind: "allow"; path: string; query: readonly string[]; signIn: boolean; publishes: boolean }
   | { kind: "forbidden" }
   | { kind: "method" }
   | { kind: "notFound" };
@@ -168,9 +174,18 @@ export const matchEdgeRoute = (method: string, rest: string, orgId: string): Mat
       wrongMethod = true;
       continue;
     }
-    return { kind: "allow", path: `/${segments.map(encodeURIComponent).join("/")}`, query: candidate.query, signIn: candidate.signIn };
+    return { kind: "allow", path: `/${segments.map(encodeURIComponent).join("/")}`, query: candidate.query, signIn: candidate.signIn, publishes: candidate.publishes };
   }
   return wrongMethod ? { kind: "method" } : NOT_FOUND;
+};
+
+/** Whether a publish to the account's devices names a browser (edge/src/account-devices.ts `parsePublish`). */
+export const publishesBrowser = (body: string): boolean => {
+  try {
+    return (JSON.parse(body) as { kind?: unknown } | null)?.kind === "browser";
+  } catch {
+    return false;
+  }
 };
 
 /**
