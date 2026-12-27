@@ -128,6 +128,10 @@ export class VaultApi extends WorkerEntrypoint<Env> implements VaultRpc {
     return this.vault().purgeRetired(caller);
   }
 
+  forgetPerson(caller: VaultCaller): Promise<VaultResult<null>> {
+    return this.vault().forgetPerson(caller);
+  }
+
   // ── the person's own Cloud provider accounts (compute-vault.ts) ──────────
 
   private compute(): ComputeVault {

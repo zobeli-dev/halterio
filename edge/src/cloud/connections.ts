@@ -13,7 +13,7 @@
 import type { VaultRpc } from "../../vault/src/api";
 import type { Env } from "../env";
 import type { ErrorDetails } from "../http";
-import type { OpenCreates } from "./creates";
+import type { MachineKind, OpenCreates } from "./creates";
 import { PARALLEL } from "./pace";
 import {
   LeasedProvider,
@@ -168,6 +168,15 @@ export const providerRefusal = (e: unknown): Refusal | undefined => {
 /** A machine record (session, computer, sandbox) as the connections see it. */
 export interface MachineHandle {
   readonly use: ProviderUse;
+  readonly kind: MachineKind;
+  readonly id: string;
+  /** What the person knows it by. */
+  readonly name: string;
+  readonly running: boolean;
+  /** Something is under way with it: it can't be deleted now. */
+  readonly busy: boolean;
+  /** Its delete is under way, or runs again by itself. */
+  readonly leaving: boolean;
   readonly provider: string;
   /** Absent: made on Halterio's own account, before connections. */
   readonly connectionId?: string;
@@ -176,6 +185,8 @@ export interface MachineHandle {
   adopt(connectionId: string): Promise<void>;
   /** Drop the record; the machine stays in the person's account. */
   forget(): Promise<void>;
+  /** Delete the machine: this starts it. */
+  remove(): Promise<unknown>;
 }
 
 /** What the CloudAccount lends the book. */

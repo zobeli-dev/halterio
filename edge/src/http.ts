@@ -15,16 +15,24 @@ export const jsonError = (status: number, error: string, message: string, detail
   json({ ...details, error, message }, status);
 
 /**
- * A body of at most `maxBytes`; `undefined` when it is larger or breaks off.
- * It stops reading at the limit, so a body that doesn't say how long it is
- * (or lies) never fills the memory (E-11).
+ * A body of at most `maxBytes`; `undefined` when it is larger, breaks off or
+ * takes longer than `withinMs`. It stops reading at the limit, so a body that
+ * doesn't say how long it is (or lies) never fills the memory (E-11).
  */
-export const readBody = async (request: Request, maxBytes: number): Promise<Uint8Array<ArrayBuffer> | undefined> => {
+export const readBody = async (request: Request, maxBytes: number, withinMs?: number): Promise<Uint8Array<ArrayBuffer> | undefined> => {
   if (Number(request.headers.get("content-length") ?? "0") > maxBytes) return undefined;
   if (!request.body) return new Uint8Array(0);
   const reader = (request.body as ReadableStream<Uint8Array>).getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
+  let late = false;
+  const timer =
+    withinMs === undefined
+      ? undefined
+      : setTimeout(() => {
+          late = true;
+          reader.cancel().catch(() => undefined);
+        }, withinMs);
   try {
     for (;;) {
       const { done, value } = await reader.read();
@@ -38,7 +46,10 @@ export const readBody = async (request: Request, maxBytes: number): Promise<Uint
     }
   } catch {
     return undefined;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
+  if (late) return undefined;
   const body = new Uint8Array(total);
   let at = 0;
   for (const chunk of chunks) {

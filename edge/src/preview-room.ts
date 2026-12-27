@@ -75,7 +75,8 @@ export class PreviewRoom {
     const device = new URL(request.url).searchParams.get("device") ?? "";
     if (!ID.test(device)) return new Response("Invalid device", { status: 400 });
     // The Worker names the room after its caller: this is theirs.
-    this.listing.note(userId);
+    const refused = await this.listing.claim(userId, true);
+    if (refused) return refused;
     const existing = this.sockets().find(ws => this.info(ws).device === device);
     if (!existing && this.sockets().length >= 16) return new Response("Device limit reached", { status: 429 });
     if (existing) { existing.serializeAttachment({ ...this.info(existing), device: "" }); existing.close(1000, "Device reconnected"); }

@@ -52,7 +52,9 @@
  *   POST /account/lock[/decline] — user bearer (account-route.ts, account-lock-routes.ts)
  *
  * Deleting an account (account-deletion.ts; 404 unless ACCOUNT_DELETION=on):
- *   POST /account/deletion {confirm} — user bearer, just signed in
+ *   GET  /account/deletion — user bearer: the Cloud machines to ask about
+ *   POST /account/deletion {confirm, code, codeVerifier, keep, delete} — user
+ *                              bearer, and a sign-in made for this
  *   GET  /account/deletion/:id — pre-bearer (no sign-in is left by then)
  *
  * The Halterio bot (src/bot/routes.ts; 404 unless BOT_INTAKE=on):
@@ -94,7 +96,8 @@ import {
 } from "./cloud/routes";
 import { runCloudCron } from "./cloud/cron";
 import { handleHookPublicRoute } from "./cloud/hook-routes";
-import { AccountDeletionWorkflow, deletionRoute, deletionStatusRoute } from "./account-deletion";
+import { deletionRoute, deletionStatusRoute, refuseUnchecked } from "./account-deletion";
+import { AccountDeletionWorkflow } from "./deletion-workflow";
 import { maintenanceRoute } from "./owned-rooms";
 import { fakeCloud } from "./cloud/providers/fake";
 import { fakeSignInPage, handleProviderCallback } from "./cloud/provider-routes";
@@ -173,6 +176,8 @@ export default {
 
     const auth = await authenticate(env, request);
     if (!auth) return json({ error: "unauthenticated" }, 401);
+    const unchecked = refuseUnchecked(request, env, auth);
+    if (unchecked) return unchecked;
 
     // Runner bearers (the Cloud device) act as their DEVICE, not the user:
     // no account management, no vault beyond their own grants, no other

@@ -139,6 +139,7 @@ import {
   type MachineHandle
 } from "./connections";
 import { OpenCreates, recordCreateKey, sessionCreateKey, type OpenCreate } from "./creates";
+import { leaveMachines, leavingMachines, type Leaving, type LeavingHost, type LeavingMachine } from "./leaving";
 import type { ConnectionRef } from "./leased-provider";
 import { PARALLEL, PASS_SHARE, Pass, busyRecheckMs, mapLimit, toLookUp } from "./pace";
 import { givesSignIns, providerName } from "./providers";
@@ -707,6 +708,12 @@ export class CloudAccount extends DurableObject<Env> {
       ...this.sandboxBook.handles(),
       ...[...this.sessions.values()].map((s): MachineHandle => ({
         use: "sandboxes",
+        kind: "session",
+        id: s.deviceId,
+        name: `Cloud chat on ${s.repo.fullName}`,
+        running: AWAKE_STATES.has(s.state),
+        busy: !["ready", "sleeping", "error"].includes(s.state),
+        leaving: s.state === "deleting" || s.pendingDelete === true,
         ...machineOf(s),
         ...(s.sandboxId ? { sandboxId: s.sandboxId } : {}),
         adopt: async (connectionId) => {
@@ -714,10 +721,17 @@ export class CloudAccount extends DurableObject<Env> {
           s.connectionId = connectionId;
           await this.saveSession(s);
         },
-        forget: () => this.forgetSession(s)
+        forget: () => this.forgetSession(s),
+        remove: () => this.beginDelete(this.owner(), s)
       })),
       ...[...this.computers.values()].map((c): MachineHandle => ({
         use: "computers",
+        kind: "computer",
+        id: c.id,
+        name: c.name,
+        running: COMPUTER_AWAKE.has(c.state),
+        busy: COMPUTER_BUSY.has(c.state),
+        leaving: c.state === "deleting" || c.deleteRetryAt !== undefined,
         provider: c.provider,
         ...(c.connectionId ? { connectionId: c.connectionId } : {}),
         ...(c.sandboxId ? { sandboxId: c.sandboxId } : {}),
@@ -726,7 +740,8 @@ export class CloudAccount extends DurableObject<Env> {
           c.connectionId = connectionId;
           await this.saveComputer(c);
         },
-        forget: () => this.forgetComputer(c, "forgotten: its cloud provider was disconnected")
+        forget: () => this.forgetComputer(c, "forgotten: its cloud provider was disconnected"),
+        remove: () => this.computerAction(this.owner(), c.id, "delete")
       }))
     ];
   }
@@ -2274,6 +2289,37 @@ export class CloudAccount extends DurableObject<Env> {
     if (!this.acct.orgId) return;
     this.register(liveSandboxes(this.sql()));
     await this.armAlarm();
+  }
+
+  // ── the person deletes their account (leaving.ts, deletion-workflow.ts) ───
+
+  private leavingHost(caller: CloudCaller): LeavingHost | undefined {
+    // Nothing was ever made here.
+    if (this.acct.orgId === undefined) return undefined;
+    if (!this.matches(caller)) throw new Error("not this person's Cloud");
+    return { connections: this.connections, creates: this.creates, machines: () => this.machines() };
+  }
+
+  /** The machines the person is asked about first. */
+  async leavingMachines(caller: CloudCaller): Promise<LeavingMachine[]> {
+    const host = this.leavingHost(caller);
+    return host ? leavingMachines(host) : [];
+  }
+
+  /** Delete every machine but those in `keep`. Called until nothing is pending. */
+  async leave(caller: CloudCaller, keep: readonly string[]): Promise<Leaving> {
+    const host = this.leavingHost(caller);
+    return host ? leaveMachines(host, new Set(keep)) : { pending: false, left: [] };
+  }
+
+  /** Empty this Cloud for good, and start anew without what is in memory. */
+  async erase(caller: CloudCaller): Promise<void> {
+    if (this.acct.orgId !== undefined && !this.matches(caller)) throw new Error("not this person's Cloud");
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+    await this.ctx.storage.sync();
+    // Once this has been answered.
+    setTimeout(() => this.ctx.abort("this Cloud was erased"), 0);
   }
 
   /** Lifecycle ledger, newest last (operator/debug). */

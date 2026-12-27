@@ -178,6 +178,16 @@ export class VaultDevices extends DurableObject<Env> {
     return ok(null);
   }
 
+  /** Delete everything, log included: the account is being deleted. */
+  async purge(userId: string): Promise<VaultResult<null>> {
+    // A second purge in the same instance finds no tables at all.
+    const kept = this.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").toArray().length > 0;
+    const owner = kept ? this.getMeta("owner") : undefined;
+    if (owner !== undefined && owner !== userId) return fail("forbidden", "vault object belongs to another user");
+    await this.ctx.storage.deleteAll();
+    return ok(null);
+  }
+
   isDisabled(userId: string): VaultResult<boolean> {
     const owner = this.claim(userId);
     if (owner) return owner;

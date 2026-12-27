@@ -1,106 +1,119 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { deleteUser, leaveWorkspace, signInBegan, workspacesOf } from "./workos-delete";
+import { admin, member, workos, type World } from "../test/workos-fake";
+import { deleteUser, leaveWorkspace, settleWorkspace, workspacesOf } from "./workos-delete";
 
-interface Member { id: string; user_id: string; organization_id: string; status: string; role?: { slug: string }; created_at?: string }
-
-/** A small WorkOS: memberships in pages of two, and what was changed. */
-const workos = (members: Member[], extra: Record<string, () => Response> = {}) => {
-  const calls: string[] = [];
-  vi.stubGlobal("fetch", async (input: string, init: RequestInit = {}) => {
-    const url = new URL(input);
-    const method = init.method ?? "GET";
-    const key = `${method} ${url.pathname}`;
-    expect(new Headers(init.headers).get("authorization")).toBe("Bearer sk");
-    if (extra[key]) return extra[key]();
-    if (key === "GET /user_management/organization_memberships") {
-      const want = url.searchParams.getAll("statuses");
-      const all = members.filter(
-        (m) =>
-          want.includes(m.status) &&
-          (url.searchParams.get("user_id") ?? m.user_id) === m.user_id &&
-          (url.searchParams.get("organization_id") ?? m.organization_id) === m.organization_id
-      );
-      const from = all.findIndex((m) => m.id === url.searchParams.get("after")) + 1;
-      const data = all.slice(from, from + 2);
-      return Response.json({ data, list_metadata: { before: null, after: from + 2 < all.length ? data.at(-1)!.id : null } });
-    }
-    calls.push(`${key}${init.body ? ` ${String(init.body)}` : ""}`);
-    return new Response(null, { status: 204 });
-  });
-  return calls;
-};
-const member = (id: string, user: string, org: string, more: Partial<Member> = {}): Member => ({ id, user_id: user, organization_id: org, status: "active", role: { slug: "member" }, ...more });
-const admin = { role: { slug: "admin" } };
+const mine = { orgId: "a", admin: true, invited: false };
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe("leaving a workspace", () => {
-  it("lists every workspace, past the first page", async () => {
-    workos([member("m1", "u", "a"), member("m2", "u", "b"), member("m3", "u", "c", { status: "inactive" }), member("m4", "other", "d")]);
-    expect(await workspacesOf("sk", "u")).toEqual(["a", "b", "c"]);
-  });
-
-  it("deletes one nobody else is in, invitations or not", async () => {
-    const calls = workos([member("m1", "u", "a", admin), member("m2", "invited", "a", { status: "pending" })]);
-    expect(await leaveWorkspace("sk", "u", "a")).toBe("deleted");
-    expect(calls).toEqual(["DELETE /organizations/a"]);
-  });
-
-  it("hands one it alone administers to whoever has been there longest", async () => {
-    const calls = workos([
-      member("m1", "u", "a", { ...admin, created_at: "2026-01-01T00:00:00Z" }),
-      member("m2", "new", "a", { created_at: "2026-03-01T00:00:00Z" }),
-      member("m3", "gone", "a", { status: "inactive", created_at: "2026-01-02T00:00:00Z" }),
-      member("m4", "old", "a", { created_at: "2026-02-01T00:00:00Z" })
-    ]);
-    expect(await leaveWorkspace("sk", "u", "a")).toBe("left");
-    expect(calls).toEqual([
-      'PUT /user_management/organization_memberships/m4 {"role_slug":"admin"}',
-      "DELETE /user_management/organization_memberships/m1"
+describe("the workspaces of someone who leaves", () => {
+  it("are all found, past the first page, and what they were there", async () => {
+    workos({ members: [member("m1", "u", "a", admin), member("m2", "u", "b"), member("m3", "u", "c", { status: "inactive" }), member("m5", "u", "e", { status: "pending" }), member("m4", "other", "d")] });
+    expect(await workspacesOf("sk", "u")).toEqual([
+      { orgId: "a", admin: true, invited: false },
+      { orgId: "b", admin: false, invited: false },
+      { orgId: "c", admin: false, invited: false },
+      { orgId: "e", admin: false, invited: true }
     ]);
   });
 
-  it("changes nobody's role where another admin stays, or it wasn't one", async () => {
-    let calls = workos([member("m1", "u", "a", admin), member("m2", "x", "a"), member("m3", "y", "a", admin)]);
-    await leaveWorkspace("sk", "u", "a");
+  it("are handed to whoever has been there longest, by their only admin", async () => {
+    const calls = workos({
+      members: [
+        member("m1", "u", "a", { ...admin, created_at: "2026-01-01T00:00:00Z" }),
+        member("m2", "new", "a", { created_at: "2026-03-01T00:00:00Z" }),
+        member("m3", "gone", "a", { status: "inactive", created_at: "2026-01-02T00:00:00Z" }),
+        member("m4", "old", "a", { created_at: "2026-02-01T00:00:00Z" })
+      ]
+    });
+    await leaveWorkspace("sk", "u", mine);
+    await settleWorkspace("sk", "u", mine);
+    expect(calls).toEqual(['PUT /user_management/organization_memberships/m4 {"role_slug":"admin"}', "DELETE /user_management/organization_memberships/m1"]);
+  });
+
+  it("keep their roles where another admin stays, or the person wasn't one", async () => {
+    let calls = workos({ members: [member("m1", "u", "a", admin), member("m2", "x", "a"), member("m3", "y", "a", admin)] });
+    await leaveWorkspace("sk", "u", mine);
+    await settleWorkspace("sk", "u", mine);
     expect(calls).toEqual(["DELETE /user_management/organization_memberships/m1"]);
-    calls = workos([member("m1", "u", "a"), member("m2", "x", "a")]);
-    await leaveWorkspace("sk", "u", "a");
+    calls = workos({ members: [member("m1", "u", "a"), member("m2", "x", "a")] });
+    await leaveWorkspace("sk", "u", { ...mine, admin: false });
+    await settleWorkspace("sk", "u", { ...mine, admin: false });
     expect(calls).toEqual(["DELETE /user_management/organization_memberships/m1"]);
   });
 
-  it("goes on when it was done before, and stops on anything else", async () => {
-    // Its own membership is gone already: the others are left alone.
-    const calls = workos([member("m2", "x", "a")]);
-    expect(await leaveWorkspace("sk", "u", "a")).toBe("left");
-    expect(calls).toEqual([]);
-    workos([], { "DELETE /organizations/a": () => new Response("{}", { status: 404 }) });
-    expect(await leaveWorkspace("sk", "u", "a")).toBe("deleted");
-    workos([], { "DELETE /organizations/a": () => new Response("{}", { status: 500 }) });
-    await expect(leaveWorkspace("sk", "u", "a")).rejects.toThrow("HTTP 500");
-    workos([], { "GET /user_management/organization_memberships": () => new Response("{}", { status: 429 }) });
-    await expect(leaveWorkspace("sk", "u", "a")).rejects.toThrow("HTTP 429");
-    // Managed by a company directory: it goes with the user.
-    workos([member("m1", "u", "a"), member("m2", "x", "a")], { "DELETE /user_management/organization_memberships/m1": () => new Response("{}", { status: 422 }) });
-    expect(await leaveWorkspace("sk", "u", "a")).toBe("left");
+  it("have an admin still when both of theirs leave at once", async () => {
+    const world = { members: [member("m1", "u", "a", admin), member("m2", "v", "a", admin), member("m3", "x", "a")] };
+    workos(world);
+    // Each sees the other there, and leaves.
+    await Promise.all([leaveWorkspace("sk", "u", mine), leaveWorkspace("sk", "v", mine)]);
+    expect(world.members).toEqual([member("m3", "x", "a")]);
+    await Promise.all([settleWorkspace("sk", "u", mine), settleWorkspace("sk", "v", mine)]);
+    expect(world.members).toEqual([member("m3", "x", "a", admin)]);
+  });
+
+  it("aren't left before the new admin is one", async () => {
+    const world = { members: [member("m1", "u", "a", admin), member("m2", "x", "a")] };
+    const calls = workos(world, { "PUT /user_management/organization_memberships/m2": () => Response.json(member("m2", "x", "a")) });
+    await expect(leaveWorkspace("sk", "u", mine)).rejects.toThrow("no admin");
+    expect(calls).toEqual(['PUT /user_management/organization_memberships/m2 {"role_slug":"admin"}']);
   });
 });
 
-describe("the user", () => {
-  it("is deleted, once", async () => {
-    const calls = workos([]);
-    await deleteUser("sk", "u");
-    expect(calls).toEqual(["DELETE /user_management/users/u"]);
-    workos([], { "DELETE /user_management/users/u": () => new Response("{}", { status: 404 }) });
-    await deleteUser("sk", "u");
-    workos([], { "DELETE /user_management/users/u": () => new Response("{}", { status: 503 }) });
-    await expect(deleteUser("sk", "u")).rejects.toThrow("HTTP 503");
+describe("a workspace nobody is in any more", () => {
+  it("is deleted after its invitations, and only then", async () => {
+    const world: World = { members: [member("m1", "u", "a", admin), member("m2", "invited", "a", { status: "pending" })], invitations: [{ id: "i1", organization_id: "a", state: "pending" }, { id: "i2", organization_id: "a", state: "expired" }] };
+    const calls = workos(world);
+    await leaveWorkspace("sk", "u", mine);
+    expect(calls).toEqual(["DELETE /user_management/organization_memberships/m1"]);
+    await settleWorkspace("sk", "u", mine);
+    expect(calls.slice(1)).toEqual(["POST /user_management/invitations/i1/revoke", "DELETE /organizations/a"]);
   });
 
-  it("says when a sign-in began, and nothing for one it doesn't know", async () => {
-    const sessions = () => Response.json({ data: [{ id: "s2", created_at: "2026-12-27T10:00:00Z" }, { id: "s1", created_at: "2026-12-01T10:00:00Z" }] });
-    workos([], { "GET /user_management/users/u/sessions": sessions });
-    expect(await signInBegan("sk", "u", "s1")).toBe(Date.parse("2026-12-01T10:00:00Z"));
-    expect(await signInBegan("sk", "u", "s3")).toBeUndefined();
+  it("stays when somebody came in meanwhile", async () => {
+    const world: World = { members: [], invitations: [{ id: "i1", organization_id: "a", state: "pending" }] };
+    const calls = workos(world, {
+      "POST /user_management/invitations/i1/revoke": () => {
+        world.members.push(member("m2", "just-in", "a"));
+        return new Response("{}", { status: 400 });
+      }
+    });
+    await settleWorkspace("sk", "u", mine);
+    expect(calls).toEqual(["POST /user_management/invitations/i1/revoke", 'PUT /user_management/organization_memberships/m2 {"role_slug":"admin"}']);
   });
+
+  it("isn't theirs to delete when they had only been invited", async () => {
+    const calls = workos({ members: [member("m1", "u", "a", { status: "pending" })] });
+    const [invitation] = await workspacesOf("sk", "u");
+    await leaveWorkspace("sk", "u", invitation!);
+    await settleWorkspace("sk", "u", invitation!);
+    expect(calls).toEqual(["DELETE /user_management/organization_memberships/m1"]);
+  });
+});
+
+it("goes on when it was done before, and stops on anything else", async () => {
+  const calls = workos({ members: [member("m2", "x", "a", admin)] });
+  await leaveWorkspace("sk", "u", mine);
+  await settleWorkspace("sk", "u", mine);
+  expect(calls).toEqual([]);
+  const answer = (status: number) => () => new Response("{}", { status });
+  workos({ members: [] }, { "DELETE /organizations/a": answer(404) });
+  await settleWorkspace("sk", "u", mine);
+  workos({ members: [] }, { "GET /user_management/organization_memberships": answer(404) });
+  await settleWorkspace("sk", "u", mine);
+  workos({ members: [] }, { "DELETE /organizations/a": answer(500) });
+  await expect(settleWorkspace("sk", "u", mine)).rejects.toThrow("HTTP 500");
+  workos({ members: [] }, { "GET /user_management/organization_memberships": answer(429) });
+  await expect(settleWorkspace("sk", "u", mine)).rejects.toThrow("HTTP 429");
+  // Managed by a company directory: it goes with the user.
+  workos({ members: [member("m1", "u", "a"), member("m2", "x", "a")] }, { "DELETE /user_management/organization_memberships/m1": answer(422) });
+  await leaveWorkspace("sk", "u", { ...mine, admin: false });
+
+  const deleted = workos({ members: [] });
+  await deleteUser("sk", "u");
+  expect(deleted).toEqual(["DELETE /user_management/users/u"]);
+  workos({ members: [] }, { "DELETE /user_management/users/u": answer(404) });
+  await deleteUser("sk", "u");
+  workos({ members: [] }, { "DELETE /user_management/users/u": answer(503) });
+  await expect(deleteUser("sk", "u")).rejects.toThrow("HTTP 503");
 });

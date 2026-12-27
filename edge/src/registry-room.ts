@@ -36,7 +36,7 @@ import { revokeSession } from "./workos";
 
 /** A row that exists and isn't a tombstone. */
 const isLive = (row: Row | undefined): boolean => row !== undefined && !row.deleted;
-import { announceEnded, SessionStore, SessionWatch, socketSession, type SocketSession } from "./ended-sessions";
+import { announceEnded, RUNNER_SIGN_IN, SessionStore, SessionWatch, socketSession, type SocketSession } from "./ended-sessions";
 import { AUTH_USER_HEADER, RUNNER_ACCOUNT_HEADER, RUNNER_DEVICE_HEADER, SESSION_HEADER, apnsConfig, type Env } from "./env";
 import { isDeadToken, sendApns, type ApnsEnvironment } from "./apns";
 import {
@@ -326,7 +326,8 @@ export class RegistryRoom implements DurableObject {
       return this.directoryRoute(request, url, userId);
     }
     // The Worker names every other room of this class after its caller too.
-    this.listing.note(userId);
+    const refused = await this.listing.claim(userId, this.seq() === 0);
+    if (refused) return refused;
     if (url.pathname === "/devices-changed" && request.method === "POST") {
       const body = (await request.json()) as { devices?: unknown; lock?: unknown };
       const devices = Array.isArray(body.devices) ? body.devices : [];
@@ -602,9 +603,11 @@ export class RegistryRoom implements DurableObject {
     this.tellWorkos(signIns);
     const deletion = await deletionRoomRoute(sub, request, {
       storage: this.ctx.storage,
-      rooms: (limit, after) => new OwnedRooms(this.ctx.storage.sql).page(limit, after),
       orgs: () => directory.orgs(),
-      endSignIns: () => this.endSignIns(directory, signIns, userId, signIns.all())
+      endSignIns: async () => {
+        await this.endSignIns(directory, signIns, userId, signIns.all());
+        await this.announce(directory, userId, [RUNNER_SIGN_IN]);
+      }
     });
     if (deletion) return deletion;
     if (sid !== "" && signIns.ended(sid)) return json({ error: "signed_out", message: "This sign-in has ended. Sign in again." }, 401);
@@ -692,8 +695,13 @@ export class RegistryRoom implements DurableObject {
     const ended = signIns.end(sids, Date.now());
     if (ended.length === 0) return;
     this.tellWorkos(signIns);
+    await this.announce(directory, userId, ended);
+  }
+
+  /** On the sockets of the rooms that can be named from here. */
+  private async announce(directory: DeviceDirectory, userId: string, sids: readonly string[]): Promise<void> {
     const computers = directory.list().filter((d) => d.kind === "computer" || d.kind === "cloud").map((d) => d.deviceId);
-    await announceEnded(this.env, userId, directory.orgs(), computers, ended);
+    await announceEnded(this.env, userId, directory.orgs(), computers, sids);
   }
 
   /** Hand WorkOS the ended sign-ins it hasn't confirmed, in the background.

@@ -67,7 +67,8 @@ describe("a person's list of rooms", () => {
   it("tries again after a failure, a minute later", async () => {
     const [u, chat] = [newUser(), newId()];
     const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    // The directory room has no table to write to.
+    // In use since before the list, which has no table to write to.
+    await oldRoom("chat", `chat2/${chat}`, u);
     await inRoom("registry", `acct1/${u}`, (state) => void state.storage.sql.exec("CREATE VIEW owned_rooms AS SELECT '' AS kind, '' AS id"));
     expect((await stats(chat, u)).status).toBe(200);
     await vi.waitFor(() => expect(warned).toHaveBeenCalledWith("owner's room list", expect.any(String)));
@@ -83,19 +84,19 @@ describe("a person's list of rooms", () => {
     const [u, org] = [newUser(), newId()];
     const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     await inRoom("registry", `acct1/${u}`, (state) => void state.storage.sql.exec("CREATE VIEW owned_rooms AS SELECT '' AS kind, '' AS id"));
-    const sockets = [await open(`/registry/${org}/ws?device=d1`, u, org), await open(`/preview/${org}/ws?device=d1`, u, org)];
-    await vi.waitFor(() => expect(warned).toHaveBeenCalledTimes(2));
+    // One with rows from before the list.
+    await inRoom("registry", `reg1/${org}/${u}`, (state) => void state.storage.sql.exec("INSERT INTO meta (key, value) VALUES ('seq', '1')"));
+    const ws = await open(`/registry/${org}/ws?device=d1`, u, org);
+    await vi.waitFor(() => expect(warned).toHaveBeenCalled());
     await inRoom("registry", `acct1/${u}`, (state) => void state.storage.sql.exec("DROP VIEW owned_rooms"));
-    for (const ws of sockets) ws.close();
-    const mine = [room("registry", `reg1/${org}/${u}`), room("preview", `preview1/${org}/${u}`)];
-    for (const { kind, id } of mine) {
-      expect((await ownership(kind, [id])).ownership).toEqual(["unlisted"]);
-      expect((await ownership(kind, [id], true)).ownership).toEqual(["listed"]);
-    }
-    expect(sorted(await listOf(u))).toEqual(sorted(mine));
+    ws.close();
+    const mine = room("registry", `reg1/${org}/${u}`);
+    expect((await ownership(mine.kind, [mine.id])).ownership).toEqual(["unlisted"]);
+    expect((await ownership(mine.kind, [mine.id], true)).ownership).toEqual(["listed"]);
+    expect(await listOf(u)).toEqual([mine]);
   });
 
-  it("is read in pages, in one order", async () => {
+  it("is read a page at a time, as the rooms before are taken off", async () => {
     const u = newUser();
     const all: OwnedRoom[] = [];
     for (const kind of ["session", "chat", "device"] as const) for (let i = 0; i < 3; i++) all.push({ kind, id: `${i}`.repeat(64) });
@@ -103,7 +104,10 @@ describe("a person's list of rooms", () => {
       const list = new OwnedRooms(state.storage.sql);
       for (const r of [...all, ...all]) list.add(r);
       const read: OwnedRoom[] = [];
-      for (let page = list.page(2); page.length > 0; page = list.page(2, page.at(-1))) read.push(...page);
+      for (let page = list.page(2); page.length > 0; page = list.page(2)) {
+        read.push(...page);
+        for (const r of page) list.remove(r);
+      }
       expect(read).toHaveLength(all.length);
       expect(sorted(read)).toEqual(sorted(all));
     });

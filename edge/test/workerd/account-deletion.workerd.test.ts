@@ -1,17 +1,25 @@
 import { SELF, env, introspectWorkflow, runInDurableObject } from "cloudflare:test";
-import { describe, expect, it, vi } from "vitest";
-import { deletionRoute, deletionStatusRoute } from "../../src/account-deletion";
-import type { Verified } from "../../src/auth";
-import { OwnedRooms, eraseRoom, type OwnedRoom } from "../../src/owned-rooms";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { deletionRoute, deletionStatusRoute, refuseUnchecked } from "../../src/account-deletion";
+import { authenticate, type Verified } from "../../src/auth";
+import { AccountDeletion } from "../../src/deletion-workflow";
+import type { Env } from "../../src/env";
+import { readBody } from "../../src/http";
+import { OwnedRooms, backupsOf, eraseRoom, type OwnedRoom } from "../../src/owned-rooms";
 import { ticketRoomName } from "../../src/tickets";
+import { admin, member, workos, type World } from "../workos-fake";
 
 const newUser = () => `del-${crypto.randomUUID().slice(0, 8)}`;
 const newId = () => crypto.randomUUID().slice(0, 13);
 const bearer = (user: string, sid = "s1") => ({ authorization: `Bearer ${user}@org1#${sid}` });
 const get = (path: string, user: string, sid?: string) => SELF.fetch(`https://edge.test${path}`, { headers: bearer(user, sid) });
-const start = (user: string, body: unknown = { confirm: "delete my account" }, sid?: string) =>
+/** What the page sends: the words, and a sign-in made for this. */
+const wanted = (user: string, more: object = {}) => ({ confirm: "delete my account", code: `dev:${user}`, codeVerifier: "v", ...more });
+const start = (user: string, body: unknown = wanted(user), sid?: string) =>
   SELF.fetch("https://edge.test/account/deletion", { method: "POST", headers: bearer(user, sid), body: JSON.stringify(body) });
 const state = async (id: string) => ((await (await SELF.fetch(`https://edge.test/account/deletion/${id}`)).json()) as { state?: string }).state;
+
+afterEach(() => vi.unstubAllGlobals());
 
 const namespaces = { chat: env.CHAT_ROOMS, device: env.DEVICE_ROOMS, registry: env.REGISTRY_ROOMS, preview: env.PREVIEW_ROOMS };
 type Kind = keyof typeof namespaces;
@@ -57,6 +65,11 @@ const person = async () => {
     s.storage.sql.exec("INSERT INTO linear_installs (organization_id, envelope, by_org, by_user, updated_at) VALUES (?, 'sealed', 'org1', ?, 1)", `lin-${user}`, user);
   });
   const tickets = await ticketRoomName(user);
+  // Its own Cloud machine, and one of an app from before the list.
+  const runner = await SELF.fetch(`https://edge.test/device/${device}-cloud/ws?role=host`, { headers: { authorization: `Bearer runner:${user}@org1:${device}-cloud`, upgrade: "websocket" } });
+  expect(runner.status).toBe(101);
+  runner.webSocket!.accept();
+  const machine = { ws: runner.webSocket!, closed: new Promise<number>((resolve) => runner.webSocket!.addEventListener("close", (e) => resolve(e.code))) };
   /** What is left of all that. */
   const left = async () => {
     const rooms: Record<string, unknown> = {};
@@ -73,8 +86,8 @@ const person = async () => {
     };
   };
   // Each room has put itself on the list.
-  await vi.waitFor(async () => expect(await inRoom("registry", `acct1/${user}`, (s) => new OwnedRooms(s.storage.sql).page(10).length)).toBe(4));
-  return { user, names, device, chat, sockets, left };
+  await vi.waitFor(async () => expect(await inRoom("registry", `acct1/${user}`, (s) => new OwnedRooms(s.storage.sql).page(10).length)).toBe(5));
+  return { user, names, device, chat, sockets: { ...sockets, machine }, left };
 };
 
 describe("deleting an account", () => {
@@ -100,14 +113,19 @@ describe("deleting an account", () => {
     for (const { ws } of Object.values(other.sockets)) ws.close();
 
     // No sign-in works any more, a new one and a machine's included. (The
-    // first is still trusted for its minute, and the directory refuses it.)
+    // first is still trusted for its minute, and what it asks refuses it. The
+    // machine's too: its room is gone.)
     expect((await get("/account/devices", me.user)).status).toBe(401);
     expect((await get("/account/devices", me.user, "s2")).status).toBe(401);
     expect((await get(`/chat2/${newId()}/stats`, me.user, "s3")).status).toBe(401);
-    expect((await SELF.fetch(`https://edge.test/device/${me.device}/status`, { headers: { authorization: `Bearer runner:${me.user}@org1:${me.device}` } })).status).toBe(401);
+    expect((await SELF.fetch(`https://edge.test/device/${me.device}/status`, { headers: { authorization: `Bearer runner:${me.user}@org1:${me.device}` } })).status).toBe(410);
+    // The vault was asked to forget them, and only them.
+    const forgotten = (await (env.VAULT as unknown as { calls(): Promise<{ method: string; args: { userId: string }[] }[]> }).calls()).filter((c) => c.method === "forgetPerson").map((c) => c.args[0]!.userId);
+    expect(forgotten).toContain(me.user);
+    expect(forgotten).not.toContain(other.user);
     // And nothing puts anything back.
     const directory = env.REGISTRY_ROOMS.get(env.REGISTRY_ROOMS.idFromName(`acct1/${me.user}`));
-    for (const path of ["/account-devices", "/account-devices/rooms", "/account-devices/system-publish"]) {
+    for (const path of ["/account-devices", "/account-devices/rooms", "/account-devices/rooms?fresh=1", "/account-devices/system-publish"]) {
       const late = await directory.fetch(`https://registry${path}`, { method: "POST", headers: { "x-halterio-auth-user": me.user }, body: JSON.stringify({ kind: "chat", id: "a".repeat(64) }) });
       expect(late.status, path).toBe(410);
     }
@@ -120,9 +138,72 @@ describe("deleting an account", () => {
     const user = newUser();
     const answers = await Promise.all([start(user), start(user)]);
     expect(answers.map((r) => r.status)).toEqual([202, 202]);
-    const ids = (await Promise.all(answers.map((r) => r.json()))) as { id: string }[];
-    expect(ids[0]!.id).toBe(ids[1]!.id);
-    await vi.waitFor(async () => expect(await state(ids[0]!.id)).toBe("done"), { timeout: 20_000 });
+    // Whoever asks about the other one hears of the one that does it.
+    const ids = ((await Promise.all(answers.map((r) => r.json()))) as { id: string }[]).map((r) => r.id);
+    for (const id of ids) await vi.waitFor(async () => expect(await state(id)).toBe("done"), { timeout: 20_000 });
+    const outputs = (await Promise.all(ids.map(async (id) => (await (await env.ACCOUNT_DELETE.get(id)).status()).output))) as { by?: string }[];
+    const [done, other] = outputs[0]!.by === undefined ? [0, 1] : [1, 0];
+    expect(outputs[done]).toEqual({});
+    expect(outputs[other]).toEqual({ by: ids[done] });
+  });
+
+  it("isn't done while the one that does it isn't", async () => {
+    const ids = [crypto.randomUUID(), crypto.randomUUID()] as const;
+    const at = async (states: Record<string, unknown>) => {
+      const there = new URL(`https://edge.test/account/deletion/${ids[0]}`);
+      const workflow = { get: async (id: string) => ({ status: async () => states[id] }) };
+      return (await deletionStatusRoute(new Request(there), { ...env, ACCOUNT_DELETE: workflow } as never, there))!.json();
+    };
+    const mine = { status: "complete", output: { by: ids[1] } };
+    expect(await at({ [ids[0]]: mine, [ids[1]]: { status: "running" } })).toEqual({ state: "running" });
+    expect(await at({ [ids[0]]: mine, [ids[1]]: { status: "errored" } })).toEqual({ state: "failed" });
+    const left = [{ name: "dev", provider: "Boat", id: "sb-1" }];
+    expect(await at({ [ids[0]]: mine, [ids[1]]: { status: "complete", output: { left } } })).toEqual({ state: "done", left });
+  });
+
+  it("waits for a room that comes to the list last", async () => {
+    const user = newUser();
+    const directory = env.REGISTRY_ROOMS.get(env.REGISTRY_ROOMS.idFromName(`acct1/${user}`));
+    const ask = async (path: string, body: unknown = {}) => {
+      const res = await directory.fetch(`https://registry/account-devices/${path}`, { method: "POST", headers: { "x-halterio-auth-user": user }, body: JSON.stringify(body) });
+      return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+    };
+    // Nothing of it can be asked of an account that isn't marked.
+    for (const step of ["rooms", "erased", "finish"]) expect((await ask(`deletion/${step}`)).status, step).toBe(409);
+    await ask("deletion/start", { id: crypto.randomUUID() });
+    expect((await ask("deletion/rooms")).body).toEqual({ rooms: [] });
+    // A room from before the list, found by the sweep; a new one is refused.
+    const old: OwnedRoom = { kind: "chat", id: "a".repeat(64) };
+    expect((await ask("rooms", old)).status).toBe(200);
+    expect((await ask("rooms?fresh=1", { kind: "chat", id: "b".repeat(64) })).status).toBe(410);
+    expect((await ask("deletion/finish")).body).toEqual({ finished: false });
+    expect((await ask("deletion/rooms")).body).toEqual({ rooms: [old] });
+    await ask("deletion/erased", { rooms: [old] });
+    expect((await ask("deletion/finish")).body).toEqual({ finished: true });
+    expect((await ask("rooms", old)).status).toBe(410);
+    expect((await ask("deletion/finish")).body).toEqual({ finished: true });
+  });
+
+  it("leaves WorkOS last, and what they shared to the others", async () => {
+    const [user, id] = [newUser(), crypto.randomUUID()];
+    const chat = newId();
+    expect((await get(`/chat2/${chat}/stats`, user)).status).toBe(200);
+    const world: World = { members: [member("m1", user, "org1", admin), member("m2", "x", "org1"), member("m3", user, "org2", admin)] };
+    const calls = workos(world);
+    const steps: string[] = [];
+    const step = {
+      do: async (name: string, _config: unknown, run: () => Promise<unknown>) => (steps.push(name), run()),
+      sleep: async (name: string) => void steps.push(name)
+    };
+    const real = { ...env, AUTH_MODE: "workos", WORKOS_API_KEY: "sk" } as unknown as Env;
+    expect(await new AccountDeletion(real, step as never, { userId: user, keep: [] }).run(id)).toEqual({});
+    expect(world.members).toEqual([member("m2", "x", "org1", admin)]);
+    expect(calls.at(-1)).toBe("DELETE /organizations/org2");
+    expect(calls).toContain(`DELETE /user_management/users/${user}`);
+    expect(await stored("chat", `chat2/${chat}`)).toEqual({});
+    expect(steps.indexOf("vault")).toBeLessThan(steps.indexOf("named-rooms-erase"));
+    expect(steps.indexOf("rooms-1-erase")).toBeLessThan(steps.indexOf("user"));
+    expect(steps.indexOf("rooms-1-backups")).toBeLessThan(steps.indexOf("rooms-1-erase"));
   });
 
   it("goes on after a step failed", async () => {
@@ -142,13 +223,15 @@ describe("deleting an account", () => {
 
   it("wants the words, a person's own sign-in, and to be switched on", async () => {
     const user = newUser();
-    for (const body of [{}, { confirm: true }, { confirm: "yes" }, null]) expect((await start(user, body)).status).toBe(400);
-    expect((await SELF.fetch("https://edge.test/account/deletion", { headers: bearer(user) })).status).toBe(405);
-    // A machine can't, and neither can a token without a sign-in behind it.
-    const machine = await SELF.fetch("https://edge.test/account/deletion", { method: "POST", headers: { authorization: `Bearer runner:${user}@org1:m1` }, body: JSON.stringify({ confirm: "delete my account" }) });
+    for (const body of [{}, wanted(user, { confirm: true }), wanted(user, { confirm: "yes" }), { confirm: "delete my account" }, wanted(user, { codeVerifier: 1 }), wanted(user, { keep: "all" }), wanted(user, { delete: [1] }), null]) {
+      expect((await start(user, body)).status, JSON.stringify(body)).toBe(400);
+    }
+    expect((await SELF.fetch("https://edge.test/account/deletion", { method: "DELETE", headers: bearer(user) })).status).toBe(405);
+    expect(await (await get("/account/deletion", user)).json()).toEqual({ machines: [] });
+    // Someone else's sign-in, or none; a machine can't at all.
+    for (const code of ["", "dev:someone-else"]) expect((await start(user, wanted(user, { code }))).status).toBe(403);
+    const machine = await SELF.fetch("https://edge.test/account/deletion", { method: "POST", headers: { authorization: `Bearer runner:${user}@org1:m1` }, body: JSON.stringify(wanted(user)) });
     expect(machine.status).toBe(403);
-    const bare = await SELF.fetch("https://edge.test/account/deletion", { method: "POST", headers: { authorization: `Bearer ${user}@org1` }, body: JSON.stringify({ confirm: "delete my account" }) });
-    expect(bare.status).toBe(403);
     expect((await get("/account/devices", user)).status).toBe(200);
 
     expect(await state(crypto.randomUUID())).toBeUndefined();
@@ -156,30 +239,72 @@ describe("deleting an account", () => {
     const caller: Verified = { userId: user, kind: "user", sessionId: "s1" };
     for (const off of [undefined, "", "off", "true"]) {
       const there = new URL("https://edge.test/account/deletion");
-      const post = new Request(there, { method: "POST", body: JSON.stringify({ confirm: "delete my account" }) });
+      const post = new Request(there, { method: "POST", body: JSON.stringify(wanted(user)) });
       expect((await deletionRoute(post, { ...env, ACCOUNT_DELETION: off } as never, caller, there))?.status).toBe(404);
       const one = new URL(`https://edge.test/account/deletion/${crypto.randomUUID()}`);
       expect((await deletionStatusRoute(new Request(one), { ...env, ACCOUNT_DELETION: off } as never, one))?.status).toBe(404);
     }
   });
 
-  it("asks WorkOS how fresh the sign-in is", async () => {
-    const caller: Verified = { userId: newUser(), kind: "user", sessionId: "s1" };
+  it("needs a sign-in made for it, whatever the token says", async () => {
+    const user = newUser();
+    const caller: Verified = { userId: user, kind: "user", sessionId: "s1", orgId: "org1" };
     const there = new URL("https://edge.test/account/deletion");
-    const ask = (began: string | undefined) => {
-      vi.stubGlobal("fetch", async () => Response.json({ data: began === undefined ? [] : [{ id: "s1", created_at: began }] }));
-      const post = new Request(there, { method: "POST", body: JSON.stringify({ confirm: "delete my account" }) });
-      const created: unknown[] = [];
+    const world: World = { members: [member("m1", user, "org1", admin)], codes: { theirs: "someone-else", mine: user } };
+    const created: unknown[] = [];
+    const ask = async (code: string, more: Record<string, () => Response> = {}) => {
+      workos(world, more);
+      const post = new Request(there, { method: "POST", body: JSON.stringify(wanted(user, { code })) });
       const workflow = { create: async (options: unknown) => void created.push(options) };
-      return deletionRoute(post, { ...env, AUTH_MODE: "workos", WORKOS_API_KEY: "sk", ACCOUNT_DELETE: workflow } as never, caller, there).then((res) => ({ status: res?.status, created: created.length }));
+      return (await deletionRoute(post, { ...env, AUTH_MODE: "workos", WORKOS_API_KEY: "sk", ACCOUNT_DELETE: workflow } as never, caller, there))?.status;
     };
-    try {
-      expect(await ask(undefined)).toEqual({ status: 403, created: 0 });
-      expect(await ask(new Date(Date.now() - 11 * 60_000).toISOString())).toEqual({ status: 403, created: 0 });
-      expect(await ask(new Date(Date.now() - 60_000).toISOString())).toEqual({ status: 202, created: 1 });
-    } finally {
-      vi.unstubAllGlobals();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    for (const code of ["", `dev:${user}`, "theirs"]) expect(await ask(code), code).toBe(403);
+    // A code is spent last: not while the machines can't be listed.
+    expect(await ask("mine", { "GET /user_management/organization_memberships": () => new Response("{}", { status: 500 }) })).toBe(503);
+    expect(created).toEqual([]);
+    expect(await ask("mine")).toBe(202);
+    expect(created).toMatchObject([{ params: { userId: user, keep: [] } }]);
+    expect(await ask("mine")).toBe(403);
+    expect(created).toHaveLength(1);
+  });
+});
+
+describe("while an account may just have been deleted", () => {
+  it("nobody writes whose sign-in can't be checked", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const user = newUser();
+    const down = { idFromName: () => "x", get: () => ({ fetch: () => Promise.reject(new Error("moved")) }) };
+    const away = { ...env, REGISTRY_ROOMS: down } as unknown as Env;
+    for (const authorization of [`Bearer ${user}@org1#s1`, `Bearer runner:${user}@org1:m1`]) {
+      const there = "https://edge.test/chat2/c1/stats";
+      const auth = (await authenticate(away, new Request(there, { headers: { authorization } })))!;
+      expect(auth).toMatchObject({ userId: user, unchecked: true });
+      expect(refuseUnchecked(new Request(there, { method: "PUT" }), away, auth)?.status).toBe(503);
+      expect(refuseUnchecked(new Request(there), away, auth)).toBeUndefined();
+      expect(refuseUnchecked(new Request(there, { method: "PUT" }), { ...away, ACCOUNT_DELETION: undefined } as Env, auth)).toBeUndefined();
     }
+    const runner = new Request("https://edge.test/x", { headers: { authorization: `Bearer runner:${newUser()}@org1:m1` } });
+    // Where accounts can't be deleted, a machine isn't asked about.
+    expect(await authenticate({ ...away, ACCOUNT_DELETION: undefined } as Env, runner)).not.toHaveProperty("unchecked");
+  });
+
+  it("no room begins without its place on the list", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const [user, chat] = [newUser(), newId()];
+    await inRoom("registry", `acct1/${user}`, (s) => void s.storage.sql.exec("CREATE VIEW owned_rooms AS SELECT '' AS kind, '' AS id"));
+    expect((await get(`/chat2/${chat}/stats`, user)).status).toBe(503);
+    expect(await stored("chat", `chat2/${chat}`)).toEqual({});
+    await inRoom("registry", `acct1/${user}`, (s) => void s.storage.sql.exec("DROP VIEW owned_rooms"));
+    expect((await get(`/chat2/${chat}/stats`, user)).status).toBe(200);
+    expect(await inRoom("registry", `acct1/${user}`, (s) => new OwnedRooms(s.storage.sql).page(9))).toEqual([{ kind: "chat", id: idOf("chat", `chat2/${chat}`) }]);
+  });
+
+  it("an upload ends in its time", async () => {
+    const body = new ReadableStream<Uint8Array>({ start: (c) => c.enqueue(new Uint8Array(3)) });
+    const slow = new Request("https://edge.test/x", { method: "PUT", body, duplex: "half" } as RequestInit);
+    expect(await readBody(slow, 100, 30)).toBeUndefined();
+    expect(await readBody(new Request("https://edge.test/x", { method: "PUT", body: "abc" }), 100, 30_000)).toHaveLength(3);
   });
 });
 
@@ -190,6 +315,7 @@ describe("erasing a room", () => {
     expect((await get(`/chat2/${chat}/stats`, owner)).status).toBe(200);
     const room: OwnedRoom = { kind: "chat", id: idOf("chat", `chat2/${chat}`) };
     await eraseRoom(env as never, room, other);
+    expect(await backupsOf(env as never, room, other)).toEqual([]);
     expect((await stored("chat", `chat2/${chat}`)).meta).toBe(1);
     expect((await SELF.fetch(`https://edge.test/chat2/${chat}/erase`, { method: "POST", headers: bearer(owner) })).status).toBe(404);
     const direct = await env.CHAT_ROOMS.get(env.CHAT_ROOMS.idFromName(`chat2/${chat}`)).fetch("https://room/erase", { method: "POST", headers: { "x-halterio-auth-user": owner }, body: JSON.stringify({ owner }) });

@@ -248,6 +248,11 @@ export class SessionRoom implements DurableObject {
     const workspace = request.headers.get(ROOM_KIND_HEADER) === "workspace";
 
     if (url.pathname === "/ws") {
+      const holder = this.knownOwner();
+      if (workspace || !holder || holder === userId) {
+        const refused = await this.listing.claim(userId, workspace ? !this.getMeta("chatId") : !holder);
+        if (refused) return refused;
+      }
       const chatId = url.searchParams.get("chatId") ?? "";
       if (chatId && !this.getMeta("chatId")) this.setMeta("chatId", chatId);
       const deviceId = url.searchParams.get("device") ?? undefined;
@@ -345,9 +350,12 @@ export class SessionRoom implements DurableObject {
     if (url.pathname === "/diff" && request.method === "POST") {
       // The host may publish before any room join has claimed the doc.
       if (!workspace) {
-        if (!owner) this.setMeta("owner", userId);
-        else if (owner !== userId) return json({ error: "forbidden" }, 403);
-        this.listing.note(userId);
+        const refused = !owner || owner === userId ? await this.listing.claim(userId, !owner) : undefined;
+        if (refused) return refused;
+        // Someone else may have taken it meanwhile.
+        const has = this.getMeta("owner");
+        if (!has) this.setMeta("owner", userId);
+        else if (has !== userId) return json({ error: "forbidden" }, 403);
       }
       const diff = await readJsonBody(request, MAX_REPAIR_BYTES);
       if (diff === undefined) return json({ error: "bad_request" }, 400);

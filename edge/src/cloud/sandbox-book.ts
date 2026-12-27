@@ -403,6 +403,12 @@ export class SandboxBook {
   handles(): MachineHandle[] {
     return [...this.records.values()].map((s) => ({
       use: "sandboxes" as const,
+      kind: "sandbox" as const,
+      id: s.id,
+      name: [SANDBOX_NAME, s.name, s.sessionTitle && `for “${s.sessionTitle}”`].filter(Boolean).join(" "),
+      running: SANDBOX_RUNNING.has(s.state),
+      busy: SANDBOX_BUSY.has(s.state),
+      leaving: s.state === "deleting" || s.deleteRetryAt !== undefined || (s.state === "error" && s.failedAction === "delete"),
       provider: s.provider,
       ...(s.connectionId ? { connectionId: s.connectionId } : {}),
       ...(s.sandboxId ? { sandboxId: s.sandboxId } : {}),
@@ -416,6 +422,12 @@ export class SandboxBook {
         // A workflow still at work on it reports to nobody.
         await this.drop(s);
         this.host.register();
+      },
+      remove: async () => {
+        // Not one in an account that isn't connected: it would only be
+        // forgotten, and go on costing there.
+        if (this.records.get(s.id) !== s || SANDBOX_BUSY.has(s.state) || (s.sandboxId && s.connectionId !== undefined && !this.provider(s))) return;
+        await this.beginDelete(s);
       }
     }));
   }

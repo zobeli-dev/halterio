@@ -11,8 +11,8 @@ import {
 } from "../../src/cloud/routes";
 import { handleHookPublicRoute } from "../../src/cloud/hook-routes";
 import { maintenanceRoute } from "../../src/owned-rooms";
-import { deletionRoute, deletionStatusRoute } from "../../src/account-deletion";
-export { AccountDeletionWorkflow } from "../../src/account-deletion";
+import { deletionRoute, deletionStatusRoute, refuseUnchecked } from "../../src/account-deletion";
+export { AccountDeletionWorkflow } from "../../src/deletion-workflow";
 import { fakeSignInPage, handleProviderCallback } from "../../src/cloud/provider-routes";
 import { handleBotPublicRoute, handleBotRoute } from "../../src/bot/routes";
 import type { Env } from "../../src/env";
@@ -99,6 +99,10 @@ export class VaultStub extends WorkerEntrypoint {
   }
   forgetAccount(caller: Caller, provider: string, slot: string) { return this.answer("forgetAccount", [caller, provider, slot], []); }
   purgeRetired(caller: Caller) { return this.answer("purgeRetired", [caller], { removed: 2 }); }
+  forgetPerson(caller: Caller) {
+    for (const [id, c] of credentials) if (c.userId === caller.userId) credentials.delete(id);
+    return this.answer("forgetPerson", [caller], null);
+  }
   /** The GitHub user of a person's connection: a stable id from their user id. */
   githubIdentity(caller: Caller) {
     let id = 7;
@@ -263,6 +267,8 @@ export default {
     if (botPublic) return botPublic;
     const auth = await authenticate(env, request);
     if (!auth) return new Response("Unauthorized", { status: 401 });
+    const unchecked = refuseUnchecked(request, env, auth);
+    if (unchecked) return unchecked;
     const refused = runnerRefusal(auth, request.method, url);
     if (refused) return json({ error: "forbidden", message: refused }, 403);
     const ticketed = await ticketRoute(request, env, auth, url);

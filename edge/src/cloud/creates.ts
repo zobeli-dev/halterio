@@ -109,6 +109,10 @@ export class OpenCreates {
     if (this.open.get(key)?.endedAt === undefined) await this.lose(key);
   }
 
+  all(): OpenCreate[] {
+    return [...this.open.values()];
+  }
+
   /** Whether a create is at work in an account at `provider`. */
   making(provider: string): boolean {
     return [...this.open.values()].some((c) => c.provider === provider && c.endedAt === undefined);

@@ -4,11 +4,11 @@
  */
 import { SESSION_HEADER } from "./env";
 import { json, readJsonBody } from "./http";
-import type { OwnedRoom } from "./owned-rooms";
+import { OwnedRooms, parseOwnedRoom } from "./owned-rooms";
 
 export const DELETION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 /** Rooms erased by one step. */
-const ROOMS_PER_STEP = 40;
+const ROOMS_PER_STEP = 100;
 
 /** The subset of `SqlStorage` the mark uses. */
 interface MarkSql {
@@ -49,7 +49,6 @@ export class DeletionMark {
 /** What a deletion needs of the directory room. */
 export interface DirectoryRoom {
   readonly storage: DurableObjectStorage;
-  rooms(limit: number, after?: OwnedRoom): OwnedRoom[];
   orgs(): string[];
   /** End every sign-in, on the sockets it holds open too. */
   endSignIns(): Promise<void>;
@@ -63,8 +62,8 @@ export const deletionRoomRoute = async (sub: string, request: Request, room: Dir
   const deletion = mark.get();
   if (!deletion) return undefined;
   if (sub === "/session") return json({ ended: true });
-  // A room somebody was still using when it began goes too.
-  if (sub === "/rooms" && !deletion.finished) return undefined;
+  // A room from before the list still goes on it, to be erased; no new one.
+  if (sub === "/rooms" && !deletion.finished && new URL(request.url).searchParams.get("fresh") !== "1") return undefined;
   // As any sign-in that ended: the apps know that answer, and sign out.
   if (request.headers.has(SESSION_HEADER)) return json({ error: "signed_out", message: "This account has been deleted." }, 401);
   return json({ error: "account_deleted", message: "This account has been deleted." }, 410);
@@ -72,7 +71,8 @@ export const deletionRoomRoute = async (sub: string, request: Request, room: Dir
 
 const deletionStep = async (what: string, request: Request, room: DirectoryRoom, mark: DeletionMark): Promise<Response> => {
   if (request.method !== "POST") return json({ error: "not_found" }, 404);
-  const body = ((await readJsonBody(request, 1024)) ?? {}) as { id?: unknown; after?: OwnedRoom };
+  const body = ((await readJsonBody(request, 64 * 1024)) ?? {}) as { id?: unknown; rooms?: unknown };
+  if (what === "orgs") return json({ orgs: room.orgs() });
   if (what === "start") {
     if (typeof body.id !== "string" || !DELETION_ID_RE.test(body.id)) return json({ error: "bad_request" }, 400);
     const id = mark.set(body.id, Date.now());
@@ -81,11 +81,23 @@ const deletionStep = async (what: string, request: Request, room: DirectoryRoom,
   }
   // The rest is the workflow's, of an account that is marked.
   if (!mark.get()) return json({ error: "conflict" }, 409);
-  if (what === "rooms") return json({ rooms: room.rooms(ROOMS_PER_STEP, body.after) });
-  if (what === "orgs") return json({ orgs: room.orgs() });
-  if (what === "finish") {
-    room.storage.transactionSync(() => mark.finish(Date.now()));
+  const list = new OwnedRooms(room.storage.sql);
+  if (what === "rooms") return json({ rooms: list.page(ROOMS_PER_STEP) });
+  if (what === "erased") {
+    for (const one of Array.isArray(body.rooms) ? body.rooms : []) {
+      const gone = parseOwnedRoom(one);
+      if (gone) list.remove(gone);
+    }
     return json({ ok: true });
+  }
+  if (what === "finish") {
+    // With the list empty: one that came last is erased first.
+    const finished = room.storage.transactionSync(() => {
+      if (list.page(1).length > 0) return false;
+      mark.finish(Date.now());
+      return true;
+    });
+    return json({ finished });
   }
   return json({ error: "not_found" }, 404);
 };

@@ -4,7 +4,7 @@ import type { CloudIndex } from "./cloud/cloud-index";
 import type { BotIndex } from "./bot/bot-index";
 import type { ComputerParams } from "./cloud/computers";
 import type { SandboxParams } from "./cloud/sandboxes";
-import type { DeletionParams } from "./account-deletion";
+import type { DeletionParams } from "./deletion-workflow";
 
 export interface Env {
   SESSION_ROOMS: DurableObjectNamespace;
