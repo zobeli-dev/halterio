@@ -29,6 +29,7 @@ interface Listing {
 }
 const LIST_PATH = "/account-devices/rooms";
 const OWNER_PATH = "/owner";
+const ERASE_PATH = "/erase";
 
 /** The subset of `SqlStorage` the list uses. */
 export interface OwnedSql {
@@ -73,16 +74,22 @@ export const parseOwnedRoom = (body: unknown): OwnedRoom | undefined => {
  * it, or doesn't yet. Never who the owner is. */
 export type Ownership = "none" | "listed" | "unlisted";
 
-/** A room's side: it adds itself to its owner's list. */
+/** A room's side: it adds itself to its owner's list, and empties itself when
+ * their account is deleted. */
 export class RoomListing {
   private done = false;
   private flight: Promise<boolean> | undefined;
   private notBefore = 0;
+  private erased = false;
+  /** The erased room's objects in R2. */
+  private leftovers: readonly string[] = [];
 
+  /** `backups`: the room's objects in R2. */
   constructor(
     private readonly ctx: DurableObjectState,
-    private readonly env: Pick<Env, "REGISTRY_ROOMS">,
-    private readonly kind: RoomKind
+    private readonly env: Pick<Env, "REGISTRY_ROOMS" | "BLOBS">,
+    private readonly kind: RoomKind,
+    private readonly backups: () => readonly string[] = () => []
   ) {}
 
   /** `owner` has this room. The first time, it goes on their list, in the
@@ -92,11 +99,14 @@ export class RoomListing {
     this.ctx.waitUntil(this.list(owner));
   }
 
-  /** `POST /owner` ([`maintenanceRoute`] only: a request from outside always
-   * carries its caller, and those get no answer here). `knownOwner`: whom the
-   * room itself names, for one nobody has used since the list. */
+  /** `POST /owner` ([`maintenanceRoute`] only) and `POST /erase`
+   * ([`eraseRoom`] only): a request from outside always carries its caller,
+   * and those get no answer here. An erased room answers nothing else. */
   async route(request: Request, url: URL, knownOwner: () => string | undefined = () => undefined): Promise<Response | undefined> {
-    if (url.pathname !== OWNER_PATH || request.headers.has(AUTH_USER_HEADER)) return undefined;
+    const inside = !request.headers.has(AUTH_USER_HEADER);
+    if (inside && url.pathname === ERASE_PATH) return this.erase(request, knownOwner);
+    if (this.erased) return json({ error: "gone" }, 410);
+    if (!inside || url.pathname !== OWNER_PATH) return undefined;
     const kept = await this.kept();
     const owner = knownOwner() ?? kept?.owner;
     let ownership: Ownership = "none";
@@ -105,6 +115,31 @@ export class RoomListing {
       ownership = listed ? "listed" : "unlisted";
     }
     return json({ ownership });
+  }
+
+  /** Empty this room for good, if `{owner}` has it: a room somebody else has
+   * since is left alone. Done again, it deletes the backups again. */
+  private async erase(request: Request, knownOwner: () => string | undefined): Promise<Response> {
+    const { owner } = ((await readJsonBody(request, 1024)) ?? {}) as { owner?: unknown };
+    if (typeof owner !== "string" || owner === "") return json({ error: "bad_request" }, 400);
+    const { storage } = this.ctx;
+    if (!this.erased) {
+      const has = knownOwner() ?? (await this.kept())?.owner;
+      if (has !== undefined && has !== owner) return json({ erased: false });
+      this.leftovers = this.backups();
+      this.erased = true;
+    }
+    for (const ws of this.ctx.getWebSockets()) {
+      try {
+        ws.close(4401, "signed out");
+      } catch {
+        /* already gone */
+      }
+    }
+    await storage.deleteAlarm();
+    await storage.deleteAll();
+    if (this.leftovers.length > 0) await this.env.BLOBS.delete([...this.leftovers]);
+    return json({ erased: true });
   }
 
   private kept(): Promise<Listing | undefined> {
@@ -135,12 +170,27 @@ export class RoomListing {
         body: JSON.stringify({ kind: this.kind, id: this.ctx.id.toString() })
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      await this.ctx.storage.put(LISTING_KEY, { owner, listed: true } satisfies Listing);
+      if (!this.erased) await this.ctx.storage.put(LISTING_KEY, { owner, listed: true } satisfies Listing);
     }
     this.done = true;
     return true;
   }
 }
+
+type Rooms = Pick<Env, "CHAT_ROOMS" | "SESSION_ROOMS" | "DEVICE_ROOMS" | "REGISTRY_ROOMS" | "PREVIEW_ROOMS">;
+const namespaceOf = (env: Rooms, kind: RoomKind): DurableObjectNamespace =>
+  ({ chat: env.CHAT_ROOMS, session: env.SESSION_ROOMS, device: env.DEVICE_ROOMS, registry: env.REGISTRY_ROOMS, preview: env.PREVIEW_ROOMS })[kind];
+
+/** Empty `room` of `owner`'s for good (account-deletion.ts). */
+export const eraseRoom = async (env: Rooms, room: OwnedRoom, owner: string): Promise<void> => {
+  const ns = namespaceOf(env, room.kind);
+  const res = await ns.get(ns.idFromString(room.id)).fetch(`https://room${ERASE_PATH}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ owner })
+  });
+  if (!res.ok) throw new Error(`erasing a ${room.kind} room: HTTP ${res.status}`);
+};
 
 /** Rooms one sweep request may name. */
 const MAX_SWEEP = 100;
@@ -168,7 +218,7 @@ export const maintenanceRoute = async (request: Request, env: Env, url: URL): Pr
   const kind = body?.kind as RoomKind;
   const ids = body?.ids;
   if (!ROOM_KINDS.includes(kind) || !Array.isArray(ids) || ids.length === 0 || ids.length > MAX_SWEEP) return json({ error: "bad_request" }, 400);
-  const ns = { chat: env.CHAT_ROOMS, session: env.SESSION_ROOMS, device: env.DEVICE_ROOMS, registry: env.REGISTRY_ROOMS, preview: env.PREVIEW_ROOMS }[kind];
+  const ns = namespaceOf(env, kind);
   const rooms = await Promise.all(
     (ids as unknown[]).map(async (id): Promise<{ id: unknown; ownership: Ownership | "failed" }> => {
       try {

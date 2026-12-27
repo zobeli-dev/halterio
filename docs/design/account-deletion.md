@@ -1,8 +1,9 @@
 # Deleting an account
 
 Decided 2026-12-27. Someone with a Halterio account can delete it, and everything Halterio's server
-keeps for them, without writing to anyone. Both app stores ask for this. It is built in steps (§5) and
-stays off until it has been tried on staging: **nothing deletes an account yet**.
+keeps for them, without writing to anyone. Both app stores ask for this. It is built in steps (§6) and
+stays off (`ACCOUNT_DELETION` unset, so the routes answer 404) until it has been tried on staging:
+**nothing deletes an account yet**.
 
 ## 1. What a person sees
 
@@ -34,8 +35,13 @@ stays off until it has been tried on staging: **nothing deletes an account yet**
 | Devices, sign-ins, the account lock, the list of rooms | `RegistryRoom` `acct1/{user}` | its name; goes last |
 | The account, and workspaces nobody else is in | WorkOS | the person's id |
 
-A workspace with other members stays, with their data in it. If the person is its only admin, another
-member becomes one first.
+A workspace with other members stays, with their data in it. If the person is its only admin, the
+member who has been in it longest becomes one first. An invitation nobody accepted isn't a member.
+
+What stays: the mark that the account is deleted (a random id and two dates, in a room named after a
+hash of the user's id), for good, so that nothing of it can come back; the parameters of the work,
+which hold the user's id, for a month; and what Cloudflare can restore of a room's storage, for up to
+30 days.
 
 ## 3. The list of rooms
 
@@ -78,18 +84,35 @@ npx wrangler secret delete MAINTENANCE_KEY          # closes the route again
 It ends with **Ready** and exit code 0 only when nothing is left to do. That has to have happened once
 before deleting is turned on there.
 
-## 5. Order of work
+## 5. How it runs
+
+[account-deletion.ts](../../edge/src/account-deletion.ts). `POST /account/deletion` with the words
+`delete my account` starts it, from a person's own sign-in (never a machine's token) that WorkOS says
+began less than ten minutes ago. The page gets such a sign-in with `max_age=0`. The answer is a random
+id; `GET /account/deletion/{id}` says `running`, `done` or `failed` to whoever has it, since no sign-in
+works by then.
+
+The work is a Workflow, so it survives restarts, and each step can run again:
+
+1. **The mark** goes into the directory room, and every sign-in ends. Every request, token refresh and
+   open socket asks that room about its sign-in, a machine's token too, and hears that it has ended.
+   Such an answer counts for a minute, so the work waits two before it deletes anything.
+2. The bot's and the webhooks' rows; every room on the list, then the ones found by name; tool output.
+   A room closes its sockets, and deletes its alarm, its storage and its backup, in that order.
+3. Workspaces and the user, at WorkOS.
+4. The rooms once more, for a backup that was being written the moment its room was emptied, and the
+   directory room, down to the mark.
+
+A step that fails is tried again for about a week. After that the page says `failed`; find the
+instance with `npx wrangler workflows instances list halterio-account-delete`, and once the cause is
+gone, `npx wrangler workflows instances restart halterio-account-delete <id>` runs it from the start.
+
+## 6. Order of work
 
 1. **The list of rooms** (§3, §4). In place.
-2. **One deletion, from start to end**: a fresh sign-in starts it; a machine's token never can. It ends
-   every sign-in, and leaves a lasting mark that the account is deleted, so that an access token that
-   still counts, or a computer that comes back, can't make its data again. It remembers what is done
-   and goes on after a failure.
-3. **Rooms, backups, tool output, tickets, bot, webhooks.** A room's alarm goes before its data, or it
-   would write the backup again.
-4. **Cloud**: machines first, as the person chose, while the connection still works. If the provider
+2. **The deletion** (§5) of everything but Cloud. In place, switched off.
+3. **Cloud**: machines first, as the person chose, while the connection still works. If the provider
    refuses, deleting goes on and names what is left there. Then running workflows, the Cloud account,
    its index rows, the vault.
-5. **WorkOS**: memberships, admins, empty workspaces, and the account last.
-6. **The page, the rows in the apps, the privacy policy**, and a trial on staging with a real account:
-   every store in §2 is checked to be empty.
+4. **The page, the rows in the apps, the privacy policy**, and a trial on staging with a real account:
+   every store in §2 is checked to be empty. Then `ACCOUNT_DELETION` goes `on`.

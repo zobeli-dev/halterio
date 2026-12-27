@@ -51,6 +51,10 @@
  *   GET|POST /account/devices, POST /account/devices/:id/{revoke,approve},
  *   POST /account/lock[/decline] — user bearer (account-route.ts, account-lock-routes.ts)
  *
+ * Deleting an account (account-deletion.ts; 404 unless ACCOUNT_DELETION=on):
+ *   POST /account/deletion {confirm} — user bearer, just signed in
+ *   GET  /account/deletion/:id — pre-bearer (no sign-in is left by then)
+ *
  * The Halterio bot (src/bot/routes.ts; 404 unless BOT_INTAKE=on):
  *   POST /bot/{linear,github}/webhook, GET /bot/linear/callback,
  *   POST /bot/tasks/:id/{events,ack}    — pre-bearer (signed / reply token)
@@ -90,6 +94,7 @@ import {
 } from "./cloud/routes";
 import { runCloudCron } from "./cloud/cron";
 import { handleHookPublicRoute } from "./cloud/hook-routes";
+import { AccountDeletionWorkflow, deletionRoute, deletionStatusRoute } from "./account-deletion";
 import { maintenanceRoute } from "./owned-rooms";
 import { fakeCloud } from "./cloud/providers/fake";
 import { fakeSignInPage, handleProviderCallback } from "./cloud/provider-routes";
@@ -101,7 +106,7 @@ import { handleVaultRoute } from "./vault-routes";
 import installSh from "./install.sh";
 
 export { SessionRoom, DeviceRoom, RegistryRoom, ChatRoom, PreviewRoom, CloudAccount, CloudIndex, BotIndex };
-export { ProvisionWorkflow, WakeWorkflow, SleepWorkflow, DeleteWorkflow, ComputerWorkflow, SandboxWorkflow };
+export { ProvisionWorkflow, WakeWorkflow, SleepWorkflow, DeleteWorkflow, ComputerWorkflow, SandboxWorkflow, AccountDeletionWorkflow };
 
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -152,6 +157,9 @@ export default {
     }
     const runnerRouted = await handleRunnerPublicRoute(request, env, url);
     if (runnerRouted) return runnerRouted;
+    // How far deleting an account is (pre-bearer; 404 unless ACCOUNT_DELETION=on).
+    const deletionStatus = await deletionStatusRoute(request, env, url);
+    if (deletionStatus) return deletionStatus;
     // The owner's upkeep (pre-bearer: its own key; 404 unless that is set).
     const maintained = await maintenanceRoute(request, env, url);
     if (maintained) return maintained;
@@ -184,6 +192,8 @@ export default {
     const ticketed = await ticketRoute(request, env, auth, url);
     if (ticketed) return ticketed;
 
+    const deletion = await deletionRoute(request, env, auth, url);
+    if (deletion) return deletion;
     const accountRouted = accountRoute(request, env, auth, url);
     if (accountRouted) return accountRouted;
     const botRouted = await handleBotRoute(request, env, auth, url);

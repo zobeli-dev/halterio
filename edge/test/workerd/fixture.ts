@@ -11,6 +11,8 @@ import {
 } from "../../src/cloud/routes";
 import { handleHookPublicRoute } from "../../src/cloud/hook-routes";
 import { maintenanceRoute } from "../../src/owned-rooms";
+import { deletionRoute, deletionStatusRoute } from "../../src/account-deletion";
+export { AccountDeletionWorkflow } from "../../src/account-deletion";
 import { fakeSignInPage, handleProviderCallback } from "../../src/cloud/provider-routes";
 import { handleBotPublicRoute, handleBotRoute } from "../../src/bot/routes";
 import type { Env } from "../../src/env";
@@ -248,6 +250,8 @@ export default {
     // on so the Durable Objects' alarms hand calls over: vitest.workerd.config.ts.)
     const hooksEnv: Env =
       request.headers.get("x-test-hooks-intake") === "on" ? { ...env, HOOKS_INTAKE: "on" } : { ...env, HOOKS_INTAKE: undefined };
+    const deletionStatus = await deletionStatusRoute(request, env, url);
+    if (deletionStatus) return deletionStatus;
     const maintained = await maintenanceRoute(request, env, url);
     if (maintained) return maintained;
     const hook = await handleHookPublicRoute(request, hooksEnv, url);
@@ -263,6 +267,8 @@ export default {
     if (refused) return json({ error: "forbidden", message: refused }, 403);
     const ticketed = await ticketRoute(request, env, auth, url);
     if (ticketed) return ticketed;
+    const deletion = await deletionRoute(request, env, auth, url);
+    if (deletion) return deletion;
     const account = accountRoute(request, env, auth, url);
     if (account) return account;
     const bot = await handleBotRoute(request, botEnv, auth, url);

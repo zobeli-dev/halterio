@@ -34,6 +34,10 @@ const SWEEP_MS = 15_000;
 /** What a socket of an ended sign-in is closed with. */
 export const SIGNED_OUT_CLOSE = 4401;
 
+/** What a machine's token is asked about as. Nothing ends it but deleting the
+ * account, which ends every sign-in, whatever its name (account-deletion.ts). */
+export const RUNNER_SIGN_IN = "runner";
+
 /** Sign-ins kept per device, the newest first. */
 export const MAX_SESSIONS_PER_DEVICE = 8;
 /** An ended sign-in is remembered this long: far past any token of it. */
@@ -69,6 +73,11 @@ export class SessionStore {
       deviceId,
       MAX_SESSIONS_PER_DEVICE
     );
+  }
+
+  /** Every sign-in some device used. */
+  all(): string[] {
+    return [...this.sql.exec<{ sid: string }>("SELECT DISTINCT sid FROM device_sessions")].map((r) => r.sid);
   }
 
   /** The sign-ins `deviceId` used. */

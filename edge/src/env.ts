@@ -4,6 +4,7 @@ import type { CloudIndex } from "./cloud/cloud-index";
 import type { BotIndex } from "./bot/bot-index";
 import type { ComputerParams } from "./cloud/computers";
 import type { SandboxParams } from "./cloud/sandboxes";
+import type { DeletionParams } from "./account-deletion";
 
 export interface Env {
   SESSION_ROOMS: DurableObjectNamespace;
@@ -99,6 +100,11 @@ export interface Env {
   /** ES256 JWK (JSON) pair for runner JWTs (secrets). */
   RUNNER_JWT_PRIVATE_KEY?: string;
   RUNNER_JWT_PUBLIC_KEY?: string;
+  /** `on` lets people delete their account (account-deletion.ts). Unset or
+   * anything else ⇒ 404. Off until every step of
+   * docs/design/account-deletion.md §6 is and has run on staging. */
+  ACCOUNT_DELETION?: string;
+  ACCOUNT_DELETE?: Workflow<DeletionParams>;
   /** Opens `POST /maintenance/rooms` to its bearer (owned-rooms.ts; secret, 32
    * characters or more), for scripts/owned-rooms.mjs. Unset ⇒ 404. Set it for
    * a sweep, then delete it. */

@@ -193,7 +193,10 @@ export class SessionRoom implements DurableObject {
     this.ctx = ctx;
     this.env = env;
     this.sessions = new SessionWatch(ctx, env);
-    this.listing = new RoomListing(ctx, env, "session");
+    this.listing = new RoomListing(ctx, env, "session", () => {
+      const chatId = this.getMeta("chatId");
+      return chatId ? [`backup/${chatId}/latest.loro`] : [];
+    });
     ensureUpdateLog(ctx.storage.sql);
     ctx.storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"

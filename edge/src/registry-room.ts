@@ -30,6 +30,7 @@ import { approvedIds, parseLockRecord } from "./account-lock";
 import { approveDevice, revokeDevice, setLock, type LockOutcome } from "./account-lock-routes";
 import { ticketRoomRoute } from "./tickets";
 import { readBody, readJsonBody } from "./http";
+import { deletionRoomRoute } from "./deletion-mark";
 import { OwnedRooms, RoomListing, parseOwnedRoom } from "./owned-rooms";
 import { revokeSession } from "./workos";
 
@@ -134,7 +135,7 @@ export class RegistryRoom implements DurableObject {
     this.ctx = ctx;
     this.env = env;
     this.sessions = new SessionWatch(ctx, env);
-    this.listing = new RoomListing(ctx, env, "registry");
+    this.listing = new RoomListing(ctx, env, "registry", () => [this.backupKey()]);
     ctx.storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS rows (kind TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL, deleted INTEGER NOT NULL, del_hlc TEXT, fields TEXT NOT NULL, clocks TEXT NOT NULL, PRIMARY KEY (kind, id))"
     );
@@ -151,6 +152,10 @@ export class RegistryRoom implements DurableObject {
     // pong is runtime-answered and proves nothing about this DO's health.
     // Clients judge liveness by probe frames (crates/sync/src/registry.rs).
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+
+  private backupKey(): string {
+    return `backup/registry/${this.ctx.id.toString()}/latest.json`;
   }
 
   // ── meta helpers ──────────────────────────────────────────────────────────
@@ -593,11 +598,18 @@ export class RegistryRoom implements DurableObject {
     // though its access token lives on for minutes: a removed device can't
     // use them to put itself back under another name.
     const sid = request.headers.get(SESSION_HEADER) ?? "";
+    const sub = url.pathname.slice("/account-devices".length);
     this.tellWorkos(signIns);
+    const deletion = await deletionRoomRoute(sub, request, {
+      storage: this.ctx.storage,
+      rooms: (limit, after) => new OwnedRooms(this.ctx.storage.sql).page(limit, after),
+      orgs: () => directory.orgs(),
+      endSignIns: () => this.endSignIns(directory, signIns, userId, signIns.all())
+    });
+    if (deletion) return deletion;
     if (sid !== "" && signIns.ended(sid)) return json({ error: "signed_out", message: "This sign-in has ended. Sign in again." }, 401);
     const org = url.searchParams.get("org");
     if (org) directory.noteOrg(org, Date.now());
-    const sub = url.pathname.slice("/account-devices".length);
     // Internal, as the `system-` routes are: a room asks about a socket's
     // sign-in (ended-sessions.ts), or the Worker ends the caller's.
     if (sub === "/session" && request.method === "POST") {
@@ -1067,7 +1079,7 @@ export class RegistryRoom implements DurableObject {
     if (seq > Number(this.getMeta("backupSeq") ?? "0")) {
       const rows = this.rowsSince(0);
       await this.env.BLOBS.put(
-        `backup/registry/${this.ctx.id.toString()}/latest.json`,
+        this.backupKey(),
         JSON.stringify({ seq, at: Date.now(), rows })
       );
       this.setMeta("backupSeq", String(seq));

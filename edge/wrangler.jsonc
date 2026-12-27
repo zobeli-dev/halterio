@@ -78,7 +78,10 @@
     { "name": "halterio-cloud-delete", "binding": "CLOUD_DELETE", "class_name": "DeleteWorkflow" },
     { "name": "halterio-cloud-computer", "binding": "CLOUD_COMPUTER", "class_name": "ComputerWorkflow" },
     // Cloud sandboxes (src/cloud/sandboxes.ts, sandbox-workflow.ts).
-    { "name": "halterio-cloud-sandbox", "binding": "CLOUD_SANDBOX", "class_name": "SandboxWorkflow" }
+    { "name": "halterio-cloud-sandbox", "binding": "CLOUD_SANDBOX", "class_name": "SandboxWorkflow" },
+    // Deleting an account (src/account-deletion.ts), off without the var
+    // ACCOUNT_DELETION.
+    { "name": "halterio-account-delete", "binding": "ACCOUNT_DELETE", "class_name": "AccountDeletionWorkflow" }
   ],
   // The credential vault (edge/vault, deployed by its own job BEFORE this
   // worker: a service binding to a missing worker fails the deploy). It has
@@ -203,7 +206,8 @@
         { "name": "halterio-staging-cloud-sleep", "binding": "CLOUD_SLEEP", "class_name": "SleepWorkflow" },
         { "name": "halterio-staging-cloud-delete", "binding": "CLOUD_DELETE", "class_name": "DeleteWorkflow" },
         { "name": "halterio-staging-cloud-computer", "binding": "CLOUD_COMPUTER", "class_name": "ComputerWorkflow" },
-        { "name": "halterio-staging-cloud-sandbox", "binding": "CLOUD_SANDBOX", "class_name": "SandboxWorkflow" }
+        { "name": "halterio-staging-cloud-sandbox", "binding": "CLOUD_SANDBOX", "class_name": "SandboxWorkflow" },
+        { "name": "halterio-staging-account-delete", "binding": "ACCOUNT_DELETE", "class_name": "AccountDeletionWorkflow" }
       ],
       "services": [{ "binding": "VAULT", "service": "halterio-vault-staging", "entrypoint": "VaultApi" }],
       "triggers": { "crons": ["17 * * * *"] },

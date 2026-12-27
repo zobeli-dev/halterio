@@ -96,13 +96,17 @@ export class ChatRoom implements DurableObject {
     this.ctx = ctx;
     this.env = env;
     this.sessions = new SessionWatch(ctx, env);
-    this.listing = new RoomListing(ctx, env, "chat");
+    this.listing = new RoomListing(ctx, env, "chat", () => [this.backupKey()]);
     ensureChatLog(ctx.storage.sql);
     ensureChatWakes(ctx.storage.sql);
     this.blobs = createBlobStore(ctx.storage.sql);
     // Runtime-answered keepalive; proves nothing about this DO's health.
     // Clients judge liveness by probe frames (same caveat as RegistryRoom).
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+
+  private backupKey(): string {
+    return `backup/chat2/${this.ctx.id.toString()}/latest.json`;
   }
 
   /** `userId` has this room, or takes it when nobody does yet. */
@@ -687,7 +691,7 @@ export class ChatRoom implements DurableObject {
       const checkpoint = this.blobs.get(CHECKPOINT_BLOB);
       const frontier = this.blobs.get(FRONTIER_BLOB);
       await this.env.BLOBS.put(
-        `backup/chat2/${this.ctx.id.toString()}/latest.json`,
+        this.backupKey(),
         JSON.stringify({
           at: Date.now(),
           ...logStats(sql),
