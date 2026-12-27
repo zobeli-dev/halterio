@@ -1,14 +1,14 @@
 // scripts/owned-rooms.mjs against a small Cloudflare and a small edge.
 import { describe, expect, it } from "vitest";
 // @ts-expect-error a plain script
-import { sweep } from "../../scripts/owned-rooms.mjs";
+import { leftToDo, sweep } from "../../scripts/owned-rooms.mjs";
 
 type Report = Record<string, Record<"listed" | "unlisted" | "none" | "failed", string[]>>;
 const ACCOUNT = "the-account";
 
 /** `rooms` by namespace id; the edge knows an owner for ids that start with
  * "own", and lists them when asked to write. */
-const world = (rooms: Record<string, { id: string; hasStoredData: boolean }[]>) => {
+const world = (rooms: Record<string, { id: string; hasStoredData?: boolean }[]>) => {
   const listed = new Set<string>();
   const calls: { url: string; auth: string | null; body?: { kind: string; ids: string[]; write: boolean } }[] = [];
   let busy = 0;
@@ -28,7 +28,7 @@ const world = (rooms: Record<string, { id: string; hasStoredData: boolean }[]>) 
     const [, namespace, objects] = /\/accounts\/the-account\/workers\/durable_objects\/namespaces(?:\/([^/]+)\/(objects))?$/.exec(at.pathname)!;
     if (!objects) {
       const others = Array.from({ length: 100 }, (_, i) => ({ id: `other-${i}`, class: "ChatRoom", script: "someone-else" }));
-      const ours = ["ChatRoom", "SessionRoom", "DeviceRoom", "BotIndex"].map((name) => ({ id: `ns-${name}`, class: name, script: "halterio-edge" }));
+      const ours = [...CLASS_NAMES, "BotIndex"].map((name) => ({ id: `ns-${name}`, class: name, script: "halterio-edge" }));
       return Response.json({ result: at.searchParams.get("page") === "1" ? others : ours });
     }
     // Two objects a page, whatever was asked for.
@@ -41,17 +41,20 @@ const world = (rooms: Record<string, { id: string; hasStoredData: boolean }[]>) 
   return { calls, run, listed, beBusy: (times: number) => void (busy = times) };
 };
 const room = (id: string, hasStoredData = true) => ({ id, hasStoredData });
+const CLASS_NAMES = ["ChatRoom", "SessionRoom", "DeviceRoom", "RegistryRoom", "PreviewRoom"];
+const NOTHING = { listed: [], unlisted: [], none: [], failed: [] };
 
 describe("owned-rooms.mjs", () => {
   it("reads every page, skips empty rooms, and writes only when told to", async () => {
     const w = world({
-      "ns-ChatRoom": [room("own-1"), room("empty", false), room("own-2"), room("lost-1"), room("own-3")],
+      // Cloudflare doesn't always say whether an object stores anything.
+      "ns-ChatRoom": [room("own-1"), room("empty", false), { id: "own-2" }, room("lost-1"), room("own-3")],
       "ns-DeviceRoom": [room("own-4")]
     });
     const look = await w.run(false);
     expect(look.chat).toEqual({ listed: [], unlisted: ["own-1", "own-2", "own-3"], none: ["lost-1"], failed: [] });
     expect(look.device!.unlisted).toEqual(["own-4"]);
-    expect(look.session).toEqual({ listed: [], unlisted: [], none: [], failed: [] });
+    for (const kind of ["session", "registry", "preview"]) expect(look[kind]).toEqual(NOTHING);
     expect(w.listed.size).toBe(0);
     const done = await w.run(true);
     expect(done.chat!.listed).toEqual(["own-1", "own-2", "own-3"]);
@@ -71,7 +74,7 @@ describe("owned-rooms.mjs", () => {
           const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
           if (body) expect(body.ids.length).toBeLessThanOrEqual(50);
           if (body) return Response.json({ rooms: body.ids.map((id: string) => ({ id, ownership: "listed" })) });
-          return Response.json({ result: url.includes("/objects") ? [] : ["ChatRoom", "SessionRoom", "DeviceRoom"].map((name) => ({ id: `ns-${name}`, class: name, script: "halterio-edge" })) });
+          return Response.json({ result: url.includes("/objects") ? [] : CLASS_NAMES.map((name) => ({ id: `ns-${name}`, class: name, script: "halterio-edge" })) });
         },
         sleep: async () => undefined, log: () => undefined, token: "t", account: ACCOUNT, key: "k"
       },
@@ -79,6 +82,19 @@ describe("owned-rooms.mjs", () => {
     );
     expect(report.chat!.listed).toHaveLength(120);
     expect(w.calls).toEqual([]);
+  });
+
+  it("is ready only when nothing is left to look at", () => {
+    const report = { chat: NOTHING, session: NOTHING, device: NOTHING, registry: NOTHING, preview: NOTHING };
+    expect(leftToDo(report)).toEqual([]);
+    expect(leftToDo({ ...report, preview: { ...NOTHING, unlisted: ["a"] } })).toEqual([expect.stringContaining("1 rooms aren't on")]);
+    expect(leftToDo({ ...report, chat: { ...NOTHING, failed: ["a"] } })).toEqual([expect.stringContaining("run it again")]);
+    // Directories and ticket rooms are of the registry's class: no owner to know.
+    expect(leftToDo({ ...report, registry: { ...NOTHING, none: ["a", "b"] } })).toEqual([]);
+    const lost = { ...report, chat: { ...NOTHING, none: ["a", "b"] }, device: { ...NOTHING, none: ["c"] } };
+    expect(leftToDo(lost)).toEqual([expect.stringContaining("--ownerless 3")]);
+    expect(leftToDo(lost, 2)).toHaveLength(1);
+    expect(leftToDo(lost, 3)).toEqual([]);
   });
 
   it("waits out a busy moment, and stops on an unknown Worker", async () => {

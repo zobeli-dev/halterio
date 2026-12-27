@@ -23,8 +23,8 @@ const sorted = (rooms: OwnedRoom[]) => rooms.map((r) => `${r.kind}/${r.id}`).sor
 /** The list once it holds `want` (a room adds itself in the background). */
 const expectList = (user: string, want: OwnedRoom[]) => vi.waitFor(async () => expect(sorted(await listOf(user))).toEqual(sorted(want)));
 
-const open = async (path: string, user: string) => {
-  const res = await SELF.fetch(`https://edge.test${path}`, { headers: { ...bearer(user), upgrade: "websocket" } });
+const open = async (path: string, user: string, org?: string) => {
+  const res = await SELF.fetch(`https://edge.test${path}`, { headers: { ...bearer(user, org), upgrade: "websocket" } });
   expect(res.status, path).toBe(101);
   res.webSocket!.accept();
   return res.webSocket!;
@@ -79,6 +79,22 @@ describe("a person's list of rooms", () => {
     await expectList(u, [room("chat", `chat2/${chat}`)]);
   });
 
+  it("leaves a trace for the sweep when it fails and nobody comes back", async () => {
+    const [u, org] = [newUser(), newId()];
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await inRoom("registry", `acct1/${u}`, (state) => void state.storage.sql.exec("CREATE VIEW owned_rooms AS SELECT '' AS kind, '' AS id"));
+    const sockets = [await open(`/registry/${org}/ws?device=d1`, u, org), await open(`/preview/${org}/ws?device=d1`, u, org)];
+    await vi.waitFor(() => expect(warned).toHaveBeenCalledTimes(2));
+    await inRoom("registry", `acct1/${u}`, (state) => void state.storage.sql.exec("DROP VIEW owned_rooms"));
+    for (const ws of sockets) ws.close();
+    const mine = [room("registry", `reg1/${org}/${u}`), room("preview", `preview1/${org}/${u}`)];
+    for (const { kind, id } of mine) {
+      expect((await ownership(kind, [id])).ownership).toEqual(["unlisted"]);
+      expect((await ownership(kind, [id], true)).ownership).toEqual(["listed"]);
+    }
+    expect(sorted(await listOf(u))).toEqual(sorted(mine));
+  });
+
   it("is read in pages, in one order", async () => {
     const u = newUser();
     const all: OwnedRoom[] = [];
@@ -131,6 +147,13 @@ describe("the sweep for older rooms", () => {
     expect((await ownership("chat", chats)).ownership).toEqual(["listed", "none"]);
   });
 
+  it("knows no owner for a directory or a ticket room", async () => {
+    const u = newUser();
+    expect((await SELF.fetch("https://edge.test/account/devices", { headers: bearer(u) })).status).toBe(200);
+    expect((await ownership("registry", [room("registry", `acct1/${u}`).id], true)).ownership).toEqual(["none"]);
+    expect(await listOf(u)).toEqual([]);
+  });
+
   it("says which ids it couldn't ask", async () => {
     const elsewhere = room("device", `d2/${newId()}`).id;
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -141,7 +164,7 @@ describe("the sweep for older rooms", () => {
     const ids = [room("chat", `chat2/${newId()}`).id];
     expect((await sweep({ kind: "chat", ids }, "wrong")).status).toBe(401);
     expect((await sweep(undefined, KEY, "GET")).status).toBe(405);
-    for (const body of [{ kind: "chat" }, { kind: "chat", ids: [] }, { kind: "registry", ids }, { kind: "chat", ids: Array(101).fill(ids[0]) }, null]) {
+    for (const body of [{ kind: "chat" }, { kind: "chat", ids: [] }, { kind: "cloud", ids }, { kind: "chat", ids: Array(101).fill(ids[0]) }, null]) {
       expect((await sweep(body)).status, JSON.stringify(body)?.slice(0, 60)).toBe(400);
     }
     for (const key of [undefined, "", "short"]) {

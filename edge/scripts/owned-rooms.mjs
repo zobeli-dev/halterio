@@ -1,17 +1,21 @@
 // Puts the rooms from before src/owned-rooms.ts on their owners' lists, and
-// says which ones nobody owns (docs/design/account-deletion.md §4).
+// says which ones know no owner (docs/design/account-deletion.md §4).
 //
-//   node scripts/owned-rooms.mjs --script <worker name> --url <edge address> [--write] [--ids]
+//   node scripts/owned-rooms.mjs --script <worker name> --url <edge address> [--write] [--ids] [--ownerless <n>]
 //
-// Reads only, unless --write. --ids also prints the ids it counts as nobody's
-// or couldn't ask. Environment:
+// Reads only, unless --write. --ids also prints the ids of the rooms without
+// an owner and of those it couldn't ask. --ownerless: that many chat, session
+// and device rooms without an owner have been looked at. It ends with 0 only
+// when nothing is left to do. Environment:
 //   CLOUDFLARE_API_TOKEN   may read Workers scripts (lists the rooms)
 //   CLOUDFLARE_ACCOUNT_ID  the account the Worker runs in
 //   MAINTENANCE_KEY        the Worker's secret of that name
 import { pathToFileURL } from "node:url";
 
 /** Durable Object class → the edge's name for that kind of room. */
-export const CLASSES = { ChatRoom: "chat", SessionRoom: "session", DeviceRoom: "device" };
+export const CLASSES = { ChatRoom: "chat", SessionRoom: "session", DeviceRoom: "device", RegistryRoom: "registry", PreviewRoom: "preview" };
+/** The kinds a room of which has always known its owner. */
+const NAMES_ITS_OWNER = ["chat", "session", "device"];
 const BATCH = 50;
 const TRIES = 4;
 
@@ -40,12 +44,13 @@ export const namespacesOf = async (deps, script) => {
   }
 };
 
-/** Every object of a namespace that stores something, a page at a time. */
+/** Every object of a namespace that may store something, a page at a time:
+ * Cloudflare doesn't always say. */
 export async function* storedObjects(deps, namespace) {
   let cursor = "";
   do {
     const page = await cloudflare(deps, `/${namespace}/objects?limit=1000${cursor && `&cursor=${encodeURIComponent(cursor)}`}`, "listing the rooms");
-    yield page.result.filter((object) => object.hasStoredData).map((object) => object.id);
+    yield page.result.filter((object) => object.hasStoredData !== false).map((object) => object.id);
     cursor = page.result_info?.cursor ?? "";
   } while (cursor !== "");
 }
@@ -79,6 +84,18 @@ export const sweep = async (deps, { script, url, write }) => {
   return report;
 };
 
+/** What still has to happen before accounts may be deleted there, one line
+ * each. `ownerless`: how many rooms without an owner somebody has looked at. */
+export const leftToDo = (report, ownerless = 0) => {
+  const count = (states, kinds = Object.keys(report)) => kinds.reduce((sum, kind) => sum + states.reduce((n, state) => n + report[kind][state].length, 0), 0);
+  const [failed, unlisted, none] = [count(["failed"]), count(["unlisted"]), count(["none"], NAMES_ITS_OWNER)];
+  return [
+    ...(failed > 0 ? [`${failed} rooms couldn't be asked: run it again.`] : []),
+    ...(unlisted > 0 ? [`${unlisted} rooms aren't on their owner's list: run it with --write.`] : []),
+    ...(none > ownerless ? [`${none} chat, session and device rooms know no owner: look at them (--ids), then pass --ownerless ${none}.`] : [])
+  ];
+};
+
 const main = async () => {
   const args = process.argv.slice(2);
   const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
@@ -86,19 +103,18 @@ const main = async () => {
   const script = option("--script");
   const url = option("--url")?.replace(/\/+$/, "");
   if (!script || !url || !token || !account || !key) {
-    console.error("usage: node scripts/owned-rooms.mjs --script <worker name> --url <edge address> [--write] [--ids]");
+    console.error("usage: node scripts/owned-rooms.mjs --script <worker name> --url <edge address> [--write] [--ids] [--ownerless <n>]");
     console.error("with CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID and MAINTENANCE_KEY in the environment");
     process.exit(2);
   }
   const write = args.includes("--write");
   const report = await sweep({ fetch, sleep, log: console.log, token, account, key }, { script, url, write });
-  let left = 0;
-  for (const [kind, found] of Object.entries(report)) {
-    left += found.failed.length + found.unlisted.length;
-    if (args.includes("--ids")) for (const state of ["none", "failed"]) for (const id of found[state]) console.log(kind, state, id);
+  if (args.includes("--ids")) {
+    for (const [kind, found] of Object.entries(report)) for (const state of ["none", "failed"]) for (const id of found[state]) console.log(kind, state, id);
   }
-  if (left > 0) console.log(write ? `${left} rooms are still missing: run it again.` : `${left} rooms to list: run it with --write.`);
-  process.exit(write && left > 0 ? 1 : 0);
+  const left = leftToDo(report, Number(option("--ownerless") ?? 0) || 0);
+  console.log(left.length > 0 ? `NOT READY\n${left.join("\n")}` : "Ready: every room that knows its owner is on their list.");
+  process.exit(left.length > 0 ? 1 : 0);
 };
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) await main();

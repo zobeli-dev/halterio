@@ -295,6 +295,8 @@ export class RegistryRoom implements DurableObject {
     if (url.pathname.startsWith("/tickets/")) {
       return (await ticketRoomRoute(this.ctx.storage.sql, request, url)) ?? json({ error: "not found" }, 404);
     }
+    const asked = await this.listing.route(request, url);
+    if (asked) return asked;
     const userId = request.headers.get(AUTH_USER_HEADER);
     if (!userId) return json({ error: "unauthenticated" }, 401);
     const runner = request.headers.get(RUNNER_DEVICE_HEADER) || undefined;

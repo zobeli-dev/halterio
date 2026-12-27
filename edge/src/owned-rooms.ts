@@ -7,7 +7,8 @@
  * object id: deleting an account goes through the list.
  *
  * Rooms from before this list add themselves when they are next used.
- * scripts/owned-rooms.mjs finds the rest, through [`maintenanceRoute`].
+ * scripts/owned-rooms.mjs finds the rest, and any whose adding failed,
+ * through [`maintenanceRoute`].
  */
 import { AUTH_USER_HEADER, type Env } from "./env";
 import { json, readJsonBody } from "./http";
@@ -16,14 +17,16 @@ import { json, readJsonBody } from "./http";
  * nothing remembers the workspaces a person has left. */
 export const ROOM_KINDS = ["chat", "session", "device", "registry", "preview"] as const;
 export type RoomKind = (typeof ROOM_KINDS)[number];
-/** The kinds whose rooms know their owner without a caller to go by. */
-const SWEEPABLE: readonly RoomKind[] = ["chat", "session", "device"];
-
 const OBJECT_ID_RE = /^[0-9a-f]{64}$/;
 /** After a failure, how long a room waits before it tries again. */
 const RETRY_MS = 60_000;
-/** Kept outside `meta`, which an operator's reset empties. */
-const LISTED_KEY = "listedFor";
+/** Whose room this is, and whether their list has it. Kept outside `meta`,
+ * which an operator's reset empties. */
+const LISTING_KEY = "listing";
+interface Listing {
+  readonly owner: string;
+  readonly listed: boolean;
+}
 const LIST_PATH = "/account-devices/rooms";
 const OWNER_PATH = "/owner";
 
@@ -66,8 +69,8 @@ export const parseOwnedRoom = (body: unknown): OwnedRoom | undefined => {
   return { kind: kind as RoomKind, id };
 };
 
-/** What a room says about itself: nobody has it, its owner's list names it,
- * or doesn't yet. Never who the owner is. */
+/** What a room says about itself: it knows no owner, its owner's list names
+ * it, or doesn't yet. Never who the owner is. */
 export type Ownership = "none" | "listed" | "unlisted";
 
 /** A room's side: it adds itself to its owner's list. */
@@ -90,20 +93,22 @@ export class RoomListing {
   }
 
   /** `POST /owner` ([`maintenanceRoute`] only: a request from outside always
-   * carries its caller, and those get no answer here). */
-  async route(request: Request, url: URL, knownOwner: () => string | undefined): Promise<Response | undefined> {
+   * carries its caller, and those get no answer here). `knownOwner`: whom the
+   * room itself names, for one nobody has used since the list. */
+  async route(request: Request, url: URL, knownOwner: () => string | undefined = () => undefined): Promise<Response | undefined> {
     if (url.pathname !== OWNER_PATH || request.headers.has(AUTH_USER_HEADER)) return undefined;
-    const owner = knownOwner();
+    const kept = await this.kept();
+    const owner = knownOwner() ?? kept?.owner;
     let ownership: Ownership = "none";
     if (owner) {
-      const listed = url.searchParams.get("write") === "1" ? await this.list(owner) : await this.isListed(owner);
+      const listed = (kept?.listed && kept.owner === owner) || (url.searchParams.get("write") === "1" && (await this.list(owner)));
       ownership = listed ? "listed" : "unlisted";
     }
     return json({ ownership });
   }
 
-  private async isListed(owner: string): Promise<boolean> {
-    return (await this.ctx.storage.get(LISTED_KEY)) === owner;
+  private kept(): Promise<Listing | undefined> {
+    return this.ctx.storage.get<Listing>(LISTING_KEY);
   }
 
   private list(owner: string): Promise<boolean> {
@@ -118,7 +123,11 @@ export class RoomListing {
   }
 
   private async add(owner: string): Promise<boolean> {
-    if (!(await this.isListed(owner))) {
+    const kept = await this.kept();
+    if (!kept?.listed || kept.owner !== owner) {
+      // First that it is theirs: if the rest fails and nobody comes back, the
+      // sweep still finds it.
+      await this.ctx.storage.put(LISTING_KEY, { owner, listed: false } satisfies Listing);
       const ns = this.env.REGISTRY_ROOMS;
       const res = await ns.get(ns.idFromName(`acct1/${owner}`)).fetch(`https://registry${LIST_PATH}`, {
         method: "POST",
@@ -126,7 +135,7 @@ export class RoomListing {
         body: JSON.stringify({ kind: this.kind, id: this.ctx.id.toString() })
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      await this.ctx.storage.put(LISTED_KEY, owner);
+      await this.ctx.storage.put(LISTING_KEY, { owner, listed: true } satisfies Listing);
     }
     this.done = true;
     return true;
@@ -158,9 +167,8 @@ export const maintenanceRoute = async (request: Request, env: Env, url: URL): Pr
   const body = (await readJsonBody(request, 16_384)) as { kind?: unknown; ids?: unknown; write?: unknown } | undefined;
   const kind = body?.kind as RoomKind;
   const ids = body?.ids;
-  if (!SWEEPABLE.includes(kind) || !Array.isArray(ids) || ids.length === 0 || ids.length > MAX_SWEEP) return json({ error: "bad_request" }, 400);
-  const namespaces: Partial<Record<RoomKind, DurableObjectNamespace>> = { chat: env.CHAT_ROOMS, session: env.SESSION_ROOMS, device: env.DEVICE_ROOMS };
-  const ns = namespaces[kind]!;
+  if (!ROOM_KINDS.includes(kind) || !Array.isArray(ids) || ids.length === 0 || ids.length > MAX_SWEEP) return json({ error: "bad_request" }, 400);
+  const ns = { chat: env.CHAT_ROOMS, session: env.SESSION_ROOMS, device: env.DEVICE_ROOMS, registry: env.REGISTRY_ROOMS, preview: env.PREVIEW_ROOMS }[kind];
   const rooms = await Promise.all(
     (ids as unknown[]).map(async (id): Promise<{ id: unknown; ownership: Ownership | "failed" }> => {
       try {

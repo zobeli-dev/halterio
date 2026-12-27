@@ -65,6 +65,8 @@ export class PreviewRoom {
     state.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
   async fetch(request: Request): Promise<Response> {
+    const asked = await this.listing.route(request, new URL(request.url));
+    if (asked) return asked;
     const userId = request.headers.get(AUTH_USER_HEADER);
     if (!userId) return new Response("Unauthorized", { status: 401 });
     const ended = await this.sessions.route(request, new URL(request.url));

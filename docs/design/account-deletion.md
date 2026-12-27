@@ -24,10 +24,11 @@ stays off until it has been tried on staging: **nothing deletes an account yet**
 | Chats | `ChatRoom`, backup `backup/chat2/{object id}/` | the list of rooms (§3) |
 | Chats from before `chat2` | `SessionRoom`, backup `backup/{chat id}/` | the list of rooms |
 | Computers' relay rooms, waiting messages | `DeviceRoom` | the list of rooms |
-| Sidebar, projects, push targets, by workspace | `RegistryRoom` `reg1/{org}/{user}`, backup `backup/registry/{object id}/` | the list of rooms |
-| Preview addresses, by workspace | `PreviewRoom` | the list of rooms |
+| Sidebar, projects, push targets, by workspace | `RegistryRoom` `reg1/{org}/{user}`, backup `backup/registry/{object id}/` | the list of rooms, and by name (§3) |
+| Preview addresses, by workspace | `PreviewRoom` `preview1/{org}/{user}` | the list of rooms, and by name |
+| Unused connection tickets | `RegistryRoom` `tkt1/{hash of the user}` | its name |
 | Tool output and changes | R2 `blob/{user}/` | its name |
-| Cloud: computers, sandboxes, connections, use | `CloudAccount` `cloud1/{org}/{user}` | the Cloud index's rows |
+| Cloud: computers, sandboxes, connections, use, settings | `CloudAccount` `cloud1/{org}/{user}` | by name; the Cloud index alone isn't enough, since settings are kept there before anything is made |
 | The bot's links, tasks and app tokens; webhooks | `BotIndex`, `CloudIndex` | the person's rows |
 | Keys and sign-ins kept for Cloud | the vault | the person's id |
 | Devices, sign-ins, the account lock, the list of rooms | `RegistryRoom` `acct1/{user}` | its name; goes last |
@@ -43,13 +44,17 @@ is deleted, while its room and backup stay. So the server had no way to name eve
 
 Now each room keeps itself on a list in its owner's directory room, by its object id
 ([owned-rooms.ts](../../edge/src/owned-rooms.ts)): once, the next time its owner uses it, in the
-background. If that fails, the request goes on, and a later one tries again.
+background. It first notes who its owner is, so that if the rest fails, the request goes on, a later one
+tries again, and the sweep (§4) finds it if nobody comes back.
+
+Rooms named by workspace and person (`reg1`, `preview1`, `cloud1`) are also looked up **by name**, for
+every workspace of the person that WorkOS, their directory room or the Cloud index knows.
 
 ## 4. Rooms from before the list
 
 A room nobody opens again doesn't add itself. `edge/scripts/owned-rooms.mjs` asks Cloudflare for the
-id of every chat, session and device room, and the edge whether each is on its owner's list. It never
-sees who that is. Cloudflare keeps no names of rooms, only these ids, so there is no shorter way.
+id of every room, and the edge whether each is on its owner's list. It never sees who that is.
+Cloudflare keeps no names of rooms, only these ids, so there is no shorter way.
 
 ```bash
 cd edge
@@ -63,14 +68,15 @@ npx wrangler secret delete MAINTENANCE_KEY          # closes the route again
 ```
 
 - **listed**: on its owner's list. **unlisted**: has an owner, and `--write` puts it there.
-- **none**: stores something, but no owner. `--ids` prints these. They need a look before the first
-  deletion on that server: whose they are can't be told from the room.
+- **none**: knows no owner. Among registry and preview rooms that is expected: the directory and ticket
+  rooms are of that class, and a room from before the list doesn't know its own name. Those of
+  workspaces the person is or was in are found by name (§3). A chat, session or device room without
+  an owner needs a look before the first deletion on that server: `--ids` prints them, and
+  `--ownerless <n>` says that this many have been looked at.
 - **failed**: the room couldn't be asked. Run it again.
 
-It has to have run once, with nothing left unlisted or failed, before deleting is turned on there.
-Registry and preview rooms aren't in it: they hold no owner to ask for. Those of workspaces the person
-is in, or that the Cloud index names, are found by name; one of a workspace they left, and never used
-since, isn't found by either.
+It ends with **Ready** and exit code 0 only when nothing is left to do. That has to have happened once
+before deleting is turned on there.
 
 ## 5. Order of work
 
@@ -79,8 +85,8 @@ since, isn't found by either.
    every sign-in, and leaves a lasting mark that the account is deleted, so that an access token that
    still counts, or a computer that comes back, can't make its data again. It remembers what is done
    and goes on after a failure.
-3. **Rooms, backups, tool output, bot, webhooks.** A room's alarm goes before its data, or it would
-   write the backup again.
+3. **Rooms, backups, tool output, tickets, bot, webhooks.** A room's alarm goes before its data, or it
+   would write the backup again.
 4. **Cloud**: machines first, as the person chose, while the connection still works. If the provider
    refuses, deleting goes on and names what is left there. Then running workflows, the Cloud account,
    its index rows, the vault.
