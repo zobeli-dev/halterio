@@ -52,6 +52,8 @@ interface Session {
 
 interface PendingSignIn {
   readonly state: string;
+  /** PKCE: only the browser that started the sign-in can finish it with its code. */
+  readonly verifier: string;
   readonly next: string;
   readonly at: number;
 }
@@ -63,6 +65,10 @@ const dec = new TextDecoder();
 
 const b64url = (bytes: Uint8Array): string => Buffer.from(bytes).toString("base64url");
 const unb64url = (text: string): Uint8Array => new Uint8Array(Buffer.from(text, "base64url"));
+const randomId = (bytes: number): string => b64url(crypto.getRandomValues(new Uint8Array(bytes)));
+
+/** The PKCE `code_challenge` (RFC 7636, S256) that goes with `verifier`. */
+const pkceChallenge = async (verifier: string): Promise<string> => b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(verifier))));
 
 const keys = new Map<string, Promise<CryptoKey>>();
 const keyFor = (secret: string, purpose: string): Promise<CryptoKey> => {
@@ -287,7 +293,7 @@ export const handleAccount = async (request: Request, url: URL, config: AccountC
   const secret = config.secret;
 
   if (path === "/auth/sign-in" && request.method === "GET") {
-    const pending: PendingSignIn = { state: b64url(crypto.getRandomValues(new Uint8Array(24))), next: safeNext(url.searchParams.get("next")), at: Date.now() };
+    const pending: PendingSignIn = { state: randomId(24), verifier: randomId(32), next: safeNext(url.searchParams.get("next")), at: Date.now() };
     const authorize = new URL(`${config.workosBase}/user_management/authorize`);
     authorize.search = new URLSearchParams({
       response_type: "code",
@@ -295,6 +301,8 @@ export const handleAccount = async (request: Request, url: URL, config: AccountC
       redirect_uri: `${config.siteUrl}/auth/callback`,
       provider: "authkit",
       state: pending.state,
+      code_challenge: await pkceChallenge(pending.verifier),
+      code_challenge_method: "S256",
       ...(url.searchParams.get("screen") === "sign-up" ? { screen_hint: "sign-up" } : {}),
     }).toString();
     return redirect(authorize.toString(), [setCookie(config, names.pending, await seal(secret, "pending", pending), PENDING_MS / 1000)], 302);
@@ -305,16 +313,17 @@ export const handleAccount = async (request: Request, url: URL, config: AccountC
     const clear = clearCookie(config, names.pending);
     const code = url.searchParams.get("code");
     const state = url.searchParams.get("state");
-    if (!pending || Date.now() - pending.at > PENDING_MS || !state || state !== pending.state) {
-      return redirect("/account?error=expired", [clear]);
-    }
+    if (!pending?.verifier || Date.now() - pending.at > PENDING_MS) return redirect("/account?error=expired", [clear]);
+    // Another tab started a sign-in since, or this link isn't ours: the
+    // sign-in that is under way goes on.
+    if (!state || state !== pending.state) return redirect("/account?error=expired", []);
     if (!code || url.searchParams.get("error")) return redirect("/account?error=denied", [clear]);
     try {
       const signedIn = await edgeCall<{ user: { id: string; email: string; firstName: string | null; lastName: string | null } } & Tokens>(
         config,
         "POST",
         "/auth/exchange",
-        { body: { code } },
+        { body: { code, codeVerifier: pending.verifier } },
       );
       const name = [signedIn.user.firstName, signedIn.user.lastName].filter(Boolean).join(" ") || undefined;
       let session: Session = {
@@ -331,7 +340,8 @@ export const handleAccount = async (request: Request, url: URL, config: AccountC
       }
       return redirect(pending.next, [clear, ...(await sessionCookies(config, session))]);
     } catch (err) {
-      console.error(`sign-in failed: ${err instanceof Error ? err.message : err}`);
+      // Not the message: it is the sign-in service's, about somebody's sign-in.
+      console.error(`sign-in failed: ${err instanceof EdgeError ? `HTTP ${err.status}` : err instanceof Error ? err.name : "unknown"}`);
       return redirect("/account?error=signin", [clear]);
     }
   }
