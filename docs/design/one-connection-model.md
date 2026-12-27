@@ -202,8 +202,16 @@ still start turns by writing rows.
 
 ## 6. Approving new devices (account lock)
 
+**Signing in is enough.** A device joins the account when the person signs in on it, with no
+approval on another one. Account lock is for who wants more: it's off until the person turns
+it on (Settings → Remote access on a computer, Settings → Account on phones and the web), and
+no app or server turns it on, or asks for it, by itself. Until 0.13.0 a new account's first
+device turned it on, and people were stopped at their second device by an approval they had
+never asked for.
+
 With the directory alone, the edge is trusted to say which keys are the user's. Account
-lock removes that trust, as Signal's device linking and Tailscale's tailnet lock do.
+lock removes that trust, as Signal's device linking and Tailscale's tailnet lock do. With it
+on:
 
 - **The first device signs itself in.** The first device that signs in to an account
   becomes the root of trust; its entry is signed by its own `signingKey`.
@@ -225,9 +233,10 @@ lock removes that trust, as Signal's device linking and Tailscale's tailnet lock
   (sessions and data on the computers stay).
 - **Cloud computers.** They are approved by the device that created them. The phone or
   desktop that presses Create signs the new box's keys.
-- **Default.** On for new accounts. Existing accounts get it as a one-tap prompt on
-  their next sign-in: every currently signed-in device is approved by the first one that
-  accepts.
+- **Default: off.** Turning it on approves every device signed in then. Any approved device
+  turns it off again: a request to join says so next to Approve, and the device that waits
+  says where. Turning it off lets the waiting devices in. The lock record is signed, so the
+  edge can't turn a lock off that an older app turned on by itself; the person does.
 
 Without the lock, the directory still gives goals 1, 2, 4 and 5. A stolen token can
 introduce a key, but every desktop host rings "New device on your account" and lists it
@@ -261,7 +270,7 @@ Each phase ships on its own and leaves everything working.
 | P2 | `dl` frames: Noise inside the relay for engine↔engine and phones (Rust `DeviceLink`, `mobile-link`); hosts advertise `relay-noise-v1`; clients prefer it | **done** (#403). Plaintext `rpc` frames still accepted. Notes below |
 | P3 | Web app: device key, Noise client, connection ticket instead of `?token=` | **done** (#406). The web app sends no plaintext to a computer that speaks `dl`. Notes below |
 | P4 | Signed command rows; hosts check them | **done** (#408). Unsigned rows still accepted while "Allow older Halterio apps" is on. Notes below |
-| P5 | Account lock (§6), signed revocations, sign-out revokes the device everywhere (fixes E-04 and D-05) | **built** (#410). Prompt for existing accounts. Notes below |
+| P5 | Account lock (§6), signed revocations, sign-out revokes the device everywhere (fixes E-04 and D-05) | **built** (#410). Off until the person turns it on, after 0.13.0. Notes below |
 | P6 | Transition switch off by default: plaintext `rpc` relay frames and unsigned command rows are refused ("Allow older Halterio apps" in Settings → Remote access) | **built** (2026-12-25), for 0.14.0. Notes below |
 | P7 | Remove the plaintext relay path and the switch; `refuse_over_relay` folds into the `LocalOnly` policy | |
 
@@ -538,11 +547,12 @@ Each phase ships on its own and leaves everything working.
     key at once whoever asked: removing is never the edge's word against the person.
   - **Sign-out** revokes the device's own entry, signed, before the sign-in ends: the
     desktop engine (`SignOut`), phones (`Account::sign_out_device`) and the web app.
-  - **Default.** A directory that starts on a P5 edge is a new account (`lockOffer:
-    "new"`): the first device with a screen turns the lock on and shows the recovery code.
-    Any other account without a record gets `lockOffer: "existing"`, asked once per
-    account ("Not now" records it at the edge). Turning it on approves every device listed
-    at that moment.
+  - **Default.** Off, after 0.13.0. Up to then the edge listed `lockOffer: "new"` for a new
+    account, and its first device turned the lock on; an older account got `"existing"` and
+    was asked once. The edge sends neither now, which also stops apps already installed
+    from turning it on, so the field must not come back; newer apps ignore it. Turning the
+    lock on approves every device listed at that moment, which the desktop names first
+    (RC-7).
   - **Where people see it.** Desktop: Settings → Remote access → Account lock (requests
     with Approve and Deny, this computer's code while it waits, the recovery code, turn
     off, reset) and a toast with Review for each request. Phones: a Settings card and a
@@ -580,8 +590,8 @@ Each phase ships on its own and leaves everything working.
         device in the way (`blockers`).
       - *Removed devices* (F3-1, F3-5). A device another one removed in the last
         three days still counts, so removing the person's devices first doesn't clear
-        the way. Those rows are never pruned, and new devices, removals and "not now"
-        answers are rate-limited per account (60 an hour and 200 a day for devices, 120
+        the way. Those rows are never pruned, and new devices and removals are
+        rate-limited per account (60 an hour and 200 a day for devices, 120
         and 400 for removals), so flushing them through throwaway devices doesn't work
         either. Removing stays final, lock on or off: a device another one removed can't
         publish its keys again, and desktops and phones don't try. That's how the person
@@ -596,10 +606,9 @@ Each phase ships on its own and leaves everything working.
         person's devices and waits out the three days can turn the lock on at the edge;
         the person's computers, phones and browsers don't vouch for that record and hold
         it back (their pins), and the removal banners have rung by then.
-      - *The prompt* goes only to the devices that can act on it (`lockOfferTo`), and
-        "Not now" is signed by the device and silences it there only. Lock records go
-        one `seq` at a time and at most one generation up, and a record that is off
-        only replaces one that is on (F3-3), so no single request uses up the counters.
+      - *Counters.* Lock records go one `seq` at a time and at most one generation up,
+        and a record that is off only replaces one that is on (F3-3), so no single
+        request uses them up.
       - *Hosts* (`LockPin::seeded`, `vouched`): a computer that read the account before
         takes a record that turns the lock on only when it signed the record itself, or
         the signer is a device it vouches for (listed when it first read the account, or
@@ -709,7 +718,10 @@ Encrypting them needs the following, and is its own design:
 ## 11. Decisions taken here (change them if you disagree)
 
 - **Default scopes per kind** (§4): computers keep `terminal`; phones and browsers don't.
-- **Account lock on by default** for new accounts, with a recovery code (§6).
+- **Account lock off by default** (§6): signing in is enough to reach your computers, and
+  every one of them says when a device joins. Who gets into someone's sign-in can reach
+  their computers too, which the lock is there to stop. It was on for new accounts until
+  0.13.0.
 - **The web terminal** needs `terminal` granted per host (§4), asked once.
 - **The transition window** is two releases after every client can speak `dl` and sign
   rows (§8).

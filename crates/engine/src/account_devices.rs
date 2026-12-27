@@ -144,28 +144,6 @@ struct Listing {
     /// The account lock record, when one was ever set (P5).
     #[serde(default)]
     lock: Option<LockRecord>,
-    /// `new` or `existing`: the lock prompt is due.
-    #[serde(default)]
-    lock_offer: Option<String>,
-    /// The devices that can act on the prompt (F3-5).
-    #[serde(default)]
-    lock_offer_to: Option<Vec<String>>,
-}
-
-/// The edge's lock prompt, as one read listed it.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Offer {
-    pub(crate) offer: Option<String>,
-    pub(crate) to: Option<Vec<String>>,
-}
-
-impl Listing {
-    fn offer(&self) -> Offer {
-        Offer {
-            offer: self.lock_offer.clone(),
-            to: self.lock_offer_to.clone(),
-        }
-    }
 }
 
 /// The entries this engine can read. One of a kind it doesn't know yet (a
@@ -435,11 +413,9 @@ impl AccountDevices {
                     self.status.send_modify(|s| s.available = false);
                 }
             })?;
-        let offer = listing.offer();
         let mut devices = listing.devices;
         if !self.publishes {
-            self.apply(&listing.user_id, devices, listing.lock, offer)
-                .await;
+            self.apply(&listing.user_id, devices, listing.lock).await;
             return Ok(());
         }
         // As the edge keeps them: at most 8, so an unchanged entry compares equal.
@@ -493,7 +469,7 @@ impl AccountDevices {
                     .await?
             }
         }
-        self.apply(&listing.user_id, devices, listing.lock, offer)
+        self.apply(&listing.user_id, devices, listing.lock)
             .await;
         Ok(())
     }
@@ -571,11 +547,10 @@ impl AccountDevices {
         user_id: &str,
         mut devices: Vec<DirectoryDevice>,
         offered: Option<LockRecord>,
-        offer: Offer,
     ) {
         let before = self.devices();
         let approved = self
-            .apply_lock(user_id, &mut devices, offered, offer, &before)
+            .apply_lock(user_id, &mut devices, offered, &before)
             .await;
         let trusted: Vec<DirectoryDevice> = match &approved {
             None => devices.clone(),
@@ -727,20 +702,13 @@ impl AccountDirectory for AccountDevices {
         if let Some(user_id) = user_id {
             // Devices the revoked one approved: re-approve those this
             // computer trusted, before it drops them.
-            let (offered, offer) = {
-                let state = self
-                    .lock_state
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
-                (
-                    state.offered.clone(),
-                    Offer {
-                        offer: state.offer.clone(),
-                        to: state.offer_to.clone(),
-                    },
-                )
-            };
-            self.apply(&user_id, devices, offered, offer).await;
+            let offered = self
+                .lock_state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .offered
+                .clone();
+            self.apply(&user_id, devices, offered).await;
         } else {
             self.mirror(&devices).await;
             *self.lock() = devices;

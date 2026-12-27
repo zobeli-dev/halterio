@@ -7,14 +7,13 @@ final class AccountLockTests: XCTestCase {
     func testTheCardFollowsTheState() {
         XCTAssertEqual(AccountLockState().card, .hidden)
         XCTAssertEqual(AccountLockState(available: true).card, .off)
-        XCTAssertEqual(AccountLockState(available: true, offer: "existing", devices: 3).card, .offer(devices: 3))
+        // Off asks for nothing: signing in is enough.
+        XCTAssertEqual(AccountLockState(available: true, devices: 3).attentionCount, 0)
         XCTAssertEqual(AccountLockState(available: true, enabled: true, joinCode: "1111-2222-3333-4444").card, .waiting(code: "1111-2222-3333-4444"))
         XCTAssertEqual(AccountLockState(available: true, enabled: true, approved: true, pending: [pixel]).card, .on(requests: [pixel]))
-        XCTAssertTrue(AccountLockState(available: true, offer: "new").turnsOnByItself)
-        XCTAssertFalse(AccountLockState(available: true, offer: "existing").turnsOnByItself)
         // F3-4: a lock this phone holds back asks the person first.
         let held = LockConfirmCard(sig: "s", title: "Account lock was turned on from “Mac mini”", body: "")
-        XCTAssertEqual(AccountLockState(available: true, offer: "existing", confirm: held).card, .confirm(held))
+        XCTAssertEqual(AccountLockState(available: true, confirm: held).card, .confirm(held))
         XCTAssertEqual(AccountLockState(available: true, confirm: held).attentionCount, 1)
     }
 
@@ -22,8 +21,7 @@ final class AccountLockTests: XCTestCase {
         XCTAssertEqual(pixel.title, "Pixel 9 wants to join your account")
         XCTAssertEqual(JoinRequest(id: "x", name: " ", kind: "cloud", platform: "", code: "").title, "A device wants to join your account")
         XCTAssertEqual(JoinRequest(id: "x", name: "", kind: "cloud", platform: "", code: "").kindLabel, "Cloud computer")
-        XCTAssertTrue(accountLockOfferCopy(devices: 3).hasPrefix("The 3 devices signed in now stay approved."))
-        XCTAssertFalse(accountLockOfferCopy(devices: 1).contains("'"))
+        XCTAssertFalse(accountLockOffCopy.contains("'"))
     }
 
     func testEachRequestIsAnnouncedOnceAndOnlyOnAnApprovedPhone() {
@@ -65,7 +63,6 @@ final class AccountLockTests: XCTestCase {
     func testTheSettingsBadgeCountsWhatNeedsYou() {
         XCTAssertEqual(AccountLockState(available: true).attentionCount, 0)
         XCTAssertEqual(AccountLockState(available: true, enabled: true, joinCode: "1").attentionCount, 1)
-        XCTAssertEqual(AccountLockState(available: true, offer: "existing").attentionCount, 1)
         XCTAssertEqual(AccountLockState(available: true, enabled: true, approved: true).attentionCount, 0)
         XCTAssertEqual(AccountLockState(available: true, enabled: true, approved: true, pending: [pixel, pixel]).attentionCount, 2)
         let members = [AccountMember(id: "a", name: "a", kind: "phone", platform: "")]

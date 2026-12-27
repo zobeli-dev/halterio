@@ -4,15 +4,15 @@
 // - Approved, with devices waiting: "Pixel 9 wants to join your account", its code, Deny
 //   and Approve (LockCards.tsx). The first device only, with "2 more devices are waiting"
 //   leading to Settings → Account, which lists them all in the same cards (so the banner
-//   leaves them out on that page).
+//   leaves them out on that page). Under them, the way out for who would rather not be
+//   asked: "Turn off", in the same place.
 // - Waiting itself: "Approve this browser on another device", naming the devices that can
 //   approve it, with this browser's code and a recovery code field. Later folds it into a
 //   one-line pill that opens it again (kept for the tab), never gone until approved.
 // - Approved after waiting: "This browser is approved", once; the links to computers
 //   refused while it waited dial again by themselves (core.ts).
-// - An account from before the lock: "Turn on account lock" once (Not now / Turn on). A new
-//   account's first device turns it on by itself.
-// - A recovery code just made: shown once, with Copy and "I saved it".
+// - Off (every account until the person turns it on in Settings → Account): nothing. A
+//   browser joins the account by signing in.
 
 import { useEffect, useRef, useState } from "react";
 import { useBackend } from "../../app/backend-context";
@@ -20,7 +20,7 @@ import { Link, useRoute } from "../../app/router";
 import type { AccountLockView } from "../../lib/backend/backend";
 import { useStore, constantStore } from "../../lib/store";
 import { toast, toastError } from "../primitives";
-import { ConfirmLockCard, JoinRequestCard, OfferCard, RecoveryCodeCard, WaitingCard, WaitingPill } from "./LockCards";
+import { ConfirmLockCard, JoinRequestCard, WaitingCard, WaitingPill } from "./LockCards";
 import { justApproved, lockBanner } from "./lock-banner";
 import "./account.css";
 
@@ -51,14 +51,12 @@ export function AccountLockBanner({ belowNotice = false }: { belowNotice?: boole
   const view = useStore(api?.view ?? NO_VIEW, (v) => v);
   const route = useRoute();
   const onAccountPage = route.name === "settings" && route.section === "account";
-  const [code, setCode] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [hidden, setHiddenState] = useState(readLater);
   const setHidden = (on: boolean) => {
     writeLater(on);
     setHiddenState(on);
   };
-  const autoEnabled = useRef(false);
   const before = useRef<AccountLockView | undefined>(undefined);
 
   // Approved on another device (or with the recovery code): say so once.
@@ -70,33 +68,21 @@ export function AccountLockBanner({ belowNotice = false }: { belowNotice?: boole
     before.current = view;
   }, [view]);
 
-  const run = async (work: () => Promise<void>) => {
-    setBusy(true);
-    try {
-      await work();
-    } catch (error) {
-      toastError(error);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  // A new account's first device turns the lock on, once, and shows the code.
-  useEffect(() => {
-    if (!api || view.offer !== "new" || autoEnabled.current) return;
-    autoEnabled.current = true;
-    void run(async () => setCode(await api.enable()));
-  }, [api, view.offer]);
-
   if (!api) return null;
+  const accept = (sig: string) => {
+    setBusy(true);
+    void api
+      .acceptLock(sig)
+      .catch(toastError)
+      .finally(() => setBusy(false));
+  };
   const banner = lockBanner(view, hidden);
   // Settings → Account lists the requests itself; the banner leaves them to it there.
   const pending = banner.kind === "requests" && !onAccountPage ? banner.pending : [];
-  if ((banner.kind === "none" || banner.kind === "requests") && pending.length === 0 && code === null) return null;
+  if ((banner.kind === "none" || banner.kind === "requests") && pending.length === 0) return null;
   const more = pending.length - 1;
   return (
     <div className="account-lock" role="region" aria-label="Account lock" data-below-notice={belowNotice || undefined}>
-      {code !== null ? <RecoveryCodeCard code={code} onSaved={() => setCode(null)} /> : null}
       {pending[0] ? <JoinRequestCard key={pending[0].deviceId} api={api} device={pending[0]} /> : null}
       {more > 0 ? (
         <Link to={{ name: "settings", section: "account" }} className="al-pill al-more">
@@ -107,10 +93,15 @@ export function AccountLockBanner({ belowNotice = false }: { belowNotice?: boole
           <span className="al-more-go">Review</span>
         </Link>
       ) : null}
+      {pending.length > 0 ? (
+        <Link to={{ name: "settings", section: "account" }} className="al-pill al-more">
+          <span className="al-pill-text">Don’t want to approve new devices?</span>
+          <span className="al-more-go">Turn off</span>
+        </Link>
+      ) : null}
       {banner.kind === "waiting" ? <WaitingCard api={api} banner={banner} onHide={() => setHidden(true)} /> : null}
       {banner.kind === "waitingPill" ? <WaitingPill code={banner.code} onShow={() => setHidden(false)} /> : null}
-      {banner.kind === "offer" ? <OfferCard copy={banner.copy} busy={busy} onDecline={() => void run(() => api.decline())} onEnable={() => void run(async () => setCode(await api.enable()))} /> : null}
-      {banner.kind === "confirm" ? <ConfirmLockCard title={banner.title} body={banner.body} busy={busy} onAccept={() => void run(() => api.acceptLock(banner.sig))} /> : null}
+      {banner.kind === "confirm" ? <ConfirmLockCard title={banner.title} body={banner.body} busy={busy} onAccept={() => accept(banner.sig)} /> : null}
     </div>
   );
 }

@@ -33,7 +33,7 @@ export function AccountSettings() {
       <Badge name={user?.name} email={user?.email ?? ""} workspace={org?.name} lock={lock} />
       <ProviderGroup />
       <DevicesGroup lock={lock} live={lockApi !== undefined} />
-      {lockApi ? <LockGroup lock={lock} onEnable={() => lockApi.enable()} /> : null}
+      {lockApi ? <LockGroup lock={lock} onEnable={() => lockApi.enable()} onDisable={() => lockApi.disable()} /> : null}
       {lockApi && lock.pending.length > 0 ? (
         <section className="page-section" aria-labelledby="as-waiting">
           <h2 className="page-section-title" id="as-waiting">
@@ -206,9 +206,10 @@ function DevicesGroup({ lock, live }: { lock: AccountLockView; live: boolean }) 
 
 // ───────────────────────────── account lock ─────────────────────────────
 
-function LockGroup({ lock, onEnable }: { lock: AccountLockView; onEnable: () => Promise<string> }) {
+function LockGroup({ lock, onEnable, onDisable }: { lock: AccountLockView; onEnable: () => Promise<string>; onDisable: () => Promise<void> }) {
   const [code, setCode] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmOff, setConfirmOff] = useState(false);
   const enable = () => {
     if (busy) return;
     setBusy(true);
@@ -216,23 +217,43 @@ function LockGroup({ lock, onEnable }: { lock: AccountLockView; onEnable: () => 
       .then(setCode, toastError)
       .finally(() => setBusy(false));
   };
+  const disable = () => {
+    if (busy) return;
+    setBusy(true);
+    onDisable()
+      .then(() => setCode(null), toastError)
+      .finally(() => {
+        setBusy(false);
+        setConfirmOff(false);
+      });
+  };
   const waiting = lock.enabled && !lock.approved;
   const description = !lock.enabled
     ? "Any device you sign in on joins your account at once. Turn it on so a new device joins only once one of yours approves it."
     : waiting
       ? "This browser is waiting for approval. Approve it on another of your devices, or use your recovery code."
-      : "A new device joins your account only once one of yours approves it.";
+      : "A new device joins your account only once one of yours approves it. Turn it off to let one join as soon as you sign in on it.";
   return (
     <>
       <SettingsGroup title="Account lock">
         <SettingsRow title="Account lock" description={description}>
-          {lock.enabled ? (
-            <span className="as-lock-state" data-waiting={waiting || undefined}>
-              <span className="as-badge-dot" data-on={!waiting || undefined} aria-hidden="true" />
-              {waiting ? "Waiting" : "On"}
+          {waiting ? (
+            <span className="as-lock-state" data-waiting>
+              <span className="as-badge-dot" aria-hidden="true" />
+              Waiting
             </span>
+          ) : lock.enabled ? (
+            <>
+              <span className="as-lock-state">
+                <span className="as-badge-dot" data-on aria-hidden="true" />
+                On
+              </span>
+              <Button size="sm" variant="subtle" disabled={busy} onClick={() => setConfirmOff(true)}>
+                Turn off
+              </Button>
+            </>
           ) : (
-            <Button size="sm" variant="primary" disabled={busy} onClick={enable}>
+            <Button size="sm" variant="subtle" disabled={busy} onClick={enable}>
               {busy ? "Turning on…" : "Turn on"}
             </Button>
           )}
@@ -255,6 +276,21 @@ function LockGroup({ lock, onEnable }: { lock: AccountLockView; onEnable: () => 
           <RecoveryCodeCard code={code} onSaved={() => setCode(null)} />
         </div>
       ) : null}
+      <Dialog
+        open={confirmOff}
+        onClose={() => setConfirmOff(false)}
+        title="Turn off account lock?"
+        actions={
+          <>
+            <Button onClick={() => setConfirmOff(false)}>Cancel</Button>
+            <Button variant="primary" disabled={busy} onClick={disable}>
+              Turn off
+            </Button>
+          </>
+        }
+      >
+        Any device you sign in on joins your account at once, also the ones waiting now. Your computers still tell you when one joins.
+      </Dialog>
     </>
   );
 }

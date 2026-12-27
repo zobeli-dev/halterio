@@ -903,12 +903,12 @@ pub mod methods {
     /// Account lock (docs/design/one-connection-model.md §6, P5). Local only.
     /// → `{available, enabled, generation, approved, deviceId, joinCode?,
     /// hasRecoveryCode, pending: [{deviceId, name, kind, platform, joinCode,
-    /// addedAt?}], offer?, refused?, devices}`.
+    /// addedAt?}], refused?, devices}`.
     pub const ACCOUNT_LOCK_STATUS: &str = "AccountLockStatus";
     /// Stream of what `AccountLockStatus` answers, on every change.
     pub const WATCH_ACCOUNT_LOCK: &str = "WatchAccountLock";
     /// `{action: "approve"|"deny", deviceId}`, `{action: "enable"|"disable"|
-    /// "reset"|"newRecoveryCode"|"decline"}` or `{action: "recover", code}` →
+    /// "reset"|"newRecoveryCode"}` or `{action: "recover", code}` →
     /// `{status, recoveryCode?}` (a new recovery code, shown once).
     pub const CHANGE_ACCOUNT_LOCK: &str = "ChangeAccountLock";
 

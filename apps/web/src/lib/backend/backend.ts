@@ -666,7 +666,8 @@ export interface AccountLockApi {
   recover(code: string): Promise<void>;
   /** Turn it on (every listed device stays approved); the recovery code, shown once. */
   enable(): Promise<string>;
-  decline(): Promise<void>;
+  /** Turn it off (this browser must be approved): signing in is enough to join again. */
+  disable(): Promise<void>;
   /** Accept a lock this browser held back, turned on by a device it didn't know (F3-4). */
   acceptLock(sig: string): Promise<void>;
 }

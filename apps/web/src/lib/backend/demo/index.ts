@@ -146,7 +146,7 @@ export interface DemoOptions {
    * `several` (one to pick). Picking or creating one opens the demo's sessions.
    */
   workspace?: "none" | "several";
-  /** The account lock's state (account-lock.ts): `pending`, `waiting`, `off` or `offer`. Default: on, nobody waiting. */
+  /** The account lock's state (account-lock.ts): `pending`, `waiting` or `off`. Default: on, nobody waiting. */
   lock?: DemoLockState;
   /** Cloud sandboxes (fixtures/sandboxes.ts): `none`, or `busy` (the Cloud computer and a workstation, twelve agents, thirteen sandboxes, 8 awake, one session with three). */
   sandbox?: DemoSandboxSeed;

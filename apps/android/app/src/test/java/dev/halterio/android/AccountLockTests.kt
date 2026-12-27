@@ -1,18 +1,17 @@
 package dev.halterio.android
 
+import dev.halterio.android.account.ACCOUNT_LOCK_OFF_COPY
 import dev.halterio.android.account.AccountLockState
 import dev.halterio.android.account.AccountMember
 import dev.halterio.android.account.JoinAlerts
 import dev.halterio.android.account.JoinRequest
 import dev.halterio.android.account.LockConfirmCard
-import dev.halterio.android.account.accountLockOfferCopy
 import dev.halterio.android.account.approverNames
 import dev.halterio.android.account.joinCodeGroups
 import dev.halterio.android.screens.memberId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AccountLockTests {
@@ -22,17 +21,16 @@ class AccountLockTests {
     fun theCardFollowsTheState() {
         assertEquals(AccountLockState.Card.Hidden, AccountLockState().card)
         assertEquals(AccountLockState.Card.Off, AccountLockState(available = true).card)
-        assertEquals(AccountLockState.Card.Offer(3), AccountLockState(available = true, offer = "existing", devices = 3).card)
+        // Off asks for nothing: signing in is enough.
+        assertEquals(0, AccountLockState(available = true, devices = 3).attentionCount)
         assertEquals(
             AccountLockState.Card.Waiting("1111-2222-3333-4444"),
             AccountLockState(available = true, enabled = true, joinCode = "1111-2222-3333-4444").card,
         )
         assertEquals(AccountLockState.Card.On(listOf(pixel)), AccountLockState(available = true, enabled = true, approved = true, pending = listOf(pixel)).card)
-        assertTrue(AccountLockState(available = true, offer = "new").turnsOnByItself)
-        assertFalse(AccountLockState(available = true, offer = "existing").turnsOnByItself)
         // F3-4: a lock this phone holds back asks the person first.
         val held = LockConfirmCard("s", "Account lock was turned on from “Mac mini”", "")
-        assertEquals(AccountLockState.Card.Confirm(held), AccountLockState(available = true, offer = "existing", confirm = held).card)
+        assertEquals(AccountLockState.Card.Confirm(held), AccountLockState(available = true, confirm = held).card)
         assertEquals(1, AccountLockState(available = true, confirm = held).attentionCount)
     }
 
@@ -41,8 +39,7 @@ class AccountLockTests {
         assertEquals("Pixel 9 wants to join your account", pixel.title)
         assertEquals("A device wants to join your account", pixel.copy(name = " ").title)
         assertEquals("Cloud computer", pixel.copy(kind = "cloud").kindLabel)
-        assertTrue(accountLockOfferCopy(3).startsWith("The 3 devices signed in now stay approved."))
-        assertFalse(accountLockOfferCopy(1).contains('\''))
+        assertFalse(ACCOUNT_LOCK_OFF_COPY.contains('\''))
     }
 
     @Test
@@ -86,7 +83,6 @@ class AccountLockTests {
     fun theSettingsBadgeCountsWhatNeedsYou() {
         assertEquals(0, AccountLockState(available = true).attentionCount)
         assertEquals(1, AccountLockState(available = true, enabled = true, joinCode = "1").attentionCount)
-        assertEquals(1, AccountLockState(available = true, offer = "existing").attentionCount)
         assertEquals(0, AccountLockState(available = true, enabled = true, approved = true).attentionCount)
         assertEquals(2, AccountLockState(available = true, enabled = true, approved = true, pending = listOf(pixel, pixel)).attentionCount)
         val members = listOf(AccountMember("a", "a", "phone", ""))

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Signing in is enough.** Sign in on a new computer, phone or browser and your other computers are there, with no approval on another device. Until now a new account turned on account lock by itself, so every new device had to be approved first. Your computers still tell you when a device joins, and Settings → Remote access lists it for a week with Remove. If you already have account lock on, turn it off there, or on the phone and in the web app under Settings → Account. If you’d like to approve each new device, leave it on or turn it on in the same place: without it, someone who gets into your sign-in can reach your computers.
+
 - **Signing out really ends the sign-in.** Sign out, or remove a device in Settings, and its sign-in ends everywhere: at the sign-in service, in every open connection, and for any copy of it, within about a minute. Before, a copied session could go on until it ran out by itself. Desktop, web app and phones.
 
 - **Old apps no longer connect without encryption.** Your devices talk to each other end to end encrypted since 0.9.0, but a computer still accepted the older way for apps that hadn’t updated. That is now off, so a Halterio from before 0.9.0 says it needs an update. If you still need one, turn on Allow older Halterio apps on that computer, in Settings → Remote access.

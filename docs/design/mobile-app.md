@@ -777,15 +777,17 @@ Signed in, the phone reads the lock every 15 s while in front
 (`crates/mobile-link/src/account_lock.rs`, `Account/AccountModel+Lock.swift`,
 `account/AccountModel.kt`) and Settings shows an **Account lock** group under the account:
 
+- **Off** (every account until the person turns it on): nothing asks. Signing in is enough
+  to join, and the group has Turn on.
 - **A device wants to join** (this phone approved): "Pixel 9 wants to join your account",
   its kind and 16-digit code, Deny (confirmed: "It can’t ask again") and Approve, signed
   with the phone's signing key. Each new request also raises a local notification (the
   Needs you channel on Android) that opens Settings.
 - **This phone waits**: "Approve this sign-in on another device" with its code, and a
   recovery code field.
-- **The one-time prompt** for an account from before the lock: "Turn on account lock"
-  (Not now / Turn on); turning it on approves every device listed then and shows the
-  recovery code once (Copy, I saved it). A new account's first phone turns it on by itself.
+- **Turn on** approves every device listed then and shows the recovery code once (Copy, I
+  saved it). **Turn off**, in the group and under a request to join, asks first; it lets
+  the waiting devices in.
 - While the lock is on, the phone dials only computers the approval chain vouches for
   (Direct Link and `dl` through the relay); it keeps no pin of its own.
 - **Sign out** first revokes the phone's own directory entry with its signature, so every

@@ -15,9 +15,10 @@
 //! Account lock (one-connection-model.md §6): `lock-requests` (two devices
 //! waiting to join), `lock-waiting` (this computer
 //! waits for an approval; MacBook Pro or Pixel 9 can give it),
-//! `lock-waiting-alone` (no device that could approve it), `lock-offer` (the one-time prompt), `lock-code`
-//! (a recovery code just made), `lock-off` and `lock-reset` (the reset
-//! confirmation).
+//! `lock-waiting-alone` (no device that could approve it), `lock-code`
+//! (a recovery code just made), `lock-off`, and the confirmations to turn it
+//! on (`lock-turn-on`, naming the devices that stay approved), turn it off
+//! (`lock-turn-off`) and reset it (`lock-reset`).
 //!
 //! `cargo run -p halterio-ui --example remote-access-fixture --features remote-access-fixture`
 
@@ -289,8 +290,11 @@ fn main() -> anyhow::Result<()> {
                                 cx,
                             );
                             page.fixture_show(&shown, cx);
-                            if shown == "lock-reset" {
-                                page.fixture_lock_confirm("reset", cx);
+                            match shown.as_str() {
+                                "lock-turn-on" => page.fixture_lock_confirm("on", cx),
+                                "lock-turn-off" => page.fixture_lock_confirm("off", cx),
+                                "lock-reset" => page.fixture_lock_confirm("reset", cx),
+                                _ => {}
                             }
                             let attempt = match shown.as_str() {
                                 "connect" => Some(Attempt::Connecting),
@@ -408,12 +412,19 @@ fn lock_state(what: &str) -> Option<(halterio_ui::account_lock::LockStatus, Opti
             join_code: Some("9061-4046-3567-8594".into()),
             ..base
         },
-        "lock-offer" => LockStatus {
-            offer: Some("existing".into()),
+        "lock-turn-on" => LockStatus {
+            listed: vec![PendingDevice {
+                device_id: "phone-1a2b".into(),
+                name: "Pixel 9".into(),
+                kind: "phone".into(),
+                platform: "android".into(),
+                join_code: "4821-0937-5512-6630".into(),
+                added_at: None,
+            }],
             ..base
         },
         "lock-off" => base,
-        "lock-code" | "lock-reset" => on,
+        "lock-code" | "lock-turn-off" | "lock-reset" => on,
         _ => return None,
     };
     let code = (what == "lock-code").then(|| "GJWC-XD5J-9GT7-C24X-VRKZ-XEC7".to_string());

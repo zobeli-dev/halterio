@@ -56,7 +56,6 @@ const APPROVAL_DOMAIN: &str = "halterio-account-approve-v1";
 const LOCK_DOMAIN: &str = "halterio-account-lock-v1";
 const REVOCATION_DOMAIN: &str = "halterio-account-revoke-v1";
 const COSIGN_DOMAIN: &str = "halterio-account-lock-cosign-v1";
-const DECLINE_DOMAIN: &str = "halterio-account-lock-decline-v1";
 const JOIN_CODE_DOMAIN: &[u8] = b"halterio-join-code-v1\0";
 const RECOVERY_DOMAIN: &[u8] = b"halterio-recovery-key-v1\0";
 
@@ -144,17 +143,6 @@ pub fn cosign_message(user_id: &str, r: &LockRecord) -> String {
     let mut message = lock_message(user_id, r);
     message.replace_range(..LOCK_DOMAIN.len(), COSIGN_DOMAIN);
     message
-}
-
-/// What a device signs to say "not now" to the account lock prompt: the
-/// edge silences the prompt on that device only (F3-3).
-pub fn decline_message(user_id: &str, device_id: &str) -> String {
-    [DECLINE_DOMAIN, user_id, device_id].join("\n")
-}
-
-/// `key` (device `device_id`) says not now to the lock prompt.
-pub fn sign_decline(key: &SigningKey, user_id: &str, device_id: &str) -> String {
-    b64(&key.sign(decline_message(user_id, device_id).as_bytes()))
 }
 
 /// The message a revocation signs: `by` (the device itself, or an approved

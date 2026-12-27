@@ -38,7 +38,6 @@ final class AccountModel {
     @ObservationIgnored var onJoinRequest: ((JoinRequest) -> Void)?
     @ObservationIgnored var joinAlerts = JoinAlerts()
     @ObservationIgnored var lockPoll: Task<Void, Never>?
-    @ObservationIgnored var lockTurnedOn = false
 
     @ObservationIgnored private let store: AccountStore?
     @ObservationIgnored private weak var live: LiveBackend?

@@ -5,7 +5,6 @@
  *   POST /account/devices/{id}/approve  {approval: {deviceId, generation, sig}}
  *   POST /account/devices/{id}/revoke   {by, admission?, sig?}
  *   POST /account/lock                  {lock, approvals?: [{deviceId, approval}]}
- *   POST /account/lock/decline          {deviceId, sig}
  *
  * - **Approve.** The lock is on, the approval is for its generation, and the
  *   approver is approved by it (or is the recovery key, at most
@@ -31,8 +30,9 @@
  *   never comes back, account-devices.ts). One removed, signed, by the
  *   device that was then the oldest of the rest doesn't hold that device back: the
  *   next-oldest inherits (F3-5). The refusal names every device in the way.
- * - **Not now** is per device and signed by it ([`declineMessage`]), so a
- *   token holder can't silence the prompt on the person's devices (F3-3).
+ * - **It's off until the person turns it on.** The directory never offers it:
+ *   signing in is enough to join an account (§6). Apps up to 0.13.0 turned it
+ *   on when the listing carried a `lockOffer`, so it must not come back.
  */
 import {
   RECOVERY_APPROVER,
@@ -41,7 +41,6 @@ import {
   approvalMessage,
   approvedIds,
   cosignMessage,
-  declineMessage,
   lockMessage,
   parseApproval,
   parseLockRecord,
@@ -193,15 +192,6 @@ export const olderDevices = (devices: readonly AccountDevice[], signer: AccountD
         (!d.selfRevoked && d.inheritedBy !== signer.deviceId && now - d.revokedAt < RECENT_REMOVAL_MS))
   );
 
-/** The live devices that can turn the lock on by themselves now: no older
- * device holds them back. Clients show the lock prompt only on these
- * (F3-5). */
-export const lockCandidates = (devices: readonly AccountDevice[], now: number): string[] =>
-  devices
-    .filter((d) => d.revokedAt === undefined && d.kind !== "cloud" && d.signingKey !== undefined)
-    .filter((d) => olderDevices(devices, d, now).length === 0)
-    .map((d) => d.deviceId);
-
 const quoted = (d: AccountDevice) => `“${d.name}”`;
 
 /** The refusal for a device that older ones hold back: every one of them by
@@ -286,23 +276,4 @@ export const setLock = async (directory: DeviceDirectory, userId: string, body: 
   for (const { deviceId, approval } of approvals) directory.approve(deviceId, approval, now);
   directory.saveLock(next);
   return { status: 200, body: { lock: next, changed: true }, changed: true };
-};
-
-/** `POST /account/lock/decline {deviceId, sig}`: that device said not now to
- * the lock prompt. Signed by the device, so a token holder can't silence the
- * prompt on another one; rate-limited per account (F3-3). An unsigned one
- * (from an app before this) changes nothing: the prompt comes back. */
-export const declineLock = async (directory: DeviceDirectory, userId: string, body: unknown, now: number): Promise<LockOutcome> => {
-  const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
-  const deviceId = typeof b.deviceId === "string" && ID_RE.test(b.deviceId) ? b.deviceId : undefined;
-  const sig = typeof b.sig === "string" && SIG_RE.test(b.sig) ? b.sig : undefined;
-  if (!deviceId || !sig) return { status: 200, body: { ok: true, recorded: false }, changed: false };
-  const device = directory.get(deviceId);
-  if (!device || device.revokedAt !== undefined || !device.signingKey) return fail(404, "unknown_device", "No such device on this account.");
-  if (!(await verifyB64(device.signingKey, declineMessage(userId, deviceId), sig))) {
-    return fail(400, "bad_signature", "The answer’s signature doesn’t check out.");
-  }
-  if (!directory.allowChange("decline", now)) return fail(429, "too_many_changes", "Too many changes to this account. Try again later.");
-  directory.declineLock(deviceId, now);
-  return { status: 200, body: { ok: true, recorded: true }, changed: false };
 };

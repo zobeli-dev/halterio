@@ -55,11 +55,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.halterio.android.account.ACCOUNT_LOCK_OFF_COPY
 import dev.halterio.android.account.AccountLockState
 import dev.halterio.android.account.LockConfirmCard
 import dev.halterio.android.account.AccountMember
 import dev.halterio.android.account.JoinRequest
-import dev.halterio.android.account.accountLockOfferCopy
 import dev.halterio.android.account.approverNames
 import dev.halterio.android.account.joinCodeGroups
 import dev.halterio.android.app.LocalApp
@@ -74,10 +74,10 @@ import kotlinx.coroutines.launch
 /**
  * Account lock on the phone (docs/design/one-connection-model.md §6), as
  * cards that need the person, on top of Settings and on the Account screen: a
- * device waiting to join with its code, Deny and Approve; this phone's own
- * wait with its code, where to approve it and a recovery code field; the
- * one-time prompt for an older account; a new recovery code, shown once.
- * Port of the iOS `AccountAttention`.
+ * device waiting to join with its code, Deny and Approve, and "Turn off
+ * account lock" for who would rather not be asked; this phone's own wait with
+ * its code, where to approve it and a recovery code field; a new recovery
+ * code, shown once. Port of the iOS `AccountAttention`.
  */
 @Composable
 fun AccountAttention() {
@@ -87,6 +87,7 @@ fun AccountAttention() {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var denying by remember { mutableStateOf<JoinRequest?>(null) }
+    var turningOff by remember { mutableStateOf(false) }
     fun run(work: suspend () -> Unit) {
         busy = true
         scope.launch {
@@ -101,15 +102,18 @@ fun AccountAttention() {
     Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         account.recoveryCode?.let { code -> RecoveryCodeCard(code) { account.recoveryCode = null } }
         when (val card = lock.card) {
-            is AccountLockState.Card.On -> card.requests.forEach { request ->
-                JoinRequestCard(request, busy, deny = { denying = request }, approve = { run { account.approveJoin(request) } })
+            is AccountLockState.Card.On -> {
+                card.requests.forEach { request ->
+                    JoinRequestCard(request, busy, deny = { denying = request }, approve = { run { account.approveJoin(request) } })
+                }
+                if (card.requests.isNotEmpty()) {
+                    CapsuleButton(
+                        "Turn off account lock", { turningOff = true }, Modifier.align(Alignment.CenterHorizontally),
+                        kind = ButtonKind.Ghost, enabled = !busy,
+                    )
+                }
             }
             is AccountLockState.Card.Waiting -> WaitingCard(card.code, lock.approvers)
-            is AccountLockState.Card.Offer -> OfferCard(
-                card.devices, busy,
-                notNow = { run { account.declineLock() } },
-                turnOn = { run { account.enableLock() } },
-            )
             is AccountLockState.Card.Confirm -> ConfirmLockCard(card.lock, busy) { run { account.confirmLock(card.lock) } }
             AccountLockState.Card.Hidden, AccountLockState.Card.Off -> Unit
         }
@@ -117,6 +121,7 @@ fun AccountAttention() {
             Text(it, style = ui(12.5f), color = Palette.danger, modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp))
         }
     }
+    if (turningOff) TurnOffLockDialog({ turningOff = false }) { run { account.disableLock() } }
     denying?.let { request ->
         AlertDialog(
             onDismissRequest = { denying = null },
@@ -133,6 +138,25 @@ fun AccountAttention() {
             textContentColor = Palette.muted,
         )
     }
+}
+
+/** "Turn off account lock?", asked before it's turned off. */
+@Composable
+fun TurnOffLockDialog(dismiss: () -> Unit, turnOff: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("Turn off account lock?", style = ui(18f, FontWeight.SemiBold)) },
+        text = { Text(ACCOUNT_LOCK_OFF_COPY, style = ui(14f)) },
+        confirmButton = {
+            TextButton(onClick = { dismiss(); turnOff() }) {
+                Text("Turn off", color = Palette.text, style = ui(15f, FontWeight.SemiBold))
+            }
+        },
+        dismissButton = { TextButton(onClick = dismiss) { Text("Cancel", color = Palette.text, style = ui(15f)) } },
+        containerColor = Palette.panel,
+        titleContentColor = Palette.text,
+        textContentColor = Palette.muted,
+    )
 }
 
 /** The warm card every account-lock prompt sits on ("Needs you"). */
@@ -244,7 +268,7 @@ fun WaitingCard(code: String, approvers: List<AccountMember>) {
     AttentionCard {
         DeviceHeading(Icons.Outlined.Smartphone, "Approve this phone", "Account lock is on for your account")
         Text(
-            names?.let { "Open Halterio on $it and approve this phone under Account lock. Check that it shows this code." }
+            names?.let { "Open Halterio on $it and approve this phone under Account lock. Check that it shows this code. If you’d rather not approve new devices, turn account lock off there instead." }
                 ?: "None of your devices that could approve this phone is signed in. Use your recovery code.",
             style = ui(13.5f), color = Palette.muted,
         )
@@ -279,19 +303,6 @@ fun WaitingCard(code: String, approvers: List<AccountMember>) {
             if (recovering) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
         } else {
             CapsuleButton("Use a recovery code", { recovering = true }, kind = ButtonKind.Secondary, height = 44.dp, expand = true)
-        }
-    }
-}
-
-/** The one-time prompt for an account from before the lock. */
-@Composable
-fun OfferCard(devices: Int, busy: Boolean, notNow: () -> Unit, turnOn: () -> Unit) {
-    AttentionCard {
-        DeviceHeading(Icons.Outlined.Shield, "Turn on account lock", "New devices need your approval")
-        Text(accountLockOfferCopy(devices), style = ui(13.5f), color = Palette.muted)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            CapsuleButton("Not now", notNow, Modifier.weight(1f), kind = ButtonKind.Secondary, height = 44.dp, expand = true, enabled = !busy)
-            CapsuleButton("Turn on", turnOn, Modifier.weight(1f), kind = ButtonKind.Primary, height = 44.dp, expand = true, enabled = !busy)
         }
     }
 }

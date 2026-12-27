@@ -156,11 +156,6 @@ pub(crate) struct Listing {
     /// then the phone's pin after [`crate::account_lock::pin_listing`].
     #[serde(default)]
     pub lock: Option<halterio_remote::LockRecord>,
-    #[serde(default)]
-    pub lock_offer: Option<String>,
-    /// The devices that can act on the lock prompt (F3-5).
-    #[serde(default)]
-    pub lock_offer_to: Option<Vec<String>>,
     /// The directory's record when the phone's pin holds it back: a device
     /// the phone didn't know turned the lock on (F3-4).
     #[serde(skip)]

@@ -64,7 +64,6 @@ describe("matchEdgeRoute", () => {
     ["POST", "/account/devices/browser-0123456789abcdef/revoke"],
     ["POST", "/account/devices/phone-0123456789abcdef/approve"],
     ["POST", "/account/lock"],
-    ["POST", "/account/lock/decline"],
     ["POST", "/ticket"],
     ["GET", "/bot/settings"],
     ["PUT", "/bot/settings"],
@@ -369,7 +368,6 @@ describe("the page's account calls", () => {
       "/account/devices/browser-0123456789abcdef/revoke",
       "/account/devices?device=browser-0123456789abcdef",
       "/account/lock",
-      "/account/lock/decline",
     ]);
   });
 

@@ -111,7 +111,6 @@ data class AccountLockState(
     val approved: Boolean = false,
     val joinCode: String? = null,
     val pending: List<JoinRequest> = emptyList(),
-    val offer: String? = null,
     val hasRecoveryCode: Boolean = false,
     val devices: Int = 0,
     /** Every device listed now: this phone first, then approved, then waiting. */
@@ -124,8 +123,7 @@ data class AccountLockState(
     /** What Settings shows. */
     sealed interface Card {
         data object Hidden : Card
-        /** Off, never asked (an account from before the lock): the one-time prompt. */
-        data class Offer(val devices: Int) : Card
+        /** Off until the person turns it on: signing in is enough to join. */
         data object Off : Card
         /** On, and this phone waits for an approval. */
         data class Waiting(val code: String) : Card
@@ -139,7 +137,7 @@ data class AccountLockState(
         get() = when {
             !available -> Card.Hidden
             !enabled && confirm != null -> Card.Confirm(confirm)
-            !enabled -> if (offer == "existing" || offer == "new") Card.Offer(devices) else Card.Off
+            !enabled -> Card.Off
             !approved -> Card.Waiting(joinCode ?: "")
             else -> Card.On(pending)
         }
@@ -151,15 +149,12 @@ data class AccountLockState(
     val attentionCount: Int
         get() = when (val card = card) {
             is Card.On -> card.requests.size
-            is Card.Waiting, is Card.Offer, is Card.Confirm -> 1
+            is Card.Waiting, is Card.Confirm -> 1
             Card.Hidden, Card.Off -> 0
         }
 
     /** How many devices the badge counts. */
     val deviceCount: Int get() = if (members.isEmpty()) devices else members.size
-
-    /** A new account's first device turns the lock on by itself. */
-    val turnsOnByItself: Boolean get() = available && !enabled && offer == "new"
 }
 
 /** Which join requests have had a notification, so each gets one. */
@@ -173,11 +168,9 @@ class JoinAlerts {
     }
 }
 
-/** The prompt's copy for an account from before the lock. */
-fun accountLockOfferCopy(devices: Int): String {
-    val listed = if (devices <= 1) "This phone stays approved" else "The $devices devices signed in now stay approved"
-    return "$listed. After that, a new device can join your account only once one of yours approves it, so a stolen sign-in can’t add one."
-}
+/** What turning the lock off does, said before it does it. */
+const val ACCOUNT_LOCK_OFF_COPY =
+    "Any device you sign in on joins your account at once, also the ones waiting now. Your computers still tell you when one joins."
 
 /** "Account lock was turned on from …" (F3-4): the copy comes from mobile-link, the desktop's words. */
 data class LockConfirmCard(val sig: String, val title: String, val body: String)

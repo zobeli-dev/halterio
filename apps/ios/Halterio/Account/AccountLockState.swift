@@ -127,7 +127,6 @@ struct AccountLockState: Equatable, Sendable {
     var approved = false
     var joinCode: String?
     var pending: [JoinRequest] = []
-    var offer: String?
     var hasRecoveryCode = false
     var devices = 0
     /// Every device listed now: this phone first, then approved, then waiting.
@@ -142,7 +141,7 @@ struct AccountLockState: Equatable, Sendable {
     var attentionCount: Int {
         switch card {
         case let .on(requests): requests.count
-        case .waiting, .offer, .confirm: 1
+        case .waiting, .confirm: 1
         case .hidden, .off: 0
         }
     }
@@ -153,8 +152,7 @@ struct AccountLockState: Equatable, Sendable {
     /// What Settings shows.
     enum Card: Equatable {
         case hidden
-        /// Off, never asked (an account from before the lock): the one-time prompt.
-        case offer(devices: Int)
+        /// Off until the person turns it on: signing in is enough to join.
         case off
         /// On, and this phone waits for an approval.
         case waiting(code: String)
@@ -169,14 +167,11 @@ struct AccountLockState: Equatable, Sendable {
         guard available else { return .hidden }
         if !enabled {
             if let confirm { return .confirm(confirm) }
-            return offer == "existing" || offer == "new" ? .offer(devices: devices) : .off
+            return .off
         }
         if !approved { return .waiting(code: joinCode ?? "") }
         return .on(requests: pending)
     }
-
-    /// A new account's first device turns the lock on by itself.
-    var turnsOnByItself: Bool { available && !enabled && offer == "new" }
 }
 
 /// Which join requests have had a notification, so each gets one.
@@ -193,11 +188,8 @@ struct JoinAlerts: Equatable {
     }
 }
 
-/// The offer's copy for an account from before the lock.
-func accountLockOfferCopy(devices: Int) -> String {
-    let listed = devices <= 1 ? "This phone stays approved" : "The \(devices) devices signed in now stay approved"
-    return "\(listed). After that, a new device can join your account only once one of yours approves it, so a stolen sign-in can’t add one."
-}
+/// What turning the lock off does, said before it does it.
+let accountLockOffCopy = "Any device you sign in on joins your account at once, also the ones waiting now. Your computers still tell you when one joins."
 
 /// "Account lock was turned on from …" (F3-4): the copy comes from
 /// mobile-link, the desktop's words.

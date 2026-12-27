@@ -502,7 +502,7 @@ fn a_cloud_computer_vouches_for_its_controller() {
 }
 
 #[test]
-fn co_signatures_and_declines_have_domains_of_their_own() {
+fn co_signatures_have_a_domain_of_their_own() {
     let mac = dev("mac", "computer");
     let record = lock(&mac, 1, 1, None);
     let cosign = cosign_message(USER, &record);
@@ -511,16 +511,6 @@ fn co_signatures_and_declines_have_domains_of_their_own() {
         cosign.split_once('\n').unwrap().1,
         lock_message(USER, &record).split_once('\n').unwrap().1
     );
-    assert_eq!(
-        decline_message(USER, "mac"),
-        "halterio-account-lock-decline-v1\nuser_01JVECTOR\nmac"
-    );
-    let sig = sign_decline(&mac.key, USER, "mac");
-    assert!(verify_b64(
-        mac.entry.signing_key.as_deref().unwrap(),
-        &decline_message(USER, "mac"),
-        &sig
-    ));
 }
 
 #[test]
@@ -668,11 +658,6 @@ fn account_lock_vectors() {
             "cosign": {
                 "message": cosign_message(USER, &record),
                 "sig": b64(&mac.key.sign(cosign_message(USER, &record).as_bytes())),
-            },
-            "decline": {
-                "deviceId": "phone",
-                "message": decline_message(USER, "phone"),
-                "sig": sign_decline(&phone.key, USER, "phone"),
             },
             "joinCodes": entries.iter().map(|e| (e.device_id.clone(), e.join_code())).collect::<BTreeMap<_, _>>(),
             "recovery": {

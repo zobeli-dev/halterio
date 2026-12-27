@@ -89,7 +89,7 @@ export function createLiveBackend(options: LiveBackendOptions = {}): Backend {
       deny: (id) => core.lockDevice().deny(id),
       recover: (code) => core.lockDevice().recover(code),
       enable: () => core.lockDevice().enable(),
-      decline: () => core.lockDevice().decline(),
+      disable: () => core.lockDevice().disable(),
       acceptLock: (sig) => core.lockDevice().acceptLock(sig),
     },
     setHomeEngine: (deviceId) => core.setHomeEngine(deviceId),

@@ -3,17 +3,16 @@
 //   (none)     on, this browser approved, five devices, nobody waiting
 //   `pending`  the same, with Pixel 9 waiting to join (the banner's request card)
 //   `waiting`  this browser waits for an approval (the banner's waiting card)
-//   `off`      off, never offered
-//   `offer`    off, and offered once (an account from before the lock)
-// Approve, Deny, the recovery code and Turn on change it as the live one would.
+//   `off`      off, as on a new account
+// Approve, Deny, the recovery code, Turn on and Turn off change it as the live one would.
 
 import { KEYS_CHANGED } from "../../protocol/account-lock";
 import { createStore } from "../../store";
 import type { AccountDevice, AccountLockApi, AccountLockView, PendingDevice } from "../backend";
 import { BOX, CLOUD, MAC } from "./data";
 
-export type DemoLockState = "pending" | "waiting" | "off" | "offer";
-export const DEMO_LOCK_STATES: readonly DemoLockState[] = ["pending", "waiting", "off", "offer"];
+export type DemoLockState = "pending" | "waiting" | "off";
+export const DEMO_LOCK_STATES: readonly DemoLockState[] = ["pending", "waiting", "off"];
 
 const BROWSER = "browser-demo-7d31c0e2";
 const PIXEL = "android-pixel-2b84e0f1";
@@ -26,8 +25,7 @@ interface Row extends PendingDevice {
 }
 
 export function demoAccountLock(state: DemoLockState | undefined, sleep: (ms: number) => Promise<unknown>): AccountLockApi {
-  let enabled = state !== "off" && state !== "offer";
-  let offer: "existing" | undefined = state === "offer" ? "existing" : undefined;
+  let enabled = state !== "off";
   let hasRecoveryCode = enabled;
   let rows: Row[] = [
     { deviceId: BROWSER, name: "Chrome on macOS", kind: "browser", platform: "web", joinCode: BROWSER_CODE, approved: state !== "waiting" },
@@ -49,7 +47,6 @@ export function demoAccountLock(state: DemoLockState | undefined, sleep: (ms: nu
       approved,
       ...(me ? { joinCode: me.joinCode } : {}),
       pending,
-      ...(offer ? { offer } : {}),
       hasRecoveryCode: enabled && hasRecoveryCode,
       ...(approvers.length > 0 ? { approvers } : {}),
       devices,
@@ -86,15 +83,15 @@ export function demoAccountLock(state: DemoLockState | undefined, sleep: (ms: nu
     async enable() {
       await sleep(300);
       enabled = true;
-      offer = undefined;
       hasRecoveryCode = true;
       for (const r of rows) r.approved = true;
       update();
       return DEMO_RECOVERY;
     },
-    async decline() {
-      await sleep(150);
-      offer = undefined;
+    async disable() {
+      await sleep(300);
+      if (!view.get().approved) throw new Error("this browser isn’t approved");
+      enabled = false;
       update();
     },
     async acceptLock() {

@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   approvalMessage,
-  declineMessage,
   approvedIds,
   displayRecoveryCode,
   joinCode,
@@ -43,7 +42,6 @@ describe("account lock, as the Rust side and the edge make it", () => {
     expect(approvalMessage(VECTOR.userId, 2, "mac", VECTOR.readmit.subject)).toBe(VECTOR.readmit.message);
     const r = VECTOR.revocation;
     expect(revocationMessage(VECTOR.userId, r.deviceId, r.admission, r.by)).toBe(r.message);
-    expect(declineMessage(VECTOR.userId, VECTOR.decline.deviceId)).toBe(VECTOR.decline.message);
   });
 
   test("signatures verify, for that user only", async () => {

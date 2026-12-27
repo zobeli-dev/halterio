@@ -27,6 +27,8 @@ pub enum LockConfirm {
 
 pub struct LockPageState {
     pub(crate) confirm: Option<LockConfirm>,
+    /// "Turn on" was pressed: the devices that stay approved show first.
+    pub(crate) turning_on: bool,
     /// The device whose Deny waits to be confirmed.
     pub(crate) confirm_deny: Option<String>,
     pub(crate) recovery_input: Entity<ComposerInput>,
@@ -49,6 +51,7 @@ impl LockPageState {
         (
             LockPageState {
                 confirm: None,
+                turning_on: false,
                 confirm_deny: None,
                 recovery_input,
                 busy: false,
@@ -70,8 +73,9 @@ impl RemoteAccessPage {
         model.recovery_code().is_some() || al::needs_attention(&al::lock_view(model.lock()))
     }
 
-    /// Fixtures: open a lock confirmation (`off`, `reset`).
+    /// Fixtures: open a lock confirmation (`on`, `off`, `reset`).
     pub fn fixture_lock_confirm(&mut self, what: &str, cx: &mut Context<Self>) {
+        self.lock.turning_on = what == "on";
         self.lock.confirm = match what {
             "off" => Some(LockConfirm::TurnOff),
             "reset" => Some(LockConfirm::Reset),
@@ -113,6 +117,7 @@ impl RemoteAccessPage {
             this.update(cx, |page, cx| {
                 page.lock.busy = false;
                 page.lock.confirm = None;
+                page.lock.turning_on = false;
                 page.lock.confirm_deny = None;
                 match changed {
                     Ok(changed) => {
@@ -208,8 +213,7 @@ impl RemoteAccessPage {
         }
         let card = match &view {
             LockView::Hidden => return None,
-            LockView::Offer { devices } => self.render_offer(theme, devices, cx),
-            LockView::Off => self.render_off(theme, cx),
+            LockView::Off => self.render_off(theme, &status.listed, cx),
             LockView::Confirm { lock } => self.render_confirm(theme, lock, cx),
             LockView::Waiting { code } => self.render_waiting(theme, code, &status.approvers, cx),
             LockView::On { pending } => self.render_on(theme, &status, pending, cx),
@@ -369,7 +373,8 @@ impl RemoteAccessPage {
         card.into_any_element()
     }
 
-    fn render_offer(
+    /// "Turn on" asks first, naming the `devices` that stay approved.
+    fn render_turn_on(
         &mut self,
         theme: &Theme,
         devices: &[PendingDevice],
@@ -379,8 +384,8 @@ impl RemoteAccessPage {
             widgets::card_row(theme, true)
                 .child(row_text(
                     theme,
-                    "Turn on account lock",
-                    al::offer_copy(devices),
+                    "Turn on account lock?",
+                    al::turn_on_copy(devices),
                 ))
                 .child(
                     div()
@@ -389,18 +394,14 @@ impl RemoteAccessPage {
                         .items_center()
                         .gap(px(4.0))
                         .child(
-                            widgets::text_action(theme, widgets::ActionTone::Quiet, "Not now")
-                                .id("account-lock-decline")
+                            widgets::text_action(theme, widgets::ActionTone::Quiet, "Cancel")
+                                .id("account-lock-enable-cancel")
                                 .tab_index(0)
                                 .role(gpui::Role::Button)
                                 .focus_visible(|s| s.border_2().border_color(theme.accent))
                                 .on_click(cx.listener(|page, _, _, cx| {
-                                    page.change_lock(
-                                        serde_json::json!({ "action": "decline" }),
-                                        "save your choice",
-                                        None,
-                                        cx,
-                                    )
+                                    page.lock.turning_on = false;
+                                    cx.notify();
                                 })),
                         )
                         .child(self.turn_on_button(theme, cx)),
@@ -437,7 +438,15 @@ impl RemoteAccessPage {
             })
     }
 
-    fn render_off(&mut self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_off(
+        &mut self,
+        theme: &Theme,
+        devices: &[PendingDevice],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self.lock.turning_on {
+            return self.render_turn_on(theme, devices, cx);
+        }
         widgets::section_card(theme)
             .mt(px(0.0))
             .child(
@@ -445,10 +454,23 @@ impl RemoteAccessPage {
                     .child(row_text(
                         theme,
                         "Off",
-                        "Any device signed in to your Halterio account can join it. Turn this on \
-                         so a new one needs approval from a device you already use.",
+                        "A device joins your account as soon as you sign in on it, and your \
+                         computers tell you when one does. Turn this on so a new one also needs \
+                         approval from a device you already use.",
                     ))
-                    .child(div().flex_none().child(self.turn_on_button(theme, cx))),
+                    .child(
+                        div().flex_none().child(
+                            widgets::text_action(theme, widgets::ActionTone::Filled, "Turn on")
+                                .id("account-lock-turn-on")
+                                .tab_index(0)
+                                .role(gpui::Role::Button)
+                                .focus_visible(|s| s.border_2().border_color(theme.accent))
+                                .on_click(cx.listener(|page, _, _, cx| {
+                                    page.lock.turning_on = true;
+                                    cx.notify();
+                                })),
+                        ),
+                    ),
             )
             .into_any_element()
     }
@@ -587,9 +609,10 @@ impl RemoteAccessPage {
         }
         let copy = if status.has_recovery_code {
             "New devices need approval from one of yours. A recovery code can approve one when \
-             none is at hand."
+             none is at hand. Turn it off to let a device join as soon as you sign in on it."
         } else {
-            "New devices need approval from one of yours. Make a recovery code in case none is at hand."
+            "New devices need approval from one of yours. Make a recovery code in case none is at \
+             hand, or turn it off to let a device join as soon as you sign in on it."
         };
         let confirm = self.lock.confirm;
         let actions = match confirm {
@@ -684,7 +707,8 @@ impl RemoteAccessPage {
         let (title, copy): (&str, SharedString) = match confirm {
             Some(LockConfirm::TurnOff) => (
                 "Turn off account lock?",
-                "Any device signed in to your account could join it again without an approval."
+                "Any device you sign in on joins your account at once, also the ones waiting now. \
+                 Your computers still tell you when one joins."
                     .into(),
             ),
             Some(LockConfirm::Reset) => (

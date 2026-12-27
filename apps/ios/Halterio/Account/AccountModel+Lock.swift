@@ -24,18 +24,13 @@ extension AccountModel {
         guard let account, let key = try? LinkIdentity.privateKey() else { return }
         guard let read = try? await account.accountLock(privateKey: key), self.account === account else { return }
         apply(read)
-        // A new account: its first device turns the lock on and shows the code once.
-        if lock?.turnsOnByItself == true, !lockTurnedOn {
-            lockTurnedOn = true
-            await enableLock()
-        }
     }
 
     func apply(_ read: AccountLock) {
         let state = AccountLockState(
             available: read.available, enabled: read.enabled, approved: read.approved, joinCode: read.joinCode,
             pending: read.pending.map { JoinRequest(id: $0.deviceId, name: $0.name, kind: $0.kind, platform: $0.platform, code: $0.joinCode) },
-            offer: read.offer, hasRecoveryCode: read.hasRecoveryCode, devices: Int(read.devices),
+            hasRecoveryCode: read.hasRecoveryCode, devices: Int(read.devices),
             members: read.deviceList.map(AccountMember.init),
             approvers: read.approvers.map(AccountMember.init),
             confirm: read.confirm.map { LockConfirmCard(sig: $0.sig, title: $0.title, body: $0.body) }
@@ -86,10 +81,9 @@ extension AccountModel {
         }
     }
 
-    func declineLock() async {
+    func disableLock() async {
         await lockAction { account, key, seed in
-            try await account.declineAccountLock(privateKey: key, signingSeed: seed)
-            return nil
+            try await account.disableAccountLock(privateKey: key, signingSeed: seed)
         }
     }
 

@@ -830,15 +830,15 @@ public protocol AccountProtocol: AnyObject, Sendable {
     func confirmAccountLock(sig: String, privateKey: Data) async throws  -> AccountLock
     
     /**
-     * Not now: the lock prompt doesn't come back on this phone. Signed, so
-     * the edge takes it for this phone only (F3-3).
-     */
-    func declineAccountLock(privateKey: Data, signingSeed: Data) async throws 
-    
-    /**
      * Deny `device_id`: revoke it, signed by this phone.
      */
     func denyJoin(deviceId: String, privateKey: Data, signingSeed: Data) async throws  -> AccountLock
+    
+    /**
+     * Turn account lock off (this phone must be approved): any device the
+     * person signs in on joins at once, the ones waiting now too.
+     */
+    func disableAccountLock(privateKey: Data, signingSeed: Data) async throws  -> AccountLock
     
     /**
      * Turn account lock on with this phone as its root: every device listed
@@ -1492,26 +1492,6 @@ open func confirmAccountLock(sig: String, privateKey: Data)async throws  -> Acco
 }
     
     /**
-     * Not now: the lock prompt doesn't come back on this phone. Signed, so
-     * the edge takes it for this phone only (F3-3).
-     */
-open func declineAccountLock(privateKey: Data, signingSeed: Data)async throws   {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_halterio_mobile_link_fn_method_account_decline_account_lock(
-                        self.uniffiCloneHandle(),FfiConverterData.lower(privateKey),FfiConverterData.lower(signingSeed)
-                )
-            },
-            pollFunc: ffi_halterio_mobile_link_rust_future_poll_void,
-            completeFunc: ffi_halterio_mobile_link_rust_future_complete_void,
-            freeFunc: ffi_halterio_mobile_link_rust_future_free_void,
-            liftFunc: { $0 },
-            errorHandler: FfiConverterTypeLinkError_lift
-        )
-}
-    
-    /**
      * Deny `device_id`: revoke it, signed by this phone.
      */
 open func denyJoin(deviceId: String, privateKey: Data, signingSeed: Data)async throws  -> AccountLock  {
@@ -1520,6 +1500,26 @@ open func denyJoin(deviceId: String, privateKey: Data, signingSeed: Data)async t
             rustFutureFunc: {
                 uniffi_halterio_mobile_link_fn_method_account_deny_join(
                         self.uniffiCloneHandle(),FfiConverterString.lower(deviceId),FfiConverterData.lower(privateKey),FfiConverterData.lower(signingSeed)
+                )
+            },
+            pollFunc: ffi_halterio_mobile_link_rust_future_poll_rust_buffer,
+            completeFunc: ffi_halterio_mobile_link_rust_future_complete_rust_buffer,
+            freeFunc: ffi_halterio_mobile_link_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeAccountLock_lift,
+            errorHandler: FfiConverterTypeLinkError_lift
+        )
+}
+    
+    /**
+     * Turn account lock off (this phone must be approved): any device the
+     * person signs in on joins at once, the ones waiting now too.
+     */
+open func disableAccountLock(privateKey: Data, signingSeed: Data)async throws  -> AccountLock  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_halterio_mobile_link_fn_method_account_disable_account_lock(
+                        self.uniffiCloneHandle(),FfiConverterData.lower(privateKey),FfiConverterData.lower(signingSeed)
                 )
             },
             pollFunc: ffi_halterio_mobile_link_rust_future_poll_rust_buffer,
@@ -2838,10 +2838,6 @@ public struct AccountLock: Equatable, Hashable {
      * Devices waiting (filled while this phone is approved).
      */
     public var pending: [PendingJoin]
-    /**
-     * `new` or `existing`: the lock prompt is due.
-     */
-    public var offer: String?
     public var hasRecoveryCode: Bool
     /**
      * Devices listed now (what turning the lock on approves).
@@ -2876,10 +2872,7 @@ public struct AccountLock: Equatable, Hashable {
          */joinCode: String?, 
         /**
          * Devices waiting (filled while this phone is approved).
-         */pending: [PendingJoin], 
-        /**
-         * `new` or `existing`: the lock prompt is due.
-         */offer: String?, hasRecoveryCode: Bool, 
+         */pending: [PendingJoin], hasRecoveryCode: Bool, 
         /**
          * Devices listed now (what turning the lock on approves).
          */devices: UInt32, 
@@ -2899,7 +2892,6 @@ public struct AccountLock: Equatable, Hashable {
         self.approved = approved
         self.joinCode = joinCode
         self.pending = pending
-        self.offer = offer
         self.hasRecoveryCode = hasRecoveryCode
         self.devices = devices
         self.deviceList = deviceList
@@ -2928,7 +2920,6 @@ public struct FfiConverterTypeAccountLock: FfiConverterRustBuffer {
                 approved: FfiConverterBool.read(from: &buf), 
                 joinCode: FfiConverterOptionString.read(from: &buf), 
                 pending: FfiConverterSequenceTypePendingJoin.read(from: &buf), 
-                offer: FfiConverterOptionString.read(from: &buf), 
                 hasRecoveryCode: FfiConverterBool.read(from: &buf), 
                 devices: FfiConverterUInt32.read(from: &buf), 
                 deviceList: FfiConverterSequenceTypeDirectoryDevice.read(from: &buf), 
@@ -2943,7 +2934,6 @@ public struct FfiConverterTypeAccountLock: FfiConverterRustBuffer {
         FfiConverterBool.write(value.approved, into: &buf)
         FfiConverterOptionString.write(value.joinCode, into: &buf)
         FfiConverterSequenceTypePendingJoin.write(value.pending, into: &buf)
-        FfiConverterOptionString.write(value.offer, into: &buf)
         FfiConverterBool.write(value.hasRecoveryCode, into: &buf)
         FfiConverterUInt32.write(value.devices, into: &buf)
         FfiConverterSequenceTypeDirectoryDevice.write(value.deviceList, into: &buf)
@@ -16087,10 +16077,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_halterio_mobile_link_checksum_method_account_confirm_account_lock() != 5760) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_halterio_mobile_link_checksum_method_account_decline_account_lock() != 58947) {
+    if (uniffi_halterio_mobile_link_checksum_method_account_deny_join() != 4822) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_halterio_mobile_link_checksum_method_account_deny_join() != 4822) {
+    if (uniffi_halterio_mobile_link_checksum_method_account_disable_account_lock() != 45925) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_halterio_mobile_link_checksum_method_account_enable_account_lock() != 3812) {

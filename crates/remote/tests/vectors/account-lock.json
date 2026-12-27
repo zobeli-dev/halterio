@@ -21,11 +21,6 @@
     "message": "halterio-account-lock-cosign-v1\nuser_01JVECTOR\n3\n2\non\nmac\nxIQ0q9lHl5MO6sClxAX402QZEMLhrYxLrPoUhOCNWbM\nmac",
     "sig": "x3uN5N1DdrJ3xacVJAlphMaxKTu4Z97CIJJlMUpNiOAScjuSWVJ457A8b2BCSDfq8s0rLqPz5YXXxF8X_FHBCw"
   },
-  "decline": {
-    "deviceId": "phone",
-    "message": "halterio-account-lock-decline-v1\nuser_01JVECTOR\nphone",
-    "sig": "uZ0SSM9ew9UOQcXLSEWEIg2cMv-6kxOxuqLQ3NYCuylVIGRrXiWDlrss3dvoVnH6CUQXFbnzkXIkCyV_29pWBQ"
-  },
   "entries": [
     {
       "admission": 1,
