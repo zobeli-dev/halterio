@@ -10,6 +10,7 @@ import {
   handleRunnerPublicRoute
 } from "../../src/cloud/routes";
 import { handleHookPublicRoute } from "../../src/cloud/hook-routes";
+import { maintenanceRoute } from "../../src/owned-rooms";
 import { fakeSignInPage, handleProviderCallback } from "../../src/cloud/provider-routes";
 import { handleBotPublicRoute, handleBotRoute } from "../../src/bot/routes";
 import type { Env } from "../../src/env";
@@ -247,6 +248,8 @@ export default {
     // on so the Durable Objects' alarms hand calls over: vitest.workerd.config.ts.)
     const hooksEnv: Env =
       request.headers.get("x-test-hooks-intake") === "on" ? { ...env, HOOKS_INTAKE: "on" } : { ...env, HOOKS_INTAKE: undefined };
+    const maintained = await maintenanceRoute(request, env, url);
+    if (maintained) return maintained;
     const hook = await handleHookPublicRoute(request, hooksEnv, url);
     if (hook) return hook;
     // The bot, the same way: off for the routes unless `x-test-bot-intake: on`.

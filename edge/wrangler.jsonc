@@ -117,6 +117,9 @@
     // and `wrangler secret put APNS_KEY_ID`. Unset ⇒ decided and logged on
     // /registry/:org/stats, not sent.
     //
+    // MAINTENANCE_KEY, a secret for scripts/owned-rooms.mjs, is set only while
+    // that runs (docs/design/account-deletion.md §4).
+    //
     // Cloud device secrets (unset ⇒ /cloud answers `available: false`):
     //   BOAT_API_KEY            Halterio's own Boat account, for the machines
     //                           made there before people connected their own
