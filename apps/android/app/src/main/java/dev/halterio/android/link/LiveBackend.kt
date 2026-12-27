@@ -1,5 +1,6 @@
 package dev.halterio.android.link
 
+import android.util.Log
 import dev.halterio.android.link.ffi.AccountProviders
 import dev.halterio.android.link.ffi.CloudAgentUse
 import dev.halterio.android.link.ffi.CloudUseSetting
