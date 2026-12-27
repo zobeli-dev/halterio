@@ -22,6 +22,9 @@
 //! account lists it as off and this computer keeps it on, and
 //! `lock-reset-here` asks before resetting it on this computer.
 //!
+//! `account`: signed in, with "Delete account" at the end of the page (scroll
+//! down to it).
+//!
 //! `cargo run -p halterio-ui --example remote-access-fixture --features remote-access-fixture`
 
 use gpui::{
@@ -190,7 +193,12 @@ fn main() -> anyhow::Result<()> {
                 cx,
             );
             composer::init(cx, settings.composer_send_behavior);
-            let state = cx.new(|_| state::AppState::new());
+            let state = cx.new(|_| {
+                let mut state = state::AppState::new();
+                state.workspace_scope =
+                    (what == "account").then_some(halterio_proto::WorkspaceScope::Synced);
+                state
+            });
 
             let now = remote_access::unix_now();
             let status = Status {

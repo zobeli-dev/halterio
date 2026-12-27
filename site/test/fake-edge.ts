@@ -5,13 +5,29 @@
 //   GET  /user_management/authorize   signs the configured user straight in
 //   POST /auth/exchange               needs the code's PKCE verifier, as the real edge does
 //   POST /auth/refresh, GET|POST /auth/orgs
-//   POST /__state                     {orgs?, tokenTtlS?, revoke?}
+//   GET|POST /account/deletion, GET /account/deletion/{id}
+//   POST /__state                     {orgs?, tokenTtlS?, revoke?, signInAs?, machines?, deletion?, deletionState?}
 //   GET  /__calls                     what the site sent
 
 interface Org {
   organizationId: string;
   name: string;
 }
+
+export interface Machine {
+  id: string;
+  kind: "computer" | "sandbox" | "session";
+  name: string;
+  provider: string;
+  running: boolean;
+  keepable: boolean;
+}
+
+export const MACHINES: Machine[] = [
+  { id: "cc-1", kind: "computer", name: "workbench", provider: "Boat", running: true, keepable: true },
+  { id: "sb-1", kind: "sandbox", name: "Cloud sandbox tests", provider: "Sprites", running: false, keepable: true },
+  { id: "cloud-1", kind: "session", name: "Cloud chat on acme/app", provider: "Boat", running: false, keepable: false },
+];
 
 export const startFakeEdge = (port = 0) => {
   const state = {
@@ -22,8 +38,23 @@ export const startFakeEdge = (port = 0) => {
     /** The `code_challenge` each code was asked for with. A code works once. */
     codes: new Map<string, string>(),
     seq: 0,
+    /** Who the next sign-in is. */
+    signInAs: "user_1",
+    who: new Map<string, string>(),
+    /** `off`: accounts can't be deleted at this edge yet. */
+    deletion: "off" as "off" | "on" | "down",
+    machines: [] as Machine[],
+    deletionState: { state: "running" } as Record<string, unknown>,
+    /** Accounts that are deleted. */
+    deleted: false,
   };
-  const calls: { method: string; path: string; body?: unknown; auth?: string }[] = [];
+  const calls: { method: string; path: string; body?: unknown; auth?: string; query?: Record<string, string> }[] = [];
+  /** Trade a code in: whose sign-in it was. */
+  const spend = (code: string | undefined, verifier: string | undefined): string | undefined => {
+    const challenge = state.codes.get(code ?? "");
+    state.codes.delete(code ?? "");
+    return challenge && verifier && new Bun.CryptoHasher("sha256").update(verifier).digest("base64url") === challenge ? state.who.get(code!) : undefined;
+  };
 
   const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
   const token = (org?: string) =>
@@ -38,7 +69,7 @@ export const startFakeEdge = (port = 0) => {
   };
   const authed = (req: Request) => {
     const c = claims(req);
-    return c.sub && c.exp && c.exp * 1000 > Date.now() ? c : undefined;
+    return c.sub && c.exp && c.exp * 1000 > Date.now() && !state.deleted ? c : undefined;
   };
   const json = (v: unknown, status = 200) => Response.json(v, { status });
   const refreshToken = () => {
@@ -52,7 +83,7 @@ export const startFakeEdge = (port = 0) => {
     async fetch(req) {
       const url = new URL(req.url);
       const body = req.method === "POST" ? await req.json().catch(() => undefined) : undefined;
-      if (!url.pathname.startsWith("/__")) calls.push({ method: req.method, path: url.pathname, body, auth: req.headers.get("authorization") ?? undefined });
+      if (!url.pathname.startsWith("/__")) calls.push({ method: req.method, path: url.pathname, body, auth: req.headers.get("authorization") ?? undefined, query: Object.fromEntries(url.searchParams) });
 
       if (url.pathname === "/__calls") return json({ calls });
       if (url.pathname === "/__state") {
@@ -60,12 +91,14 @@ export const startFakeEdge = (port = 0) => {
         if (Array.isArray(b.orgs)) state.orgs = b.orgs as Org[];
         if (typeof b.tokenTtlS === "number") state.tokenTtlS = b.tokenTtlS;
         if (b.revoke) state.live.clear();
+        for (const key of ["signInAs", "deletion", "machines", "deletionState", "deleted"] as const) if (b[key] !== undefined) Object.assign(state, { [key]: b[key] });
         return json({ ok: true });
       }
 
       if (url.pathname === "/user_management/authorize") {
         const back = new URL(url.searchParams.get("redirect_uri")!);
         const code = `code_${++state.seq}`;
+        state.who.set(code, state.signInAs);
         state.codes.set(code, url.searchParams.get("code_challenge_method") === "S256" ? (url.searchParams.get("code_challenge") ?? "") : "");
         back.searchParams.set("code", code);
         back.searchParams.set("state", url.searchParams.get("state") ?? "");
@@ -74,9 +107,7 @@ export const startFakeEdge = (port = 0) => {
       if (url.pathname === "/auth/exchange") {
         const { code, codeVerifier } = (body ?? {}) as { code?: string; codeVerifier?: string };
         if (codeVerifier === undefined) return json({ error: "pkce_required" }, 400);
-        const challenge = state.codes.get(code ?? "");
-        state.codes.delete(code ?? "");
-        if (!challenge || new Bun.CryptoHasher("sha256").update(codeVerifier).digest("base64url") !== challenge) return json({ error: "invalid code" }, 401);
+        if (!spend(code, codeVerifier)) return json({ error: "invalid code" }, 401);
         return json({ user: { id: "user_1", email: "ada@example.com", firstName: "Ada", lastName: null }, accessToken: token(), refreshToken: refreshToken() });
       }
       if (url.pathname === "/auth/refresh") {
@@ -92,6 +123,20 @@ export const startFakeEdge = (port = 0) => {
         state.orgs.push(org);
         return json({ organizationId: org.organizationId });
       }
+      if (url.pathname.startsWith("/account/deletion")) {
+        if (state.deletion === "off") return json({ error: "not_found" }, 404);
+        if (state.deletion === "down") return json({ error: "unavailable", message: "Your account couldn’t be deleted just now. Try again." }, 503);
+        if (url.pathname !== "/account/deletion") return json(state.deletionState);
+        if (!authed(req)) return json({ error: "unauthenticated" }, 401);
+        const { machines } = state;
+        if (req.method === "GET") return json({ machines });
+        const { confirm, code, codeVerifier, keep, delete: remove } = body as { confirm?: string; code?: string; codeVerifier?: string; keep: string[]; delete: string[] };
+        if (confirm !== "delete my account") return json({ error: "bad_request" }, 400);
+        if (!machines.every((m) => (m.keepable && keep.includes(m.id)) !== remove.includes(m.id))) return json({ error: "machines", message: "Say for each.", machines }, 409);
+        if (spend(code, codeVerifier) !== "user_1") return json({ error: "sign_in_again", message: "Sign in again to delete your account." }, 403);
+        state.deleted = true;
+        return json({ id: "0b0e7a52-7c1f-4d3e-9a51-5f6f1f0f2d11" }, 202);
+      }
       return json({ error: "not_found" }, 404);
     },
   });
@@ -100,5 +145,7 @@ export const startFakeEdge = (port = 0) => {
 
 if (import.meta.main) {
   const { url } = startFakeEdge(Number(process.env.PORT ?? 4100));
+  // The page for deleting an account, with something to ask about.
+  await fetch(`${url}/__state`, { method: "POST", body: JSON.stringify({ deletion: "on", machines: MACHINES }) });
   console.log(`fake edge and AuthKit on ${url}`);
 }

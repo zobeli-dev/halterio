@@ -397,7 +397,8 @@ Entry points: the PR pill in a thread's header and the Changes sheet.
 
 The third tab, with a gear. A list, top to bottom:
 
-- **Halterio account** (§4.10): sign in, or the account, workspace and Sign out.
+- **Halterio account** (§4.10): sign in, or the account, workspace, Sign out and Delete account,
+  which opens `halterio.com/delete-account` (account-deletion.md).
 - A row per settings page, each pushing its page: **Appearance** (§4.8) for now.
   Notifications and Voice go between the account and Appearance, in that order.
 - **Security** (§4.4a): the optional lock and how soon it locks again.

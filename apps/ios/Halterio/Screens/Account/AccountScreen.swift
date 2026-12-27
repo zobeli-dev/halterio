@@ -1,11 +1,12 @@
 import SwiftUI
 
 /// Settings → Account: the badge, the workspace and its cloud provider, the
-/// account's devices, account lock and Sign out (docs/design/mobile-app.md §4.10,
-/// one-connection-model.md §6).
+/// account's devices, account lock, Sign out and where to delete the account
+/// (docs/design/mobile-app.md §4.10, one-connection-model.md §6).
 struct AccountScreen: View {
     @Environment(AccountModel.self) private var account
     @Environment(Workspace.self) private var workspace
+    @Environment(\.openURL) private var openURL
     @State private var confirmSignOut = false
     @State private var busy = false
     @State private var turningOff = false
@@ -58,7 +59,8 @@ struct AccountScreen: View {
                         .buttonStyle(.plain)
                     }
                     Footnote("Signing out takes this phone off your account. Computers you paired stay.")
-                        .padding(.bottom, 40)
+
+                    deleteGroup
                 }
             }
             .readableWidth()
@@ -70,6 +72,26 @@ struct AccountScreen: View {
         } message: {
             Text("Computers you paired stay. The account’s other computers and its Cloud computers go from this phone.")
         }
+    }
+
+    /// Done on the website, the same for every app.
+    @ViewBuilder
+    private var deleteGroup: some View {
+        Color.clear.frame(height: 26)
+        SettingsGroup {
+            Button(role: .destructive) { openURL(HalterioSite.deleteAccount) } label: {
+                SettingsRow {
+                    Text("Delete account…").foregroundStyle(Palette.danger)
+                    Spacer()
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.faint)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens halterio.com")
+        }
+        Footnote("Deletes your account and everything synced with it. It opens halterio.com, which says what goes before anything happens.")
+            .padding(.bottom, 40)
     }
 
     @ViewBuilder

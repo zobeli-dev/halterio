@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.NotificationsNone
@@ -55,6 +56,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -76,6 +78,7 @@ import dev.halterio.android.design.SettingsRow
 import dev.halterio.android.design.matteGlass
 import dev.halterio.android.design.rememberHaptics
 import dev.halterio.android.design.ui
+import dev.halterio.android.model.HalterioSite
 import dev.halterio.android.wallpaper.Hero
 import dev.halterio.android.wallpaper.WallpaperAdjustment
 import dev.halterio.android.wallpaper.WallpaperEffect
@@ -89,6 +92,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun SettingsScreen() {
     val app = LocalApp.current
+    val browser = LocalUriHandler.current
     TabRootScroll(heroHeight = 380.dp) {
         Spacer(Modifier.height(Metrics.minTarget))
         ScreenTitle("Settings")
@@ -136,6 +140,12 @@ fun SettingsScreen() {
                                 },
                                 style = ui(15f), color = Palette.muted,
                             )
+                        }
+                    },
+                    {
+                        SettingsRow(onClick = { runCatching { browser.openUri(HalterioSite.PRIVACY) } }) {
+                            Text("Privacy policy", style = ui(15f, FontWeight.Medium), color = Palette.text, modifier = Modifier.weight(1f))
+                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Opens halterio.com", tint = Palette.faint, modifier = Modifier.size(16.dp))
                         }
                     },
                 ),

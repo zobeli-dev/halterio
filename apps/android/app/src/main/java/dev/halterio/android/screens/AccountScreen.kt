@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -33,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,18 +49,21 @@ import dev.halterio.android.design.ScreenHeader
 import dev.halterio.android.design.SettingsGroup
 import dev.halterio.android.design.SettingsRow
 import dev.halterio.android.design.ui
+import dev.halterio.android.model.HalterioSite
 import dev.halterio.android.model.cloudProviders
 import kotlinx.coroutines.launch
 
 /**
  * Settings → Account: the badge, the workspace and its cloud provider, the
- * account's devices, account lock and Sign out (docs/design/mobile-app.md §4.10,
- * one-connection-model.md §6). Port of the iOS `AccountScreen`.
+ * account's devices, account lock, Sign out and where to delete the account
+ * (docs/design/mobile-app.md §4.10, one-connection-model.md §6). Port of the
+ * iOS `AccountScreen`.
  */
 @Composable
 fun AccountScreen() {
     val app = LocalApp.current
     val account = app.account
+    val browser = LocalUriHandler.current
     var confirmSignOut by remember { mutableStateOf(false) }
     var showsProviders by remember { mutableStateOf(false) }
     val info = account.info
@@ -111,6 +116,17 @@ fun AccountScreen() {
                     },
                 )
                 AccountFootnote("Signing out takes this phone off your account. Computers you paired stay.")
+
+                Spacer(Modifier.height(26.dp))
+                SettingsGroup(
+                    rows = listOf {
+                        SettingsRow(onClick = { runCatching { browser.openUri(HalterioSite.DELETE_ACCOUNT) } }) {
+                            Text("Delete account…", style = ui(15f, FontWeight.Medium), color = Palette.danger, modifier = Modifier.weight(1f))
+                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Opens halterio.com", tint = Palette.faint, modifier = Modifier.size(16.dp))
+                        }
+                    },
+                )
+                AccountFootnote("Deletes your account and everything synced with it. It opens halterio.com, which says what goes before anything happens.")
                 Spacer(Modifier.height(40.dp))
             }
         }

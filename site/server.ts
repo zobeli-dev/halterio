@@ -4,7 +4,7 @@
 //   CANONICAL_HOST  www.<host> redirects here; other hosts are served with noindex
 //   EDGE            the release edge; /download/* and /install.sh redirect to it
 //   SESSION_SECRET, ACCOUNT_EDGE, WORKOS_CLIENT_ID, SITE_URL
-//                   sign-in (account.ts)
+//                   sign-in (account.ts, delete-account.ts)
 
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";

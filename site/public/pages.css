@@ -198,6 +198,32 @@
   .acct-who form { grid-column: 1 / -1; }
 }
 
+/* ---------- Delete account ---------- */
+.pill.danger { background: var(--color-error); color: #0b0b0d; }
+.pill.danger:hover { background: oklch(80% 0.13 27); }
+.pill.danger:active { background: oklch(70% 0.16 27); }
+.pill:disabled { opacity: 0.6; cursor: default; }
+.acct-card .facts, .left-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 12px; font-size: 15px; line-height: 1.55; color: var(--color-ink-2); }
+.facts b, .left-list b { font-weight: 600; color: var(--color-ink); }
+.left-list { margin-top: 12px; }
+.left-list code { font-size: 12.5px; overflow-wrap: anywhere; user-select: all; }
+.deleting { min-width: 0; }
+[data-email] { overflow-wrap: anywhere; }
+.machines, .machine-list { display: grid; gap: 14px; }
+.machine { min-width: 0; margin: 0; padding: 16px 18px; display: grid; gap: 12px; border: 1px solid var(--color-frost-line); border-radius: 14px; background: var(--color-wash-1); }
+.machine legend { float: left; width: 100%; padding: 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.machine legend + * { clear: both; }
+.machine .muted { font-size: 13.5px; }
+.machine-choice { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.machine-choice label { display: grid; align-content: start; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; padding: 12px 14px; border: 1px solid var(--color-rule-2); border-radius: 12px; cursor: pointer; }
+.machine-choice label:hover { background: var(--color-wash-1); }
+.machine-choice label:has(:checked) { border-color: var(--color-second); background: var(--color-second-wash); }
+.machine-choice label:has(:focus-visible) { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.machine-choice input { margin: 4px 0 0; accent-color: var(--color-second); }
+.machine-choice b { font-size: 15px; font-weight: 500; }
+.machine-choice span { grid-column: 2; font-size: 13.5px; line-height: 1.45; color: var(--color-ink-2); }
+@media (max-width: 40rem) { .machine-choice { grid-template-columns: minmax(0, 1fr); } }
+
 /* ---------- 404 ---------- */
 .lost { min-height: 100vh; display: grid; place-content: center; justify-items: center; gap: var(--space-md); padding: 120px var(--gutter) 80px; text-align: center; }
 .lost img { width: 72px; height: 62px; opacity: 0.9; margin-bottom: var(--space-sm); }
