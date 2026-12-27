@@ -21,7 +21,8 @@ stays off (`ACCOUNT_DELETION` unset, so the routes answer 404) until it has been
   already isn't asked about.
 - **Only what the person said to delete is deleted.** If a provider won't delete a machine, or one was
   made after they had chosen, the rest goes on. The page then names what is left there, and what the
-  provider calls it.
+  provider calls it. It also says where one **may** be: a machine that was being made when the provider
+  stopped letting Halterio in, so that nobody knows whether it was (`unsure`).
 - The Halterio app on **GitHub** stays installed until the person removes it there. Halterio's access
   through it is deleted.
 - Computers and phones that were signed in are signed out. **What is on them stays**: chats, projects
@@ -31,8 +32,8 @@ stays off (`ACCOUNT_DELETION` unset, so the routes answer 404) until it has been
 
 | Data | Where | Found by |
 | --- | --- | --- |
-| Chats | `ChatRoom`, backup `backup/chat2/{object id}/` | the list of rooms (§3) |
-| Chats from before `chat2` | `SessionRoom`, backup `backup/{chat id}/` | the list of rooms |
+| Chats | `ChatRoom`, backup `backup/chat2/{object id}/{user}/` | the list of rooms (§3) |
+| Chats from before `chat2` | `SessionRoom`, backup `backup/{chat id}/{user}/` | the list of rooms |
 | Computers' relay rooms, waiting messages | `DeviceRoom` | the list of rooms |
 | Sidebar, projects, push targets, by workspace | `RegistryRoom` `reg1/{org}/{user}`, backup `backup/registry/{object id}/` | the list of rooms, and by name (§3) |
 | Preview addresses, by workspace | `PreviewRoom` `preview1/{org}/{user}` | the list of rooms, and by name |
@@ -43,6 +44,10 @@ stays off (`ACCOUNT_DELETION` unset, so the routes answer 404) until it has been
 | Keys and sign-ins kept for Cloud, the devices that may use them, the log of that | the vault (`forgetPerson`), which also ends sign-ins at a Cloud provider | the person's id |
 | Devices, sign-ins, the account lock, the list of rooms | `RegistryRoom` `acct1/{user}` | its name; goes last |
 | The account, and workspaces nobody else is in | WorkOS | the person's id |
+
+A chat's backup is under its owner's id since 27 December 2026, because the apps make the ids of chats:
+once a room is erased, somebody else may have one of the same id, days before the backups go. The place
+from before that, without the owner, is deleted as well, and with the first new backup.
 
 A workspace with other members stays, with their data in it. If the person is its only admin, the
 member who has been in it longest becomes one first. An invitation nobody accepted isn't a member.
@@ -106,28 +111,45 @@ sign-in, never a machine's token:
 - `POST /account/deletion` `{confirm: "delete my account", keep, delete, code, codeVerifier}` starts it.
   Every machine must be in one of the two lists, and every one to keep must still be there; otherwise
   409 with the machines there are now. `code` and `codeVerifier` are what a WorkOS sign-in with
-  `max_age=0` came back with a moment ago. The edge trades the code in itself, last of all. It must be
+  `max_age=0` came back with a moment ago. The edge trades the code in itself. It must be
   the same person's, and the access token that comes back must say they proved who they are in the last
   quarter of an hour (`auth_time`, which a refresh doesn't move): `max_age` is only what the page asked
   for. The bearer token isn't enough: one that was copied would do, and it says nothing about when its
   owner last signed in.
-- `GET /account/deletion/{id}`: `running`, `done` (with `left`, machines a provider wouldn't delete) or
-  `failed`, for whoever has the random id that starting it answered. No sign-in works by then.
+
+  Then the deletion asks the directory room for **the claim**. One deletion has it at a time, for a
+  quarter of an hour, and only that one can begin: a second one is told so (409 `under_way`), or is
+  given the id of the one that has begun. With the claim, each Cloud is **held** (below), which looks at
+  the answers once more: if a machine was made or began to go since, that is a 409 too. So is a sandbox
+  that is just being exchanged for a bigger machine (`busy`), since its disk is about to go. The work and
+  the mark only begin with every Cloud held. If they don't, the claim is dropped and the Clouds are let
+  go.
+- `GET /account/deletion/{id}`: `running`, `done` (with `left`, machines a provider wouldn't delete),
+  `failed`, or `not_begun` when the claim was over before the work got to it and nothing was deleted, for
+  whoever has the random id that starting it answered. No sign-in works by then.
 
 **The work** is a Workflow, [deletion-workflow.ts](../../edge/src/deletion-workflow.ts), so it survives
 restarts, and each step can run again:
 
-1. **The Clouds are held** ([leaving.ts](../../edge/src/cloud/leaving.ts)): from here on they do nothing
-   by themselves but go on with deletes that had begun. Otherwise a sandbox that has been stopped for its
-   seven days, or whose computer goes, would be deleted though the person keeps it.
-2. **The mark** goes into the directory room, and every sign-in ends. Every request, token refresh and
-   open socket asks that room about its sign-in, a machine's token too, and hears that it has ended.
-   From then on no new room is listed, so none begins. If two were started at once, the one whose mark
-   it is does the work, and the other's id answers for it.
+1. **The mark** goes into the directory room in place of the claim, and every sign-in ends. Without the
+   claim there is no mark, and the work stops here. Every request, token refresh and open socket asks
+   that room about its sign-in, a machine's token too, and hears that it has ended. From then on no new
+   room is listed, so none begins.
+2. **The Clouds are held** ([leaving.ts](../../edge/src/cloud/leaving.ts)), now for good. They do nothing
+   by themselves any more but go on with deletes that had begun. Otherwise a sandbox that has been
+   stopped for its seven days, or whose computer goes, would be deleted though the person keeps it. Nor
+   is anything made, disconnected, exchanged or turned off for whoever asks: a delete of a machine that
+   isn't on the list to delete is refused where deletes begin, also one that was let in before and got
+   there late. A Cloud takes the directory's word for which deletion to listen to. One that is held and
+   hears nothing more asks it after a quarter of an hour, and lets go only when that deletion can't begin
+   any more. While it can't ask, it stays held.
 3. **A wait of eleven minutes**, for what was let in just before: an answer about a sign-in counts for
-   one, a request's body is in after two, and connecting a Cloud provider in the browser takes ten. While
-   accounts can be deleted, someone whose sign-in can't be checked may read but change nothing, nor open
-   a socket.
+   one, a request's body is in after two, and connecting a Cloud provider in the browser takes ten. Where
+   accounts can be deleted, someone whose sign-in can't be checked gets a 503 for everything, reads too:
+   some of those leave something behind, such as who a room or a vault belongs to. Two things go on
+   without an answer. A token refresh does, because WorkOS has spent the old token by then and refusing
+   the new one would sign the person out; whatever is asked with the new one is checked. And a socket
+   that is open stays open until the next check, at the latest until its room is emptied, which closes it.
 4. The bot's and the webhooks' rows.
 5. **Cloud**, while the connections still work. The machines to delete are deleted as they always are,
    with the same retries; the others aren't touched. The work looks in for ten minutes and then for six

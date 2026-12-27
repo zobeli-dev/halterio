@@ -69,7 +69,7 @@
  * Connection tickets (E-02, tickets.ts):
  *   POST /ticket {path} — user bearer → a single-use `?ticket=` for one upgrade
  */
-import { authenticate } from "./auth";
+import { authenticate, unlessUnchecked } from "./auth";
 import { accountRoute, pushTargetRoute } from "./account-route";
 import { ticketRoute } from "./tickets";
 import { handleBlobRoute } from "./blob-route";
@@ -96,7 +96,7 @@ import {
 } from "./cloud/routes";
 import { runCloudCron } from "./cloud/cron";
 import { handleHookPublicRoute } from "./cloud/hook-routes";
-import { deletionRoute, deletionStatusRoute, refuseUnchecked } from "./account-deletion";
+import { deletionRoute, deletionStatusRoute } from "./account-deletion";
 import { AccountDeletionWorkflow } from "./deletion-workflow";
 import { maintenanceRoute } from "./owned-rooms";
 import { fakeCloud } from "./cloud/providers/fake";
@@ -120,7 +120,7 @@ const json = (value: unknown, status = 200): Response =>
     headers: { "content-type": "application/json" }
   });
 
-export default {
+const edge = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const parts = url.pathname.split("/").filter(Boolean);
@@ -176,8 +176,6 @@ export default {
 
     const auth = await authenticate(env, request);
     if (!auth) return json({ error: "unauthenticated" }, 401);
-    const unchecked = refuseUnchecked(request, env, auth);
-    if (unchecked) return unchecked;
 
     // Runner bearers (the Cloud device) act as their DEVICE, not the user:
     // no account management, no vault beyond their own grants, no other
@@ -436,3 +434,5 @@ export default {
     ctx.waitUntil(runCloudCron(env, controller.scheduledTime));
   }
 } satisfies ExportedHandler<Env>;
+
+export default { ...edge, fetch: (request, env, ctx) => unlessUnchecked(edge.fetch(request, env, ctx)) } satisfies ExportedHandler<Env>;

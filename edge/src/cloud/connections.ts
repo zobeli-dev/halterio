@@ -14,6 +14,7 @@ import type { VaultRpc } from "../../vault/src/api";
 import type { Env } from "../env";
 import type { ErrorDetails } from "../http";
 import type { MachineKind, OpenCreates } from "./creates";
+import { accountLeaving } from "./leaving";
 import { PARALLEL } from "./pace";
 import {
   LeasedProvider,
@@ -177,6 +178,9 @@ export interface MachineHandle {
   readonly busy: boolean;
   /** Its delete is under way, or runs again by itself. */
   readonly leaving: boolean;
+  /** What is under way makes a new machine in its place, and deletes this
+   * one. */
+  readonly replacing?: boolean;
   readonly provider: string;
   /** Absent: made on Halterio's own account, before connections. */
   readonly connectionId?: string;
@@ -200,6 +204,8 @@ export interface ConnectionHost {
   /** The account no longer needs an auto-stop: machines started with one
    * would still be stopped by it. */
   ttlLifted(connectionId: string): void;
+  /** The person's account is being deleted (leaving.ts). */
+  onHold(): boolean;
 }
 
 export class ConnectionBook {
@@ -223,10 +229,17 @@ export class ConnectionBook {
     return this.host.storage.put(KEY, this.stored);
   }
 
-  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+  /** `work` once no connect, disconnect or adoption is half done. */
+  inTurn<T>(work: () => Promise<T>): Promise<T> {
     const run = this.turn.then(work, work);
     this.turn = run.catch(() => undefined);
     return run;
+  }
+
+  /** What the person asks for, unless their account goes by the time it is
+   * its turn: a connection that goes takes its machines' records with it. */
+  private change(work: () => Promise<ConnectionResult<null>>): Promise<ConnectionResult<null>> {
+    return this.inTurn(async () => (this.host.onHold() ? accountLeaving() : work()));
   }
 
   private get vault(): VaultRpc | undefined {
@@ -519,7 +532,7 @@ export class ConnectionBook {
   /** `PUT /cloud/{org}/providers/{provider}`: the key is checked with the
    * provider before anything keeps it. */
   connectKey(provider: string, key: string): Promise<ConnectionResult<null>> {
-    return this.inTurn(async () => {
+    return this.change(async () => {
       const definition = providerDefinition(provider);
       if (!definition || !this.offers(provider)) return refuse(404, "unknown_provider", "No such cloud provider.");
       const vault = this.vault;
@@ -539,7 +552,7 @@ export class ConnectionBook {
   /** The end of a browser sign-in: the vault holds the new credential as a
    * candidate; check it, then use it. A refusal drops it. */
   connectBrowser(provider: string, credentialId: string, missing: readonly string[]): Promise<ConnectionResult<null>> {
-    return this.inTurn(async () => {
+    return this.change(async () => {
       const definition = providerDefinition(provider);
       if (!definition) return refuse(404, "unknown_provider", "No such cloud provider.");
       const { name } = definition.info;
@@ -750,7 +763,7 @@ export class ConnectionBook {
    * remove it again, and nobody would know of it.
    */
   disconnect(provider: string, forget: boolean): Promise<ConnectionResult<null>> {
-    return this.inTurn(async () => {
+    return this.change(async () => {
       const definition = providerDefinition(provider);
       if (!definition) return refuse(404, "unknown_provider", "No such cloud provider.");
       const { id, name } = definition.info;

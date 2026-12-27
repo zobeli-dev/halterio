@@ -9,6 +9,9 @@ import { json, readJsonBody } from "./http";
 import { OwnedRooms, parseOwnedRoom } from "./owned-rooms";
 
 export const DELETION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+/** How long a deletion may take to begin once it has the claim. The Worker's
+ * part of it takes seconds. */
+export const CLAIM_MS = 15 * 60_000;
 /** Rooms erased by one step. */
 const ROOMS_PER_STEP = 100;
 /** Notes read, or written, at a time. */
@@ -43,12 +46,8 @@ export class DeletionMark {
     return row && { id: row.id, finished: row.finished_at !== null };
   }
 
-  /** The mark's id: `id`, or the one it already has. */
-  set(id: string, now: number): string {
-    const known = this.get()?.id;
-    if (known !== undefined) return known;
+  set(id: string, now: number): void {
     this.sql.exec("INSERT INTO account_deletion (id, started_at) VALUES (?, ?)", id, now);
-    return id;
   }
 
   /** Empty every other table of the room, but the notes. */
@@ -59,6 +58,32 @@ export class DeletionMark {
       if (name === "account_deletion" || name === "deletion_notes" || name.startsWith("sqlite_") || name.startsWith("_cf_")) continue;
       this.sql.exec(`DELETE FROM "${name.replace(/"/g, '""')}"`);
     }
+  }
+}
+
+/** Which deletion may begin, while none has: one at a time, for
+ * [`CLAIM_MS`]. The Clouds hold to the answers of that one only
+ * (cloud/leaving.ts), and only it can become the mark. */
+class DeletionClaim {
+  constructor(private readonly sql: MarkSql) {
+    sql.exec("CREATE TABLE IF NOT EXISTS deletion_claim (id TEXT PRIMARY KEY, until INTEGER NOT NULL)");
+  }
+
+  /** One whose time is over is forgotten here, so it is over for good. */
+  get(now: number): string | undefined {
+    this.sql.exec("DELETE FROM deletion_claim WHERE until <= ?", now);
+    return [...this.sql.exec<{ id: string }>("SELECT id FROM deletion_claim LIMIT 1")][0]?.id;
+  }
+
+  /** The one that has it: `id`, unless another does. */
+  take(id: string, now: number): string {
+    const known = this.get(now);
+    if (known === undefined) this.sql.exec("INSERT INTO deletion_claim (id, until) VALUES (?, ?)", id, now + CLAIM_MS);
+    return known ?? id;
+  }
+
+  drop(id: string): void {
+    this.sql.exec("DELETE FROM deletion_claim WHERE id = ?", id);
   }
 }
 
@@ -112,11 +137,9 @@ const deletionStep = async (what: string, request: Request, room: DirectoryRoom,
   if (request.method !== "POST") return json({ error: "not_found" }, 404);
   const body = ((await readJsonBody(request, MAX_STEP_BODY)) ?? {}) as { id?: unknown; rooms?: unknown; kind?: unknown; notes?: unknown; after?: unknown };
   if (what === "orgs") return json({ orgs: room.orgs() });
-  if (what === "start") {
+  if (what === "claim" || what === "start" || what === "drop" || what === "state") {
     if (typeof body.id !== "string" || !DELETION_ID_RE.test(body.id)) return json({ error: "bad_request" }, 400);
-    const id = mark.set(body.id, Date.now());
-    await room.endSignIns();
-    return json({ id });
+    return beginStep(what, body.id, room, mark);
   }
   // The rest is the workflow's, of an account that is marked.
   if (!mark.get()) return json({ error: "conflict" }, 409);
@@ -143,6 +166,31 @@ const deletionStep = async (what: string, request: Request, room: DirectoryRoom,
     return json({ finished });
   }
   return notesStep(what, body, new DeletionNotes(storage.sql));
+};
+
+/** Before a deletion has begun, and its beginning (deletion-directory.ts). */
+const beginStep = async (what: "claim" | "start" | "drop" | "state", id: string, room: DirectoryRoom, mark: DeletionMark): Promise<Response> => {
+  const claim = new DeletionClaim(room.ctx.storage.sql);
+  const now = Date.now();
+  const started = mark.get()?.id;
+  switch (what) {
+    case "claim":
+      return json(started !== undefined ? { id: started, started: true } : { id: claim.take(id, now) });
+    case "drop":
+      claim.drop(id);
+      return json({ ok: true });
+    case "state":
+      return json({ state: started === id ? "started" : started === undefined && claim.get(now) === id ? "claimed" : "gone" });
+    case "start":
+      if (started === undefined) {
+        if (claim.get(now) !== id) return json({});
+        mark.set(id, now);
+        claim.drop(id);
+      }
+      // Again, if it had only got this far.
+      await room.endSignIns();
+      return json({ id: started ?? id });
+  }
 };
 
 const notesStep = (what: string, body: { kind?: unknown; notes?: unknown; after?: unknown }, notes: DeletionNotes): Response => {
