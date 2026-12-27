@@ -30,12 +30,13 @@ import { approvedIds, parseLockRecord } from "./account-lock";
 import { approveDevice, revokeDevice, setLock, type LockOutcome } from "./account-lock-routes";
 import { ticketRoomRoute } from "./tickets";
 import { readBody, readJsonBody } from "./http";
+import { deletionRoomRoute } from "./deletion-mark";
 import { OwnedRooms, RoomListing, parseOwnedRoom } from "./owned-rooms";
 import { revokeSession } from "./workos";
 
 /** A row that exists and isn't a tombstone. */
 const isLive = (row: Row | undefined): boolean => row !== undefined && !row.deleted;
-import { announceEnded, SessionStore, SessionWatch, socketSession, type SocketSession } from "./ended-sessions";
+import { announceEnded, RUNNER_SIGN_IN, SessionStore, SessionWatch, socketSession, type SocketSession } from "./ended-sessions";
 import { AUTH_USER_HEADER, RUNNER_ACCOUNT_HEADER, RUNNER_DEVICE_HEADER, SESSION_HEADER, apnsConfig, type Env } from "./env";
 import { isDeadToken, sendApns, type ApnsEnvironment } from "./apns";
 import {
@@ -58,6 +59,8 @@ const MAX_BATCH_OPS = 500;
 const MAX_FRAME_BYTES = 1_000_000;
 /** A device's entry, a phone's push choices. */
 const MAX_SMALL_BODY = 64 * 1024;
+/** Every device of an account and its lock, from the directory. */
+const MAX_DIRECTORY_BODY = 4 * 1024 * 1024;
 /** An account lock change with an approval for every device. */
 const MAX_LOCK_BODY = 512 * 1024;
 
@@ -134,7 +137,7 @@ export class RegistryRoom implements DurableObject {
     this.ctx = ctx;
     this.env = env;
     this.sessions = new SessionWatch(ctx, env);
-    this.listing = new RoomListing(ctx, env, "registry");
+    this.listing = new RoomListing(ctx, env, "registry", () => [this.backupKey()]);
     ctx.storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS rows (kind TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL, deleted INTEGER NOT NULL, del_hlc TEXT, fields TEXT NOT NULL, clocks TEXT NOT NULL, PRIMARY KEY (kind, id))"
     );
@@ -151,6 +154,10 @@ export class RegistryRoom implements DurableObject {
     // pong is runtime-answered and proves nothing about this DO's health.
     // Clients judge liveness by probe frames (crates/sync/src/registry.rs).
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+
+  private backupKey(): string {
+    return `backup/registry/${this.ctx.id.toString()}/latest.json`;
   }
 
   // ── meta helpers ──────────────────────────────────────────────────────────
@@ -321,10 +328,13 @@ export class RegistryRoom implements DurableObject {
       return this.directoryRoute(request, url, userId);
     }
     // The Worker names every other room of this class after its caller too.
-    this.listing.note(userId);
+    const refused = await this.listing.claim(userId, this.seq() === 0);
+    if (refused) return refused;
     if (url.pathname === "/devices-changed" && request.method === "POST") {
-      const body = (await request.json()) as { devices?: unknown; lock?: unknown };
-      const devices = Array.isArray(body.devices) ? body.devices : [];
+      const body = (await readJsonBody(request, MAX_DIRECTORY_BODY)) as { devices?: unknown; lock?: unknown } | null | undefined;
+      // Without the list, every push target would go.
+      if (!Array.isArray(body?.devices)) return json({ error: "bad_request" }, 400);
+      const devices = body.devices;
       // EC-3: a push target lives only as long as its directory entry, and
       // while the account lock is on, only while the lock approves it (F3-11).
       let live = new Set(
@@ -500,7 +510,7 @@ export class RegistryRoom implements DurableObject {
       // Pre-read cap (the WS path gets this for free from MAX_FRAME_BYTES):
       // a legitimate batch is bounded well under this by MAX_BATCH_OPS ×
       // MAX_OP_BYTES; anything larger only burns this room's own CPU.
-      const raw = await readBody(request, 2 * 1024 * 1024);
+      const raw = await readBody(request, 2 * 1024 * 1024, null);
       if (!raw) return json({ error: "too_large" }, 413);
       let frame: Record<string, unknown>;
       try {
@@ -593,11 +603,20 @@ export class RegistryRoom implements DurableObject {
     // though its access token lives on for minutes: a removed device can't
     // use them to put itself back under another name.
     const sid = request.headers.get(SESSION_HEADER) ?? "";
+    const sub = url.pathname.slice("/account-devices".length);
     this.tellWorkos(signIns);
+    const deletion = await deletionRoomRoute(sub, request, {
+      ctx: this.ctx,
+      orgs: () => directory.orgs(),
+      endSignIns: async () => {
+        await this.endSignIns(directory, signIns, userId, signIns.all());
+        await this.announce(directory, userId, [RUNNER_SIGN_IN]);
+      }
+    });
+    if (deletion) return deletion;
     if (sid !== "" && signIns.ended(sid)) return json({ error: "signed_out", message: "This sign-in has ended. Sign in again." }, 401);
     const org = url.searchParams.get("org");
     if (org) directory.noteOrg(org, Date.now());
-    const sub = url.pathname.slice("/account-devices".length);
     // Internal, as the `system-` routes are: a room asks about a socket's
     // sign-in (ended-sessions.ts), or the Worker ends the caller's.
     if (sub === "/session" && request.method === "POST") {
@@ -680,8 +699,13 @@ export class RegistryRoom implements DurableObject {
     const ended = signIns.end(sids, Date.now());
     if (ended.length === 0) return;
     this.tellWorkos(signIns);
+    await this.announce(directory, userId, ended);
+  }
+
+  /** On the sockets of the rooms that can be named from here. */
+  private async announce(directory: DeviceDirectory, userId: string, sids: readonly string[]): Promise<void> {
     const computers = directory.list().filter((d) => d.kind === "computer" || d.kind === "cloud").map((d) => d.deviceId);
-    await announceEnded(this.env, userId, directory.orgs(), computers, ended);
+    await announceEnded(this.env, userId, directory.orgs(), computers, sids);
   }
 
   /** Hand WorkOS the ended sign-ins it hasn't confirmed, in the background.
@@ -726,13 +750,9 @@ export class RegistryRoom implements DurableObject {
 
   private async revokeDevice(directory: DeviceDirectory, request: Request, url: URL, userId: string): Promise<Response> {
     const deviceId = url.searchParams.get("device") ?? "";
-    let by: string | undefined;
-    try {
-      const body = (await request.json()) as { by?: unknown };
-      if (typeof body.by === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(body.by)) by = body.by;
-    } catch {
-      /* an empty body names nobody */
-    }
+    // An empty body names nobody.
+    const body = (await readJsonBody(request, MAX_SMALL_BODY)) as { by?: unknown } | null | undefined;
+    const by = typeof body?.by === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(body.by) ? body.by : undefined;
     const outcome = directory.revoke(deviceId, by, Date.now());
     if (!outcome) return json({ error: "unknown_device", message: "No such device on this account." }, 404);
     if (outcome.changed) await this.fanOutDevices(directory, userId);
@@ -1067,7 +1087,7 @@ export class RegistryRoom implements DurableObject {
     if (seq > Number(this.getMeta("backupSeq") ?? "0")) {
       const rows = this.rowsSince(0);
       await this.env.BLOBS.put(
-        `backup/registry/${this.ctx.id.toString()}/latest.json`,
+        this.backupKey(),
         JSON.stringify({ seq, at: Date.now(), rows })
       );
       this.setMeta("backupSeq", String(seq));

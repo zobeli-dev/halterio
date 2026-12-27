@@ -399,15 +399,22 @@ export class VaultAccount extends DurableObject<Env> {
 
   /**
    * The migration that takes subscription logins out of the vault: on a
-   * retired provider's object (`codex`, `claude`), delete EVERYTHING it
-   * stores — every login's envelope, its bookkeeping, its canary log, the
-   * object's meta — and report how many logins it held. Idempotent: an empty
-   * or never-used object answers 0 and is left empty. Refused for an object
-   * that belongs to another user (a routing bug) or to a live provider, so it
-   * can never touch GitHub or API keys.
+   * retired provider's object (`codex`, `claude`), {@link purge}. Refused for
+   * a live provider, so it can never touch GitHub or API keys.
    */
   async purgeRetired(userId: string, provider: RetiredProviderId): Promise<VaultResult<{ readonly removed: number }>> {
     if (!isRetired(provider)) return fail("bad_request", `${String(provider)} is not a retired provider`);
+    return this.purge(userId, provider);
+  }
+
+  /**
+   * Delete EVERYTHING this object stores — every login's envelope, its
+   * bookkeeping, its canary log, the object's meta — and report how many
+   * logins it held. Idempotent: an empty or never-used object answers 0 and
+   * is left empty. Refused for an object that belongs to another user (a
+   * routing bug). What is under way (a refresh) finds no tables to write to.
+   */
+  async purge(userId: string, provider: VaultProviderId | RetiredProviderId): Promise<VaultResult<{ readonly removed: number }>> {
     // A second purge in the same instance finds no tables at all.
     const tables = new Set(
       this.sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'").toArray().map((t) => t.name)

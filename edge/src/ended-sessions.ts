@@ -23,8 +23,9 @@
  * be checked and doesn't have to be: a sign-in is only ever noted for the
  * caller's own token, so the most a lie does is end the liar's sign-in too.
  */
+import type { Verified } from "./auth";
 import type { Env } from "./env";
-import { AUTH_USER_HEADER, SESSION_HEADER } from "./env";
+import { AUTH_USER_HEADER, RUNNER_DEVICE_HEADER, SESSION_HEADER } from "./env";
 import { json, readJsonBody } from "./http";
 
 /** How long a room, or the Worker, trusts a sign-in it has asked about. */
@@ -33,6 +34,10 @@ export const SESSION_CHECK_MS = 60_000;
 const SWEEP_MS = 15_000;
 /** What a socket of an ended sign-in is closed with. */
 export const SIGNED_OUT_CLOSE = 4401;
+
+/** What a machine's token is asked about as. Nothing ends it but deleting the
+ * account, which ends every sign-in, whatever its name (account-deletion.ts). */
+export const RUNNER_SIGN_IN = "runner";
 
 /** Sign-ins kept per device, the newest first. */
 export const MAX_SESSIONS_PER_DEVICE = 8;
@@ -69,6 +74,11 @@ export class SessionStore {
       deviceId,
       MAX_SESSIONS_PER_DEVICE
     );
+  }
+
+  /** Every sign-in some device used. */
+  all(): string[] {
+    return [...this.sql.exec<{ sid: string }>("SELECT DISTINCT sid FROM device_sessions")].map((r) => r.sid);
   }
 
   /** The sign-ins `deviceId` used. */
@@ -113,14 +123,23 @@ export interface SocketSession {
   readonly ended?: boolean;
 }
 
+/** What a room is told is behind a socket ([`SESSION_HEADER`]). */
+export const signInOf = (auth: Verified): string | undefined => (auth.kind === "runner" ? RUNNER_SIGN_IN : auth.sessionId);
+
 /** `{session}` for a new socket's attachment; empty for a caller without a
- * sign-in to end (a Cloud machine's runner token, local dev). */
+ * sign-in to end (local dev). */
 export const socketSession = (request: Request, device?: string): { session?: SocketSession } => {
   const user = request.headers.get(AUTH_USER_HEADER);
-  const sid = request.headers.get(SESSION_HEADER);
+  const sid = request.headers.has(RUNNER_DEVICE_HEADER) ? RUNNER_SIGN_IN : request.headers.get(SESSION_HEADER);
   if (!user || !sid) return {};
-  return { session: { user, sid, checkedAt: 0, ...(device ? { device } : {}) } };
+  // A machine's isn't a sign-in the directory should note for its device:
+  // removing that one would end every machine's.
+  return { session: { user, sid, checkedAt: 0, ...(device && sid !== RUNNER_SIGN_IN ? { device } : {}) } };
 };
+
+/** Only a deleted account ends a machine's token: nothing to ask about where
+ * accounts can't be deleted. */
+export const endsRunners = (env: Pick<Env, "ACCOUNT_DELETION">): boolean => env.ACCOUNT_DELETION === "on";
 
 const directory = (env: Pick<Env, "REGISTRY_ROOMS">, userId: string) =>
   env.REGISTRY_ROOMS.get(env.REGISTRY_ROOMS.idFromName(`acct1/${userId}`));
@@ -151,19 +170,25 @@ const remember = (userId: string, sid: string, ended: boolean, at: number): void
 };
 
 /** Whether the caller's sign-in has ended. An answer counts for
- * [`SESSION_CHECK_MS`], unless `fresh` asks anew. While the directory is out
- * of reach the sign-in keeps the benefit of the doubt, as a socket's does. */
-export const signInEnded = async (env: Pick<Env, "REGISTRY_ROOMS">, userId: string, sid: string, fresh = false, now = Date.now()): Promise<boolean> => {
+ * [`SESSION_CHECK_MS`], unless `fresh` asks anew. Undefined: the directory is
+ * out of reach. The sign-in then keeps the benefit of the doubt, as a
+ * socket's does, except to change something where accounts can be deleted
+ * (index.ts). */
+export const signInEnded = async (env: Pick<Env, "REGISTRY_ROOMS">, userId: string, sid: string, fresh = false, now = Date.now()): Promise<boolean | undefined> => {
   if (!SID_RE.test(sid)) return false;
   const known = asked.get(`${userId}\n${sid}`);
   if (known && (known.ended || (!fresh && now - known.at < SESSION_CHECK_MS))) return known.ended;
-  try {
-    const ended = await sessionEnded(env, { user: userId, sid, checkedAt: 0 });
-    remember(userId, sid, ended, now);
-    return ended;
-  } catch (e) {
-    console.warn("sign-in check failed", String(e));
-    return false;
+  for (let tries = 2; ; tries--) {
+    try {
+      const ended = await sessionEnded(env, { user: userId, sid, checkedAt: 0 });
+      remember(userId, sid, ended, now);
+      return ended;
+    } catch (e) {
+      // Once more at once: a room that has just moved or restarted.
+      if (tries > 1) continue;
+      console.warn("sign-in check failed", String(e));
+      return undefined;
+    }
   }
 };
 
@@ -187,7 +212,7 @@ export class SessionWatch {
 
   constructor(
     private readonly ctx: DurableObjectState,
-    private readonly env: Pick<Env, "REGISTRY_ROOMS">
+    private readonly env: Pick<Env, "REGISTRY_ROOMS" | "ACCOUNT_DELETION">
   ) {}
 
   /** A socket was accepted: it is asked about at the room's next message. */
@@ -212,6 +237,7 @@ export class SessionWatch {
       const attachment = ws.deserializeAttachment() as WithSession | null;
       const session = attachment?.session;
       if (!session || session.ended || now - session.checkedAt < SESSION_CHECK_MS) continue;
+      if (session.sid === RUNNER_SIGN_IN && !endsRunners(this.env)) continue;
       ws.serializeAttachment({ ...attachment, session: { ...session, checkedAt: now } });
       due.set(session.sid, session);
     }

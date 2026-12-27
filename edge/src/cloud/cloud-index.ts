@@ -87,6 +87,21 @@ export class CloudIndex extends DurableObject<Env> {
     return row ? { orgId: row.org_id as string, userId: row.user_id as string } : undefined;
   }
 
+  /** Unbind every webhook of an account that is deleted. */
+  forgetHooks(userId: string): void {
+    this.ctx.storage.sql.exec("DELETE FROM hooks WHERE user_id = ?", userId);
+  }
+
+  /** The rest of an account that is deleted, once its Cloud is gone. */
+  forgetPerson(userId: string): void {
+    for (const table of ["hooks", "sandboxes", "devices"]) this.ctx.storage.sql.exec(`DELETE FROM ${table} WHERE user_id = ?`, userId);
+  }
+
+  /** The workspaces `userId` has Cloud in. */
+  orgsOf(userId: string): string[] {
+    return [...this.ctx.storage.sql.exec("SELECT org_id FROM devices WHERE user_id = ?", userId)].map((row) => row.org_id as string);
+  }
+
   register(request: RegisterRequest): void {
     const sql = this.ctx.storage.sql;
     const now = Date.now();

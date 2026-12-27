@@ -165,6 +165,9 @@ export interface SandboxHost {
   /** First management call binds the DO; later ones must match. */
   bind(caller: { orgId: string; userId: string }): boolean;
   matches(caller: { orgId: string; userId: string }): boolean;
+  /** The person's account is being deleted: nothing begins by itself any
+   * more (leaving.ts). */
+  onHold(): boolean;
   /** Persist the account record and arm the alarm. */
   saveAccount(): Promise<void>;
   armAlarm(): Promise<void>;
@@ -403,6 +406,12 @@ export class SandboxBook {
   handles(): MachineHandle[] {
     return [...this.records.values()].map((s) => ({
       use: "sandboxes" as const,
+      kind: "sandbox" as const,
+      id: s.id,
+      name: [SANDBOX_NAME, s.name, s.sessionTitle && `for “${s.sessionTitle}”`].filter(Boolean).join(" "),
+      running: SANDBOX_RUNNING.has(s.state),
+      busy: SANDBOX_BUSY.has(s.state),
+      leaving: this.leaving(s),
       provider: s.provider,
       ...(s.connectionId ? { connectionId: s.connectionId } : {}),
       ...(s.sandboxId ? { sandboxId: s.sandboxId } : {}),
@@ -416,6 +425,12 @@ export class SandboxBook {
         // A workflow still at work on it reports to nobody.
         await this.drop(s);
         this.host.register();
+      },
+      remove: async () => {
+        // Not one in an account that isn't connected: it would only be
+        // forgotten, and go on costing there.
+        if (this.records.get(s.id) !== s || SANDBOX_BUSY.has(s.state) || (s.sandboxId && s.connectionId !== undefined && !this.provider(s))) return;
+        await this.beginDelete(s);
       }
     }));
   }
@@ -427,7 +442,13 @@ export class SandboxBook {
   }
 
   private deleteAt(s: CloudSandboxRecord): number | undefined {
+    if (this.host.onHold() && !this.leaving(s)) return undefined;
     return sandboxDeleteAt(s, this.keepMs());
+  }
+
+  /** Its delete is under way, or runs again by itself. */
+  private leaving(s: CloudSandboxRecord): boolean {
+    return s.state === "deleting" || s.deleteRetryAt !== undefined || (s.state === "error" && s.failedAction === "delete");
   }
 
   private lookAt(s: CloudSandboxRecord): number | undefined {
@@ -440,7 +461,8 @@ export class SandboxBook {
     const now = Date.now();
     const { connections } = this.host;
     for (const s of this.records.values()) {
-      const at = [this.checkAt(s), this.keepUpAt(s), s.stopRetryAt, this.deleteAt(s), this.lookAt(s)].filter((t) => t !== undefined);
+      const all = this.host.onHold() ? [this.deleteAt(s)] : [this.checkAt(s), this.keepUpAt(s), s.stopRetryAt, this.deleteAt(s), this.lookAt(s)];
+      const at = all.filter((t) => t !== undefined);
       due.push(...(connections.tendable(s) ? at : at.map((t) => Math.max(t, connections.nextTry(s, now)))));
     }
     return due;
@@ -490,9 +512,10 @@ export class SandboxBook {
   }
 
   /** A Cloud computer is being deleted: the sandboxes it hosted go too. A few
-   * at once; the alarm sees to the rest. */
+   * at once; the alarm sees to the rest. When the person's account goes, each
+   * of them has its own answer. */
   async dropHost(deviceId: string | undefined): Promise<void> {
-    if (!deviceId) return;
+    if (!deviceId || this.host.onHold()) return;
     const hosted = [...this.records.values()].filter((s) => s.hostDeviceId === deviceId && s.state !== "deleting");
     const now = Date.now();
     for (const s of hosted) s.deleteRetryAt = now;
@@ -513,6 +536,7 @@ export class SandboxBook {
     const { now } = pass;
     const { connections } = this.host;
     const all = () => [...this.records.values()];
+    if (this.host.onHold()) return this.deleteDue(pass);
     await pass.each(all(), (s) => this.checkAt(s), (s) => this.checkIdle(s, now));
     await pass.each(all(), (s) => this.keepUpAt(s), async (s) => {
       if (!(await connections.reachable(s))) return;
@@ -520,14 +544,18 @@ export class SandboxBook {
       if (provider) await this.keepUp(s, provider, now);
     });
     await this.stopStrays(pass);
-    await pass.each(all(), (s) => this.deleteAt(s), async (s) => {
-      const due = () => this.records.get(s.id) === s && (this.deleteAt(s) ?? Infinity) <= now;
-      if (!(await connections.reachable(s)) || !due()) return;
+    await this.deleteDue(pass);
+    await pass.each(all(), (s) => this.lookAt(s), (s) => this.lookForKept(s, now));
+  }
+
+  private deleteDue(pass: Pass): Promise<void> {
+    return pass.each([...this.records.values()], (s) => this.deleteAt(s), async (s) => {
+      const due = () => this.records.get(s.id) === s && (this.deleteAt(s) ?? Infinity) <= pass.now;
+      if (!(await this.host.connections.reachable(s)) || !due()) return;
       const why = s.failedAction === "delete" ? "retrying a failed delete" : s.deleteRetryAt !== undefined ? "its host is gone" : s.state === "stopped" ? "stopped too long" : "failed too long";
       this.ledger("delete", s, { detail: why });
       await this.beginDelete(s);
     });
-    await pass.each(all(), (s) => this.lookAt(s), (s) => this.lookForKept(s, now));
   }
 
   /** One kept for longer than its provider keeps a stopped machine: the

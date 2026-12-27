@@ -14,6 +14,7 @@ declare module "cloudflare:test" {
     CLOUD_WAKE: Workflow;
     CLOUD_SLEEP: Workflow;
     CLOUD_DELETE: Workflow;
+    ACCOUNT_DELETE: Workflow<import("../../src/deletion-workflow").DeletionParams>;
     VAULT: {
       calls(): Promise<{ method: string; args: unknown[] }[]>;
       setCompute(userId: string, change: { fresh?: string; off?: boolean; gone?: boolean }): Promise<void>;

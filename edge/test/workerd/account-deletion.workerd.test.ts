@@ -1,0 +1,419 @@
+import { SELF, env, introspectWorkflow, runInDurableObject } from "cloudflare:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { deletionRoute, deletionStatusRoute, refuseUnchecked } from "../../src/account-deletion";
+import { authenticate, type Verified } from "../../src/auth";
+import { chatRoute } from "../../src/chat-route";
+import { AccountDeletion, type DeletionParams } from "../../src/deletion-workflow";
+import type { Env } from "../../src/env";
+import { readBody } from "../../src/http";
+import { OwnedRooms, backupsOf, eraseRoom, type OwnedRoom } from "../../src/owned-rooms";
+import { ticketRoomName } from "../../src/tickets";
+import { admin, member, workos, type World } from "../workos-fake";
+
+const newUser = () => `del-${crypto.randomUUID().slice(0, 8)}`;
+const newId = () => crypto.randomUUID().slice(0, 13);
+const bearer = (user: string, sid = "s1") => ({ authorization: `Bearer ${user}@org1#${sid}` });
+const get = (path: string, user: string, sid?: string) => SELF.fetch(`https://edge.test${path}`, { headers: bearer(user, sid) });
+/** What the page sends: the words, and a sign-in made for this. */
+const wanted = (user: string, more: object = {}) => ({ confirm: "delete my account", code: `dev:${user}`, codeVerifier: "v", ...more });
+const start = (user: string, body: unknown = wanted(user), sid?: string) =>
+  SELF.fetch("https://edge.test/account/deletion", { method: "POST", headers: bearer(user, sid), body: JSON.stringify(body) });
+const state = async (id: string) => ((await (await SELF.fetch(`https://edge.test/account/deletion/${id}`)).json()) as { state?: string }).state;
+
+/** What was emptied starts anew right after it has said so. */
+const anew = () => new Promise((resolve) => setTimeout(resolve, 50));
+/** An edge with the WorkOS of `workos()`. */
+const real = { ...env, AUTH_MODE: "workos", WORKOS_API_KEY: "sk" } as unknown as Env;
+/** The work, one step after another, without waiting. `names`: its steps. */
+const work = (params: Partial<DeletionParams> & { userId: string }, id: string, at: (name: string) => unknown = () => undefined) => {
+  const names: string[] = [];
+  const step = {
+    do: async (name: string, _config: unknown, run: () => Promise<unknown>) => {
+      names.push(name);
+      await at(name);
+      // As Cloudflare keeps it.
+      return structuredClone(await run());
+    },
+    sleep: async (name: string) => (names.push(name), anew())
+  };
+  return { names, run: new AccountDeletion(real, step as never, { orgs: [], machines: { keep: [], delete: [] }, ...params }).run(id) };
+};
+
+afterEach(() => vi.unstubAllGlobals());
+
+const namespaces = { chat: env.CHAT_ROOMS, device: env.DEVICE_ROOMS, registry: env.REGISTRY_ROOMS, preview: env.PREVIEW_ROOMS };
+type Kind = keyof typeof namespaces;
+const inRoom = <T>(kind: Kind, name: string, run: (state: DurableObjectState) => T): Promise<T> =>
+  runInDurableObject(namespaces[kind].get(namespaces[kind].idFromName(name)), (_instance, s) => run(s));
+const idOf = (kind: Kind, name: string) => namespaces[kind].idFromName(name).toString();
+/** The rows of every table a room has. */
+const stored = (kind: Kind, name: string) =>
+  inRoom(kind, name, ({ storage: { sql } }) => {
+    const tables = [...sql.exec("SELECT name FROM sqlite_master WHERE type = 'table'")].map((t) => t.name as string).filter((t) => !t.startsWith("_cf_") && !t.startsWith("sqlite_"));
+    return Object.fromEntries(tables.map((t) => [t, [...sql.exec(`SELECT COUNT(*) AS n FROM "${t}"`)][0]!.n as number]).filter(([, n]) => n !== 0));
+  });
+
+const open = async (path: string, user: string) => {
+  const res = await SELF.fetch(`https://edge.test${path}`, { headers: { ...bearer(user), upgrade: "websocket" } });
+  expect(res.status, path).toBe(101);
+  const ws = res.webSocket!;
+  ws.accept();
+  const closed = new Promise<number>((resolve) => ws.addEventListener("close", (e) => resolve(e.code)));
+  return { ws, closed };
+};
+
+/** A person with something in every store this deletes. */
+const person = async () => {
+  const user = newUser();
+  const [chat, device, hook, task] = [newId(), newId(), newId(), newId()];
+  const names = { chat: `chat2/${chat}`, device: `d2/${device}`, registry: `reg1/org1/${user}`, preview: `preview1/org1/${user}` };
+  const sockets = {
+    chat: await open(`/chat2/${chat}/ws?device=${device}`, user),
+    device: await open(`/device/${device}/ws?role=host`, user),
+    registry: await open(`/registry/org1/ws?device=${device}`, user),
+    preview: await open(`/preview/org1/ws?device=${device}`, user)
+  };
+  expect((await get("/account/devices", user)).status).toBe(200);
+  expect((await SELF.fetch(`https://edge.test/blob/${chat}/p1`, { method: "PUT", headers: bearer(user), body: "tool output" })).status).toBe(200);
+  expect((await SELF.fetch("https://edge.test/ticket", { method: "POST", headers: bearer(user), body: JSON.stringify({ path: `/device/${device}/ws` }) })).status).toBe(200);
+  const backups = [`backup/chat2/${idOf("chat", names.chat)}/latest.json`, `backup/registry/${idOf("registry", names.registry)}/latest.json`];
+  for (const key of backups) await env.BLOBS.put(key, "backup");
+  await env.CLOUD_INDEX.get(env.CLOUD_INDEX.idFromName("index1")).bindHook(hook, "org1", user);
+  await runInDurableObject(env.BOT_INDEX.get(env.BOT_INDEX.idFromName("bot1")), (_i, s) => {
+    s.storage.sql.exec("INSERT INTO tasks (task_id, org_id, user_id, created_at) VALUES (?, 'org1', ?, 1)", task, user);
+    s.storage.sql.exec("INSERT INTO linear_links (organization_id, linear_user_id, org_id, user_id, created_at) VALUES (?, 'l1', 'org1', ?, 1)", `lin-${user}`, user);
+    s.storage.sql.exec("INSERT INTO linear_installs (organization_id, envelope, by_org, by_user, updated_at) VALUES (?, 'sealed', 'org1', ?, 1)", `lin-${user}`, user);
+  });
+  const tickets = await ticketRoomName(user);
+  // Its own Cloud machine, and one of an app from before the list.
+  const runner = await SELF.fetch(`https://edge.test/device/${device}-cloud/ws?role=host`, { headers: { authorization: `Bearer runner:${user}@org1:${device}-cloud`, upgrade: "websocket" } });
+  expect(runner.status).toBe(101);
+  runner.webSocket!.accept();
+  const closing = (ws: WebSocket) => ({ ws, closed: new Promise<number>((resolve) => ws.addEventListener("close", (e) => resolve(e.code))) });
+  const machine = closing(runner.webSocket!);
+  // And that machine in the chat it hosts.
+  const host = await chatRoute(new Request(`https://edge.test/chat2/${chat}/ws?device=${device}-cloud`, { headers: { upgrade: "websocket" } }), env as never, { userId: user, kind: "runner", deviceId: `${device}-cloud` });
+  expect(host!.status).toBe(101);
+  host!.webSocket!.accept();
+  const machineInChat = closing(host!.webSocket!);
+  /** What is left of all that. */
+  const left = async () => {
+    const rooms: Record<string, unknown> = {};
+    for (const kind of ["chat", "device", "registry", "preview"] as const) rooms[kind] = await stored(kind, names[kind]);
+    return {
+      ...rooms,
+      tickets: await stored("registry", tickets),
+      directory: await stored("registry", `acct1/${user}`),
+      blobs: [...(await env.BLOBS.list({ prefix: `blob/${user}/` })).objects.map((o) => o.key), ...(await Promise.all(backups.map(async (key) => ((await env.BLOBS.head(key)) ? key : ""))))].filter(Boolean).length,
+      hook: (await env.CLOUD_INDEX.get(env.CLOUD_INDEX.idFromName("index1")).hookOwner(hook))?.userId === user,
+      bot: await runInDurableObject(env.BOT_INDEX.get(env.BOT_INDEX.idFromName("bot1")), (_i, s) =>
+        ["tasks WHERE user_id", "linear_links WHERE user_id", "linear_installs WHERE by_user"].reduce((n, where) => n + ([...s.storage.sql.exec(`SELECT COUNT(*) AS n FROM ${where} = ?`, user)][0]!.n as number), 0)
+      )
+    };
+  };
+  // Each room has put itself on the list.
+  await vi.waitFor(async () => expect(await inRoom("registry", `acct1/${user}`, (s) => new OwnedRooms(s.storage.sql).page(10).length)).toBe(5));
+  return { user, names, device, chat, sockets: { ...sockets, machine, machineInChat }, left };
+};
+
+describe("deleting an account", () => {
+  it("empties every store of that person, and nobody else's", async () => {
+    await using runs = await introspectWorkflow(env.ACCOUNT_DELETE);
+    await runs.modifyAll(async (m) => {
+      await m.disableSleeps();
+      await m.disableRetryDelays();
+    });
+    const [me, other] = [await person(), await person()];
+    const before = await other.left();
+    expect(before).toMatchObject({ blobs: 3, hook: true, bot: 3 });
+
+    const res = await start(me.user);
+    expect(res.status).toBe(202);
+    const { id } = (await res.json()) as { id: string };
+    // Signed out at once, wherever it was connected and noted who it is.
+    expect(await me.sockets.registry.closed).toBe(4401);
+    await vi.waitFor(async () => expect(await state(id)).toBe("done"), { timeout: 20_000 });
+    for (const { closed } of Object.values(me.sockets)) expect(await closed).toBe(4401);
+
+    expect(await me.left()).toEqual({ chat: {}, device: {}, registry: {}, preview: {}, tickets: {}, directory: { account_deletion: 1 }, blobs: 0, hook: false, bot: 0 });
+    // The other person noticed nothing.
+    expect(await other.left()).toEqual(before);
+    expect((await get(`/chat2/${other.chat}/stats`, other.user)).status).toBe(200);
+    for (const { ws } of Object.values(other.sockets)) ws.close();
+
+    // No sign-in works any more, a new one and a machine's included. (The
+    // first is still trusted for its minute, and what it asks refuses it. The
+    // machine's too: its room has started anew, and finds no account.)
+    expect((await get("/account/devices", me.user)).status).toBe(401);
+    expect((await get("/account/devices", me.user, "s2")).status).toBe(401);
+    expect((await get(`/chat2/${newId()}/stats`, me.user, "s3")).status).toBe(401);
+    expect((await SELF.fetch(`https://edge.test/device/${me.device}/status`, { headers: { authorization: `Bearer runner:${me.user}@org1:${me.device}` } })).status).toBe(404);
+    expect(await stored("device", me.names.device)).toEqual({});
+    // The vault was asked to forget them, and only them.
+    const forgotten = (await (env.VAULT as unknown as { calls(): Promise<{ method: string; args: { userId: string }[] }[]> }).calls()).filter((c) => c.method === "forgetPerson").map((c) => c.args[0]!.userId);
+    expect(forgotten).toContain(me.user);
+    expect(forgotten).not.toContain(other.user);
+    // And nothing puts anything back.
+    const directory = env.REGISTRY_ROOMS.get(env.REGISTRY_ROOMS.idFromName(`acct1/${me.user}`));
+    for (const path of ["/account-devices", "/account-devices/rooms", "/account-devices/rooms?fresh=1", "/account-devices/system-publish"]) {
+      const late = await directory.fetch(`https://registry${path}`, { method: "POST", headers: { "x-halterio-auth-user": me.user }, body: JSON.stringify({ kind: "chat", id: "a".repeat(64) }) });
+      expect(late.status, path).toBe(410);
+    }
+    expect((await me.left()).directory).toEqual({ account_deletion: 1 });
+  });
+
+  it("is one deletion however often it is started", async () => {
+    await using runs = await introspectWorkflow(env.ACCOUNT_DELETE);
+    await runs.modifyAll(async (m) => {
+      await m.disableSleeps();
+      await m.disableRetryDelays();
+    });
+    const user = newUser();
+    const answers = await Promise.all([start(user), start(user)]);
+    expect(answers.map((r) => r.status)).toEqual([202, 202]);
+    // Whoever asks about the other one hears of the one that does it.
+    const ids = ((await Promise.all(answers.map((r) => r.json()))) as { id: string }[]).map((r) => r.id);
+    for (const id of ids) await vi.waitFor(async () => expect(await state(id)).toBe("done"), { timeout: 20_000 });
+    const outputs = (await Promise.all(ids.map(async (id) => (await (await env.ACCOUNT_DELETE.get(id)).status()).output))) as { by?: string }[];
+    const [done, other] = outputs[0]!.by === undefined ? [0, 1] : [1, 0];
+    expect(outputs[done]).toEqual({});
+    expect(outputs[other]).toEqual({ by: ids[done] });
+  });
+
+  it("isn't done while the one that does it isn't", async () => {
+    const ids = [crypto.randomUUID(), crypto.randomUUID()] as const;
+    const at = async (states: Record<string, unknown>) => {
+      const there = new URL(`https://edge.test/account/deletion/${ids[0]}`);
+      const workflow = { get: async (id: string) => ({ status: async () => states[id] }) };
+      return (await deletionStatusRoute(new Request(there), { ...env, ACCOUNT_DELETE: workflow } as never, there))!.json();
+    };
+    const mine = { status: "complete", output: { by: ids[1] } };
+    expect(await at({ [ids[0]]: mine, [ids[1]]: { status: "running" } })).toEqual({ state: "running" });
+    expect(await at({ [ids[0]]: mine, [ids[1]]: { status: "errored" } })).toEqual({ state: "failed" });
+    const left = [{ name: "dev", provider: "Boat", id: "sb-1" }];
+    expect(await at({ [ids[0]]: mine, [ids[1]]: { status: "complete", output: { left } } })).toEqual({ state: "done", left });
+  });
+
+  it("waits for a room that comes to the list last", async () => {
+    const user = newUser();
+    const ask = async (path: string, body: unknown = {}) => {
+      const directory = env.REGISTRY_ROOMS.get(env.REGISTRY_ROOMS.idFromName(`acct1/${user}`));
+      const res = await directory.fetch(`https://registry/account-devices/${path}`, { method: "POST", headers: { "x-halterio-auth-user": user }, body: JSON.stringify(body) });
+      return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+    };
+    // Nothing of it can be asked of an account that isn't marked.
+    for (const step of ["rooms", "erased", "finish", "note", "notes", "drop-notes", "forget-notes"]) expect((await ask(`deletion/${step}`, { kind: "backup" })).status, step).toBe(409);
+    await ask("deletion/start", { id: crypto.randomUUID() });
+    expect((await ask("deletion/rooms")).body).toEqual({ rooms: [] });
+    // A room from before the list, found by the sweep; a new one is refused.
+    const old: OwnedRoom = { kind: "chat", id: "a".repeat(64) };
+    expect((await ask("rooms", old)).status).toBe(200);
+    expect((await ask("rooms?fresh=1", { kind: "chat", id: "b".repeat(64) })).status).toBe(410);
+    expect((await ask("deletion/finish")).body).toEqual({ finished: false });
+    expect((await ask("deletion/rooms")).body).toEqual({ rooms: [old] });
+    await ask("deletion/erased", { rooms: [old] });
+    expect((await ask("deletion/finish")).body).toEqual({ finished: true });
+    await anew();
+    expect((await ask("rooms", old)).status).toBe(410);
+    expect((await ask("deletion/finish")).body).toEqual({ finished: true });
+  });
+
+  it("leaves WorkOS last, and what they shared to the others", async () => {
+    const [user, id] = [newUser(), crypto.randomUUID()];
+    const chat = newId();
+    expect((await get(`/chat2/${chat}/stats`, user)).status).toBe(200);
+    // The last one had only invited them: it isn't theirs to delete.
+    const world: World = { members: [member("m1", user, "org1", admin), member("m2", "x", "org1"), member("m3", user, "org2", admin), member("m4", user, "org3", { status: "pending" })] };
+    const calls = workos(world);
+    const { names: steps, run } = work({ userId: user }, id);
+    expect(await run).toEqual({});
+    expect(world.members).toEqual([member("m2", "x", "org1", admin)]);
+    expect(calls.filter((c) => c.startsWith("DELETE /organizations"))).toEqual(["DELETE /organizations/org2"]);
+    expect(steps.slice(0, 3)).toEqual(["hold", "mark", "settle"]);
+    expect(calls).toContain(`DELETE /user_management/users/${user}`);
+    expect(await stored("chat", `chat2/${chat}`)).toEqual({});
+    expect(steps.indexOf("vault")).toBeLessThan(steps.indexOf("named-rooms-erase"));
+    expect(steps.indexOf("rooms-1-erase")).toBeLessThan(steps.indexOf("user"));
+    expect(steps.indexOf("rooms-1-backups")).toBeLessThan(steps.indexOf("rooms-1-erase"));
+  });
+
+  it("knows what it needs still when it is started over", async () => {
+    const [user, id, chat] = [newUser(), crypto.randomUUID(), newId()];
+    expect((await get(`/chat2/${chat}/stats`, user)).status).toBe(200);
+    const backup = `backup/chat2/${idOf("chat", `chat2/${chat}`)}/latest.json`;
+    await env.BLOBS.put(backup, "backup");
+    const world: World = { members: [member("m1", user, "org1", admin), member("m2", "x", "org1"), member("m3", user, "org2", admin)] };
+    const gone = { "GET /user_management/organization_memberships": () => (world.gone?.length && !world.members.length ? new Response("{}", { status: 404 }) : undefined) };
+    workos(world, gone);
+    // Rooms are erased and the user deleted, and then it fails for good.
+    const first = work({ userId: user }, id, (name) => {
+      if (name === "settle-org1") throw new Error("WorkOS is down");
+    });
+    await expect(first.run).rejects.toThrow("WorkOS is down");
+    expect(world.gone).toEqual([user]);
+    expect(await stored("chat", `chat2/${chat}`)).toEqual({});
+    expect(await env.BLOBS.head(backup)).not.toBeNull();
+
+    const calls = workos(world, gone);
+    expect(await work({ userId: user }, id).run).toEqual({});
+    expect(world.members).toEqual([member("m2", "x", "org1", admin)]);
+    expect(calls).toContain("DELETE /organizations/org2");
+    expect(await env.BLOBS.head(backup)).toBeNull();
+    expect(await stored("registry", `acct1/${user}`)).toEqual({ account_deletion: 1 });
+  });
+
+  it("goes on after a step failed", async () => {
+    await using runs = await introspectWorkflow(env.ACCOUNT_DELETE);
+    await runs.modifyAll(async (m) => {
+      await m.disableSleeps();
+      await m.disableRetryDelays();
+      await m.mockStepError({ name: "rooms-1" }, new Error("the room is overloaded"), 2);
+    });
+    const user = newUser();
+    const chat = newId();
+    expect((await get(`/chat2/${chat}/stats`, user)).status).toBe(200);
+    const { id } = (await (await start(user)).json()) as { id: string };
+    await vi.waitFor(async () => expect(await state(id)).toBe("done"), { timeout: 20_000 });
+    expect(await stored("chat", `chat2/${chat}`)).toEqual({});
+  });
+
+  it("wants the words, a person's own sign-in, and to be switched on", async () => {
+    const user = newUser();
+    for (const body of [{}, wanted(user, { confirm: true }), wanted(user, { confirm: "yes" }), { confirm: "delete my account" }, wanted(user, { codeVerifier: 1 }), wanted(user, { keep: "all" }), wanted(user, { delete: [1] }), null]) {
+      expect((await start(user, body)).status, JSON.stringify(body)).toBe(400);
+    }
+    expect((await SELF.fetch("https://edge.test/account/deletion", { method: "DELETE", headers: bearer(user) })).status).toBe(405);
+    expect(await (await get("/account/deletion", user)).json()).toEqual({ machines: [] });
+    // Someone else's sign-in, or none; a machine can't at all.
+    for (const code of ["", "dev:someone-else"]) expect((await start(user, wanted(user, { code }))).status).toBe(403);
+    const machine = await SELF.fetch("https://edge.test/account/deletion", { method: "POST", headers: { authorization: `Bearer runner:${user}@org1:m1` }, body: JSON.stringify(wanted(user)) });
+    expect(machine.status).toBe(403);
+    expect((await get("/account/devices", user)).status).toBe(200);
+
+    expect(await state(crypto.randomUUID())).toBeUndefined();
+    expect((await SELF.fetch("https://edge.test/account/deletion/nonsense")).status).toBe(404);
+    const caller: Verified = { userId: user, kind: "user", sessionId: "s1" };
+    for (const off of [undefined, "", "off", "true"]) {
+      const there = new URL("https://edge.test/account/deletion");
+      const post = new Request(there, { method: "POST", body: JSON.stringify(wanted(user)) });
+      expect((await deletionRoute(post, { ...env, ACCOUNT_DELETION: off } as never, caller, there))?.status).toBe(404);
+      const one = new URL(`https://edge.test/account/deletion/${crypto.randomUUID()}`);
+      expect((await deletionStatusRoute(new Request(one), { ...env, ACCOUNT_DELETION: off } as never, one))?.status).toBe(404);
+    }
+  });
+
+  it("needs a sign-in made for it, whatever the token says", async () => {
+    const user = newUser();
+    const caller: Verified = { userId: user, kind: "user", sessionId: "s1", orgId: "org1" };
+    const there = new URL("https://edge.test/account/deletion");
+    const world: World = { members: [member("m1", user, "org1", admin)], codes: { theirs: "someone-else", mine: user } };
+    const created: unknown[] = [];
+    const ask = async (code: string, more: Record<string, () => Response> = {}) => {
+      workos(world, more);
+      const post = new Request(there, { method: "POST", body: JSON.stringify(wanted(user, { code })) });
+      const workflow = { create: async (options: unknown) => void created.push(options) };
+      return (await deletionRoute(post, { ...env, AUTH_MODE: "workos", WORKOS_API_KEY: "sk", ACCOUNT_DELETE: workflow } as never, caller, there))?.status;
+    };
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    for (const code of ["", `dev:${user}`, "theirs"]) expect(await ask(code), code).toBe(403);
+    // Their own, from a browser where they had signed in long ago.
+    for (const at of [Date.now() - 3_600_000, null]) {
+      world.signedInAt = at;
+      expect(await ask("mine"), String(at)).toBe(403);
+      world.codes!.mine = user;
+    }
+    world.signedInAt = Date.now() - 5 * 60_000;
+    // A code is spent last: not while the machines can't be listed.
+    expect(await ask("mine", { "GET /user_management/organization_memberships": () => new Response("{}", { status: 500 }) })).toBe(503);
+    expect(created).toEqual([]);
+    expect(await ask("mine")).toBe(202);
+    expect(created).toMatchObject([{ params: { userId: user, orgs: ["org1"], machines: { keep: [], delete: [] } } }]);
+    expect(await ask("mine")).toBe(403);
+    expect(created).toHaveLength(1);
+  });
+});
+
+describe("while an account may just have been deleted", () => {
+  it("nobody writes whose sign-in can't be checked", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const user = newUser();
+    const down = { idFromName: () => "x", get: () => ({ fetch: () => Promise.reject(new Error("moved")) }) };
+    const away = { ...env, REGISTRY_ROOMS: down } as unknown as Env;
+    for (const authorization of [`Bearer ${user}@org1#s1`, `Bearer runner:${user}@org1:m1`]) {
+      const there = "https://edge.test/chat2/c1/stats";
+      const auth = (await authenticate(away, new Request(there, { headers: { authorization } })))!;
+      expect(auth).toMatchObject({ userId: user, unchecked: true });
+      expect(refuseUnchecked(new Request(there, { method: "PUT" }), away, auth)?.status).toBe(503);
+      expect(refuseUnchecked(new Request(there), away, auth)).toBeUndefined();
+      expect(refuseUnchecked(new Request(there, { headers: { upgrade: "websocket" } }), away, auth)?.status).toBe(503);
+      expect(refuseUnchecked(new Request(there, { method: "PUT" }), { ...away, ACCOUNT_DELETION: undefined } as Env, auth)).toBeUndefined();
+    }
+    const runner = new Request("https://edge.test/x", { headers: { authorization: `Bearer runner:${newUser()}@org1:m1` } });
+    // Where accounts can't be deleted, a machine isn't asked about.
+    expect(await authenticate({ ...away, ACCOUNT_DELETION: undefined } as Env, runner)).not.toHaveProperty("unchecked");
+  });
+
+  it("no room begins without its place on the list", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const [user, chat] = [newUser(), newId()];
+    await inRoom("registry", `acct1/${user}`, (s) => void s.storage.sql.exec("CREATE VIEW owned_rooms AS SELECT '' AS kind, '' AS id"));
+    expect((await get(`/chat2/${chat}/stats`, user)).status).toBe(503);
+    expect(await stored("chat", `chat2/${chat}`)).toEqual({});
+    await inRoom("registry", `acct1/${user}`, (s) => void s.storage.sql.exec("DROP VIEW owned_rooms"));
+    expect((await get(`/chat2/${chat}/stats`, user)).status).toBe(200);
+    expect(await inRoom("registry", `acct1/${user}`, (s) => new OwnedRooms(s.storage.sql).page(9))).toEqual([{ kind: "chat", id: idOf("chat", `chat2/${chat}`) }]);
+  });
+
+  it("an upload ends in its time", async () => {
+    const body = new ReadableStream<Uint8Array>({ start: (c) => c.enqueue(new Uint8Array(3)) });
+    const slow = new Request("https://edge.test/x", { method: "PUT", body, duplex: "half" } as RequestInit);
+    expect(await readBody(slow, 100, 30)).toBeUndefined();
+    expect(await readBody(new Request("https://edge.test/x", { method: "PUT", body: "abc" }), 100, 30_000)).toHaveLength(3);
+  });
+
+  it("nothing that was under way in a room outlives it", async () => {
+    const [user, chat] = [newUser(), newId()];
+    expect((await get(`/chat2/${chat}/stats`, user)).status).toBe(200);
+    let more!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({ start: (c) => void (more = c).enqueue(new TextEncoder().encode("[")) });
+    const upload = env.CHAT_ROOMS.get(env.CHAT_ROOMS.idFromName(`chat2/${chat}`)).fetch(
+      new Request(`https://room/tail?chatId=${chat}`, { method: "PUT", headers: { "x-halterio-auth-user": user }, body, duplex: "half" } as RequestInit)
+    );
+    const ended = upload.then((res) => res.status, () => "cut off");
+    // It is there, and waits for the rest.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await eraseRoom(env as never, { kind: "chat", id: idOf("chat", `chat2/${chat}`) }, user);
+    await anew();
+    try {
+      more.enqueue(new TextEncoder().encode("]"));
+      more.close();
+    } catch {
+      /* the other end is gone */
+    }
+    expect(await ended).toBe("cut off");
+    expect(await stored("chat", `chat2/${chat}`)).toEqual({});
+  });
+});
+
+describe("erasing a room", () => {
+  it("leaves one alone that somebody else has, and can't be asked from outside", async () => {
+    const [owner, other] = [newUser(), newUser()];
+    const chat = newId();
+    expect((await get(`/chat2/${chat}/stats`, owner)).status).toBe(200);
+    const room: OwnedRoom = { kind: "chat", id: idOf("chat", `chat2/${chat}`) };
+    await eraseRoom(env as never, room, other);
+    expect(await backupsOf(env as never, room, other)).toEqual([]);
+    expect((await stored("chat", `chat2/${chat}`)).meta).toBe(1);
+    expect((await SELF.fetch(`https://edge.test/chat2/${chat}/erase`, { method: "POST", headers: bearer(owner) })).status).toBe(404);
+    const direct = await env.CHAT_ROOMS.get(env.CHAT_ROOMS.idFromName(`chat2/${chat}`)).fetch("https://room/erase", { method: "POST", headers: { "x-halterio-auth-user": owner }, body: JSON.stringify({ owner }) });
+    expect(direct.status).toBe(404);
+    expect((await stored("chat", `chat2/${chat}`)).meta).toBe(1);
+
+    // Again is fine.
+    for (let i = 0; i < 2; i++) {
+      await eraseRoom(env as never, room, owner);
+      await anew();
+      expect(await stored("chat", `chat2/${chat}`)).toEqual({});
+    }
+  });
+});

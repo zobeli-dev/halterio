@@ -9,7 +9,7 @@
  */
 import type { Verified } from "./auth";
 import type { Env } from "./env";
-import { json, readBody } from "./http";
+import { MAX_BODY_MS, json, readBody } from "./http";
 import { inertContentType, inertHeaders } from "./inert-content";
 import { runnerChatGate } from "./runner-access";
 
@@ -51,8 +51,9 @@ export const handleBlobRoute = async (
   if (request.method === "PUT") {
     // Outputs are 4KiB-capped at the harness boundary; diffs can run
     // larger but a sidecar entry is one tool result, never a dump.
+    const began = Date.now();
     const body = await readBody(request, MAX_TOOL_BLOB_BYTES);
-    if (!body) return json({ error: "too_large" }, 413);
+    if (!body) return Date.now() - began >= MAX_BODY_MS ? json({ error: "timeout" }, 408) : json({ error: "too_large" }, 413);
     await env.BLOBS.put(key, body, {
       httpMetadata: {
         contentType: inertContentType(request.headers.get("content-type") ?? "text/plain")

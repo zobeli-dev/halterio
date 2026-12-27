@@ -23,6 +23,7 @@
  * `status` after the upgrade.
  */
 import {
+  COMPUTE_PROVIDERS,
   RETIRED_PROVIDERS,
   VAULT_PROVIDERS,
   type ComputeRpc,
@@ -47,7 +48,7 @@ import {
 } from "./api";
 import type { AuditEntry } from "./devices";
 import type { Env } from "./env";
-import { accountStub, devicesStub } from "./names";
+import { accountStub, computeStub, devicesStub } from "./names";
 import { REPLY_PERMISSIONS, appJwt, installUrl, isRepoFullName, mintInstallationToken } from "./providers/github-app";
 import { loadKeyring, open, seal, UnknownKeyError, VaultUnavailable } from "./crypto";
 import { fail, ok, type VaultFailure } from "./result";
@@ -318,6 +319,22 @@ export class Vault implements Omit<VaultRpc, keyof ComputeRpc> {
       const marked = await devicesStub(this.env, userId).markRetiredPurged(userId);
       if (!marked.ok) return marked;
       return ok({ removed: removed.value });
+    });
+  }
+
+  /** Everything of a deleted account's. The devices last: the others write
+   * to its log. */
+  forgetPerson(caller: VaultCaller): Promise<VaultResult<null>> {
+    return this.run(caller, {}, async (userId) => {
+      const results = await Promise.all([
+        ...COMPUTE_PROVIDERS.map((provider) => computeStub(this.env, userId, provider).purge(userId, provider)),
+        ...[...VAULT_PROVIDERS, ...RETIRED_PROVIDERS].map((provider) => accountStub(this.env, userId, provider).purge(userId, provider))
+      ]);
+      const failed = results.find((result) => !result.ok);
+      if (failed && !failed.ok) return failed;
+      const devices = await devicesStub(this.env, userId).purge(userId);
+      if (devices.ok) console.log(JSON.stringify({ event: "vault.forget_person" }));
+      return devices;
     });
   }
 

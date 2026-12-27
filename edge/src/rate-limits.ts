@@ -14,6 +14,7 @@ const rule = (method: string, path: string): "sign-in" | "workspace" | undefined
   // Listing them costs one WorkOS read and needs a bearer.
   if (path === "/auth/orgs") return method === "POST" ? "workspace" : undefined;
   if (path.startsWith("/auth/") || path.startsWith("/runner/")) return path === "/runner/heartbeat" ? undefined : "sign-in";
+  if (path.startsWith("/account/deletion/")) return "sign-in";
   return undefined;
 };
 

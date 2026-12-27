@@ -11,6 +11,8 @@ import {
 } from "../../src/cloud/routes";
 import { handleHookPublicRoute } from "../../src/cloud/hook-routes";
 import { maintenanceRoute } from "../../src/owned-rooms";
+import { deletionRoute, deletionStatusRoute, refuseUnchecked } from "../../src/account-deletion";
+export { AccountDeletionWorkflow } from "../../src/deletion-workflow";
 import { fakeSignInPage, handleProviderCallback } from "../../src/cloud/provider-routes";
 import { handleBotPublicRoute, handleBotRoute } from "../../src/bot/routes";
 import type { Env } from "../../src/env";
@@ -97,6 +99,10 @@ export class VaultStub extends WorkerEntrypoint {
   }
   forgetAccount(caller: Caller, provider: string, slot: string) { return this.answer("forgetAccount", [caller, provider, slot], []); }
   purgeRetired(caller: Caller) { return this.answer("purgeRetired", [caller], { removed: 2 }); }
+  forgetPerson(caller: Caller) {
+    for (const [id, c] of credentials) if (c.userId === caller.userId) credentials.delete(id);
+    return this.answer("forgetPerson", [caller], null);
+  }
   /** The GitHub user of a person's connection: a stable id from their user id. */
   githubIdentity(caller: Caller) {
     let id = 7;
@@ -248,6 +254,8 @@ export default {
     // on so the Durable Objects' alarms hand calls over: vitest.workerd.config.ts.)
     const hooksEnv: Env =
       request.headers.get("x-test-hooks-intake") === "on" ? { ...env, HOOKS_INTAKE: "on" } : { ...env, HOOKS_INTAKE: undefined };
+    const deletionStatus = await deletionStatusRoute(request, env, url);
+    if (deletionStatus) return deletionStatus;
     const maintained = await maintenanceRoute(request, env, url);
     if (maintained) return maintained;
     const hook = await handleHookPublicRoute(request, hooksEnv, url);
@@ -259,10 +267,14 @@ export default {
     if (botPublic) return botPublic;
     const auth = await authenticate(env, request);
     if (!auth) return new Response("Unauthorized", { status: 401 });
+    const unchecked = refuseUnchecked(request, env, auth);
+    if (unchecked) return unchecked;
     const refused = runnerRefusal(auth, request.method, url);
     if (refused) return json({ error: "forbidden", message: refused }, 403);
     const ticketed = await ticketRoute(request, env, auth, url);
     if (ticketed) return ticketed;
+    const deletion = await deletionRoute(request, env, auth, url);
+    if (deletion) return deletion;
     const account = accountRoute(request, env, auth, url);
     if (account) return account;
     const bot = await handleBotRoute(request, botEnv, auth, url);
@@ -306,7 +318,7 @@ export default {
       const notHost = await runnerChatGate(env, auth, parts[1]);
       if (notHost) return notHost;
     }
-    const chat = chatRoute(request, env, auth.userId, auth.sessionId);
+    const chat = chatRoute(request, env, auth);
     if (chat) return chat;
     const blob = await handleBlobRoute(request, env, auth, parts);
     if (blob) return blob;

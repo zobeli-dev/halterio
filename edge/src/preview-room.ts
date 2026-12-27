@@ -1,5 +1,5 @@
 import { SessionWatch, socketSession, type SocketSession } from "./ended-sessions";
-import { AUTH_USER_HEADER, type Env } from "./env";
+import { AUTH_USER_HEADER, PREVIEW_PUBLISHER_HEADER, type Env } from "./env";
 import { RoomListing } from "./owned-rooms";
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -20,8 +20,6 @@ type Attachment = {
   session?: SocketSession;
 };
 
-/** Set by the Worker for runner bearers (stripped from every request first). */
-export const PREVIEW_PUBLISHER_HEADER = "x-halterio-preview-publisher";
 type Service = Record<string, string | number | boolean>;
 
 export function previewCatalog(value: unknown, device: string): Service[] | undefined {
@@ -75,7 +73,8 @@ export class PreviewRoom {
     const device = new URL(request.url).searchParams.get("device") ?? "";
     if (!ID.test(device)) return new Response("Invalid device", { status: 400 });
     // The Worker names the room after its caller: this is theirs.
-    this.listing.note(userId);
+    const refused = await this.listing.claim(userId, true);
+    if (refused) return refused;
     const existing = this.sockets().find(ws => this.info(ws).device === device);
     if (!existing && this.sockets().length >= 16) return new Response("Device limit reached", { status: 429 });
     if (existing) { existing.serializeAttachment({ ...this.info(existing), device: "" }); existing.close(1000, "Device reconnected"); }

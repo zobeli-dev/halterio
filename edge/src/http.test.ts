@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { readBody, readJsonBody } from "./http";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { MAX_BODY_MS, readBody, readJsonBody } from "./http";
 
 const post = (body: BodyInit, headers: Record<string, string> = {}) =>
   new Request("https://edge.example/x", { method: "POST", body, headers, ...(body instanceof ReadableStream ? { duplex: "half" } : {}) } as RequestInit);
@@ -18,6 +18,8 @@ const endless = (chunk: number) => {
   });
   return { stream, read };
 };
+
+afterEach(() => vi.useRealTimers());
 
 describe("bodies", () => {
   it("are read whole up to the limit, and not at all past it", async () => {
@@ -38,6 +40,23 @@ describe("bodies", () => {
     const before = read.pulled;
     expect(await readBody(post(stream, { "content-length": "20000" }), 10_000)).toBeUndefined();
     expect(read.pulled).toBeLessThanOrEqual(before + 1);
+  });
+
+  it("end in their time, unless they may take as long as they like", async () => {
+    vi.useFakeTimers();
+    const slow = () => {
+      let more!: ReadableStreamDefaultController<Uint8Array>;
+      const stream = new ReadableStream<Uint8Array>({ start: (c) => void (more = c).enqueue(new Uint8Array(3)) });
+      return { stream, more };
+    };
+    const late = readJsonBody(post(slow().stream), 100);
+    const patient = slow();
+    const big = readBody(post(patient.stream), 100, null);
+    await vi.advanceTimersByTimeAsync(MAX_BODY_MS);
+    expect(await late).toBeUndefined();
+    patient.more.enqueue(new Uint8Array(2));
+    patient.more.close();
+    expect(await big).toHaveLength(5);
   });
 
   it("are JSON or nothing", async () => {

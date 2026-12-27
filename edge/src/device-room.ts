@@ -133,12 +133,15 @@ export class DeviceRoom implements DurableObject {
     );
   }
 
-  /** `userId` has this room, or takes it when nobody does yet. */
-  private claim(owner: string | undefined, userId: string): boolean {
-    if (!owner) this.setMeta("owner", userId);
-    else if (owner !== userId) return false;
-    this.listing.note(userId);
-    return true;
+  /** `userId` has this room, or takes it when nobody does yet; else the
+   * refusal. */
+  private async claim(owner: string | undefined, userId: string): Promise<Response | undefined> {
+    const refused = !owner || owner === userId ? await this.listing.claim(userId, !owner) : undefined;
+    if (refused) return refused;
+    // Someone else may have taken it meanwhile.
+    const has = this.getMeta("owner");
+    if (!has) this.setMeta("owner", userId);
+    return has && has !== userId ? json({ error: "forbidden" }, 403) : undefined;
   }
 
   /** The host socket to route to: the freshest one that has proven itself
@@ -181,7 +184,8 @@ export class DeviceRoom implements DurableObject {
       if (role === "host") {
         // The device's own backend claims the room; the claim is the identity
         // anchor every later client join is checked against.
-        if (!this.claim(owner, userId)) return new Response("forbidden", { status: 403 });
+        const refused = await this.claim(owner, userId);
+        if (refused) return refused;
       } else {
         if (!owner || owner !== userId) return new Response("forbidden", { status: 403 });
       }
@@ -223,7 +227,7 @@ export class DeviceRoom implements DurableObject {
         return value === undefined ? json({ error: "not_found" }, 404) : json(value);
       }
       if (request.method === "POST") {
-        const value = await readJsonBody(request, MAX_SIDECAR_BYTES);
+        const value = await readJsonBody(request, MAX_SIDECAR_BYTES, null);
         if (value === undefined) return json({ error: "bad_request" }, 400);
         putJsonBlob(this.blobs, `sidecar:${name}`, value);
         return json({ ok: true });
@@ -246,7 +250,8 @@ export class DeviceRoom implements DurableObject {
     // the moment the edge mints it, so a send made while its machine is
     // still booting queues here instead of 404ing on an unclaimed room.
     if (url.pathname === "/claim" && request.method === "POST") {
-      if (!this.claim(owner, userId)) return json({ error: "forbidden" }, 403);
+      const refused = await this.claim(owner, userId);
+      if (refused) return refused;
       return json({ ok: true });
     }
 

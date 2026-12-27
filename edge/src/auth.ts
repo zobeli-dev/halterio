@@ -18,7 +18,7 @@
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import type { Env } from "./env";
 import { claimsRunnerIssuer, parseDevRunnerBearer, verifyRunnerJwt, type RunnerScope } from "./runner-token";
-import { signInEnded } from "./ended-sessions";
+import { endsRunners, RUNNER_SIGN_IN, signInEnded } from "./ended-sessions";
 import { TICKET_PARAM, verifyTicket } from "./tickets";
 
 export interface Verified {
@@ -38,6 +38,8 @@ export interface Verified {
    * (one-connection-model.md §8), whose `deviceId` is the computer's own;
    * `sandbox` = the same computer managing the Cloud sandboxes it hosts. */
   readonly scope?: RunnerScope;
+  /** Nobody could say now whether its sign-in has ended. */
+  readonly unchecked?: true;
 }
 
 const jwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
@@ -120,9 +122,15 @@ export const verifyToken = async (env: Env, token: string): Promise<Verified | u
 };
 
 /** `caller`, unless its sign-in has ended: the token of a removed device or a
- * signed-out app lives on for minutes, and gets nothing in them (E-04). */
-export const stillSignedIn = async (env: Env, caller: Verified | undefined): Promise<Verified | undefined> =>
-  caller?.kind === "user" && caller.sessionId !== undefined && (await signInEnded(env, caller.userId, caller.sessionId)) ? undefined : caller;
+ * signed-out app lives on for minutes, and gets nothing in them (E-04). A
+ * machine has no sign-in to end, but its person's account can be deleted. */
+export const stillSignedIn = async (env: Env, caller: Verified | undefined): Promise<Verified | undefined> => {
+  const signIn = caller?.kind !== "runner" ? caller?.sessionId : endsRunners(env) ? RUNNER_SIGN_IN : undefined;
+  if (!caller || signIn === undefined) return caller;
+  const ended = await signInEnded(env, caller.userId, signIn);
+  if (ended === undefined) return { ...caller, unchecked: true };
+  return ended ? undefined : caller;
+};
 
 export const authenticate = async (env: Env, request: Request): Promise<Verified | undefined> =>
   stillSignedIn(env, await callerOf(env, request));

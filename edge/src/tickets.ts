@@ -69,6 +69,7 @@ const b64url = (bytes: Uint8Array): string => {
 /** The ticket room for a user: a hash of the id, so a ticket doesn't carry it. */
 export const ticketRoomKey = async (userId: string): Promise<string> => (await sha256(`halterio-ticket-room-v1\n${userId}`)).slice(0, 32);
 const roomName = (key: string): string => `tkt1/${key}`;
+export const ticketRoomName = async (userId: string): Promise<string> => roomName(await ticketRoomKey(userId));
 
 /** The subset of `SqlStorage` the store uses. */
 export interface TicketSql {

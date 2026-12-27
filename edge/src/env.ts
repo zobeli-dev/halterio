@@ -4,6 +4,7 @@ import type { CloudIndex } from "./cloud/cloud-index";
 import type { BotIndex } from "./bot/bot-index";
 import type { ComputerParams } from "./cloud/computers";
 import type { SandboxParams } from "./cloud/sandboxes";
+import type { DeletionParams } from "./deletion-workflow";
 
 export interface Env {
   SESSION_ROOMS: DurableObjectNamespace;
@@ -99,6 +100,11 @@ export interface Env {
   /** ES256 JWK (JSON) pair for runner JWTs (secrets). */
   RUNNER_JWT_PRIVATE_KEY?: string;
   RUNNER_JWT_PUBLIC_KEY?: string;
+  /** `on` lets people delete their account (account-deletion.ts). Unset or
+   * anything else ⇒ 404. Off until every step of
+   * docs/design/account-deletion.md §6 is and has run on staging. */
+  ACCOUNT_DELETION?: string;
+  ACCOUNT_DELETE?: Workflow<DeletionParams>;
   /** Opens `POST /maintenance/rooms` to its bearer (owned-rooms.ts; secret, 32
    * characters or more), for scripts/owned-rooms.mjs. Unset ⇒ 404. Set it for
    * a sweep, then delete it. */
@@ -160,7 +166,8 @@ export const AUTH_USER_HEADER = "x-halterio-auth-user";
 
 /** Header the Worker stamps with the verified token's sign-in (`sid`), so a
  * room can close a socket once that sign-in has ended (ended-sessions.ts).
- * Same strip-then-stamp discipline; absent for a runner. */
+ * Same strip-then-stamp discipline; for a runner `RUNNER_SIGN_IN` or, where
+ * its device is named too, nothing. */
 export const SESSION_HEADER = "x-halterio-session";
 
 /** Header the Worker stamps on requests forwarded into workspace-doc rooms
@@ -180,3 +187,15 @@ export const RUNNER_DEVICE_HEADER = "x-halterio-runner-device";
  * device, JWT `cld`). A session runner may read its account's project
  * spaces. Same strip-then-stamp discipline. */
 export const RUNNER_ACCOUNT_HEADER = "x-halterio-runner-account";
+
+/** Header the Worker stamps on a machine's preview connection: it only
+ * publishes there. */
+export const PREVIEW_PUBLISHER_HEADER = "x-halterio-preview-publisher";
+
+/** A request's headers without any that only the Worker may set. Every route
+ * into a room starts from these, then stamps what it verified. */
+export const callerHeaders = (request: Request): Headers => {
+  const headers = new Headers(request.headers);
+  for (const name of [AUTH_USER_HEADER, SESSION_HEADER, ROOM_KIND_HEADER, RUNNER_DEVICE_HEADER, RUNNER_ACCOUNT_HEADER, PREVIEW_PUBLISHER_HEADER]) headers.delete(name);
+  return headers;
+};

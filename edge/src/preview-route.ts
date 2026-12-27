@@ -1,6 +1,6 @@
 import type { Verified } from "./auth";
-import { AUTH_USER_HEADER, ROOM_KIND_HEADER, SESSION_HEADER, type Env } from "./env";
-import { PREVIEW_PUBLISHER_HEADER } from "./preview-room";
+import { signInOf } from "./ended-sessions";
+import { AUTH_USER_HEADER, PREVIEW_PUBLISHER_HEADER, SESSION_HEADER, callerHeaders, type Env } from "./env";
 /** Route identity comes exclusively from verified JWT claims. */
 export function previewRoute(request: Request, env: Pick<Env, "PREVIEW_ROOMS">, auth: Verified): Promise<Response> | Response | undefined {
   const url = new URL(request.url);
@@ -15,10 +15,10 @@ export function previewRoute(request: Request, env: Pick<Env, "PREVIEW_ROOMS">, 
   if (!id.test(device)) return new Response("Invalid device", { status: 400 });
   const room = env.PREVIEW_ROOMS.get(env.PREVIEW_ROOMS.idFromName(`preview1/${parts[1]}/${auth.userId}`));
   url.pathname = "/ws"; url.search = `?device=${device}`;
-  const headers = new Headers(request.headers);
-  headers.set(AUTH_USER_HEADER, auth.userId); headers.delete(ROOM_KIND_HEADER);
-  headers.delete(PREVIEW_PUBLISHER_HEADER); headers.delete(SESSION_HEADER);
-  if (!runner && auth.sessionId) headers.set(SESSION_HEADER, auth.sessionId);
+  const headers = callerHeaders(request);
+  headers.set(AUTH_USER_HEADER, auth.userId);
+  const signIn = signInOf(auth);
+  if (signIn) headers.set(SESSION_HEADER, signIn);
   if (runner) headers.set(PREVIEW_PUBLISHER_HEADER, "1");
   return room.fetch(new Request(url, { method: request.method, headers }));
 }

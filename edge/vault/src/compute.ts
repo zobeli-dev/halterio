@@ -190,6 +190,21 @@ export class VaultCompute extends DurableObject<Env> {
     });
   }
 
+  /** Delete everything, and end every sign-in at the provider: the account is
+   * being deleted. */
+  async purge(userId: string, provider: ComputeProviderId): Promise<VaultResult<null>> {
+    // A second purge in the same instance finds no tables at all.
+    if (this.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").toArray().length === 0) return ok(null);
+    return this.guard(userId, provider, async () => {
+      // A refresh in flight would otherwise leave its new tokens unrevoked.
+      await Promise.all(this.refreshing.values());
+      for (const row of this.rows()) await this.endGrant(await this.openOrNone(row));
+      await this.ctx.storage.deleteAlarm();
+      await this.ctx.storage.deleteAll();
+      return ok(null);
+    });
+  }
+
   /** Candidates nobody committed. */
   override async alarm(): Promise<void> {
     const cutoff = Date.now() - CANDIDATE_TTL_MS;
@@ -267,11 +282,14 @@ export class VaultCompute extends DurableObject<Env> {
    * organization. Then it is only forgotten.
    */
   private async revoke(row: Row, secret: Secret | undefined): Promise<void> {
-    if (secret?.kind !== "browser" || !secret.refreshToken) return;
     const shared = this.rows().some(
       (other) => other.kind === "browser" && other.id !== row.id && (other.sign_in === null || row.sign_in === null || other.sign_in === row.sign_in)
     );
-    if (shared) return;
+    if (!shared) await this.endGrant(secret);
+  }
+
+  private async endGrant(secret: Secret | undefined): Promise<void> {
+    if (secret?.kind !== "browser" || !secret.refreshToken) return;
     const config = COMPUTE_OAUTH[this.provider];
     const app = config?.client(this.env);
     if (!config?.revokeUrl || !app) return;

@@ -95,6 +95,21 @@ export class BotIndex extends DurableObject<Env> {
     this.sql.exec("DELETE FROM tasks WHERE created_at < ?", now - TASK_RETENTION_MS - 86_400_000);
   }
 
+  /** Forget an account that is deleted: its links, tasks and unfinished
+   * sign-ins, and the app of each Linear workspace it was the last here to
+   * use. An app others still use stays, without who installed it. */
+  forgetPerson(userId: string): void {
+    const sql = this.sql;
+    const used = [
+      ...sql.exec("SELECT organization_id FROM linear_links WHERE user_id = ? UNION SELECT organization_id FROM linear_installs WHERE by_user = ?", userId, userId)
+    ].map((row) => row.organization_id as string);
+    for (const table of ["linear_links", "github_links", "tasks", "oauth_states"]) sql.exec(`DELETE FROM ${table} WHERE user_id = ?`, userId);
+    for (const id of used) {
+      sql.exec("DELETE FROM linear_installs WHERE organization_id = ? AND NOT EXISTS (SELECT 1 FROM linear_links WHERE organization_id = ?)", id, id);
+    }
+    sql.exec("UPDATE linear_installs SET by_org = '', by_user = '' WHERE by_user = ?", userId);
+  }
+
   // ── deliveries ──────────────────────────────────────────────────────────
 
   /** True the first time `(source, id)` is seen; false for a repeat. */

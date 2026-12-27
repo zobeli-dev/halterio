@@ -96,7 +96,7 @@ export class ChatRoom implements DurableObject {
     this.ctx = ctx;
     this.env = env;
     this.sessions = new SessionWatch(ctx, env);
-    this.listing = new RoomListing(ctx, env, "chat");
+    this.listing = new RoomListing(ctx, env, "chat", () => [this.backupKey()]);
     ensureChatLog(ctx.storage.sql);
     ensureChatWakes(ctx.storage.sql);
     this.blobs = createBlobStore(ctx.storage.sql);
@@ -105,12 +105,19 @@ export class ChatRoom implements DurableObject {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
 
-  /** `userId` has this room, or takes it when nobody does yet. */
-  private claim(owner: string | undefined, userId: string): boolean {
-    if (!owner) setMeta(this.ctx.storage.sql, "owner", userId);
-    else if (owner !== userId) return false;
-    this.listing.note(userId);
-    return true;
+  private backupKey(): string {
+    return `backup/chat2/${this.ctx.id.toString()}/latest.json`;
+  }
+
+  /** `userId` has this room, or takes it when nobody does yet; else the
+   * refusal. */
+  private async claim(owner: string | undefined, userId: string): Promise<Response | undefined> {
+    const refused = !owner || owner === userId ? await this.listing.claim(userId, !owner) : undefined;
+    if (refused) return refused;
+    // Someone else may have taken it meanwhile.
+    const has = getMeta(this.ctx.storage.sql, "owner");
+    if (!has) setMeta(this.ctx.storage.sql, "owner", userId);
+    return has && has !== userId ? json({ error: "forbidden" }, 403) : undefined;
   }
 
   // ── HTTP surface (only reachable through the authed Worker) ──────────────
@@ -130,7 +137,8 @@ export class ChatRoom implements DurableObject {
       // Claim-on-first-join ownership, then owner-only forever (the s2
       // discipline: chat ids are client-minted, the first authed user to
       // dial one owns it).
-      if (!this.claim(owner, userId)) return json({ error: "forbidden" }, 403);
+      const refused = await this.claim(owner, userId);
+      if (refused) return refused;
       const device = url.searchParams.get("device") ?? "";
       const chatId = url.searchParams.get("chatId") ?? "";
       // An unroutable wake hint never refuses the push: the rows are the
@@ -146,7 +154,8 @@ export class ChatRoom implements DurableObject {
     }
 
     if (url.pathname === "/checkpoint" && request.method === "POST") {
-      if (!this.claim(owner, userId)) return json({ error: "forbidden" }, 403);
+      const refused = await this.claim(owner, userId);
+      if (refused) return refused;
       const seqCovered = Number(url.searchParams.get("seqCovered") ?? "");
       if (!Number.isInteger(seqCovered) || seqCovered < 0) {
         return json({ error: "bad_seq_covered" }, 400);
@@ -161,7 +170,7 @@ export class ChatRoom implements DurableObject {
       if (frontier.byteLength === 0 && seqCovered > 0) {
         return json({ error: "bad_frontier", message: "empty frontier on a content checkpoint" }, 400);
       }
-      const body = await readBody(request, MAX_CHECKPOINT_BYTES);
+      const body = await readBody(request, MAX_CHECKPOINT_BYTES, null);
       if (!body) return json({ error: "too_large" }, 413);
       const outcome = commitCheckpoint(sql, this.blobs, seqCovered, frontier, body, Date.now());
       if (!outcome.ok) return json({ error: outcome.error }, 409);
@@ -174,7 +183,8 @@ export class ChatRoom implements DurableObject {
     // transport and 404'd an unclaimed room, which deadlocked a brand-new
     // chat on WS-hostile networks: the sender's push 404s, the host's pull
     // 404s, and the only claimants (WS join, checkpoint heal) never run.
-    if (!this.claim(owner, userId)) return json({ error: "forbidden" }, 403);
+    const refused = await this.claim(owner, userId);
+    if (refused) return refused;
 
     if (url.pathname === "/checkpoint" && request.method === "GET") {
       const bytes = this.blobs.get(CHECKPOINT_BLOB);
@@ -284,7 +294,7 @@ export class ChatRoom implements DurableObject {
       }
       // Pre-read cap (the WS runtime closes 1 MiB messages before the DO
       // runs; HTTP needs the explicit twin). appendRow re-checks post-read.
-      const payload = await readBody(request, MAX_ROW_BYTES + 4096);
+      const payload = await readBody(request, MAX_ROW_BYTES + 4096, null);
       if (!payload) {
         this.recordPush(device, false);
         return json({ error: "too_large" }, 413);
@@ -313,7 +323,7 @@ export class ChatRoom implements DurableObject {
 
     if ((url.pathname === "/tail" || url.pathname === "/diff") && request.method === "PUT") {
       const name = url.pathname === "/tail" ? "sidecar-tail" : "sidecar-diff";
-      const body = await readBody(request, MAX_SIDECAR_BYTES);
+      const body = await readBody(request, MAX_SIDECAR_BYTES, null);
       if (!body) return json({ error: "too_large" }, 413);
       this.blobs.put(name, body);
       setMeta(sql, `${name}-type`, inertContentType(request.headers.get("content-type") ?? "application/json"));
@@ -687,7 +697,7 @@ export class ChatRoom implements DurableObject {
       const checkpoint = this.blobs.get(CHECKPOINT_BLOB);
       const frontier = this.blobs.get(FRONTIER_BLOB);
       await this.env.BLOBS.put(
-        `backup/chat2/${this.ctx.id.toString()}/latest.json`,
+        this.backupKey(),
         JSON.stringify({
           at: Date.now(),
           ...logStats(sql),

@@ -193,7 +193,10 @@ export class SessionRoom implements DurableObject {
     this.ctx = ctx;
     this.env = env;
     this.sessions = new SessionWatch(ctx, env);
-    this.listing = new RoomListing(ctx, env, "session");
+    this.listing = new RoomListing(ctx, env, "session", () => {
+      const chatId = this.getMeta("chatId");
+      return chatId ? [`backup/${chatId}/latest.loro`] : [];
+    });
     ensureUpdateLog(ctx.storage.sql);
     ctx.storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
@@ -245,6 +248,11 @@ export class SessionRoom implements DurableObject {
     const workspace = request.headers.get(ROOM_KIND_HEADER) === "workspace";
 
     if (url.pathname === "/ws") {
+      const holder = this.knownOwner();
+      if (workspace || !holder || holder === userId) {
+        const refused = await this.listing.claim(userId, workspace ? !this.getMeta("chatId") : !holder);
+        if (refused) return refused;
+      }
       const chatId = url.searchParams.get("chatId") ?? "";
       if (chatId && !this.getMeta("chatId")) this.setMeta("chatId", chatId);
       const deviceId = url.searchParams.get("device") ?? undefined;
@@ -342,11 +350,14 @@ export class SessionRoom implements DurableObject {
     if (url.pathname === "/diff" && request.method === "POST") {
       // The host may publish before any room join has claimed the doc.
       if (!workspace) {
-        if (!owner) this.setMeta("owner", userId);
-        else if (owner !== userId) return json({ error: "forbidden" }, 403);
-        this.listing.note(userId);
+        const refused = !owner || owner === userId ? await this.listing.claim(userId, !owner) : undefined;
+        if (refused) return refused;
+        // Someone else may have taken it meanwhile.
+        const has = this.getMeta("owner");
+        if (!has) this.setMeta("owner", userId);
+        else if (has !== userId) return json({ error: "forbidden" }, 403);
       }
-      const diff = await readJsonBody(request, MAX_REPAIR_BYTES);
+      const diff = await readJsonBody(request, MAX_REPAIR_BYTES, null);
       if (diff === undefined) return json({ error: "bad_request" }, 400);
       putJsonBlob(this.blobs, "diff", diff);
       return json({ ok: true });
@@ -378,7 +389,7 @@ export class SessionRoom implements DurableObject {
         if (!owner) return json({ error: "not_found" }, 404);
         if (owner !== userId) return json({ error: "forbidden" }, 403);
       }
-      const body = await readBody(request, MAX_REPAIR_BYTES);
+      const body = await readBody(request, MAX_REPAIR_BYTES, null);
       if (!body) return json({ error: "too_large" }, 413);
       const doc = await this.ensureDoc();
       try {

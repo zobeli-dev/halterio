@@ -440,6 +440,13 @@ export interface VaultRpc extends ComputeRpc {
    */
   purgeRetired(caller: VaultCaller): Promise<VaultResult<PurgeRetiredView>>;
   /**
+   * Delete everything kept for the caller, whose account is being deleted:
+   * every credential (a sign-in at a Cloud provider is ended there too), the
+   * enrolled devices and the audit log. Idempotent. Users only; allowed behind
+   * the per-user kill switch, which goes with the rest.
+   */
+  forgetPerson(caller: VaultCaller): Promise<VaultResult<null>>;
+  /**
    * The GitHub user (numeric id and login) of the caller's GitHub connection,
    * asked of GitHub with the stored token. Users only. `not_found` when
    * GitHub isn't connected. For the Halterio bot's link (halterio-bot.md §11.5).

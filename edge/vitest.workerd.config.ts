@@ -57,7 +57,8 @@ export default defineConfig({
           CLOUD_SLEEP: { name: "test-cloud-sleep", className: "SleepWorkflow" },
           CLOUD_DELETE: { name: "test-cloud-delete", className: "DeleteWorkflow" },
           CLOUD_COMPUTER: { name: "test-cloud-computer", className: "ComputerWorkflow" },
-          CLOUD_SANDBOX: { name: "test-cloud-sandbox", className: "SandboxWorkflow" }
+          CLOUD_SANDBOX: { name: "test-cloud-sandbox", className: "SandboxWorkflow" },
+          ACCOUNT_DELETE: { name: "test-account-delete", className: "AccountDeletionWorkflow" }
         },
         serviceBindings: {
           VAULT: { name: kCurrentWorker, entrypoint: "VaultStub" }
@@ -67,6 +68,7 @@ export default defineConfig({
           AUTH_MODE: "dev",
           WORKOS_CLIENT_ID: "test-only",
           MAINTENANCE_KEY: "test-maintenance-key-0123456789abcdef",
+          ACCOUNT_DELETION: "on",
           // Halterio's own account, for machines from before connections.
           BOAT_API_KEY: "test-boat-key",
           BOAT_API_BASE: "https://boat.test/api/v1",

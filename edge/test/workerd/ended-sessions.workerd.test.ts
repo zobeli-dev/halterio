@@ -120,6 +120,39 @@ describe("removing a device ends its sign-in (E-04)", () => {
     expect((await list(u, "s-mac")).status).toBe(200);
   });
 
+  it("closes its sockets whatever they claimed to be when they were opened", async () => {
+    const u = user();
+    const [mac, phone] = [await newDevice(`mac-${u}`), await newDevice(`phone-${u}`, "phone")];
+    await publish(u, mac, "s-mac");
+    await publish(u, phone, "s-phone");
+    // Only the Worker says these; a caller's are dropped on every route.
+    const claims = {
+      ...bearer(u, "s-phone"),
+      "x-halterio-auth-user": "someone-else",
+      "x-halterio-session": "s-mac",
+      "x-halterio-room-kind": "workspace",
+      "x-halterio-runner-device": "cloud-1",
+      "x-halterio-runner-account": "cloud",
+      "x-halterio-preview-publisher": "1"
+    };
+    const chat = `chat-${u}`;
+    const host = await open(`/device/${mac.deviceId}/ws?role=host`, bearer(u, "s-mac"));
+    const sockets = [
+      await open(`/preview/org1/ws?device=${phone.deviceId}`, claims),
+      await open(`/registry/org1/ws?device=${phone.deviceId}`, claims),
+      await open(`/device/${mac.deviceId}/ws?role=client`, claims)
+    ];
+    const listener = await open(`/chat2/${chat}/ws?device=${phone.deviceId}`, claims);
+    listener.ws.send(encodeFrame(FRAME.hello, { device: phone.deviceId, cursor: 0 }, new Uint8Array(0)));
+    await until(() => listener.frames.length > 0);
+    expect((await remove(u, "s-mac", phone.deviceId, { by: mac.deviceId })).status).toBe(200);
+    for (const s of sockets) expect(await s.closed).toBe(SIGNED_OUT_CLOSE);
+    expect(host.isClosed()).toBe(false);
+    await checksDue(chat);
+    await SELF.fetch(`https://edge.test/chat2/${chat}/tail`, { headers: bearer(u, "s-mac") });
+    expect(await listener.closed).toBe(SIGNED_OUT_CLOSE);
+  });
+
   it("finds a device's sign-in from its registry socket or its reads, not only from publishing", async () => {
     const u = user();
     const [a, b, c] = [await newDevice(`a-${u}`), await newDevice(`b-${u}`), await newDevice(`c-${u}`)];
