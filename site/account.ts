@@ -58,8 +58,8 @@ interface PendingSignIn {
   readonly verifier: string;
   readonly next: string;
   readonly at: number;
-  /** Made to delete the account: its code goes there unspent (delete-account.ts). */
-  readonly purpose?: "delete";
+  /** Made to delete this person's account: its code goes there unspent (delete-account.ts). */
+  readonly deleting?: string;
 }
 
 const SESSION_DAYS = 30;
@@ -150,6 +150,7 @@ const sessionCookies = async (config: AccountConfig, session: Session): Promise<
 
 export const clearSession = (config: AccountConfig): string[] => [
   clearCookie(config, cookieNames(config).session),
+  clearCookie(config, cookieNames(config).confirmed),
   clearCookie(config, HINT).replace("; HttpOnly", ""),
 ];
 
@@ -300,16 +301,16 @@ export const handleAccount = async (request: Request, url: URL, config: AccountC
   const secret = config.secret;
 
   if (path === "/auth/sign-in" && request.method === "GET") {
-    const deleting = url.searchParams.get("for") === "delete";
+    const toDelete = url.searchParams.get("for") === "delete";
+    // Whoever the page showed. Nobody: they sign in, and see it first.
+    const who = toDelete ? (await readSession(config, request))?.user : undefined;
     const pending: PendingSignIn = {
       state: randomId(24),
       verifier: randomId(32),
-      next: deleting ? "/delete-account" : safeNext(url.searchParams.get("next")),
+      next: toDelete ? "/delete-account" : safeNext(url.searchParams.get("next")),
       at: Date.now(),
-      ...(deleting ? { purpose: "delete" as const } : {}),
+      ...(who ? { deleting: who.id } : {}),
     };
-    // Who should sign in again, so that AuthKit doesn't ask.
-    const email = deleting ? (await readSession(config, request))?.user.email : undefined;
     const authorize = new URL(`${config.workosBase}/user_management/authorize`);
     authorize.search = new URLSearchParams({
       response_type: "code",
@@ -320,9 +321,8 @@ export const handleAccount = async (request: Request, url: URL, config: AccountC
       code_challenge: await pkceChallenge(pending.verifier),
       code_challenge_method: "S256",
       ...(url.searchParams.get("screen") === "sign-up" ? { screen_hint: "sign-up" } : {}),
-      // Asks for the password or code again, however recent the last sign-in.
-      ...(deleting ? { max_age: "0" } : {}),
-      ...(email ? { login_hint: email } : {}),
+      // Asks for the password or code again, however recent the last sign-in, but not for whom.
+      ...(who ? { max_age: "0", login_hint: who.email } : {}),
     }).toString();
     return redirect(authorize.toString(), [setCookie(config, names.pending, await seal(secret, "pending", pending), PENDING_MS / 1000)], 302);
   }
@@ -338,7 +338,7 @@ export const handleAccount = async (request: Request, url: URL, config: AccountC
     // sign-in that is under way goes on.
     if (!state || state !== pending.state) return failed("expired", []);
     if (!code || url.searchParams.get("error")) return failed("denied", [clear]);
-    if (pending.purpose === "delete") return redirect("/delete-account?step=confirm", [clear, await keepConfirmation(config, secret, { code, verifier: pending.verifier })]);
+    if (pending.deleting) return redirect("/delete-account?step=confirm", [clear, await keepConfirmation(config, secret, { code, verifier: pending.verifier, user: pending.deleting })]);
     try {
       const signedIn = await edgeCall<{ user: { id: string; email: string; firstName: string | null; lastName: string | null } } & Tokens>(
         config,
@@ -359,7 +359,8 @@ export const handleAccount = async (request: Request, url: URL, config: AccountC
         const only = orgs[0]!;
         session = { ...session, ...(await scopedTokens(config, session.refreshToken, only.organizationId)), org: { id: only.organizationId, name: only.name } };
       }
-      return redirect(pending.next, [clear, ...(await sessionCookies(config, session))]);
+      // One made to delete an account was for whoever was signed in before.
+      return redirect(pending.next, [clear, clearCookie(config, names.confirmed), ...(await sessionCookies(config, session))]);
     } catch (err) {
       // Not the message: it is the sign-in service's, about somebody's sign-in.
       console.error(`sign-in failed: ${err instanceof EdgeError ? `HTTP ${err.status}` : err instanceof Error ? err.name : "unknown"}`);

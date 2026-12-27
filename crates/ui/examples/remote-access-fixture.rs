@@ -195,8 +195,14 @@ fn main() -> anyhow::Result<()> {
             composer::init(cx, settings.composer_send_behavior);
             let state = cx.new(|_| {
                 let mut state = state::AppState::new();
-                state.workspace_scope =
-                    (what == "account").then_some(halterio_proto::WorkspaceScope::Synced);
+                state.auth = (what == "account").then(|| halterio_proto::AuthState::SignedIn {
+                    user: halterio_proto::UserProfile {
+                        id: "user_1".into(),
+                        email: "ada@example.com".into(),
+                        name: None,
+                    },
+                    org_id: Some("org_1".into()),
+                });
                 state
             });
 

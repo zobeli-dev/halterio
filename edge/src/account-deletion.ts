@@ -3,8 +3,10 @@
  * unless the var ACCOUNT_DELETION is `on`.
  *
  *   GET  /account/deletion       → {machines}: what to ask the person about
- *   POST /account/deletion       {confirm, code, codeVerifier, keep, delete}
- *                                → {id}: it has begun
+ *   POST /account/deletion       {confirm, code, codeVerifier, keep, delete,
+ *                                id?} → {id}: it has begun. The page names it
+ *                                beforehand, to ask about it even if it never
+ *                                hears this answer
  *   GET  /account/deletion/{id}  → {state: running|done|failed|not_begun,
  *                                left?}, for whoever has the id: by then no
  *                                sign-in works
@@ -69,13 +71,12 @@ const cloudsOf = async (env: Env, auth: Verified): Promise<{ orgId: string; mach
   const { userId } = auth;
   if (!env.CLOUD_ACCOUNTS) return [];
   const apiKey = env.AUTH_MODE === "dev" ? undefined : env.WORKOS_API_KEY;
-  const orgs = new Set([
-    ...(auth.orgId ? [auth.orgId] : []),
-    ...(apiKey ? (await workspacesOf(apiKey, userId)).map((w) => w.orgId) : []),
-    ...(await workspacesSeen(env, userId)),
-    ...((await cloudIndexStub(env)?.orgsOf(userId)) ?? [])
-  ]);
-  return Promise.all([...orgs].map(async (orgId) => ({ orgId, machines: await cloudAccountStub(env, orgId, userId)!.leavingMachines({ orgId, userId }) })));
+  const names = new Map(apiKey ? (await workspacesOf(apiKey, userId)).map((w) => [w.orgId, w.name]) : []);
+  const orgs = new Set([...(auth.orgId ? [auth.orgId] : []), ...names.keys(), ...(await workspacesSeen(env, userId)), ...((await cloudIndexStub(env)?.orgsOf(userId)) ?? [])]);
+  const clouds = await Promise.all([...orgs].map(async (orgId) => ({ orgId, machines: await cloudAccountStub(env, orgId, userId)!.leavingMachines({ orgId, userId }) })));
+  // Each workspace may have a machine of the same name at the same provider.
+  if (clouds.filter((cloud) => cloud.machines.length > 0).length < 2) return clouds;
+  return clouds.map(({ orgId, machines }) => ({ orgId, machines: machines.map((m) => ({ ...m, workspace: names.get(orgId) ?? orgId })) }));
 };
 
 const ids = (value: unknown): string[] | undefined => {
@@ -104,11 +105,12 @@ export const deletionRoute = async (request: Request, env: Env, auth: Verified, 
   if (request.method === "GET") return cloudsOf(env, auth).then((clouds) => json({ machines: machinesIn(clouds) }), (e) => unavailable("listing the machines", e));
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
-  const body = ((await readJsonBody(request, MAX_BODY)) ?? {}) as { confirm?: unknown; code?: unknown; codeVerifier?: unknown; keep?: unknown; delete?: unknown };
+  const body = ((await readJsonBody(request, MAX_BODY)) ?? {}) as { confirm?: unknown; code?: unknown; codeVerifier?: unknown; keep?: unknown; delete?: unknown; id?: unknown };
   const [keep, remove] = [ids(body.keep), ids(body.delete)];
-  const { code, codeVerifier } = body;
+  // A sign-in made for it works once, so no two deletions get one name.
+  const { code, codeVerifier, id = crypto.randomUUID() } = body;
   if (body.confirm !== CONFIRM) return json({ error: "bad_request", message: "Confirm that the account should be deleted." }, 400);
-  if (!keep || !remove || typeof code !== "string" || typeof codeVerifier !== "string") return json({ error: "bad_request" }, 400);
+  if (!keep || !remove || typeof code !== "string" || typeof codeVerifier !== "string" || typeof id !== "string" || !DELETION_ID_RE.test(id)) return json({ error: "bad_request" }, 400);
   // Each machine is somebody's decision: one that isn't in either list was
   // made after the page asked, and one to keep that isn't there any more is
   // being deleted already.
@@ -116,7 +118,6 @@ export const deletionRoute = async (request: Request, env: Env, auth: Verified, 
     machines.some((m) => m.replacing)
       ? json({ error: "busy", message: "A Cloud sandbox is moving to a machine of another size. Try again in a few minutes, or delete that sandbox first.", machines }, 409)
       : json({ error: "machines", message: "Say for each of your Cloud machines whether to delete or keep it.", machines }, 409);
-  const id = crypto.randomUUID();
   const { userId } = auth;
   /** What there is to call off unless it begins: the claim, with the Clouds
    * that may be held by it, and the work, once somebody asked for that. */

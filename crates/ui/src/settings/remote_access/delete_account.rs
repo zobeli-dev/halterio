@@ -4,7 +4,6 @@
 //! Cloud machines, and for a fresh sign-in.
 
 use gpui::{AnyElement, Context, div, prelude::*, px};
-use halterio_proto::WorkspaceScope;
 
 use super::{RemoteAccessPage, row_text};
 use crate::settings::widgets;
@@ -13,15 +12,13 @@ use crate::theme::Theme;
 const URL: &str = "https://halterio.com/delete-account";
 
 impl RemoteAccessPage {
-    /// The section, while this computer is signed in.
+    /// The section, while somebody is signed in here, in a workspace or not.
     pub(super) fn render_delete_account(
         &self,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if self.state.read(cx).workspace_scope != Some(WorkspaceScope::Synced) {
-            return None;
-        }
+        self.state.read(cx).auth_user()?;
         Some(
             widgets::section_card(theme)
                 .mt(px(0.0))

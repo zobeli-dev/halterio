@@ -206,7 +206,9 @@
 .acct-card .facts, .left-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 12px; font-size: 15px; line-height: 1.55; color: var(--color-ink-2); }
 .facts b, .left-list b { font-weight: 600; color: var(--color-ink); }
 .left-list { margin-top: 12px; }
-.left-list code { font-size: 12.5px; overflow-wrap: anywhere; user-select: all; }
+.left-list code, .machine code { font-size: 12.5px; overflow-wrap: anywhere; user-select: all; }
+[data-summary] { display: grid; gap: 8px; }
+[data-summary] .left-list { margin: 0 0 8px; }
 .deleting { min-width: 0; }
 [data-email] { overflow-wrap: anywhere; }
 .machines, .machine-list { display: grid; gap: 14px; }

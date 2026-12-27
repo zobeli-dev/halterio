@@ -10,6 +10,7 @@ import type { Env } from "../../src/env";
 import { readBody } from "../../src/http";
 import { OwnedRooms, backupsOf, eraseRoom, type OwnedRoom } from "../../src/owned-rooms";
 import { ticketRoomName } from "../../src/tickets";
+import { workspacesOf } from "../../src/workos-delete";
 import { admin, member, workos, type World } from "../workos-fake";
 
 const newUser = () => `del-${crypto.randomUUID().slice(0, 8)}`;
@@ -184,9 +185,12 @@ describe("deleting an account", () => {
     await dropClaim(env, user, other);
     expect(await deletionState(env, user, other)).toBe("gone");
 
-    const answers = await Promise.all([start(user), start(user)]);
+    // The page names it, to know what to ask about whatever it hears.
+    const names = [crypto.randomUUID(), crypto.randomUUID()];
+    const answers = await Promise.all(names.map((id) => start(user, wanted(user, { id }))));
     const bodies = (await Promise.all(answers.map((r) => r.json()))) as { id?: string; error?: string }[];
     const id = bodies.find((b) => b.id !== undefined)!.id!;
+    expect(names).toContain(id);
     // The other is told so, or is given the one that does it, as whoever
     // comes later is.
     for (const body of bodies) expect([{ id }, expect.objectContaining({ error: "under_way" })]).toContainEqual(body);
@@ -252,6 +256,9 @@ describe("deleting an account", () => {
     // The last one had only invited them: it isn't theirs to delete.
     const world: World = { members: [member("m1", user, "org1", admin), member("m2", "x", "org1"), member("m3", user, "org2", admin), member("m4", user, "org3", { status: "pending" })] };
     const calls = workos(world);
+    // The page says which workspace a machine is in; nothing else keeps its name.
+    world.members[0] = member("m1", user, "org1", { ...admin, organization_name: "Fennel" });
+    expect(await workspacesOf("sk", user)).toEqual([{ orgId: "org1", invited: false, name: "Fennel" }, { orgId: "org2", invited: false }, { orgId: "org3", invited: true }]);
     const { names: steps, run } = work({ userId: user }, id);
     expect(await run).toEqual({});
     expect(world.members).toEqual([member("m2", "x", "org1", admin)]);
@@ -318,7 +325,7 @@ describe("deleting an account", () => {
 
   it("wants the words, a person's own sign-in, and to be switched on", async () => {
     const user = newUser();
-    for (const body of [{}, wanted(user, { confirm: true }), wanted(user, { confirm: "yes" }), { confirm: "delete my account" }, wanted(user, { codeVerifier: 1 }), wanted(user, { keep: "all" }), wanted(user, { delete: [1] }), null]) {
+    for (const body of [{}, wanted(user, { confirm: true }), wanted(user, { confirm: "yes" }), { confirm: "delete my account" }, wanted(user, { codeVerifier: 1 }), wanted(user, { keep: "all" }), wanted(user, { delete: [1] }), wanted(user, { id: "mine" }), wanted(user, { id: 1 }), null]) {
       expect((await start(user, body)).status, JSON.stringify(body)).toBe(400);
     }
     expect((await SELF.fetch("https://edge.test/account/deletion", { method: "DELETE", headers: bearer(user) })).status).toBe(405);

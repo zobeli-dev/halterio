@@ -183,9 +183,9 @@ export class AccountDeletion {
     const found = new Map<string, LeavingWorkspace | null>();
     for (const orgId of [...orgs, ...(await workspacesSeen(env, userId)), ...((await cloudIndexStub(env)?.orgsOf(userId)) ?? [])]) found.set(orgId, null);
     for (const { id, value } of await this.notes("workspace")) found.set(id, JSON.parse(value) as LeavingWorkspace | null);
-    for (const workspace of now) {
+    for (const { orgId, invited } of now) {
       // Once in it, always: they may have left it already.
-      found.set(workspace.orgId, { ...workspace, invited: workspace.invited && found.get(workspace.orgId)?.invited !== false });
+      found.set(orgId, { orgId, invited: invited && found.get(orgId)?.invited !== false });
     }
     await this.note("workspace", [...found].map(([id, value]) => ({ id, value: JSON.stringify(value) })));
     return { orgs: [...found.keys()], workspaces: [...found.values()].filter((w) => w !== null) };

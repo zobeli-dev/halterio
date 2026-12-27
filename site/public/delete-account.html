@@ -63,7 +63,7 @@
     <div class="page-copy">
       <p class="page-eyebrow">Account</p>
       <h1 id="page-title">Delete your account</h1>
-      <p class="lead">Your Halterio account, and everything Halterio’s servers keep for it. It happens at once and can’t be undone.</p>
+      <p class="lead">Your Halterio account, and everything Halterio’s servers keep for it. This can’t be undone.</p>
     </div>
   </section>
 
@@ -133,16 +133,32 @@
       </div>
     </section>
 
+    <!-- Not at this moment -->
+    <section class="acct-card" data-view="wait" hidden>
+      <h2>It can’t start just now</h2>
+      <p class="muted" data-why></p>
+      <div class="acct-actions">
+        <button class="pill primary" type="button" data-retry>Try again</button>
+        <a class="pill glass" href="/account">Keep my account</a>
+      </div>
+    </section>
+
+    <!-- Nobody knows whether it started -->
+    <section class="acct-card" data-view="unsure" hidden aria-busy="true">
+      <h2>We can’t tell yet whether it started</h2>
+      <p class="muted">Halterio’s servers gave no clear answer. This page keeps asking them. If nothing has started after 20 minutes, nothing was deleted, and you can try again. You can also look later, in this browser, with <a href="#" data-status-link>this link</a>. If it stays unclear, write to <a href="mailto:support@halterio.com">support@halterio.com</a> with this number: <code data-id></code></p>
+    </section>
+
     <!-- Under way -->
     <section class="acct-card" data-view="running" hidden aria-busy="true">
       <h2>Your account is being deleted</h2>
-      <p class="muted">You’re signed out on every device. The rest takes about a quarter of an hour, and longer if a cloud provider is slow to delete a machine. You can close this page: it goes on without you. To see how far it is, come back to <a href="#" data-status-link>this link</a>.</p>
+      <p class="muted">Every device is being signed out. The rest takes about a quarter of an hour, and longer if a cloud provider is slow to delete a machine. You can close this page: it goes on without you. To see how far it is, come back to <a href="#" data-status-link>this link</a>. Keep it to yourself: whoever has it can see that too, and which machines are left at your provider.</p>
     </section>
 
     <!-- Done -->
     <section class="acct-card" data-view="done" hidden>
       <h2>Your account is deleted</h2>
-      <p class="muted">Halterio’s servers don’t keep anything of it any more, apart from <a href="#stays">what is listed below</a>. The app still works on your computers without an account.</p>
+      <p class="muted">Halterio’s servers don’t keep anything of it any more, apart from <a href="#stays" data-place>what is listed below</a>. The app still works on your computers without an account.</p>
       <div data-left hidden>
         <p class="muted">These machines may still be at your cloud provider. It didn’t let Halterio delete them, or they were made after you chose. They may cost you money: look for them there and delete them.</p>
         <ul class="left-list" data-left-list></ul>
@@ -152,7 +168,7 @@
     <!-- Failed -->
     <section class="acct-card" data-view="failed" hidden>
       <h2>It stopped before the end</h2>
-      <p class="muted">You’re signed out, and part of your account is deleted. Write to <a href="mailto:support@halterio.com">support@halterio.com</a> with this number, and we’ll finish it: <code data-id></code></p>
+      <p class="muted">Part of your account may be deleted already. Write to <a href="mailto:support@halterio.com">support@halterio.com</a> with this number, and we’ll finish it: <code data-id></code></p>
     </section>
 
     <section class="acct-card" id="goes" aria-labelledby="goes-title">
@@ -160,7 +176,7 @@
       <ul class="facts">
         <li><b>Your account</b>: your email address and name, your sign-ins, and the list of your devices.</li>
         <li><b>What you synced</b>: sessions with their messages, tool output and changes, projects, and the sidebar.</li>
-        <li><b>Halterio Cloud</b>: your settings, and the keys and sign-ins kept for your cloud provider and GitHub. For each machine, you choose.</li>
+        <li><b>Halterio Cloud</b>: your settings, and the keys and sign-ins kept for your cloud provider and GitHub. You choose what happens to each machine in your own account at a provider. Older machines that run on Halterio’s account are deleted.</li>
         <li><b>Workspaces only you are in.</b> One with other people stays, with their data. If you were its only admin, whoever has been in it longest becomes one.</li>
       </ul>
     </section>
@@ -170,7 +186,7 @@
       <ul class="facts">
         <li><b>What is on your own devices.</b> Computers and phones are signed out, but their sessions, projects and settings are still there. Delete them in the app, or remove the app.</li>
         <li><b>What is at other services</b>: your code on GitHub, and the machines you keep. Your cloud provider goes on billing you for those. To take the Halterio app off your GitHub account, remove it in GitHub’s settings.</li>
-        <li><b>For up to 30 days</b>: copies our hosting provider keeps to recover from failures, and a record of the deletion with your account’s number and the names of machines that couldn’t be deleted.</li>
+        <li><b>For up to 30 days</b>: copies our hosting provider keeps to recover from failures, and a record of the deletion with the numbers of your account and your machines.</li>
         <li><b>For good</b>: a random number and two dates that say an account was deleted, so that nothing of it can come back. Your name and email address aren’t in it.</li>
       </ul>
     </section>

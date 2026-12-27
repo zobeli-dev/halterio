@@ -28,6 +28,32 @@
     },
   };
 
+  /** The deletion this browser asked for, until it has heard how that went. It can begin for a
+   * quarter of an hour, and the answer may have been lost. */
+  const ASKED = "halterio_delete_asked";
+  const ASKED_MS = 20 * 60_000;
+  const asked = {
+    write: (id) => {
+      try {
+        localStorage.setItem(ASKED, JSON.stringify({ id, at: Date.now() }));
+      } catch {}
+    },
+    /** When `id` was asked for here. */
+    at: (id) => {
+      try {
+        const value = JSON.parse(localStorage.getItem(ASKED) ?? "{}");
+        return value.id === id ? value.at : undefined;
+      } catch {
+        return undefined;
+      }
+    },
+    clear: () => {
+      try {
+        localStorage.removeItem(ASKED);
+      } catch {}
+    },
+  };
+
   const params = new URLSearchParams(location.search);
   const error = params.get("error");
   // A reload shouldn't repeat a notice.
@@ -50,9 +76,11 @@
     for (const el of $$("[data-view]")) el.hidden = el.dataset.view !== view;
   };
 
-  /** What /api/delete-account said last. */
+  /** What /api/delete-account said last. `confirmation`: the sign-in made for this, whose number
+   * is the deletion's too. */
+  let user;
   let machines = [];
-  let confirmed = false;
+  let confirmation;
 
   // ---------- the machines ----------
 
@@ -62,6 +90,8 @@
     node.append(...children);
     return node;
   };
+  /** Where `m` is and what it is called there: names here may be the same. */
+  const where = (m) => [m.workspace ? `${m.provider}, workspace ${m.workspace}` : m.provider, ...(m.providerId ? [", ", el("code", { textContent: m.providerId })] : [])];
   /** What happens to `m`, once it has been said. One on Halterio's own account always goes. */
   const choiceFor = (m, chosen = choices.read()) => (m.keepable ? chosen[m.id] : "delete");
   const undecided = () => machines.filter((m) => choiceFor(m) !== "keep" && choiceFor(m) !== "delete");
@@ -72,7 +102,7 @@
     $("[data-all]").hidden = machines.filter((m) => m.keepable).length < 4;
     $("[data-machine-list]").replaceChildren(
       ...machines.map((m, i) => {
-        const about = el("p", { className: "muted", textContent: `${KINDS[m.kind] ?? "Machine"} at ${m.provider}, ${m.running ? "running now" : "stopped"}` });
+        const about = el("p", { className: "muted" }, `${KINDS[m.kind] ?? "Machine"} at `, ...where(m), `, ${m.running ? "running now" : "stopped"}`);
         const box = el("fieldset", { className: "machine" }, el("legend", { textContent: m.name }), about);
         if (!m.keepable) {
           box.append(el("p", { className: "muted", textContent: "It runs on Halterio’s own account, so it’s deleted with yours." }));
@@ -112,19 +142,23 @@
   });
 
   const renderSummary = () => {
-    const names = (what) => machines.filter((m) => choiceFor(m) === what).map((m) => `${m.name} (${m.provider})`).join(", ");
-    const lines = [["Deleted with it", names("delete")], ["Kept, and still billed by the provider", names("keep")]].filter(([, text]) => text);
     const box = $("[data-summary]");
-    box.hidden = lines.length === 0;
-    box.replaceChildren(el("ul", { className: "facts" }, ...lines.map(([label, text]) => el("li", {}, el("b", { textContent: `${label}: ` }), text))));
+    box.hidden = machines.length === 0;
+    box.replaceChildren(
+      ...[["delete", "Deleted with it"], ["keep", "Kept, and still billed by the provider"]].flatMap(([what, label]) => {
+        const these = machines.filter((m) => choiceFor(m) === what);
+        if (these.length === 0) return [];
+        return [el("p", { className: "muted", textContent: `${label}:` }), el("ul", { className: "left-list" }, ...these.map((m) => el("li", {}, el("b", { textContent: m.name }), " at ", ...where(m))))];
+      }),
+    );
     $("[data-change]").hidden = !machines.some((m) => m.keepable);
   };
 
   /** The next question: about the machines, or the last one. */
   const ask = (choosing = false) => {
     renderMachines();
-    if (choosing || !confirmed || undecided().length > 0) {
-      $("[data-again]").hidden = confirmed;
+    if (choosing || !confirmation || undecided().length > 0) {
+      $("[data-again]").hidden = confirmation !== undefined;
       show("choose");
       return;
     }
@@ -136,7 +170,7 @@
     e.preventDefault();
     notice("");
     if (undecided().length > 0) return;
-    if (confirmed) return ask();
+    if (confirmation) return ask();
     location.assign("/auth/sign-in?for=delete");
   });
   $("[data-change]").addEventListener("click", () => ask(true));
@@ -149,67 +183,92 @@
     button.disabled = true;
     button.textContent = "Starting…";
     notice("");
+    const id = confirmation;
+    asked.write(id);
+    let res;
+    let data = {};
     try {
-      const res = await fetch("/api/delete-account", {
+      res = await fetch("/api/delete-account", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(listed()),
+        body: JSON.stringify({ user: user.id, confirmation: id, ...listed() }),
         credentials: "same-origin",
       });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        choices.clear();
-        history.replaceState(null, "", `/delete-account#${data.id}`);
-        return follow(data.id);
-      }
-      notice(data.message || `Something went wrong (${res.status}). Nothing was deleted.`, "error");
-      if (data.error === "machines") {
-        machines = data.machines;
-        return ask(true);
-      }
-      if (data.error === "sign_in_again") {
-        confirmed = false;
-        return ask();
-      }
-      if (res.status === 401) return show("signed-out");
+      data = await res.json();
     } catch {
-      notice("Halterio’s servers didn’t answer, so we can’t tell whether it started. Reload this page: if you’re signed out, it did.", "error");
+      // Nobody knows now. It has a number, so that can be found out.
     } finally {
       button.disabled = false;
       button.textContent = label;
     }
+    if (res?.ok && data.id) {
+      choices.clear();
+      asked.write(data.id);
+      return track(data.id, "running");
+    }
+    if (!data.error || data.error === "unsure") return track(id, "unsure");
+    // Anything else is a clear no.
+    asked.clear();
+    if (data.error === "busy" || data.error === "under_way") {
+      $("[data-why]").textContent = data.message;
+      return show("wait");
+    }
+    if (data.error === "stale") await load();
+    else if (data.error === "machines") {
+      machines = data.machines;
+      ask(true);
+    } else if (data.error === "sign_in_again") {
+      confirmation = undefined;
+      ask();
+    } else if (res.status === 401) show("signed-out");
+    notice(data.message || `Something went wrong (${res.status}). Nothing was deleted.`, "error");
   });
 
   // ---------- how far it is ----------
 
+  /** Follow `id` at its own address, which works after a reload too. */
+  const track = (id, view) => {
+    history.replaceState(null, "", `/delete-account#${id}`);
+    return follow(id, view);
+  };
+  /** It isn't under way: back to the beginning. */
+  const over = async (text) => {
+    asked.clear();
+    history.replaceState(null, "", "/delete-account");
+    await load();
+    notice(text, "error");
+  };
+
   let following = 0;
-  const follow = async (id) => {
+  const follow = async (id, view = "loading") => {
     const mine = ++following;
-    $("[data-status-link]").href = `/delete-account#${id}`;
-    $("[data-id]").textContent = id;
-    show("running");
+    for (const link of $$("[data-status-link]")) link.href = `/delete-account#${id}`;
+    for (const at of $$("[data-id]")) at.textContent = id;
+    show(view);
     for (let wait = 5_000; mine === following; wait = Math.min(wait * 1.5, 60_000)) {
       try {
         const res = await fetch(`/api/delete-account/${id}`, { cache: "no-store" });
         if (mine !== following) return;
         if (res.status === 404) {
-          notice("That link isn’t known. It works for 30 days after the deletion.", "error");
-          return load();
+          const at = asked.at(id);
+          if (at === undefined) return over("That link isn’t known. It works for 30 days after the deletion.");
+          if (Date.now() - at > ASKED_MS) return over("It didn’t start, so nothing was deleted. You can try again.");
+          if (view !== "running") show("unsure");
         }
         const data = await res.json();
+        if (mine !== following) return;
+        if (data.state === "running") show("running");
         if (data.state === "done") {
+          asked.clear();
           const left = Array.isArray(data.left) ? data.left : [];
           $("[data-left]").hidden = left.length === 0;
           // `unsure`: nobody heard whether it was made. Its id is then the name it would have.
-          const where = (m) => (m.unsure ? ` at ${m.provider}, which didn’t say whether it was made. Look for ` : ` at ${m.provider} `);
-          $("[data-left-list]").replaceChildren(...left.map((m) => el("li", {}, el("b", { textContent: m.name }), where(m), el("code", { textContent: m.id }))));
+          const at = (m) => (m.unsure ? ` at ${m.provider}, which didn’t say whether it was made. Look for ` : ` at ${m.provider}, `);
+          $("[data-left-list]").replaceChildren(...left.map((m) => el("li", {}, el("b", { textContent: m.name }), at(m), el("code", { textContent: m.id }))));
           return show("done");
         }
         if (data.state === "failed") return show("failed");
-        if (data.state === "not_begun") {
-          notice("It couldn’t be started, so nothing was deleted. Try again.", "error");
-          return load();
-        }
+        if (data.state === "not_begun") return over("It couldn’t be started, so nothing was deleted. You can try again.");
       } catch {
         // Asked again after the wait.
       }
@@ -230,22 +289,27 @@
       return show("error");
     }
     if (!data.signedIn) {
-      if (data.expired) notice("Your sign-in ended. If you had just deleted your account, that is under way.");
+      if (data.expired) notice("Your sign-in has ended. If you just deleted your account, the link you got shows how far that is.");
       return show("signed-out");
     }
     if (!data.open) return show("closed");
-    machines = data.machines;
-    confirmed = data.confirmed;
-    for (const at of $$("[data-email]")) at.textContent = data.user.email;
+    ({ user, machines, confirmation } = data);
+    for (const at of $$("[data-email]")) at.textContent = user.email;
     ask();
   };
 
-  $("[data-retry]").addEventListener("click", load);
-  const start = () => {
-    const id = location.hash.slice(1);
-    return /^[0-9a-f-]{36}$/.test(id) ? follow(id) : load();
-  };
-  addEventListener("hashchange", start);
+  for (const button of $$("[data-retry]")) button.addEventListener("click", () => (notice(""), load()));
+  const hashId = () => location.hash.match(/^#([0-9a-f-]{36})$/)?.[1];
+  const start = () => (hashId() ? follow(hashId()) : load());
+  // Another deletion's link. Any other hash is a place on this page.
+  addEventListener("hashchange", () => hashId() && follow(hashId()));
+  // Those places are shown without giving up this deletion's address.
+  for (const link of $$("[data-place]")) {
+    link.addEventListener("click", (e) => {
+      e.preventDefault();
+      $(link.getAttribute("href")).scrollIntoView();
+    });
+  }
   // Back to this page with the browser's button: it may come from the cache, so ask again.
   addEventListener("pageshow", (e) => {
     if (e.persisted) start();

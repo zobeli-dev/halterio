@@ -66,11 +66,15 @@ class Browser {
   async page() {
     return (await (await this.go("/api/delete-account")).json()) as Record<string, any>;
   }
-  async remove(choice: unknown, origin: string | null = SITE) {
-    const res = await this.go("/api/delete-account", { method: "POST", body: JSON.stringify(choice), headers: { "content-type": "application/json", ...(origin ? { origin } : {}) } });
+  /** What the button does on a page that shows `page`, by default one that was just loaded. */
+  async remove(choice: object, { origin = SITE, page }: { origin?: string | null; page?: Record<string, any> } = {}) {
+    const { user, confirmation } = page ?? (await this.page());
+    const body = Array.isArray(choice) ? choice : { user: user?.id, confirmation, ...choice };
+    const res = await this.go("/api/delete-account", { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json", ...(origin ? { origin } : {}) } });
     return { status: res.status, body: (await res.json()) as Record<string, any> };
   }
 }
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 const ALL = { keep: ["cc-1"], delete: ["sb-1", "cloud-1"] };
 const signedIn = async () => {
@@ -82,7 +86,7 @@ const signedIn = async () => {
 test("signs in, asks about each machine, signs in once more, and deletes", async () => {
   expect(await new Browser().page()).toEqual({ signedIn: false, signInAvailable: true });
   const b = await signedIn();
-  expect(await b.page()).toEqual({ signedIn: true, user: { id: "user_1", email: "ada@example.com", name: "Ada" }, confirmed: false, open: true, machines: MACHINES });
+  expect(await b.page()).toEqual({ signedIn: true, user: { id: "user_1", email: "ada@example.com", name: "Ada" }, open: true, machines: MACHINES });
   // Without the second sign-in the edge isn't even asked.
   const before = (await started()).length;
   expect(await b.remove(ALL)).toMatchObject({ status: 403, body: { error: "sign_in_again" } });
@@ -96,12 +100,14 @@ test("signs in, asks about each machine, signs in once more, and deletes", async
   // Its code is for the edge alone: it was not traded in, and the browser can't read it.
   expect(b.jar.has("halterio_signin")).toBe(false);
   expect(b.jar.get("halterio_delete")).toStartWith("v1.");
-  expect((await b.page()).confirmed).toBe(true);
+  const { confirmation } = await b.page();
+  expect(confirmation).toMatch(UUID);
 
   const done = await b.remove(ALL);
-  expect(done.status).toBe(200);
+  expect(done).toEqual({ status: 200, body: { id: confirmation } });
   const sent = (await started()).at(-1)!;
-  expect(sent.body).toMatchObject({ confirm: "delete my account", ...ALL });
+  // The page had its number before, so it could find out had it not heard this.
+  expect(sent.body).toMatchObject({ confirm: "delete my account", ...ALL, id: confirmation });
   expect(sent.body!.code).toStartWith("code_");
   // Signed out here too, and whoever has the id may ask how far it is.
   expect(b.jar.size).toBe(0);
@@ -126,7 +132,79 @@ test("somebody else's sign-in deletes nothing", async () => {
   expect(refused).toMatchObject({ status: 403, body: { error: "sign_in_again" } });
   expect(refused.body.message).toContain("ada@example.com");
   // It takes another one, and the person is still signed in.
-  expect(await b.page()).toMatchObject({ signedIn: true, confirmed: false });
+  expect(await b.page()).toMatchObject({ signedIn: true, user: { id: "user_1" } });
+  expect(b.jar.has("halterio_delete")).toBe(false);
+});
+
+test("a page that still shows somebody else deletes nobody", async () => {
+  await setState({ machines: [] });
+  const nothing = { keep: [], delete: [] };
+  const b = await signedIn();
+  await b.signIn("for=delete");
+  const ada = await b.page();
+  expect(ada.confirmation).toMatch(UUID);
+  // In another tab, somebody else signs in. What Ada confirmed goes with her sign-in.
+  await setState({ signInAs: "user_2" });
+  await b.signIn("next=/account");
+  expect(b.jar.has("halterio_delete")).toBe(false);
+  await b.signIn("for=delete");
+  const bo = await b.page();
+  expect(bo).toMatchObject({ user: { id: "user_2" }, confirmation: expect.stringMatching(UUID) });
+  const before = (await started()).length;
+  for (const page of [ada, { ...ada, confirmation: bo.confirmation }, {}]) {
+    const refused = await b.remove(nothing, { page });
+    expect(refused).toMatchObject({ status: 409, body: { error: "stale" } });
+    expect(refused.body.message).toContain("bo@example.com");
+  }
+  // Nor does one that shows them, but goes by an earlier sign-in.
+  await b.signIn("for=delete");
+  expect(await b.remove(nothing, { page: bo })).toMatchObject({ status: 409, body: { error: "stale" } });
+  expect(await started()).toHaveLength(before);
+  expect((await b.remove(nothing)).status).toBe(200);
+  expect((await started()).at(-1)!.auth).toBeDefined();
+});
+
+test("a confirmation is for whoever was signed in when it was asked for", async () => {
+  const b = await signedIn();
+  const ada = b.jar.get("halterio_session")!;
+  await b.signIn("for=delete");
+  await setState({ signInAs: "user_2" });
+  const confirmed = b.jar.get("halterio_delete")!;
+  await b.signIn("next=/account");
+  // Even if the browser still had it.
+  b.jar.set("halterio_delete", confirmed);
+  expect((await b.page()).confirmation).toBeUndefined();
+  b.jar.set("halterio_session", ada);
+  expect((await b.page()).confirmation).toMatch(UUID);
+  // Signing out forgets it.
+  await b.go("/auth/sign-out", { method: "POST", headers: { origin: SITE } });
+  expect(b.jar.size).toBe(0);
+  // Signed out, there is nobody to confirm it for: that is an ordinary sign-in.
+  const { authorize, location } = await b.signIn("for=delete");
+  expect(authorize.searchParams.has("max_age")).toBe(false);
+  expect(location).toBe("/delete-account");
+  expect(b.jar.has("halterio_delete")).toBe(false);
+});
+
+test("says when nobody can tell whether it began", async () => {
+  for (const deletion of ["unsure", "broken"]) {
+    const b = await signedIn();
+    await b.signIn("for=delete");
+    const page = await b.page();
+    await setState({ deletion });
+    expect(await b.remove(ALL, { page }), deletion).toMatchObject({ status: 502, body: { error: "unsure" } });
+    await setState({ deletion: "on" });
+    // The page knows its number, and the sign-in made for it isn't used again.
+    expect((await started()).at(-1)!.body!.id).toBe(page.confirmation);
+    expect((await b.page()).confirmation).toBeUndefined();
+  }
+});
+
+test("a sign-in that ended says so when the page is loaded", async () => {
+  const b = await signedIn();
+  await setState({ deleted: true });
+  expect(await b.page()).toEqual({ signedIn: false, signInAvailable: true, expired: true });
+  expect(b.jar.size).toBe(0);
 });
 
 test("a machine made meanwhile is asked about, with the same sign-in", async () => {
@@ -135,7 +213,7 @@ test("a machine made meanwhile is asked about, with the same sign-in", async () 
   const more = [...MACHINES, { ...MACHINES[0]!, id: "cc-2", name: "second" }];
   await setState({ machines: more });
   expect(await b.remove(ALL)).toMatchObject({ status: 409, body: { error: "machines", machines: more } });
-  expect((await b.page()).confirmed).toBe(true);
+  expect((await b.page()).confirmation).toMatch(UUID);
   expect((await b.remove({ ...ALL, delete: [...ALL.delete, "cc-2"] })).status).toBe(200);
 });
 
@@ -154,8 +232,8 @@ test("only this site's pages may ask for it, and with both lists", async () => {
   const b = await signedIn();
   await b.signIn("for=delete");
   const before = (await started()).length;
-  expect((await b.remove(ALL, "https://evil.example")).status).toBe(403);
-  expect((await b.remove(ALL, null)).status).toBe(403);
+  expect((await b.remove(ALL, { origin: "https://evil.example" })).status).toBe(403);
+  expect((await b.remove(ALL, { origin: null })).status).toBe(403);
   for (const choice of [{}, { keep: [] }, [], { keep: "cc-1", delete: [] }]) expect((await b.remove(choice)).status).toBe(400);
   expect(await started()).toHaveLength(before);
   expect((await new Browser().remove(ALL)).status).toBe(401);
@@ -163,24 +241,30 @@ test("only this site's pages may ask for it, and with both lists", async () => {
 
 test("an old confirmation, or one from elsewhere, isn't one", async () => {
   const b = await signedIn();
-  b.jar.set("halterio_delete", await seal(SECRET, "delete", { code: "c", verifier: "v", at: Date.now() - 10 * 60_000 }));
-  expect((await b.page()).confirmed).toBe(false);
-  b.jar.set("halterio_delete", await seal("other-secret", "delete", { code: "c", verifier: "v", at: Date.now() }));
-  expect((await b.page()).confirmed).toBe(false);
+  const one = { code: "c", verifier: "v", user: "user_1", id: crypto.randomUUID(), at: Date.now() };
+  const confirmation = async (secret: string, value: object) => {
+    b.jar.set("halterio_delete", await seal(secret, "delete", value));
+    return (await b.page()).confirmation;
+  };
+  expect(await confirmation(SECRET, one)).toBe(one.id);
+  expect(await confirmation(SECRET, { ...one, at: Date.now() - 10 * 60_000 })).toBeUndefined();
+  expect(await confirmation("other-secret", one)).toBeUndefined();
   // A session isn't a confirmation either.
   b.jar.set("halterio_delete", b.jar.get("halterio_session")!);
-  expect((await b.page()).confirmed).toBe(false);
+  expect((await b.page()).confirmation).toBeUndefined();
 });
 
 test("says so where accounts can't be deleted yet, or can't be right now", async () => {
   const b = await signedIn();
   await setState({ deletion: "off" });
   expect(await b.page()).toEqual({ signedIn: true, user: { id: "user_1", email: "ada@example.com", name: "Ada" }, open: false });
+  await setState({ deletion: "on" });
+  await b.signIn("for=delete");
+  const page = await b.page();
   await setState({ deletion: "down" });
   expect((await b.go("/api/delete-account")).status).toBe(502);
-  await b.signIn("for=delete");
-  expect((await b.remove(ALL)).status).toBe(502);
-  // Nothing was spent.
+  // A clear no: nothing began, and nothing was spent.
+  expect(await b.remove(ALL, { page })).toMatchObject({ status: 502, body: { error: "unavailable" } });
   await setState({ deletion: "on" });
   expect((await b.remove(ALL)).status).toBe(200);
 });
@@ -190,7 +274,7 @@ test("a sign-in that fails comes back to the page it was for", async () => {
   const authorize = new URL((await b.go("/auth/sign-in?for=delete")).headers.get("location")!);
   const denied = await b.go(`/auth/callback?error=access_denied&state=${authorize.searchParams.get("state")}`);
   expect(denied.headers.get("location")).toBe("/delete-account?error=denied");
-  expect((await b.page()).confirmed).toBe(false);
+  expect((await b.page()).confirmation).toBeUndefined();
 });
 
 test("a sign-in that has ended meanwhile is told so", async () => {
