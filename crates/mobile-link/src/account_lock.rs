@@ -33,7 +33,7 @@ use halterio_remote::account_lock::{
 use serde::{Deserialize, Serialize};
 
 use crate::account::{Account, endpoint, http, send};
-use crate::account_directory::{DirectoryEntry, Listing, account_device_id};
+use crate::account_directory::{DirectoryEntry, Listing, LockCounters, account_device_id};
 use crate::{LinkError, on_runtime};
 
 /// A device waiting to join the account.
@@ -126,6 +126,14 @@ pub(crate) fn pin_listing(state: &mut PhoneLockPin, listing: &mut Listing) {
     let entries = chain(listing);
     let offered = listing.lock.take();
     let applied = state.pin.apply(&listing.user_id, offered.as_ref(), &entries);
+    let highest = |count: fn(&LockRecord) -> u64| {
+        let records = [offered.as_ref(), state.pin.record.as_ref()];
+        records.into_iter().flatten().map(count).max().unwrap_or(0)
+    };
+    listing.counters = LockCounters {
+        generation: highest(|r| r.generation),
+        seq: highest(|r| r.seq),
+    };
     if applied.refused == Some(Refusal::Unconfirmed) {
         listing.held = offered;
     }
@@ -536,9 +544,9 @@ impl Account {
             if active_lock(&listing).is_some() {
                 return Err(failed("Account lock is already on."));
             }
-            let previous = listing.lock.as_ref();
-            let generation = previous.map_or(0, |r| r.generation) + 1;
-            let seq = previous.map_or(0, |r| r.seq) + 1;
+            let Some(LockCounters { generation, seq }) = listing.counters.next() else {
+                return Err(failed("Your account’s lock can’t be read. Try again later."));
+            };
             let mut live: Vec<&DirectoryEntry> =
                 listing.devices.iter().filter(|d| d.revoked_at.is_none()).collect();
             live.sort_by_key(|d| d.device_id != own);
@@ -863,6 +871,40 @@ mod tests {
         assert!(!view(&l, "phone-1").enabled);
         assert!(trusts(&l, "spare"));
         assert!(off_record(&l, "phone-1", &phone.key).is_err(), "already off");
+    }
+
+    /// A phone that first reads the account after the lock was turned off
+    /// pins nothing, but turning it on counts on from the account's record:
+    /// the edge refuses anything else as stale.
+    #[test]
+    fn turning_the_lock_on_counts_on_from_the_account_s_record() {
+        let mac = dev("mac", "computer");
+        let phone = dev("phone-1", "phone");
+        let counters = |generation, seq| LockCounters { generation, seq };
+        let mut never = listing(&[&mac, &phone], None);
+        pin_listing(&mut PhoneLockPin::default(), &mut never);
+        assert_eq!(never.counters, counters(0, 0));
+
+        let off = LockRecord::signed(USER, false, 3, 6, "mac", None, "mac", &mac.key);
+        let mut pin = PhoneLockPin::default();
+        let mut l = listing(&[&mac, &phone], Some(&off));
+        pin_listing(&mut pin, &mut l);
+        assert_eq!(l.lock, None, "an off record isn't pinned");
+        assert_eq!(l.counters, counters(3, 6));
+
+        // An older record than the pinned one doesn't count back.
+        pin.pin.record = Some(off);
+        let older = LockRecord::signed(USER, false, 1, 2, "mac", None, "mac", &mac.key);
+        let mut l = listing(&[&mac, &phone], Some(&older));
+        pin_listing(&mut pin, &mut l);
+        assert_eq!(l.counters, counters(3, 6));
+
+        // Nothing is signed that the edge would refuse.
+        const LAST: u64 = (1 << 40) - 1;
+        assert_eq!(counters(3, 6).next(), Some(counters(4, 7)));
+        assert_eq!(counters(LAST - 1, 6).next(), Some(counters(LAST, 7)));
+        assert_eq!(counters(LAST, 6).next(), None);
+        assert_eq!(counters(3, u64::MAX).next(), None);
     }
 
     /// F3-4: a lock turned on by a device the phone didn't see while the

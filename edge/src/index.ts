@@ -49,7 +49,7 @@
  *
  * Account device directory (docs/design/one-connection-model.md §3):
  *   GET|POST /account/devices, POST /account/devices/:id/{revoke,approve},
- *   POST /account/lock[/decline] — user bearer (account-route.ts, account-lock-routes.ts)
+ *   POST /account/lock — user bearer (account-route.ts, account-lock-routes.ts)
  *
  * Deleting an account (account-deletion.ts; 404 unless ACCOUNT_DELETION=on):
  *   GET  /account/deletion — user bearer: the Cloud machines to ask about

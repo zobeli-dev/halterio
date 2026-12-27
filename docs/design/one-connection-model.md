@@ -631,6 +631,10 @@ Each phase ships on its own and leaves everything working.
         device it trusted or vouched for, without an approved device, and asks again
         before pinning the account's lock. It's how a computer undoes a lock pinned by
         mistake; the edge's record still needs an approved device (or the operator).
+        It is also the way out when the account's lock is off and this computer can't
+        check who turned it off (`offRefused`: the signer left the account before this
+        computer read the record). Settings shows only this action then, because the
+        others need the lock on for the account too.
     - **Cloud pairing follows the lock (EC-1).** `POST /cloud/{org}/computers/{id}/pair`
       refuses a `deviceId` the current lock doesn't approve while it's on. On the Cloud
       computer, `RemoteHost::set_lock_guard` (set from the engine's pin) refuses a code
