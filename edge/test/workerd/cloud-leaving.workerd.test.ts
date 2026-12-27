@@ -4,8 +4,11 @@
  */
 import { SELF, env, introspectWorkflow, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
-import type { LeavingMachine } from "../../src/cloud/leaving";
+import { deletionRoute } from "../../src/account-deletion";
+import type { Hold, LeavingMachine } from "../../src/cloud/leaving";
 import { cloudAccountName } from "../../src/cloud/policy";
+import { providerMachineName } from "../../src/cloud/sandbox-provider";
+import { claimDeletion, dropClaim, markAccount } from "../../src/deletion-directory";
 import { AccountDeletion } from "../../src/deletion-workflow";
 import type { Env } from "../../src/env";
 import { boatControl, boatKey, boatState, call, connectBoat, newUser, readySession, requestToken, userBearer, type TestUser } from "./cloud-helpers";
@@ -30,9 +33,26 @@ const kept = async (u: TestUser) => {
   return { account, index };
 };
 const account = (u: TestUser) => env.CLOUD_ACCOUNTS.get(env.CLOUD_ACCOUNTS.idFromName(cloudAccountName(u.orgId, u.userId)));
-interface Sandbox { state: string; sandboxId?: string; hostDeviceId: string; stoppedAt?: number }
+interface Sandbox { state: string; workflow?: object; sandboxId?: string; connectionId?: string; hostDeviceId: string; stoppedAt?: number; deleteRetryAt?: number }
 interface Computer { state: string; sandboxId?: string; deviceId?: string }
-interface Inside { sandboxBook: { records: Map<string, Sandbox> }; computers: Map<string, Computer>; alarm(): Promise<void> }
+type Answer = { ok: boolean; error?: string };
+interface Inside {
+  sandboxBook: { records: Map<string, Sandbox>; resize(caller: TestUser, id: string, ask: object, releasesUrl: string): Promise<Answer> };
+  computers: Map<string, Computer>;
+  creates: { open: Map<string, unknown> };
+  connections: { forNew(...args: unknown[]): Promise<unknown>; stored: { connections: { capabilities: object }[] } };
+  env: Env;
+  revokeComputerVault(...args: unknown[]): Promise<void>;
+  hold(caller: TestUser, hold: Hold): Promise<boolean>;
+  release(caller: TestUser, id: string): Promise<void>;
+  computerAction(caller: TestUser, id: string, action: string): Promise<Answer>;
+  createCloudSandbox(caller: TestUser, req: object, releasesUrl: string): Promise<Answer>;
+  destroy(caller: TestUser): Promise<Answer>;
+  register(): void;
+  registering: Set<unknown>;
+  erase(caller: TestUser): Promise<void>;
+  alarm(): Promise<void>;
+}
 const inside = <T>(u: TestUser, run: (it: Inside) => T | Promise<T>): Promise<T> => runInDurableObject(account(u), (instance) => run(instance as unknown as Inside));
 /** A Cloud sandbox of their laptop's, at rest once `stopped`. */
 const sandbox = async (u: TestUser, stopped = false) => {
@@ -51,6 +71,19 @@ const computer = async (u: TestUser) => {
   const { id } = (await (await call("POST", `/cloud/${u.orgId}/computers`, userBearer(u))).json()) as { id: string };
   await vi.waitFor(async () => expect(await inside(u, (it) => it.computers.get(id)?.state)).toBe("ready"), { timeout: 15_000 });
   return { id, sandboxId: (await inside(u, (it) => it.computers.get(id)!.sandboxId))! };
+};
+const [FIRST, SECOND] = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
+/** `hold` as the route asks for it: for a while, if the answers fit. */
+const held = (choice: Partial<Hold["choice"]>, ms = 60_000, id = FIRST): Hold => ({ id, choice: { keep: [], delete: [], ...choice }, until: Date.now() + ms });
+const holdOf = (u: TestUser) => runInDurableObject(account(u), (_i, s) => s.storage.get<Hold>("hold"));
+/** Whether the Cloud takes `hold`, or why not. */
+const holds = (u: TestUser, hold: Hold) => inside(u, (it) => it.hold(u, hold).catch(String));
+const claim = (u: TestUser, id = FIRST) => claimDeletion(env, u.userId, id);
+/** The work, one step after another, without waiting, once it has the claim. */
+const work = async (u: TestUser, machines: Hold["choice"]) => {
+  const step = { do: async (_name: string, _config: unknown, run: () => Promise<unknown>) => structuredClone(await run()), sleep: () => new Promise((resolve) => setTimeout(resolve, 50)) };
+  await claim(u);
+  return new AccountDeletion(env as unknown as Env, step as never, { userId: u.userId, orgs: [u.orgId], machines }).run(FIRST);
 };
 const quick = async () => {
   const runs = await introspectWorkflow(env.ACCOUNT_DELETE);
@@ -124,14 +157,17 @@ describe("the Cloud of someone who deletes their account", () => {
         await it.alarm();
         return it.sandboxBook.records.get(theirs.id)!.state;
       });
-    await account(u).hold(u);
+    const hold = held({ keep: [theirs.id] });
+    await claim(u);
+    expect(await holds(u, hold)).toBe(true);
     expect(await overdue()).toBe("stopped");
-    expect(await runInDurableObject(account(u), (_i, s) => s.storage.getAlarm())).toBeNull();
+    // It only means to ask what became of the deletion.
+    expect(await runInDurableObject(account(u), (_i, s) => s.storage.getAlarm())).toBe(hold.until);
     // Nor is another one made.
     const more = await call("POST", `/cloud/${u.orgId}/sandboxes`, userBearer(u), { key: "k", sessionId: "chat-1", hostDeviceId: "mac-1" });
     expect(more.status).toBe(403);
     // It is remembered, and one whose delete had begun isn't asked about.
-    await runInDurableObject(account(u), async (_i, s) => expect(await s.storage.get("hold")).toBe(true));
+    expect(await holdOf(u)).toEqual({ ...hold, userId: u.userId });
     expect(await machines(u)).toMatchObject([{ id: theirs.id, keepable: true }]);
     await inside(u, (it) => Object.assign(it.sandboxBook.records.get(theirs.id)!, { deleteRetryAt: Date.now() }));
     expect(await machines(u)).toEqual([]);
@@ -139,13 +175,234 @@ describe("the Cloud of someone who deletes their account", () => {
     expect(await overdue()).toBe("deleting");
   });
 
+  it("deletes nothing that they keep, whoever asks, and gives nothing new", async () => {
+    const u = newUser();
+    const chat = await readySession(u);
+    const [host, theirs, other] = [await computer(u), await sandbox(u, true), await sandbox(u, true)];
+    await claim(u);
+    expect(await holds(u, held({ keep: [chat.deviceId, host.id, theirs.id], delete: [other.id] }))).toBe(true);
+    const ask = async (method: string, path: string, body?: object) => {
+      const res = await call(method, `/cloud/${u.orgId}${path}`, userBearer(u), body);
+      return [res.status, (JSON.parse((await res.text()) || "{}") as { error?: string }).error];
+    };
+    for (const path of [`/sandboxes/${theirs.id}`, `/computers/${host.id}`, `/sessions/${chat.chatId}`, "", "/providers/boat?forget=1"]) {
+      expect(await ask("DELETE", path), path).toEqual(path.startsWith("/providers") ? [403, "forbidden"] : [409, "account_leaving"]);
+    }
+    expect(await inside(u, (it) => it.computers.get(host.id)!.state)).toBe("ready");
+    for (const id of [chat.sandboxId, host.sandboxId, theirs.sandboxId]) expect((await atBoat(id)).deleted).toBe(false);
+    expect((await boatState()).calls.filter((c) => [chat.sandboxId, host.sandboxId, theirs.sandboxId].includes(c.sandboxId!) && c.method === "DELETE")).toEqual([]);
+    // What they said to delete may go before the work gets to it.
+    expect((await ask("DELETE", `/sandboxes/${other.id}`))[0]).toBeLessThan(300);
+  });
+
+  it("isn't overtaken by something that had been asked for just before", async () => {
+    const u = newUser();
+    await connectBoat(u);
+    const [host, theirs] = [await computer(u), await sandbox(u, true)];
+    const hold = held({ keep: [host.id, theirs.id] });
+    await claim(u);
+    const answers = await inside(u, async (it) => {
+      const { revokeComputerVault, connections } = it;
+      const forNew = connections.forNew;
+      // Each was let in, and waits for something else when the answers come.
+      it.revokeComputerVault = async () => void (await it.hold(u, hold));
+      const deleted = await it.computerAction(u, host.id, "delete");
+      it.revokeComputerVault = revokeComputerVault;
+      await it.release(u, hold.id);
+      connections.forNew = async (...args) => {
+        const connection = await forNew.apply(connections, args);
+        await it.hold(u, hold);
+        return connection;
+      };
+      const made = await it.createCloudSandbox(u, { key: "late", sessionId: "chat-1", hostDeviceId: "mac-1" }, "https://edge.test");
+      connections.forNew = forNew;
+      return [deleted, made, it.computers.get(host.id)!.state, it.sandboxBook.records.size];
+    });
+    expect(answers).toMatchObject([{ error: "account_leaving" }, { error: "account_leaving" }, "ready", 1]);
+  });
+
+  it("begins only if the answers still fit at that moment, and goes on as before otherwise", async () => {
+    const u = newUser();
+    await connectBoat(u);
+    const theirs = await sandbox(u, true);
+    const created: unknown[] = [];
+    const url = new URL("https://edge.test/account/deletion");
+    const post = (during: () => Promise<unknown>, create: () => Promise<unknown>) => {
+      const get = (id: DurableObjectId) => {
+        const stub = env.CLOUD_ACCOUNTS.get(id);
+        return {
+          // Its delete begins by itself right after the last look.
+          leavingMachines: async (caller: TestUser) => {
+            const machines = await stub.leavingMachines(caller);
+            await during();
+            return machines;
+          },
+          hold: (caller: TestUser, hold: Hold) => stub.hold(caller, hold),
+          release: (caller: TestUser, id: string) => stub.release(caller, id)
+        };
+      };
+      const there = { ...env, CLOUD_ACCOUNTS: { idFromName: (name: string) => env.CLOUD_ACCOUNTS.idFromName(name), get }, ACCOUNT_DELETE: { create } } as unknown as Env;
+      const body = JSON.stringify({ confirm: "delete my account", code: `dev:${u.userId}`, codeVerifier: "v", keep: [theirs.id] });
+      return deletionRoute(new Request(url, { method: "POST", body }), there, { ...u, kind: "user" }, url);
+    };
+    const record = (change: Partial<Sandbox>) => inside(u, (it) => void Object.assign(it.sandboxBook.records.get(theirs.id)!, change));
+    const late = (await post(() => record({ deleteRetryAt: Date.now() + 60_000 }), async (it?: unknown) => void created.push(it)))!;
+    expect([late.status, await late.json()]).toMatchObject([409, { error: "machines", machines: [] }]);
+    expect(created).toEqual([]);
+    expect(await holdOf(u)).toBeUndefined();
+    await record({ deleteRetryAt: undefined });
+    // Nor does it stay held when the work can't begin, or anything be marked.
+    vi.spyOn(console, "error").mockImplementationOnce(() => undefined);
+    expect((await post(async () => undefined, () => Promise.reject(new Error("Workflows are down"))))!.status).toBe(503);
+    expect(await holdOf(u)).toBeUndefined();
+    expect((await call("GET", "/account/devices", userBearer(u))).status).toBe(200);
+    expect(await inside(u, (it) => it.sandboxBook.records.get(theirs.id)!.state)).toBe("stopped");
+  });
+
+  it("lets go by itself only of a deletion that never will begin", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const u = newUser();
+    await connectBoat(u);
+    const theirs = await sandbox(u, true);
+    // Its time to begin is over already.
+    const hold = held({ keep: [theirs.id] }, -1);
+    const due = async () => (await inside(u, (it) => it.alarm()), await holdOf(u));
+    await claim(u);
+    expect(await holds(u, hold)).toBe(true);
+    // It may still, or nobody can say: it asks again later.
+    const later = { id: FIRST, choice: hold.choice, until: expect.toSatisfy((at: number) => at > Date.now() + 60_000) };
+    expect(await due()).toMatchObject(later);
+    expect(await holds(u, hold)).toBe(true);
+    const down = { idFromName: () => "x", get: () => ({ fetch: () => Promise.reject(new Error("moved")) }) };
+    await inside(u, async (it) => {
+      const { env: there } = it;
+      it.env = { ...there, REGISTRY_ROOMS: down } as unknown as Env;
+      await it.alarm();
+      it.env = there;
+    });
+    expect(await holdOf(u)).toMatchObject(later);
+    expect(await holds(u, hold)).toBe(true);
+    await dropClaim(env, u.userId, FIRST);
+    expect(await due()).toBeUndefined();
+
+    // One that has begun meanwhile holds it for good.
+    await claim(u, SECOND);
+    expect(await holds(u, held({ keep: [theirs.id] }, -1, SECOND))).toBe(true);
+    expect(await markAccount(env, u.userId, SECOND)).toBe(true);
+    const forGood = { id: SECOND, userId: u.userId, choice: hold.choice };
+    expect(await due()).toEqual(forGood);
+    await account(u).release(u, SECOND);
+    // What the route still had to say changes nothing.
+    expect(await holds(u, held({ delete: [theirs.id] }, 60_000, SECOND))).toBe(true);
+    expect(await holdOf(u)).toEqual(forGood);
+  });
+
+  it("listens to one deletion at a time, whatever another says", async () => {
+    const u = newUser();
+    await connectBoat(u);
+    const theirs = await sandbox(u, true);
+    const [keeps, deletes] = [held({ keep: [theirs.id] }), held({ delete: [theirs.id] }, 60_000, SECOND)];
+    const { until: _, ...forGood } = deletes;
+    expect(await holds(u, keeps)).toContain("isn't under way");
+    await claim(u);
+    expect(await claim(u, SECOND)).toEqual({ id: FIRST });
+    expect(await holds(u, keeps)).toBe(true);
+    for (const other of [deletes, forGood]) expect(await holds(u, other)).toContain("isn't under way");
+    await account(u).release(u, SECOND);
+    expect(await holdOf(u)).toMatchObject(keeps);
+    // Nor is the first one for good before it has begun.
+    expect(await holds(u, { id: FIRST, choice: keeps.choice })).toContain("isn't under way");
+    // The first is called off: now it is the other's turn.
+    await dropClaim(env, u.userId, FIRST);
+    await claim(u, SECOND);
+    expect(await holds(u, keeps)).toContain("isn't under way");
+    expect(await holds(u, deletes)).toBe(true);
+    expect(await holdOf(u)).toMatchObject(deletes);
+  });
+
+  it("waits for a sandbox that is being exchanged for a bigger one, and exchanges none any more", async () => {
+    const u = newUser();
+    await connectBoat(u);
+    const theirs = await sandbox(u, true);
+    const record = (change: Partial<Sandbox>) => inside(u, (it) => void Object.assign(it.sandboxBook.records.get(theirs.id)!, change));
+    await record({ state: "starting", workflow: { action: "resize", id: "w", replaces: true } });
+    expect(await machines(u)).toMatchObject([{ id: theirs.id, replacing: true }]);
+    const res = await start(u, { keep: [theirs.id] });
+    expect([res.status, await res.json()]).toMatchObject([409, { error: "busy" }]);
+    await claim(u);
+    expect(await holds(u, held({ keep: [theirs.id] }))).toBe(false);
+    await record({ state: "stopped" });
+    expect((await machines(u))[0]).not.toHaveProperty("replacing");
+    // Also not of one they said to delete: nothing new is made.
+    expect(await holds(u, held({ delete: [theirs.id] }))).toBe(true);
+    const answer = await inside(u, (it) => {
+      for (const c of it.connections.stored.connections) c.capabilities = { ...c.capabilities, resizeOnResume: false };
+      return it.sandboxBook.resize(u, theirs.id, { needs: { cpu: 8, memoryGb: 16 } }, "https://edge.test");
+    });
+    expect(answer).toMatchObject({ ok: false, error: "account_leaving" });
+  });
+
+  it("isn't asked about machines that Cloud's own end has begun to take", async () => {
+    const u = newUser();
+    const mine = await readySession(u);
+    await claim(u);
+    // Turning Cloud off waits for the vault before it gets to the machines.
+    const fits = await inside(u, async (it) => {
+      const vault = it.env.VAULT!;
+      let answer: boolean | undefined;
+      const slow = { revokeDevice: async () => ((answer ??= await it.hold(u, held({ keep: [mine.deviceId] }))), { ok: true, value: null }) };
+      it.env = { ...it.env, VAULT: slow } as unknown as Env;
+      await it.destroy(u);
+      it.env = { ...it.env, VAULT: vault } as Env;
+      return answer;
+    });
+    expect(fits).toBe(false);
+    expect(await holdOf(u)).toBeUndefined();
+  });
+
+  it("tells the index nothing any more once it is emptied", async () => {
+    const u = newUser();
+    await connectBoat(u);
+    const order: string[] = [];
+    const wait = () => new Promise((resolve) => setTimeout(resolve, 60));
+    await inside(u, async (it) => {
+      const register = async () => void (await wait(), order.push("told"));
+      it.env = { ...it.env, CLOUD_INDEX: { idFromName: () => "index1", get: () => ({ register }) } } as unknown as Env;
+      it.register();
+      await wait();
+      await wait();
+      // Only what is still on its way is remembered.
+      expect(it.registering.size).toBe(0);
+      it.register();
+      await it.erase(u);
+      order.push("emptied");
+      it.register();
+    });
+    await wait();
+    await wait();
+    expect(order).toEqual(["told", "told", "emptied"]);
+  });
+
+  it("says where a machine may be that nobody heard of", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const u = newUser();
+    await connectBoat(u);
+    const theirs = await sandbox(u, true);
+    await inside(u, (it) => {
+      const { connectionId } = it.sandboxBook.records.get(theirs.id)!;
+      it.creates.open.set("cs-lost-1", { key: "cs-lost-1", kind: "sandbox", recordId: "cs-lost", provider: "boat", connectionId, at: Date.now(), endedAt: Date.now(), lookAt: Date.now() + 60_000 });
+    });
+    await boatControl("__account", { account: u.userId, revoked: [boatKey(u)] });
+    expect(await work(u, { keep: [theirs.id], delete: [] })).toEqual({
+      left: [{ name: "Cloud sandbox", provider: "Boat", id: providerMachineName("cs-lost-1"), unsure: true }]
+    });
+  });
+
   it("doesn't delete what they weren't asked about, and names it", async () => {
     const u = newUser();
     await connectBoat(u);
     const [theirs, late] = [await sandbox(u, true), await sandbox(u, true)];
-    const step = { do: async (_name: string, _config: unknown, run: () => Promise<unknown>) => structuredClone(await run()), sleep: () => new Promise((resolve) => setTimeout(resolve, 50)) };
-    const machines = { keep: [theirs.id], delete: [] };
-    expect(await new AccountDeletion(env as unknown as Env, step as never, { userId: u.userId, orgs: [u.orgId], machines }).run(crypto.randomUUID())).toEqual({
+    expect(await work(u, { keep: [theirs.id], delete: [] })).toEqual({
       left: [{ name: expect.stringContaining("Cloud sandbox"), provider: "Boat", id: late.sandboxId }]
     });
     for (const machine of [theirs, late]) expect((await atBoat(machine.sandboxId)).deleted).toBe(false);

@@ -187,17 +187,22 @@ it("moves the backup deadline a day on when rows land during the upload", async 
   const chat = crypto.randomUUID();
   const room = chatRoom(chat);
   const response = await post(chat, crypto.randomUUID(), "first"); expect(response.status).toBe(200); await response.text();
+  const [stored, dropped]: string[][] = [[], []];
   await runInDurableObject(room, async (instance, state) => {
     const sql = state.storage.sql;
     sql.exec("DELETE FROM chat_wake");
     setMeta(sql, "backupDue", "0");
     await state.storage.setAlarm(Date.now());
     // The chat keeps streaming while the R2 put is in flight.
-    const target = instance as unknown as { env: { BLOBS: { put: (...args: unknown[]) => Promise<unknown> } } };
+    const target = instance as unknown as { env: { BLOBS: { put: (...args: unknown[]) => Promise<unknown>; delete: (key: string) => Promise<void> } } };
     const real = target.env.BLOBS;
     target.env = { ...target.env, BLOBS: { ...real, put: async (...args: unknown[]) => {
+      stored.push(String(args[0]));
       appendRow(sql, "host", `during-${crypto.randomUUID()}`, new Uint8Array([9]), Date.now());
       return real.put.apply(real, args);
+    }, delete: async (key: string) => {
+      dropped.push(key);
+      return real.delete(key);
     } } };
   });
   // Fire it if the runtime has not already.
@@ -211,5 +216,9 @@ it("moves the backup deadline a day on when rows land during the upload", async 
     const due = Number(getMeta(sql, "backupDue"));
     expect(due).toBeGreaterThan(Date.now() + 23 * 60 * 60 * 1000);
     expect(await state.storage.getAlarm()).toBe(due);
+    // Under the owner's id, and gone from where it was before.
+    const dir = `backup/chat2/${state.id.toString()}`;
+    expect(stored).toEqual([`${dir}/${getMeta(sql, "owner")}/latest.json`]);
+    expect(dropped).toEqual([`${dir}/latest.json`]);
   });
 });

@@ -79,7 +79,9 @@ export const handleAuthRoute = async (
     try {
       const tokens = await refresh(env, apiKey, body.refreshToken, body.organizationId);
       // An ended sign-in WorkOS hasn't heard about yet gets no new token, and
-      // WorkOS hears about it now (E-04).
+      // WorkOS hears about it now (E-04). One that can't be checked does get
+      // them: its old one is spent, so it would be signed out for good, and
+      // whatever it asks for with these is checked (`stillSignedIn`).
       const caller = await verifyToken(env, tokens.accessToken);
       if (caller?.sessionId && (await signInEnded(env, caller.userId, caller.sessionId, true))) {
         await revokeSession(apiKey, caller.sessionId);

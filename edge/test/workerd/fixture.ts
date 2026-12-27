@@ -1,7 +1,7 @@
 import { handleBlobRoute } from "../../src/blob-route";
 import { chatRoute } from "../../src/chat-route";
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
-import { authenticate } from "../../src/auth";
+import { authenticate, unlessUnchecked } from "../../src/auth";
 import { accountRoute, pushTargetRoute } from "../../src/account-route";
 import { ticketRoute } from "../../src/tickets";
 import {
@@ -11,7 +11,7 @@ import {
 } from "../../src/cloud/routes";
 import { handleHookPublicRoute } from "../../src/cloud/hook-routes";
 import { maintenanceRoute } from "../../src/owned-rooms";
-import { deletionRoute, deletionStatusRoute, refuseUnchecked } from "../../src/account-deletion";
+import { deletionRoute, deletionStatusRoute } from "../../src/account-deletion";
 export { AccountDeletionWorkflow } from "../../src/deletion-workflow";
 import { fakeSignInPage, handleProviderCallback } from "../../src/cloud/provider-routes";
 import { handleBotPublicRoute, handleBotRoute } from "../../src/bot/routes";
@@ -241,7 +241,7 @@ const json = (value: unknown, status = 200) =>
  * /device (with Cloud auto-wake), /registry, /chat2 and /blob (with the
  * runner chat gate) — all through the production `forward`.
  */
-export default {
+const edge = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const provider = await handleProviderCallback(request, env, url);
@@ -267,8 +267,6 @@ export default {
     if (botPublic) return botPublic;
     const auth = await authenticate(env, request);
     if (!auth) return new Response("Unauthorized", { status: 401 });
-    const unchecked = refuseUnchecked(request, env, auth);
-    if (unchecked) return unchecked;
     const refused = runnerRefusal(auth, request.method, url);
     if (refused) return json({ error: "forbidden", message: refused }, 403);
     const ticketed = await ticketRoute(request, env, auth, url);
@@ -325,3 +323,5 @@ export default {
     return new Response("test fixture", { status: 404 });
   }
 };
+
+export default { fetch: (request: Request, env: Env, ctx: ExecutionContext) => unlessUnchecked(edge.fetch(request, env, ctx)) };

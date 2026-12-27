@@ -53,7 +53,7 @@ import { appendUpdateRow, ensureUpdateLog, readUpdateRows } from "./update-log";
 import { SessionWatch, socketSession } from "./ended-sessions";
 import { AUTH_USER_HEADER, ROOM_KIND_HEADER, type Env } from "./env";
 import { readBody, readJsonBody } from "./http";
-import { RoomListing } from "./owned-rooms";
+import { RoomListing, ownedBackup } from "./owned-rooms";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RETAIN_MS = RETAIN_DAYS * DAY_MS;
@@ -161,6 +161,8 @@ export class SessionRoom implements DurableObject {
   private eph: EphemeralStore | undefined;
   private pending: Uint8Array[] = [];
   private pendingBytes = 0;
+  /** Goes up with each update: whether one came while a backup was stored. */
+  private writes = 0;
   private flushTimer: ReturnType<typeof setTimeout> | undefined;
   /** In-memory fragment reassembly. Lost on hibernation → the sender gets a
    * FragmentTimeout ack for the unknown batch and resends — self-healing. */
@@ -193,9 +195,9 @@ export class SessionRoom implements DurableObject {
     this.ctx = ctx;
     this.env = env;
     this.sessions = new SessionWatch(ctx, env);
-    this.listing = new RoomListing(ctx, env, "session", () => {
+    this.listing = new RoomListing(ctx, env, "session", (owner) => {
       const chatId = this.getMeta("chatId");
-      return chatId ? [`backup/${chatId}/latest.loro`] : [];
+      return chatId ? Object.values(ownedBackup(`backup/${chatId}`, owner, "latest.loro")) : [];
     });
     ensureUpdateLog(ctx.storage.sql);
     ctx.storage.sql.exec(
@@ -836,6 +838,7 @@ export class SessionRoom implements DurableObject {
     if (!real) return;
     this.setMeta("tailDirty", "1");
     this.setMeta("backupDirty", "1");
+    this.writes += 1;
     // Real state landed — the backup may advance past a wedge-break drop
     // (the monotonic VV gate in alarm() still has the final say).
     this.setMeta("postReset", "0");
@@ -1308,6 +1311,7 @@ export class SessionRoom implements DurableObject {
       if (advances) {
         // Read everything off the doc BEFORE the R2 await — a concurrent
         // trim/release during the put can free `current` under us.
+        const writes = this.writes;
         const snapshot = current.export({ mode: "snapshot" });
         const vv = current.version();
         let vvB64: string;
@@ -1316,9 +1320,12 @@ export class SessionRoom implements DurableObject {
         } finally {
           vv.free();
         }
-        await this.env.BLOBS.put(`backup/${chatId}/latest.loro`, snapshot);
+        const backup = ownedBackup(`backup/${chatId}`, this.knownOwner() ?? "shared", "latest.loro");
+        await this.env.BLOBS.put(backup.now, snapshot);
+        await this.env.BLOBS.delete(backup.before);
         this.setMeta("backupVV", vvB64);
-        this.setMeta("backupDirty", "0");
+        // What came in meanwhile is for the next one, whose alarm it has set.
+        if (this.writes === writes) this.setMeta("backupDirty", "0");
       }
     }
     // Re-arm only while there is a reason to wake again; markActivity re-arms
