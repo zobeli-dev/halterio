@@ -20,6 +20,8 @@
 
 - **Your computers show up on a busy network.** On a network with many Halterio computers, the ones you paired are always found, even when the list is full.
 
+- **Signing out works while another program uses Halterio’s port.** With an older Halterio still running, or anything else on that port, signing out waited ten seconds and then failed with “the daemon did not finish stopping”. Now it signs you out right away.
+
 ## 0.13.0
 
 - **Halterio is free.** There are no plans, no hours to buy and nothing to pay Halterio for: the app, the web app, the phone apps, sync and remote control are free, and so is Cloud on Halterio’s side. The Billing page is gone from Settings, and so are the plans from the website, the web app and the phones. Your agents still use your own Claude or ChatGPT plan or your own API key.

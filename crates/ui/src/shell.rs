@@ -2077,22 +2077,27 @@ const RUNTIME_CHANGE_TIMEOUT: Duration = Duration::from_secs(10);
 const RUNTIME_CHANGE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Wait until a stopped daemon can no longer win the next bootstrap probe and
-/// has released the data directory for the replacement runtime.
+/// has released the data directory for the replacement runtime. `ipc_port` is
+/// `None` when the stopped engine never held the port: whatever listens there
+/// is another program's and won't close.
 async fn wait_for_remote_engine_shutdown(
-    ipc_port: u16,
+    ipc_port: Option<u16>,
     data_dir: &std::path::Path,
     timeout: Duration,
 ) -> Result<(), String> {
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
-        let port_closed = !matches!(
-            tokio::time::timeout(
-                Duration::from_millis(200),
-                tokio::net::TcpStream::connect(("127.0.0.1", ipc_port)),
-            )
-            .await,
-            Ok(Ok(_))
-        );
+        let port_closed = match ipc_port {
+            Some(port) => !matches!(
+                tokio::time::timeout(
+                    Duration::from_millis(200),
+                    tokio::net::TcpStream::connect(("127.0.0.1", port)),
+                )
+                .await,
+                Ok(Ok(_))
+            ),
+            None => true,
+        };
         if port_closed && InstanceLock::holder(data_dir).is_none() {
             return Ok(());
         }
@@ -2123,8 +2128,9 @@ async fn stop_synced_runtime(
     } else {
         None
     };
+    let owned_port = engine.serves_ipc_port().then_some(ipc_port);
     engine.shutdown().await;
-    match wait_for_remote_engine_shutdown(ipc_port, data_dir, RUNTIME_CHANGE_TIMEOUT).await {
+    match wait_for_remote_engine_shutdown(owned_port, data_dir, RUNTIME_CHANGE_TIMEOUT).await {
         Ok(()) => Ok(()),
         Err(error) => match stop_error {
             Some(stop_error) => Err(format!("{stop_error}; {error}")),
@@ -8053,7 +8059,7 @@ impl Shell {
                 .call(methods::STOP_ENGINE, serde_json::json!({}))
                 .await
                 .map_err(|err| err.to_string())?;
-            wait_for_remote_engine_shutdown(ipc_port, &data_dir, RUNTIME_CHANGE_TIMEOUT).await
+            wait_for_remote_engine_shutdown(Some(ipc_port), &data_dir, RUNTIME_CHANGE_TIMEOUT).await
         });
         self.runtime_change_task = Some(cx.spawn(async move |this, cx| {
             let result = match shutdown.await {
@@ -16694,7 +16700,7 @@ mod tests {
             drop(listener);
         });
 
-        wait_for_remote_engine_shutdown(port, dir.path(), Duration::from_secs(2))
+        wait_for_remote_engine_shutdown(Some(port), dir.path(), Duration::from_secs(2))
             .await
             .unwrap();
         release.await.unwrap();
@@ -16742,6 +16748,56 @@ mod tests {
         local.shutdown().await;
     }
 
+    /// Another program on the IPC port (an older app still running, say)
+    /// leaves this window on an embedded engine that never held it. Signing
+    /// out must not wait for that program to let go of the port.
+    #[tokio::test]
+    async fn signed_out_embedded_runtime_ignores_a_stranger_on_the_port() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("session.json"),
+            r#"{"refreshToken":"still-valid","user":{"id":"user_1","email":"u@example.com"},"orgId":"org_1"}"#,
+        )
+        .unwrap();
+        let stranger = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = stranger.local_addr().unwrap().port();
+        let stranger = tokio::spawn(async move {
+            loop {
+                let _ = stranger.accept().await;
+            }
+        });
+        let boot = EngineBootConfig {
+            data_dir: dir.path().to_path_buf(),
+            ipc_port: port,
+            edge_url: "http://127.0.0.1:1".into(),
+            edge_token: None,
+            org_id: None,
+            workos_client_id: Some("client_test".into()),
+            default_harness: halterio_proto::HarnessId::Mock,
+        };
+        let synced = crate::state::EngineHandle::bootstrap(boot.clone())
+            .await
+            .expect("saved session opens its synced profile");
+        assert_eq!(synced.mode(), EngineMode::InProcess);
+        assert!(!synced.serves_ipc_port());
+
+        synced
+            .client()
+            .call(methods::SIGN_OUT, serde_json::json!({}))
+            .await
+            .expect("sign out clears credentials");
+        stop_synced_runtime(synced, port, dir.path())
+            .await
+            .expect("the stranger's port is not waited on");
+
+        let local = crate::state::EngineHandle::bootstrap(boot)
+            .await
+            .expect("same process can continue locally");
+        assert_eq!(local.engine_info().workspace_scope, WorkspaceScope::Local);
+        local.shutdown().await;
+        stranger.abort();
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn remote_shutdown_waits_for_engine_lock_release() {
@@ -16758,7 +16814,7 @@ mod tests {
             released_by_task.store(true, std::sync::atomic::Ordering::SeqCst);
         });
 
-        wait_for_remote_engine_shutdown(port, dir.path(), Duration::from_secs(2))
+        wait_for_remote_engine_shutdown(Some(port), dir.path(), Duration::from_secs(2))
             .await
             .unwrap();
         assert!(lock_released.load(std::sync::atomic::Ordering::SeqCst));
@@ -16771,9 +16827,10 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
 
-        let error = wait_for_remote_engine_shutdown(port, dir.path(), Duration::from_millis(100))
-            .await
-            .unwrap_err();
+        let error =
+            wait_for_remote_engine_shutdown(Some(port), dir.path(), Duration::from_millis(100))
+                .await
+                .unwrap_err();
 
         assert!(error.contains("did not finish stopping"));
         drop(listener);
