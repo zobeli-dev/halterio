@@ -266,6 +266,7 @@ pub(super) fn with_discovered_models(
         if models.iter().any(|model| model.id == id) {
             continue;
         }
+        let (label, description) = discovered_name(entries, entry, id);
         let mut ladder = Vec::new();
         for effort in entry
             .get("supportedEffortLevels")
@@ -293,8 +294,8 @@ pub(super) fn with_discovered_models(
         }
         models.push(Model {
             id: id.into(),
-            label: text("displayName").unwrap_or(id).into(),
-            description: text("description").map(str::to_owned),
+            label: label.into(),
+            description: description.map(str::to_owned),
             reasoning_levels: ladder,
             options,
         });
@@ -320,6 +321,45 @@ pub(super) fn with_discovered_models(
         }
     }
     Ok(models)
+}
+
+/// The name and tagline a discovered row shows. The CLI lists the account's
+/// default model first, as "Default (recommended)", and usually a second time
+/// under its own name: that one is the name to show. With no second row, the
+/// default's tagline starts with it ("Opus 5.6 · For complex work").
+fn discovered_name<'a>(
+    entries: &'a [serde_json::Value],
+    entry: &'a serde_json::Value,
+    id: &'a str,
+) -> (&'a str, Option<&'a str>) {
+    fn text<'a>(entry: &'a serde_json::Value, key: &str) -> Option<&'a str> {
+        entry
+            .get(key)?
+            .as_str()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+    }
+    let is_default = |entry: &serde_json::Value| text(entry, "value") == Some("default");
+    let description = text(entry, "description");
+    if !is_default(entry) {
+        return (text(entry, "displayName").unwrap_or(id), description);
+    }
+    let resolved = text(entry, "resolvedModel");
+    let named = entries
+        .iter()
+        .filter(|other| !is_default(other) && text(other, "resolvedModel") == resolved)
+        .find_map(|other| Some((text(other, "displayName")?, text(other, "description"))));
+    if let Some((label, tagline)) = named {
+        return (label, tagline.or(description));
+    }
+    // Only a name of this model: other taglines are no name at all.
+    if let Some((name, tagline)) = description.and_then(|d| d.split_once(" · "))
+        && let Some(family) = name.split_whitespace().next()
+        && id.contains(&family.to_lowercase())
+    {
+        return (name.trim(), Some(tagline.trim()));
+    }
+    (id, description)
 }
 
 /// `claude-haiku-4-5-20251001` -> `claude-haiku-4-5`.
@@ -426,6 +466,46 @@ mod tests {
         assert_eq!(models.iter().filter(|m| m.label == "Haiku 4.5").count(), 1);
         // Snapshots with no curated base still surface as-is.
         assert!(models.iter().any(|m| m.id == "claude-haiku-9-9-20990101"));
+    }
+
+    /// The account's default model, when it is newer than the curated list,
+    /// reads as itself and never as "Default (recommended)".
+    #[test]
+    fn a_new_default_model_shows_its_own_name() {
+        let discover = |models: serde_json::Value| {
+            let response = serde_json::json!({"response": {"models": models}});
+            let models = with_discovered_models(static_models(), &response).unwrap();
+            let first = models[0].clone();
+            assert_eq!(first.id, "claude-nova-7-1");
+            assert_eq!(models.iter().filter(|m| m.id == first.id).count(), 1);
+            (first.label, first.description.unwrap_or_default())
+        };
+        let default = |description: &str| {
+            serde_json::json!({"value": "default", "resolvedModel": "claude-nova-7-1",
+                "displayName": "Default (recommended)", "description": description})
+        };
+        let named = serde_json::json!({"value": "nova", "resolvedModel": "claude-nova-7-1",
+            "displayName": "Nova 7.1", "description": "For complex work"});
+        let expected = ("Nova 7.1".to_owned(), "For complex work".to_owned());
+
+        // Listed twice, in either order.
+        let tagline = "Nova 7.1 · For complex work";
+        assert_eq!(
+            discover(serde_json::json!([default(tagline), named])),
+            expected
+        );
+        assert_eq!(
+            discover(serde_json::json!([named, default(tagline)])),
+            expected
+        );
+        // Listed once: the tagline starts with the name.
+        assert_eq!(discover(serde_json::json!([default(tagline)])), expected);
+        // A tagline that names nothing leaves the id, still not "Default".
+        let other = "Use the default model · $5 per Mtok";
+        assert_eq!(
+            discover(serde_json::json!([default(other)])),
+            ("claude-nova-7-1".to_owned(), other.to_owned())
+        );
     }
 
     #[test]

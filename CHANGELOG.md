@@ -18,6 +18,8 @@
 
 - **Installing never picks an old version.** The Linux installer and new Cloud computers refuse a Halterio release that is older than the current ones or than the one you have, and the parts of Grok and Cursor that Halterio downloads are checked file by file.
 
+- **Every model shows its own name, and GPT-6.3-Astra its Persistent mode.** When your Claude account’s default is a model newer than Halterio’s own list, such as Opus 5.6, the model picker called it “Default (recommended)”. Now it reads Opus 5.6. For Codex models that can keep working on long tasks, the picker has a Persistent switch; while it’s on, it takes the place of the effort you picked. Desktop, web app and phones.
+
 - **Your computers show up on a busy network.** On a network with many Halterio computers, the ones you paired are always found, even when the list is full.
 
 - **Signing out works while another program uses Halterio’s port.** With an older Halterio still running, or anything else on that port, signing out waited ten seconds and then failed with “the daemon did not finish stopping”. Now it signs you out right away.
