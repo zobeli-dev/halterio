@@ -143,6 +143,10 @@ trait EngineBackend: Send + Sync {
     async fn media_client(&self) -> Result<RpcClient, RpcError> {
         Err(RpcError::Failed("voice media unavailable".into()))
     }
+    /// Whether the engine behind this backend is the one listening on the IPC
+    /// port. An embedded engine that lost the bind race isn't: the port then
+    /// belongs to some other program and stays open when this one stops.
+    fn serves_ipc_port(&self) -> bool;
     /// Graceful teardown (drains runs / flushes docs for the in-process engine).
     async fn shutdown(&self);
     /// Resolves when the connection to the engine is lost (a separate
@@ -161,11 +165,16 @@ struct InProcessEngine {
     /// Serves this engine to other viewports over the IPC port. `None` when the
     /// port was already taken — the window still works over its own transport.
     ipc_task: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// Whether the port was won at boot; `ipc_task` is emptied on shutdown.
+    serves_ipc_port: bool,
     client: RpcClient,
 }
 
 #[async_trait]
 impl EngineBackend for InProcessEngine {
+    fn serves_ipc_port(&self) -> bool {
+        self.serves_ipc_port
+    }
     async fn media_client(&self) -> Result<RpcClient, RpcError> {
         Ok(memory_client(self.service.clone()))
     }
@@ -333,6 +342,9 @@ struct RemoteEngine {
 
 #[async_trait]
 impl EngineBackend for RemoteEngine {
+    fn serves_ipc_port(&self) -> bool {
+        true
+    }
     async fn media_client(&self) -> Result<RpcClient, RpcError> {
         halterio_rpc::connect_ipc(self.ipc_port, Some(&self.data_dir)).await
     }
@@ -458,6 +470,7 @@ impl EngineHandle {
                 boot_task,
                 refresh_task: deferred.refresh_task,
                 ipc_task: tokio::sync::Mutex::new(ipc_task),
+                serves_ipc_port: served_ipc_port.is_some(),
                 client,
             }),
             engine_info: deferred.engine_info,
@@ -679,6 +692,12 @@ impl EngineHandle {
 
     pub async fn shutdown(&self) {
         self.inner.shutdown().await;
+    }
+
+    /// Whether this engine is the one listening on the IPC port, so the port
+    /// closes when it stops.
+    pub fn serves_ipc_port(&self) -> bool {
+        self.inner.serves_ipc_port()
     }
 
     /// Resolves when the connection to a separate engine is lost.
