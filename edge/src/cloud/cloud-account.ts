@@ -2768,6 +2768,8 @@ export class CloudAccount extends DurableObject<Env> {
       if (!/exist/i.test(String(e))) {
         if (makes) await this.creates.end(makes);
         console.error("cloud computer workflow create failed", action, id, String(e));
+        // It is about something else by now, such as being deleted.
+        if (this.computers.get(c.id) !== c || c.generation !== generation) return fail(404, "unknown_computer", "No such Cloud computer.");
         return this.failComputer(c, action, 503, "workflow_failed", "Couldn't start the Cloud computer workflow; try again.");
       }
     }
@@ -3840,6 +3842,10 @@ export class CloudAccount extends DurableObject<Env> {
 
   wfCloudSandboxStopped(id: string, generation: number): Promise<boolean> {
     return this.sandboxBook.wfStopped(id, generation);
+  }
+
+  wfCloudSandboxReplacing(id: string, generation: number): Promise<boolean> {
+    return this.sandboxBook.wfReplacing(id, generation);
   }
 
   wfCloudSandboxDeleted(id: string, generation: number, ref: SandboxRef, operationId?: string, replaced?: boolean): Promise<boolean> {

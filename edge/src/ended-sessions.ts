@@ -35,13 +35,15 @@ const SWEEP_MS = 15_000;
 /** What a socket of an ended sign-in is closed with. */
 export const SIGNED_OUT_CLOSE = 4401;
 
-/** What a machine's token is asked about as. Nothing ends it but deleting the
- * account, which ends every sign-in, whatever its name (account-deletion.ts). */
+/** What a machine's token is asked about as, and a person's that names no
+ * sign-in. It is no sign-in's name and is never kept as a device's: nothing
+ * ends it but deleting the account, which ends every sign-in, whatever its
+ * name (account-deletion.ts). */
 export const RUNNER_SIGN_IN = "runner";
 
 /** The name of `auth`'s own sign-in; none for a machine, or a token that
  * names none. */
-export const namedSignIn = ({ kind, sessionId }: Verified): string | undefined => (kind !== "runner" && sessionId !== undefined && SID_RE.test(sessionId) ? sessionId : undefined);
+export const namedSignIn = ({ kind, sessionId }: Verified): string | undefined => (kind !== "runner" && sessionId !== undefined && isSignIn(sessionId) ? sessionId : undefined);
 
 /** Sign-ins kept per device, the newest first. */
 export const MAX_SESSIONS_PER_DEVICE = 8;
@@ -50,6 +52,7 @@ export const ENDED_RETAIN_MS = 90 * 24 * 3600_000;
 
 const SID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const DEVICE_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const isSignIn = (sid: string): boolean => SID_RE.test(sid) && sid !== RUNNER_SIGN_IN;
 
 /** The subset of `SqlStorage` the store uses. */
 export interface SessionSql {
@@ -65,7 +68,7 @@ export class SessionStore {
 
   /** `deviceId` is signed in as `sid`. */
   note(deviceId: string, sid: string, now: number): void {
-    if (!DEVICE_RE.test(deviceId) || !SID_RE.test(sid)) return;
+    if (!DEVICE_RE.test(deviceId) || !isSignIn(sid)) return;
     this.sql.exec(
       "INSERT INTO device_sessions (device_id, sid, seen_at) VALUES (?, ?, ?) ON CONFLICT(device_id, sid) DO UPDATE SET seen_at = excluded.seen_at",
       deviceId,
@@ -92,7 +95,7 @@ export class SessionStore {
 
   /** Mark `sids` ended; the ones that weren't already. */
   end(sids: readonly string[], now: number): string[] {
-    const fresh = [...new Set(sids)].filter((sid) => SID_RE.test(sid) && !this.ended(sid));
+    const fresh = [...new Set(sids)].filter((sid) => isSignIn(sid) && !this.ended(sid));
     for (const sid of fresh) {
       this.sql.exec("INSERT INTO ended_sessions (sid, ended_at, told) VALUES (?, ?, 0)", sid, now);
       this.sql.exec("DELETE FROM device_sessions WHERE sid = ?", sid);
@@ -128,10 +131,9 @@ export interface SocketSession {
 }
 
 /** What a room is told is behind a socket ([`SESSION_HEADER`]). */
-export const signInOf = (auth: Verified): string | undefined => (auth.kind === "runner" ? RUNNER_SIGN_IN : auth.sessionId);
+export const signInOf = (auth: Verified): string => namedSignIn(auth) ?? RUNNER_SIGN_IN;
 
-/** `{session}` for a new socket's attachment; empty for a caller without a
- * sign-in to end (local dev). */
+/** `{session}` for a new socket's attachment. */
 export const socketSession = (request: Request, device?: string): { session?: SocketSession } => {
   const user = request.headers.get(AUTH_USER_HEADER);
   const sid = request.headers.has(RUNNER_DEVICE_HEADER) ? RUNNER_SIGN_IN : request.headers.get(SESSION_HEADER);
@@ -141,8 +143,8 @@ export const socketSession = (request: Request, device?: string): { session?: So
   return { session: { user, sid, checkedAt: 0, ...(device && sid !== RUNNER_SIGN_IN ? { device } : {}) } };
 };
 
-/** Accounts can be deleted here. Only that ends a machine's token: elsewhere
- * there is nothing to ask about it. */
+/** Accounts can be deleted here. Only that ends a machine's token, or one that
+ * names no sign-in: elsewhere there is nothing to ask about it. */
 export const accountsGo = (env: Pick<Env, "ACCOUNT_DELETION">): boolean => env.ACCOUNT_DELETION === "on";
 
 const directory = (env: Pick<Env, "REGISTRY_ROOMS">, userId: string) =>
@@ -243,14 +245,14 @@ export class SessionWatch {
       if (!session || session.ended || now - session.checkedAt < SESSION_CHECK_MS) continue;
       if (session.sid === RUNNER_SIGN_IN && !accountsGo(this.env)) continue;
       ws.serializeAttachment({ ...attachment, session: { ...session, checkedAt: now } });
-      due.set(session.sid, session);
+      due.set(`${session.user}\n${session.sid}`, session);
     }
     for (const session of due.values()) this.ctx.waitUntil(this.check(session));
   }
 
   private async check(session: SocketSession): Promise<void> {
     try {
-      if (await sessionEnded(this.env, session)) this.close([session.sid]);
+      if (await sessionEnded(this.env, session)) this.close([session.sid], session.user);
     } catch (e) {
       // The directory is out of reach: the sign-in keeps the benefit of the
       // doubt until the next check.
@@ -258,13 +260,14 @@ export class SessionWatch {
     }
   }
 
-  /** Close every socket of `sids`. */
-  close(sids: readonly string[]): number {
+  /** Close every socket of `user`'s `sids`: machines' of others have the same
+   * one. */
+  close(sids: readonly string[], user: string | null): number {
     let closed = 0;
     for (const ws of this.ctx.getWebSockets()) {
       const attachment = ws.deserializeAttachment() as WithSession | null;
       const session = attachment?.session;
-      if (!session || session.ended || !sids.includes(session.sid)) continue;
+      if (!session || session.ended || session.user !== user || !sids.includes(session.sid)) continue;
       ws.serializeAttachment({ ...attachment, session: { ...session, ended: true } });
       closed += 1;
       try {
@@ -283,7 +286,7 @@ export class SessionWatch {
     if (url.pathname !== SESSIONS_ENDED_PATH || request.method !== "POST") return undefined;
     const body = (await readJsonBody(request, 16_384)) as { sids?: unknown } | undefined;
     const sids = Array.isArray(body?.sids) ? body.sids.filter((sid): sid is string => typeof sid === "string") : [];
-    return json({ closed: this.close(sids) });
+    return json({ closed: this.close(sids, request.headers.get(AUTH_USER_HEADER)) });
   }
 }
 

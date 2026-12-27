@@ -33,8 +33,7 @@ export function chatRoute(request: Request, env: Pick<Env, "CHAT_ROOMS">, auth: 
   const headers = callerHeaders(request);
   headers.set(AUTH_USER_HEADER, auth.userId);
   // The room only hears that a machine is behind it, not which.
-  const signIn = signInOf(auth);
-  if (signIn) headers.set(SESSION_HEADER, signIn);
+  headers.set(SESSION_HEADER, signInOf(auth));
   const room = env.CHAT_ROOMS.get(env.CHAT_ROOMS.idFromName(`chat2/${chat}`));
   return room.fetch(new Request(url, { method: request.method, body: request.body, headers }));
 }

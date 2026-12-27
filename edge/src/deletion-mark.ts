@@ -178,7 +178,7 @@ const beginStep = async (what: "claim" | "start" | "drop" | "state", id: string,
       return json(started !== undefined ? { id: started, started: true } : { id: claim.take(id, now) });
     case "drop":
       claim.drop(id);
-      return json({ ok: true });
+      return json({ started: started === id });
     case "state":
       return json({ state: started === id ? "started" : started === undefined && claim.get(now) === id ? "claimed" : "gone" });
     case "start":

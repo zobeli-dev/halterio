@@ -87,8 +87,10 @@ export interface CloudSandboxRecord extends Stray {
    * own account, before people connected theirs. */
   connectionId?: string;
   sandboxId?: string;
-  /** `replaces`: a resize that deletes the machine and makes another. */
-  workflow?: { action: CloudSandboxAction; id: string; replaces?: true };
+  /** `replaces`: whether a resize deletes the machine and makes another; one
+   * from before this was written down doesn't say. `begun`: it has been told
+   * that it may. */
+  workflow?: { action: CloudSandboxAction; id: string; replaces?: boolean; begun?: true };
   error?: string;
   failedAction?: CloudSandboxAction;
   /** When it went into `error` (the delete plan counts from there). */

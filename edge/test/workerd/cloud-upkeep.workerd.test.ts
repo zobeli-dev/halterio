@@ -31,6 +31,7 @@ import {
 const account = (u: TestUser) => env.CLOUD_ACCOUNTS.get(env.CLOUD_ACCOUNTS.idFromName(cloudAccountName(u.orgId, u.userId)));
 
 interface Rec {
+  workflow?: { begun?: true };
   deviceId?: string;
   generation?: number;
   deletingSince?: number;
@@ -53,7 +54,7 @@ interface Inside {
   env: Record<string, unknown>;
   sessions: Map<string, Rec>;
   computers: Map<string, Rec>;
-  sandboxBook: { records: Map<string, Rec> };
+  sandboxBook: { records: Map<string, Rec>; host: { env: Record<string, unknown> } };
   creates: { open: Map<string, Rec>; begin(create: Record<string, unknown>): Promise<void>; making(provider: string): boolean };
   connections: {
     host: { env: Record<string, unknown> };
@@ -486,6 +487,46 @@ describe("a create that is over before it began", () => {
     expect(now).not.toBe(sandboxId);
     expect((await machinesOf(u)).map((s) => s.id)).toEqual([now]);
     expect(await inside(u, (self) => self.creates.open.size)).toBe(0);
+  });
+
+  /** The next workflow's start gets through, but nobody hears so. */
+  const unheard = (u: TestUser, create: (options: WorkflowInstanceCreateOptions, self: Inside) => unknown) =>
+    inside(u, (self) => {
+      const { host } = self.sandboxBook;
+      const { env: before } = host;
+      const lost = async (options: WorkflowInstanceCreateOptions) => {
+        host.env = before;
+        await create(options, self);
+        throw new Error("lost");
+      };
+      host.env = { ...before, CLOUD_SANDBOX: { create: lost } };
+    });
+
+  it("a resize that was given up deletes nothing when it comes after all", async () => {
+    const u = newUser("up");
+    const { id, sandboxId, wait, resize } = await sandboxToReplace(u);
+    let late!: WorkflowInstanceCreateOptions;
+    await unheard(u, (options) => (late = options));
+    expect((await resize()).status).toBe(503);
+    await wait("error");
+    await env.CLOUD_SANDBOX.create(late as never);
+    await expect.poll(async () => (await (await env.CLOUD_SANDBOX.get(late.id!)).status()).status, { timeout: 15_000 }).toBe("complete");
+    expect((await machinesOf(u)).map((s) => s.id)).toEqual([sandboxId]);
+    expect(await inside(u, (self) => self.sandboxBook.records.get(id))).toMatchObject({ state: "error", sandboxId });
+  });
+
+  it("a resize that has begun isn't given up, though nobody heard so", async () => {
+    const u = newUser("up");
+    const { id, sandboxId, wait, resize } = await sandboxToReplace(u);
+    await unheard(u, async (options, self) => {
+      await env.CLOUD_SANDBOX.create(options as never);
+      await expect.poll(() => self.sandboxBook.records.get(id)!.workflow?.begun, { timeout: 10_000 }).toBe(true);
+    });
+    expect((await resize()).status).toBe(200);
+    await wait("ready");
+    const now = await inside(u, (self) => self.sandboxBook.records.get(id)!.sandboxId!);
+    expect(now).not.toBe(sandboxId);
+    expect((await machinesOf(u)).map((s) => s.id)).toEqual([now]);
   });
 
   it("a workflow that failed without a word about its create ends it", async () => {

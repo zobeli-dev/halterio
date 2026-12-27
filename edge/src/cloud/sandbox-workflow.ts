@@ -135,6 +135,7 @@ export class SandboxWorkflow extends WorkflowEntrypoint<Env, SandboxParams> {
 
       /** Delete one machine. False: stale. */
       const removeMachine = async (sandboxId: string, label: string, replaced: boolean): Promise<boolean> => {
+        if (replaced && !(await step.do(`${label}-may-delete`, DO_STEP, () => account.wfCloudSandboxReplacing(p.id, p.generation)))) return false;
         const ref = { provider: p.provider, sandboxId };
         const operationId = await deleteMachine(step, provider, sandboxId, `${label}-delete-sandbox`, "delete the Cloud sandbox");
         return step.do(`${label}-mark-deleted`, DO_STEP, () =>

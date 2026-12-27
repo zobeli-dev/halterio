@@ -404,6 +404,28 @@ describe("while an account may just have been deleted", () => {
     }
   });
 
+  it("so does every socket of one", async () => {
+    const [user, id, mac] = [newUser(), crypto.randomUUID(), newId()];
+    const nameless = async (path: string) => {
+      const res = await SELF.fetch(`https://edge.test${path}`, { headers: { authorization: `Bearer ${user}@org1`, upgrade: "websocket" } });
+      expect(res.status, path).toBe(101);
+      const ws = res.webSocket!;
+      ws.accept();
+      return { ws, closed: new Promise<number>((resolve) => ws.addEventListener("close", (e) => resolve(e.code))) };
+    };
+    const chat = newId();
+    const told = [await nameless(`/registry/org1/ws?device=${mac}`), await nameless(`/preview/org1/ws?device=${mac}`)];
+    const later = await nameless(`/chat2/${chat}/ws?device=${mac}`);
+    // The directory learns of the workspace.
+    expect((await SELF.fetch("https://edge.test/account/devices", { headers: { authorization: `Bearer ${user}@org1` } })).status).toBe(200);
+    await claimDeletion(env, user, id);
+    await markAccount(env, user, id);
+    for (const { closed } of told) expect(await closed).toBe(4401);
+    // A chat finds out when something is asked of it next.
+    await inRoom("chat", `chat2/${chat}`, (_s, room) => (room as { sessions: { checkDue(): void } }).sessions.checkDue());
+    expect(await later.closed).toBe(4401);
+  });
+
   it("no room begins without its place on the list", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const [user, chat] = [newUser(), newId()];
