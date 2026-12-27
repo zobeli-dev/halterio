@@ -11,6 +11,7 @@
  * through [`maintenanceRoute`].
  */
 import { AUTH_USER_HEADER, type Env } from "./env";
+import { eraseObject } from "./erase";
 import { json, readJsonBody } from "./http";
 
 /** `registry` and `preview` rooms are named by workspace and person, but
@@ -149,8 +150,7 @@ export class RoomListing {
         /* already gone */
       }
     }
-    await this.ctx.storage.deleteAlarm();
-    await this.ctx.storage.deleteAll();
+    await eraseObject(this.ctx, "this room was erased");
   }
 
   private kept(): Promise<Listing | undefined> {

@@ -23,6 +23,7 @@
  * be checked and doesn't have to be: a sign-in is only ever noted for the
  * caller's own token, so the most a lie does is end the liar's sign-in too.
  */
+import type { Verified } from "./auth";
 import type { Env } from "./env";
 import { AUTH_USER_HEADER, RUNNER_DEVICE_HEADER, SESSION_HEADER } from "./env";
 import { json, readJsonBody } from "./http";
@@ -122,15 +123,18 @@ export interface SocketSession {
   readonly ended?: boolean;
 }
 
+/** What a room is told is behind a socket ([`SESSION_HEADER`]). */
+export const signInOf = (auth: Verified): string | undefined => (auth.kind === "runner" ? RUNNER_SIGN_IN : auth.sessionId);
+
 /** `{session}` for a new socket's attachment; empty for a caller without a
  * sign-in to end (local dev). */
 export const socketSession = (request: Request, device?: string): { session?: SocketSession } => {
   const user = request.headers.get(AUTH_USER_HEADER);
-  const runner = request.headers.has(RUNNER_DEVICE_HEADER);
-  const sid = runner ? RUNNER_SIGN_IN : request.headers.get(SESSION_HEADER);
+  const sid = request.headers.has(RUNNER_DEVICE_HEADER) ? RUNNER_SIGN_IN : request.headers.get(SESSION_HEADER);
   if (!user || !sid) return {};
-  // A machine's isn't a sign-in the directory should note for its device.
-  return { session: { user, sid, checkedAt: 0, ...(device && !runner ? { device } : {}) } };
+  // A machine's isn't a sign-in the directory should note for its device:
+  // removing that one would end every machine's.
+  return { session: { user, sid, checkedAt: 0, ...(device && sid !== RUNNER_SIGN_IN ? { device } : {}) } };
 };
 
 /** Only a deleted account ends a machine's token: nothing to ask about where

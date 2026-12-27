@@ -15,11 +15,13 @@ stays off (`ACCOUNT_DELETION` unset, so the routes answer 404) until it has been
   rule and 30 days at most; the page shows how far it is, and says when it is done.
 - **Machines in the person's own cloud account** are listed by name, each with the warning that work
   that isn't pushed is lost with it. The person says whether to delete or keep them. Neither is picked
-  beforehand: deleting can lose work, and keeping costs money every month. One that is kept runs on, and
-  the provider bills it; Halterio forgets it and lets go of the account there. A machine on Halterio's
-  own account always goes.
-- If a provider won't delete a machine, the rest goes on. The page then names what is left there, and
-  what the provider calls it.
+  beforehand: deleting can lose work, and keeping costs money every month. One that is kept stays as it
+  is, and the provider bills it: nothing stops it any more when it is idle. Halterio forgets it and lets
+  go of the account there. A machine on Halterio's own account always goes. One that is being deleted
+  already isn't asked about.
+- **Only what the person said to delete is deleted.** If a provider won't delete a machine, or one was
+  made after they had chosen, the rest goes on. The page then names what is left there, and what the
+  provider calls it.
 - The Halterio app on **GitHub** stays installed until the person removes it there. Halterio's access
   through it is deleted.
 - Computers and phones that were signed in are signed out. **What is on them stays**: chats, projects
@@ -47,8 +49,8 @@ member who has been in it longest becomes one first. An invitation nobody accept
 
 What stays: the mark that the account is deleted (a random id and two dates, in a room named after a
 hash of the user's id), for good, so that nothing of it can come back; the parameters and answers of
-the work, which hold the user's id, the names of backups and those of machines a provider wouldn't
-delete, for a month; and what Cloudflare can restore of a room's storage, for up to 30 days.
+the work, which hold the ids of the user, their workspaces and rooms, and the names of machines that are
+left at a provider, for a month; and what Cloudflare can restore of a room's storage, for up to 30 days.
 
 ## 3. The list of rooms
 
@@ -102,39 +104,51 @@ sign-in, never a machine's token:
 
 - `GET /account/deletion`: the Cloud machines to ask about. If any workspace's can't be listed, 503.
 - `POST /account/deletion` `{confirm: "delete my account", keep, delete, code, codeVerifier}` starts it.
-  Every machine must be in one of the two lists; otherwise 409 with the machines there are now.
-  `code` and `codeVerifier` are what a WorkOS sign-in with `max_age=0` came back with a moment ago. The
-  edge trades the code in itself, last of all, and it must be the same person's. The bearer token isn't
-  enough: one that was copied would do, and it says nothing about when its owner last signed in.
+  Every machine must be in one of the two lists, and every one to keep must still be there; otherwise
+  409 with the machines there are now. `code` and `codeVerifier` are what a WorkOS sign-in with
+  `max_age=0` came back with a moment ago. The edge trades the code in itself, last of all. It must be
+  the same person's, and the access token that comes back must say they proved who they are in the last
+  quarter of an hour (`auth_time`, which a refresh doesn't move): `max_age` is only what the page asked
+  for. The bearer token isn't enough: one that was copied would do, and it says nothing about when its
+  owner last signed in.
 - `GET /account/deletion/{id}`: `running`, `done` (with `left`, machines a provider wouldn't delete) or
   `failed`, for whoever has the random id that starting it answered. No sign-in works by then.
 
 **The work** is a Workflow, [deletion-workflow.ts](../../edge/src/deletion-workflow.ts), so it survives
 restarts, and each step can run again:
 
-1. **The mark** goes into the directory room, and every sign-in ends. Every request, token refresh and
+1. **The Clouds are held** ([leaving.ts](../../edge/src/cloud/leaving.ts)): from here on they do nothing
+   by themselves but go on with deletes that had begun. Otherwise a sandbox that has been stopped for its
+   seven days, or whose computer goes, would be deleted though the person keeps it.
+2. **The mark** goes into the directory room, and every sign-in ends. Every request, token refresh and
    open socket asks that room about its sign-in, a machine's token too, and hears that it has ended.
    From then on no new room is listed, so none begins. If two were started at once, the one whose mark
    it is does the work, and the other's id answers for it.
-2. **A wait of eleven minutes**, for what was let in just before: an answer about a sign-in counts for
-   one, an upload ends in two, and connecting a Cloud provider in the browser in ten. While accounts can
-   be deleted, someone whose sign-in can't be checked may read but change nothing.
-3. The bot's and the webhooks' rows.
-4. **Cloud** ([leaving.ts](../../edge/src/cloud/leaving.ts)), while the connections still work. Machines
-   to keep are forgotten first, so that no computer takes a kept sandbox with it; the others are deleted
-   as they always are, with the same retries. The work looks in for ten minutes and then for six hours,
-   or until a provider doesn't let Halterio in any more, and writes down what is left. Then the Cloud
+3. **A wait of eleven minutes**, for what was let in just before: an answer about a sign-in counts for
+   one, a request's body is in after two, and connecting a Cloud provider in the browser takes ten. While
+   accounts can be deleted, someone whose sign-in can't be checked may read but change nothing, nor open
+   a socket.
+4. The bot's and the webhooks' rows.
+5. **Cloud**, while the connections still work. The machines to delete are deleted as they always are,
+   with the same retries; the others aren't touched. The work looks in for ten minutes and then for six
+   hours, or until a provider doesn't let Halterio in any more, and notes what is left. Then the Cloud
    accounts, their index rows and the vault are emptied.
-5. **The rooms**, those found by name and then everyone on the list. Each says where its backups are,
-   and that is kept, before it closes its sockets and deletes its alarm and storage. It leaves the list
-   once that is done.
-6. **WorkOS**: the person leaves each workspace, handing it over first if they were its only admin; the
-   user is deleted; then each workspace is looked at once more. One nobody is in goes, with its
-   invitations. One that lost its last admin meanwhile gets one.
-7. **The directory room**, down to the mark, at a moment when the list is empty. If a room from before
-   the list was added meanwhile, step 5 comes first again.
-8. A minute later the backups and tool output, so that a backup that was being written the moment its
-   room was emptied goes too.
+6. **The rooms**, those found by name and then everyone on the list. Each says where its backups are,
+   and that is noted, before it closes its sockets and deletes its alarm and storage. Then it starts anew
+   ([erase.ts](../../edge/src/erase.ts)), which ends whatever was still under way in it, a big upload for
+   one. It leaves the list once that is done.
+7. **WorkOS**: the person leaves each workspace. Who is in it is read right before, and its only admin
+   hands it over first. The user is deleted; then each workspace they were in is looked at once more. One
+   nobody is in goes, with its invitations. One without an admin gets one: somebody who was leaving too
+   may have been handed it.
+8. **The directory room**, down to the mark and the notes, at a moment when the list is empty. If a room
+   from before the list was added meanwhile, step 6 comes first again.
+9. A minute later the backups and tool output, so that a backup that was being written the moment its
+   room was emptied goes too. The notes go last.
+
+**The notes** are a table in the directory room: the workspaces, where erased rooms had their backups, and
+the machines that are left. The work learns these from what it then deletes, and starting it over forgets
+what its steps had answered.
 
 A step that fails is tried again for about a week. After that the page says `failed`; find the
 instance with `npx wrangler workflows instances list halterio-account-delete`, and once the cause is

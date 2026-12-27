@@ -227,7 +227,7 @@ export class DeviceRoom implements DurableObject {
         return value === undefined ? json({ error: "not_found" }, 404) : json(value);
       }
       if (request.method === "POST") {
-        const value = await readJsonBody(request, MAX_SIDECAR_BYTES);
+        const value = await readJsonBody(request, MAX_SIDECAR_BYTES, null);
         if (value === undefined) return json({ error: "bad_request" }, 400);
         putJsonBlob(this.blobs, `sidecar:${name}`, value);
         return json({ ok: true });

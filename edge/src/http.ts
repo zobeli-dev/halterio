@@ -14,12 +14,19 @@ export type ErrorDetails = Readonly<Record<string, string | number | readonly Re
 export const jsonError = (status: number, error: string, message: string, details?: ErrorDetails): Response =>
   json({ ...details, error, message }, status);
 
+/** A body is in by then. Deleting an account waits that long for what was let
+ * in just before (deletion-workflow.ts, `SETTLE`). */
+export const MAX_BODY_MS = 2 * 60_000;
+
 /**
  * A body of at most `maxBytes`; `undefined` when it is larger, breaks off or
  * takes longer than `withinMs`. It stops reading at the limit, so a body that
  * doesn't say how long it is (or lies) never fills the memory (E-11).
+ *
+ * `null`: however long it takes. Only for a room's own big uploads, over a
+ * slow line: erasing the room ends them (erase.ts).
  */
-export const readBody = async (request: Request, maxBytes: number, withinMs?: number): Promise<Uint8Array<ArrayBuffer> | undefined> => {
+export const readBody = async (request: Request, maxBytes: number, withinMs: number | null = MAX_BODY_MS): Promise<Uint8Array<ArrayBuffer> | undefined> => {
   if (Number(request.headers.get("content-length") ?? "0") > maxBytes) return undefined;
   if (!request.body) return new Uint8Array(0);
   const reader = (request.body as ReadableStream<Uint8Array>).getReader();
@@ -27,7 +34,7 @@ export const readBody = async (request: Request, maxBytes: number, withinMs?: nu
   let total = 0;
   let late = false;
   const timer =
-    withinMs === undefined
+    withinMs === null
       ? undefined
       : setTimeout(() => {
           late = true;
@@ -64,8 +71,8 @@ export const readBody = async (request: Request, maxBytes: number, withinMs?: nu
  * malformed input. Several of these routes are reachable without a bearer
  * (`/runner/*`), so the size cap applies before any parsing.
  */
-export const readJsonBody = async (request: Request, maxBytes: number): Promise<unknown> => {
-  const body = await readBody(request, maxBytes);
+export const readJsonBody = async (request: Request, maxBytes: number, withinMs?: number | null): Promise<unknown> => {
+  const body = await readBody(request, maxBytes, withinMs);
   if (!body) return undefined;
   try {
     return JSON.parse(new TextDecoder().decode(body)) as unknown;

@@ -1,14 +1,18 @@
 /**
  * The Cloud of a person who deletes their account
  * (docs/design/account-deletion.md §5): which machines they are asked about,
- * and each one going as they chose while its provider still lets Halterio in.
+ * and each one going or staying as they said.
  *
- * Deleting is what it always is here: each kind's own delete, its workflow and
- * its retries. The deletion looks in every now and then ([`leaveMachines`])
- * until nothing more can be done.
+ * Until it is over this Cloud is **held**: it does nothing by itself any more
+ * but go on with deletes that had begun. A machine that was stopped long
+ * enough to be deleted, or whose computer goes, may be one they keep.
+ *
+ * Only what they said to delete is deleted, the way it always is here: each
+ * kind's own delete, its workflow and its retries. The deletion looks in every
+ * now and then ([`leaveMachines`]) until nothing more can be done.
  */
 import type { ConnectionBook, MachineHandle } from "./connections";
-import type { MachineKind, OpenCreates } from "./creates";
+import type { MachineKind, OpenCreate, OpenCreates } from "./creates";
 import { PARALLEL, PASS_SHARE, mapLimit } from "./pace";
 import { providerName } from "./providers";
 
@@ -26,7 +30,14 @@ export interface LeavingMachine {
   readonly keepable: boolean;
 }
 
-/** One that is still at its provider, for the person to delete there. */
+/** The ids of their machines, each in one of the two. */
+export interface Choice {
+  readonly keep: readonly string[];
+  readonly delete: readonly string[];
+}
+
+/** One that is still at its provider though they didn't say to keep it: it
+ * wouldn't be deleted, or was made after they had chosen. */
 export interface MachineLeft {
   readonly name: string;
   readonly provider: string;
@@ -38,50 +49,56 @@ export interface MachineLeft {
 export interface Leaving {
   /** Another look may find more done. */
   readonly pending: boolean;
-  /** Not deleted, or not yet. */
   readonly left: readonly MachineLeft[];
 }
 
 export interface LeavingHost {
   readonly connections: ConnectionBook;
   readonly creates: OpenCreates;
-  /** Sandboxes before the computers that host them. */
+  /** Whether a machine that only `create` knows may be deleted. */
+  mayDelete(create: OpenCreate): boolean;
   machines(): readonly MachineHandle[];
 }
 
 const KIND_NAMES: Record<MachineKind, string> = { computer: "Cloud computer", sandbox: "Cloud sandbox", session: "Cloud chat" };
 
-const keepable = (m: MachineHandle): boolean => m.connectionId !== undefined;
+/** On Halterio's own account, from before people connected theirs. */
+const ours = (m: MachineHandle): boolean => m.connectionId === undefined;
 
-/** Every one there is, or is being made. A record that never got a machine
- * holds nothing. */
+/** Every one there is, or is being made. Not one that is being deleted
+ * already; and a record that never got a machine holds nothing. */
 export const leavingMachines = (host: LeavingHost): LeavingMachine[] =>
   host
     .machines()
-    .filter((m) => m.sandboxId !== undefined || m.busy)
-    .map((m) => ({ id: m.id, kind: m.kind, name: m.name, provider: providerName(m.provider), running: m.running, keepable: keepable(m) }));
+    .filter((m) => !m.leaving && (m.sandboxId !== undefined || m.busy))
+    .map((m) => ({ id: m.id, kind: m.kind, name: m.name, provider: providerName(m.provider), running: m.running, keepable: !ours(m) }));
 
-/** Keep those in `keep`, by forgetting them; delete the others. Again and
- * again, until nothing is `pending`. */
-export const leaveMachines = async (host: LeavingHost, keep: ReadonlySet<string>): Promise<Leaving> => {
+/** Delete what they said to delete, and touch nothing else. Again and again,
+ * until nothing is `pending`. */
+export const leaveMachines = async (host: LeavingHost, choice: Choice): Promise<Leaving> => {
   const { connections, creates } = host;
-  const kept = (m: MachineHandle) => keepable(m) && keep.has(m.id);
-  for (const m of host.machines()) if (kept(m) && !m.busy) await m.forget();
-  // A computer takes the sandboxes it hosts with it: first, every one that is
-  // to be kept is out of its reach.
-  if (!host.machines().some(kept)) {
-    // A chat's own delete interrupts whatever is under way with it.
-    const next = host.machines().filter((m) => !m.leaving && (!m.busy || m.kind === "session"));
-    await mapLimit(next.slice(0, PASS_SHARE), PARALLEL, (m) => m.remove());
-  }
+  const [chosen, keep] = [new Set(choice.delete), new Set(choice.keep)];
+  const goes = (m: MachineHandle) => m.leaving || ours(m) || chosen.has(m.id);
+  // A chat's own delete interrupts whatever is under way with it.
+  const next = host.machines().filter((m) => goes(m) && !m.leaving && (!m.busy || m.kind === "session"));
+  await mapLimit(next.slice(0, PASS_SHARE), PARALLEL, (m) => m.remove());
+
   let pending = false;
   const left: MachineLeft[] = [];
-  const see = async (m: { readonly provider: string; readonly connectionId?: string }, name: string, sandboxId: string | undefined, keeping = false) => {
-    // Where the provider doesn't let Halterio in any more, waiting won't help.
-    pending ||= await connections.reachable(m);
-    if (sandboxId !== undefined && !keeping) left.push({ name, provider: providerName(m.provider), id: sandboxId });
+  const seen = (provider: string, name: string, sandboxId: string | undefined) => {
+    if (sandboxId !== undefined) left.push({ name, provider: providerName(provider), id: sandboxId });
   };
-  for (const m of host.machines()) await see(m, m.name, m.sandboxId, kept(m));
-  for (const c of creates.all()) await see(c, KIND_NAMES[c.kind], c.sandboxId);
+  for (const m of host.machines()) {
+    // Where the provider doesn't let Halterio in any more, waiting won't
+    // help. One that stays only finishes what it is at: a create that finds
+    // its record gone deletes what it made.
+    pending ||= goes(m) ? await connections.reachable(m) : m.busy;
+    if (!keep.has(m.id) || goes(m)) seen(m.provider, m.name, m.sandboxId);
+  }
+  for (const c of creates.all()) {
+    // Still being made, looked for or deleted.
+    pending ||= c.endedAt === undefined || ((c.sandboxId === undefined || host.mayDelete(c)) && (await connections.reachable(c)));
+    seen(c.provider, KIND_NAMES[c.kind], c.sandboxId);
+  }
   return { pending, left };
 };

@@ -139,7 +139,8 @@ import {
   type MachineHandle
 } from "./connections";
 import { OpenCreates, recordCreateKey, sessionCreateKey, type OpenCreate } from "./creates";
-import { leaveMachines, leavingMachines, type Leaving, type LeavingHost, type LeavingMachine } from "./leaving";
+import { eraseObject } from "../erase";
+import { leaveMachines, leavingMachines, type Choice, type Leaving, type LeavingHost, type LeavingMachine } from "./leaving";
 import type { ConnectionRef } from "./leased-provider";
 import { PARALLEL, PASS_SHARE, Pass, busyRecheckMs, mapLimit, toLookUp } from "./pace";
 import { givesSignIns, providerName } from "./providers";
@@ -407,6 +408,8 @@ interface SessionRecord extends Stray {
 }
 
 const ACCOUNT_KEY = "account";
+/** Set for good once the person's account is being deleted (leaving.ts). */
+const HOLD_KEY = "hold";
 /** How the person lets their agents use Cloud. Not in the account record,
  * which starts over when Cloud is turned off. */
 const USE_KEY = "use";
@@ -495,6 +498,8 @@ type IdleAnswer = IdleReport | { readonly kind: "unasked" };
 const deleteDueAt = (s: SessionRecord): number | undefined =>
   s.deleteRetryAt ?? (s.state === "deleting" ? (s.deletingSince ?? 0) + DELETE_STUCK_MS : undefined);
 
+const computerDeleteDueAt = (c: ComputerRecord): number | undefined => (c.state === "error" ? c.deleteRetryAt : undefined);
+
 /** Nothing is known against a computer's engine: it answered, or is at rest. */
 const accountedFor = (c: ComputerRecord): void => {
   cleared(c);
@@ -523,6 +528,8 @@ export class CloudAccount extends DurableObject<Env> {
   private storedUse: StoredUse = {};
   private use: CloudUse = cloudUse(undefined);
   private alarmNotBefore = 0;
+  /** The person's account is being deleted (leaving.ts). */
+  private onHold = false;
   /** The Halterio bot's tasks (bot/bot-book.ts). */
   private readonly bot: BotBook;
   private tablesReady = false;
@@ -542,6 +549,7 @@ export class CloudAccount extends DurableObject<Env> {
       connections: this.connections,
       take: (create, sandboxId) => this.takeMachine(create, sandboxId),
       held: (sandboxId) => this.machines().some((m) => m.sandboxId === sandboxId),
+      mayDelete: (create) => this.mayDelete(create),
       armAlarm: () => this.armAlarm()
     });
     this.sandboxBook = new SandboxBook({
@@ -559,6 +567,7 @@ export class CloudAccount extends DurableObject<Env> {
       account: () => ({ orgId: this.acct.orgId, userId: this.acct.userId }),
       bind: (caller) => this.bind(caller),
       matches: (caller) => this.matches(caller),
+      onHold: () => this.onHold,
       saveAccount: () => this.saveAccount(),
       armAlarm: () => this.armAlarm(),
       register: (made) => this.register(made ? [made] : []),
@@ -597,6 +606,7 @@ export class CloudAccount extends DurableObject<Env> {
       await this.creates.load();
       await this.sandboxBook.load();
       this.acct = (await ctx.storage.get<AccountRecord>(ACCOUNT_KEY)) ?? freshAccount(0);
+      this.onHold = (await ctx.storage.get<boolean>(HOLD_KEY)) ?? false;
       this.setUse((await ctx.storage.get<StoredUse>(USE_KEY)) ?? {});
       for (const [, session] of await ctx.storage.list<SessionRecord>({ prefix: SESSION_PREFIX })) {
         this.sessions.set(session.chatId, session);
@@ -639,6 +649,14 @@ export class CloudAccount extends DurableObject<Env> {
   }
 
   private async armAlarm(): Promise<void> {
+    const deletes = () => [...[...this.sessions.values()].map(deleteDueAt), ...[...this.computers.values()].map(computerDeleteDueAt)];
+    const due = [...(this.onHold ? deletes() : this.upkeepDue()), ...this.sandboxBook.dueTimes(), ...this.creates.dueTimes()].filter((at) => at !== undefined);
+    if (due.length === 0) await this.ctx.storage.deleteAlarm();
+    else await this.ctx.storage.setAlarm(Math.max(Date.now() + ALARM_FLOOR_MS, this.alarmNotBefore, due.reduce((a, b) => Math.min(a, b))));
+  }
+
+  /** When something here wants to be looked at. */
+  private upkeepDue(): number[] {
     const due: number[] = [];
     for (const s of this.sessions.values()) {
       const checkAt = this.sessionDueAt(s);
@@ -663,12 +681,10 @@ export class CloudAccount extends DurableObject<Env> {
       if (c.stopRetryAt !== undefined) due.push(c.stopRetryAt);
       if (c.deleteRetryAt !== undefined) due.push(c.deleteRetryAt);
     }
-    for (const at of [...this.sandboxBook.dueTimes(), ...this.creates.dueTimes()]) due.push(at);
     if (this.acct.sweepDevicesAt !== undefined) due.push(this.acct.sweepDevicesAt);
     if (this.acct.nextHookAt !== undefined) due.push(this.acct.nextHookAt);
     if (this.acct.nextBotAt !== undefined) due.push(this.acct.nextBotAt);
-    if (due.length === 0) await this.ctx.storage.deleteAlarm();
-    else await this.ctx.storage.setAlarm(Math.max(Date.now() + ALARM_FLOOR_MS, this.alarmNotBefore, due.reduce((a, b) => Math.min(a, b))));
+    return due;
   }
 
   private matches(caller: CloudCaller): boolean {
@@ -678,6 +694,8 @@ export class CloudAccount extends DurableObject<Env> {
   /** First authenticated management call stamps the DO's identity (a DO
    * cannot read its own name); later calls must match it. */
   private bind(caller: CloudCaller): boolean {
+    // Nothing more is made for someone whose account goes.
+    if (this.onHold) return false;
     if (this.acct.orgId === undefined) {
       this.acct.orgId = caller.orgId;
       this.acct.userId = caller.userId;
@@ -1457,7 +1475,7 @@ export class CloudAccount extends DurableObject<Env> {
       this.chatChecked.set(s.chatId, now);
       // A chat in Recently deleted keeps its (sleeping) machine until the
       // app removes it for good; then its chat is gone for real.
-      if ((host === null || host === undefined) && !trashed && this.sessions.get(s.chatId) === s) {
+      if ((host === null || host === undefined) && !trashed && this.sessions.get(s.chatId) === s && !this.onHold) {
         this.ledger("delete", s, { detail: "its chat is gone" });
         await this.beginDelete(caller, s);
       }
@@ -2181,6 +2199,12 @@ export class CloudAccount extends DurableObject<Env> {
     const { now } = pass;
     await this.creates.alarm(pass);
     await this.retryDeletes(pass);
+    if (this.onHold) {
+      await this.retryComputerDeletes(pass);
+      await this.sandboxBook.alarm(pass);
+      this.alarmNotBefore = pass.troubled ? Date.now() + ALARM_TROUBLED_MS : 0;
+      return this.saveAccount();
+    }
     await this.stopStrays(pass);
     if (this.acct.nextOrphanSweepAt !== undefined && now >= this.acct.nextOrphanSweepAt) {
       this.acct.nextOrphanSweepAt = now + ORPHAN_SWEEP_MS;
@@ -2297,7 +2321,15 @@ export class CloudAccount extends DurableObject<Env> {
     // Nothing was ever made here.
     if (this.acct.orgId === undefined) return undefined;
     if (!this.matches(caller)) throw new Error("not this person's Cloud");
-    return { connections: this.connections, creates: this.creates, machines: () => this.machines() };
+    return { connections: this.connections, creates: this.creates, mayDelete: (create) => this.mayDelete(create), machines: () => this.machines() };
+  }
+
+  /** One nobody names goes with its record, or because that is gone. */
+  private mayDelete({ kind, recordId }: OpenCreate): boolean {
+    if (!this.onHold) return true;
+    const id = kind === "session" ? this.sessions.get(recordId)?.deviceId : recordId;
+    const record = this.machines().find((m) => m.kind === kind && m.id === id);
+    return record === undefined || record.leaving;
   }
 
   /** The machines the person is asked about first. */
@@ -2306,20 +2338,27 @@ export class CloudAccount extends DurableObject<Env> {
     return host ? leavingMachines(host) : [];
   }
 
-  /** Delete every machine but those in `keep`. Called until nothing is pending. */
-  async leave(caller: CloudCaller, keep: readonly string[]): Promise<Leaving> {
+  /** From here on nothing begins by itself: what the person keeps isn't
+   * deleted for having been stopped too long, say. For good. */
+  async hold(caller: CloudCaller): Promise<void> {
+    if (this.leavingHost(caller) === undefined || this.onHold) return;
+    this.onHold = true;
+    await this.ctx.storage.put(HOLD_KEY, true);
+    await this.armAlarm();
+  }
+
+  /** Each machine goes or stays as they said. Called until nothing is
+   * pending. */
+  async leave(caller: CloudCaller, choice: Choice): Promise<Leaving> {
+    await this.hold(caller);
     const host = this.leavingHost(caller);
-    return host ? leaveMachines(host, new Set(keep)) : { pending: false, left: [] };
+    return host ? leaveMachines(host, choice) : { pending: false, left: [] };
   }
 
   /** Empty this Cloud for good, and start anew without what is in memory. */
   async erase(caller: CloudCaller): Promise<void> {
     if (this.acct.orgId !== undefined && !this.matches(caller)) throw new Error("not this person's Cloud");
-    await this.ctx.storage.deleteAlarm();
-    await this.ctx.storage.deleteAll();
-    await this.ctx.storage.sync();
-    // Once this has been answered.
-    setTimeout(() => this.ctx.abort("this Cloud was erased"), 0);
+    await eraseObject(this.ctx, "this Cloud was erased");
   }
 
   /** Lifecycle ledger, newest last (operator/debug). */
@@ -2460,9 +2499,8 @@ export class CloudAccount extends DurableObject<Env> {
    * costing until someone looks. */
   private retryComputerDeletes(pass: Pass): Promise<void> {
     const { now } = pass;
-    const dueAt = (c: ComputerRecord) => (c.state === "error" ? c.deleteRetryAt : undefined);
-    return pass.each([...this.computers.values()], dueAt, async (c) => {
-      const due = () => this.computers.get(c.id) === c && (dueAt(c) ?? Infinity) <= now;
+    return pass.each([...this.computers.values()], computerDeleteDueAt, async (c) => {
+      const due = () => this.computers.get(c.id) === c && (computerDeleteDueAt(c) ?? Infinity) <= now;
       const reachable = await this.connections.reachable(c);
       if (!due()) return;
       if (!reachable) {
@@ -3092,7 +3130,7 @@ export class CloudAccount extends DurableObject<Env> {
     headers: [string, string][],
     now = Date.now()
   ): Promise<CloudResult<{ id: string; duplicate: boolean }>> {
-    if (this.acct.orgId === undefined) return fail(404, "unknown_hook", "No such webhook.");
+    if (this.acct.orgId === undefined || this.onHold) return fail(404, "unknown_hook", "No such webhook.");
     const sql = this.hookSql();
     const hook = [...sql.exec("SELECT computer_id FROM hooks WHERE hook_id = ?", hookId)][0];
     if (!hook) return fail(404, "unknown_hook", "No such webhook.");

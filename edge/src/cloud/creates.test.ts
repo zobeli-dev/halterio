@@ -4,7 +4,7 @@ import { OpenCreates, sessionCreateKey, type OpenCreate } from "./creates";
 import { Pass } from "./pace";
 
 /** An account where every name finds `found`. */
-const rig = (found: string | undefined, records: { takes?: boolean; held?: boolean } = {}) => {
+const rig = (found: string | undefined, records: { takes?: boolean; held?: boolean; stays?: boolean } = {}) => {
   const deleted: string[] = [];
   const provider = {
     lookup: async () => found,
@@ -20,6 +20,7 @@ const rig = (found: string | undefined, records: { takes?: boolean; held?: boole
     connections,
     take: async () => records.takes ?? false,
     held: () => records.held ?? false,
+    mayDelete: () => !records.stays,
     armAlarm: async () => undefined
   });
   const begin = (generation: number) => {
@@ -46,6 +47,15 @@ describe("a machine found for a lost create", () => {
     await creates.alarm(new Pass(LATER));
     expect(deleted).toEqual([]);
     expect(open.size).toBe(0);
+  });
+
+  it("stays, and is written down, where its record is one the person keeps", async () => {
+    const { creates, begin, deleted, open } = rig("m-1", { stays: true });
+    const lost = await begin(1);
+    await creates.lose(lost);
+    for (let i = 0; i < 2; i++) await creates.alarm(new Pass(LATER));
+    expect(deleted).toEqual([]);
+    expect(open.get(lost)).toMatchObject({ sandboxId: "m-1" });
   });
 
   it("isn't deleted while its record has another create at work, unless it is certainly its own", async () => {

@@ -3,8 +3,9 @@
  * leave every workspace, delete the user, then delete the workspaces nobody
  * is left in. Every step can run again: what is gone already is done.
  *
- * WorkOS has no transactions, and two people may leave one workspace at the
- * same time. So each looks once more after they have left ([`settleWorkspace`]):
+ * WorkOS has no transactions, and several people may leave one workspace at
+ * the same time, handing it to each other. So each reads anew who is in it
+ * right before they leave, and looks once more after ([`settleWorkspace`]):
  * whoever is last sees how it really ended up.
  */
 import { WorkOsAuthFailed } from "./workos";
@@ -22,11 +23,16 @@ interface Membership {
   readonly created_at?: string;
 }
 
+/** WorkOS said no. */
+class Refused extends WorkOsAuthFailed {
+  constructor(what: string, readonly status: number) {
+    super(`${what}: HTTP ${status}`);
+  }
+}
+
 /** A workspace of the person's who is leaving. */
 export interface LeavingWorkspace {
   readonly orgId: string;
-  /** Were they an admin of it? */
-  readonly admin: boolean;
   /** Only invited, and never in it. */
   readonly invited: boolean;
 }
@@ -40,8 +46,11 @@ const call = async (apiKey: string, method: string, path: string, body?: unknown
   });
 
 const refused = (what: string, res: Response): never => {
-  throw new WorkOsAuthFailed(`${what}: HTTP ${res.status}`);
+  throw new Refused(what, res.status);
 };
+
+/** What a list of somebody or something that is gone answers. */
+const isGone = (e: unknown): boolean => e instanceof Refused && (e.status === 404 || e.status === 422);
 
 const listed = async <T>(apiKey: string, what: string, path: string, params: URLSearchParams): Promise<T[]> => {
   const all: T[] = [];
@@ -67,18 +76,30 @@ const memberships = (apiKey: string, filter: { user_id: string } | { organizatio
 
 const isAdmin = (m: Membership): boolean => [m.role, ...(m.roles ?? [])].some((role) => role?.slug === "admin");
 
-/** The workspaces `userId` is in, or invited to. */
+const userGone = async (apiKey: string, userId: string): Promise<boolean> => (await call(apiKey, "GET", `/user_management/users/${encodeURIComponent(userId)}`)).status === 404;
+
+/** The workspaces `userId` is in, or invited to. None for a user who is
+ * deleted already: the work was started over. */
 export const workspacesOf = async (apiKey: string, userId: string): Promise<LeavingWorkspace[]> => {
-  const mine = await memberships(apiKey, { user_id: userId });
-  return [...new Set(mine.map((m) => m.organization_id))].map((orgId) => {
-    const here = mine.filter((m) => m.organization_id === orgId);
-    return { orgId, admin: here.some((m) => m.status === "active" && isAdmin(m)), invited: here.every((m) => m.status === "pending") };
+  const mine = await memberships(apiKey, { user_id: userId }).catch(async (e: unknown) => {
+    if (isGone(e) && (await userGone(apiKey, userId))) return [];
+    throw e;
   });
+  return [...new Set(mine.map((m) => m.organization_id))].map((orgId) => ({
+    orgId,
+    invited: mine.filter((m) => m.organization_id === orgId).every((m) => m.status === "pending")
+  }));
 };
 
-/** The others in `orgId`. An invitation nobody has accepted isn't somebody. */
-const othersIn = async (apiKey: string, userId: string, orgId: string): Promise<Membership[]> =>
-  (await memberships(apiKey, { organization_id: orgId })).filter((m) => m.user_id !== userId && m.status !== "pending");
+/** Everybody in `orgId`, `userId` apart. Undefined: there is no such
+ * workspace any more. An invitation nobody has accepted isn't somebody. */
+const peopleIn = async (apiKey: string, userId: string, orgId: string): Promise<{ mine: Membership[]; others: Membership[] } | undefined> => {
+  const all = await memberships(apiKey, { organization_id: orgId }).catch((e: unknown) => {
+    if (isGone(e)) return undefined;
+    throw e;
+  });
+  return all && { mine: all.filter((m) => m.user_id === userId), others: all.filter((m) => m.user_id !== userId && m.status !== "pending") };
+};
 
 /** With no admin among `others`: whoever has been there longest is one now. */
 const handOver = async (apiKey: string, others: readonly Membership[]): Promise<void> => {
@@ -90,10 +111,11 @@ const handOver = async (apiKey: string, others: readonly Membership[]): Promise<
   if (!isAdmin((await res.json()) as Membership)) throw new WorkOsAuthFailed("handing a workspace over: it has no admin still");
 };
 
-/** Take `userId` out of a workspace. Its only admin hands it over first. */
-export const leaveWorkspace = async (apiKey: string, userId: string, { orgId, admin }: LeavingWorkspace): Promise<void> => {
-  if (admin) await handOver(apiKey, await othersIn(apiKey, userId, orgId));
-  const mine = (await memberships(apiKey, { user_id: userId })).filter((m) => m.organization_id === orgId);
+/** Take `userId` out of a workspace. Its only admin hands it over first,
+ * whoever made them one and however lately. */
+export const leaveWorkspace = async (apiKey: string, userId: string, orgId: string): Promise<void> => {
+  const { mine, others } = (await peopleIn(apiKey, userId, orgId)) ?? { mine: [], others: [] };
+  if (mine.some((m) => m.status === "active" && isAdmin(m))) await handOver(apiKey, others);
   for (const m of mine) {
     const res = await call(apiKey, "DELETE", `/user_management/organization_memberships/${encodeURIComponent(m.id)}`);
     // 422: a company directory manages it; it goes with the user.
@@ -111,26 +133,21 @@ const withdrawInvitations = async (apiKey: string, orgId: string): Promise<void>
   }
 };
 
-/** After `userId` left and is deleted: a workspace nobody is in goes, unless
- * they had only been invited to it. One that lost its last admin meanwhile, to
- * somebody else who left, gets one. */
-export const settleWorkspace = async (apiKey: string, userId: string, { orgId, admin, invited }: LeavingWorkspace): Promise<void> => {
-  if (invited) return;
-  let others = await othersIn(apiKey, userId, orgId).catch((e: unknown) => {
-    // It is gone already.
-    if (e instanceof WorkOsAuthFailed && /HTTP (404|422)$/.test(e.message)) return undefined;
-    throw e;
-  });
+/** After `userId`, who was in `orgId`, left it and is deleted: a workspace
+ * nobody is in goes. One without an admin gets one, whatever `userId` was:
+ * somebody else who left may just have made them one. */
+export const settleWorkspace = async (apiKey: string, userId: string, orgId: string): Promise<void> => {
+  let others = (await peopleIn(apiKey, userId, orgId))?.others;
   if (others?.length === 0) {
     await withdrawInvitations(apiKey, orgId);
-    others = await othersIn(apiKey, userId, orgId);
-    if (others.length === 0) {
+    others = (await peopleIn(apiKey, userId, orgId))?.others;
+    if (others?.length === 0) {
       const res = await call(apiKey, "DELETE", `/organizations/${encodeURIComponent(orgId)}`);
       if (!res.ok && res.status !== 404) refused("deleting a workspace", res);
       return;
     }
   }
-  if (admin && others) await handOver(apiKey, others);
+  if (others) await handOver(apiKey, others);
 };
 
 /** Delete the user: their email, name, passwords and sign-ins at WorkOS. */

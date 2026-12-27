@@ -1,4 +1,5 @@
 import type { Verified } from "./auth";
+import { signInOf } from "./ended-sessions";
 import { AUTH_USER_HEADER, ROOM_KIND_HEADER, SESSION_HEADER, type Env } from "./env";
 import { PREVIEW_PUBLISHER_HEADER } from "./preview-room";
 /** Route identity comes exclusively from verified JWT claims. */
@@ -18,7 +19,8 @@ export function previewRoute(request: Request, env: Pick<Env, "PREVIEW_ROOMS">, 
   const headers = new Headers(request.headers);
   headers.set(AUTH_USER_HEADER, auth.userId); headers.delete(ROOM_KIND_HEADER);
   headers.delete(PREVIEW_PUBLISHER_HEADER); headers.delete(SESSION_HEADER);
-  if (!runner && auth.sessionId) headers.set(SESSION_HEADER, auth.sessionId);
+  const signIn = signInOf(auth);
+  if (signIn) headers.set(SESSION_HEADER, signIn);
   if (runner) headers.set(PREVIEW_PUBLISHER_HEADER, "1");
   return room.fetch(new Request(url, { method: request.method, headers }));
 }

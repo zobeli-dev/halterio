@@ -59,6 +59,8 @@ const MAX_BATCH_OPS = 500;
 const MAX_FRAME_BYTES = 1_000_000;
 /** A device's entry, a phone's push choices. */
 const MAX_SMALL_BODY = 64 * 1024;
+/** Every device of an account and its lock, from the directory. */
+const MAX_DIRECTORY_BODY = 4 * 1024 * 1024;
 /** An account lock change with an approval for every device. */
 const MAX_LOCK_BODY = 512 * 1024;
 
@@ -329,8 +331,10 @@ export class RegistryRoom implements DurableObject {
     const refused = await this.listing.claim(userId, this.seq() === 0);
     if (refused) return refused;
     if (url.pathname === "/devices-changed" && request.method === "POST") {
-      const body = (await request.json()) as { devices?: unknown; lock?: unknown };
-      const devices = Array.isArray(body.devices) ? body.devices : [];
+      const body = (await readJsonBody(request, MAX_DIRECTORY_BODY)) as { devices?: unknown; lock?: unknown } | null | undefined;
+      // Without the list, every push target would go.
+      if (!Array.isArray(body?.devices)) return json({ error: "bad_request" }, 400);
+      const devices = body.devices;
       // EC-3: a push target lives only as long as its directory entry, and
       // while the account lock is on, only while the lock approves it (F3-11).
       let live = new Set(
@@ -506,7 +510,7 @@ export class RegistryRoom implements DurableObject {
       // Pre-read cap (the WS path gets this for free from MAX_FRAME_BYTES):
       // a legitimate batch is bounded well under this by MAX_BATCH_OPS ×
       // MAX_OP_BYTES; anything larger only burns this room's own CPU.
-      const raw = await readBody(request, 2 * 1024 * 1024);
+      const raw = await readBody(request, 2 * 1024 * 1024, null);
       if (!raw) return json({ error: "too_large" }, 413);
       let frame: Record<string, unknown>;
       try {
@@ -602,7 +606,7 @@ export class RegistryRoom implements DurableObject {
     const sub = url.pathname.slice("/account-devices".length);
     this.tellWorkos(signIns);
     const deletion = await deletionRoomRoute(sub, request, {
-      storage: this.ctx.storage,
+      ctx: this.ctx,
       orgs: () => directory.orgs(),
       endSignIns: async () => {
         await this.endSignIns(directory, signIns, userId, signIns.all());
@@ -746,13 +750,9 @@ export class RegistryRoom implements DurableObject {
 
   private async revokeDevice(directory: DeviceDirectory, request: Request, url: URL, userId: string): Promise<Response> {
     const deviceId = url.searchParams.get("device") ?? "";
-    let by: string | undefined;
-    try {
-      const body = (await request.json()) as { by?: unknown };
-      if (typeof body.by === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(body.by)) by = body.by;
-    } catch {
-      /* an empty body names nobody */
-    }
+    // An empty body names nobody.
+    const body = (await readJsonBody(request, MAX_SMALL_BODY)) as { by?: unknown } | null | undefined;
+    const by = typeof body?.by === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(body.by) ? body.by : undefined;
     const outcome = directory.revoke(deviceId, by, Date.now());
     if (!outcome) return json({ error: "unknown_device", message: "No such device on this account." }, 404);
     if (outcome.changed) await this.fanOutDevices(directory, userId);

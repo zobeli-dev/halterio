@@ -357,7 +357,7 @@ export class SessionRoom implements DurableObject {
         if (!has) this.setMeta("owner", userId);
         else if (has !== userId) return json({ error: "forbidden" }, 403);
       }
-      const diff = await readJsonBody(request, MAX_REPAIR_BYTES);
+      const diff = await readJsonBody(request, MAX_REPAIR_BYTES, null);
       if (diff === undefined) return json({ error: "bad_request" }, 400);
       putJsonBlob(this.blobs, "diff", diff);
       return json({ ok: true });
@@ -389,7 +389,7 @@ export class SessionRoom implements DurableObject {
         if (!owner) return json({ error: "not_found" }, 404);
         if (owner !== userId) return json({ error: "forbidden" }, 403);
       }
-      const body = await readBody(request, MAX_REPAIR_BYTES);
+      const body = await readBody(request, MAX_REPAIR_BYTES, null);
       if (!body) return json({ error: "too_large" }, 413);
       const doc = await this.ensureDoc();
       try {

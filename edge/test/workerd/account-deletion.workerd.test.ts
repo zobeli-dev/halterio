@@ -2,7 +2,8 @@ import { SELF, env, introspectWorkflow, runInDurableObject } from "cloudflare:te
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { deletionRoute, deletionStatusRoute, refuseUnchecked } from "../../src/account-deletion";
 import { authenticate, type Verified } from "../../src/auth";
-import { AccountDeletion } from "../../src/deletion-workflow";
+import { chatRoute } from "../../src/chat-route";
+import { AccountDeletion, type DeletionParams } from "../../src/deletion-workflow";
 import type { Env } from "../../src/env";
 import { readBody } from "../../src/http";
 import { OwnedRooms, backupsOf, eraseRoom, type OwnedRoom } from "../../src/owned-rooms";
@@ -18,6 +19,25 @@ const wanted = (user: string, more: object = {}) => ({ confirm: "delete my accou
 const start = (user: string, body: unknown = wanted(user), sid?: string) =>
   SELF.fetch("https://edge.test/account/deletion", { method: "POST", headers: bearer(user, sid), body: JSON.stringify(body) });
 const state = async (id: string) => ((await (await SELF.fetch(`https://edge.test/account/deletion/${id}`)).json()) as { state?: string }).state;
+
+/** What was emptied starts anew right after it has said so. */
+const anew = () => new Promise((resolve) => setTimeout(resolve, 50));
+/** An edge with the WorkOS of `workos()`. */
+const real = { ...env, AUTH_MODE: "workos", WORKOS_API_KEY: "sk" } as unknown as Env;
+/** The work, one step after another, without waiting. `names`: its steps. */
+const work = (params: Partial<DeletionParams> & { userId: string }, id: string, at: (name: string) => unknown = () => undefined) => {
+  const names: string[] = [];
+  const step = {
+    do: async (name: string, _config: unknown, run: () => Promise<unknown>) => {
+      names.push(name);
+      await at(name);
+      // As Cloudflare keeps it.
+      return structuredClone(await run());
+    },
+    sleep: async (name: string) => (names.push(name), anew())
+  };
+  return { names, run: new AccountDeletion(real, step as never, { orgs: [], machines: { keep: [], delete: [] }, ...params }).run(id) };
+};
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -69,7 +89,13 @@ const person = async () => {
   const runner = await SELF.fetch(`https://edge.test/device/${device}-cloud/ws?role=host`, { headers: { authorization: `Bearer runner:${user}@org1:${device}-cloud`, upgrade: "websocket" } });
   expect(runner.status).toBe(101);
   runner.webSocket!.accept();
-  const machine = { ws: runner.webSocket!, closed: new Promise<number>((resolve) => runner.webSocket!.addEventListener("close", (e) => resolve(e.code))) };
+  const closing = (ws: WebSocket) => ({ ws, closed: new Promise<number>((resolve) => ws.addEventListener("close", (e) => resolve(e.code))) });
+  const machine = closing(runner.webSocket!);
+  // And that machine in the chat it hosts.
+  const host = await chatRoute(new Request(`https://edge.test/chat2/${chat}/ws?device=${device}-cloud`, { headers: { upgrade: "websocket" } }), env as never, { userId: user, kind: "runner", deviceId: `${device}-cloud` });
+  expect(host!.status).toBe(101);
+  host!.webSocket!.accept();
+  const machineInChat = closing(host!.webSocket!);
   /** What is left of all that. */
   const left = async () => {
     const rooms: Record<string, unknown> = {};
@@ -87,13 +113,16 @@ const person = async () => {
   };
   // Each room has put itself on the list.
   await vi.waitFor(async () => expect(await inRoom("registry", `acct1/${user}`, (s) => new OwnedRooms(s.storage.sql).page(10).length)).toBe(5));
-  return { user, names, device, chat, sockets: { ...sockets, machine }, left };
+  return { user, names, device, chat, sockets: { ...sockets, machine, machineInChat }, left };
 };
 
 describe("deleting an account", () => {
   it("empties every store of that person, and nobody else's", async () => {
     await using runs = await introspectWorkflow(env.ACCOUNT_DELETE);
-    await runs.modifyAll((m) => m.disableSleeps());
+    await runs.modifyAll(async (m) => {
+      await m.disableSleeps();
+      await m.disableRetryDelays();
+    });
     const [me, other] = [await person(), await person()];
     const before = await other.left();
     expect(before).toMatchObject({ blobs: 3, hook: true, bot: 3 });
@@ -114,11 +143,12 @@ describe("deleting an account", () => {
 
     // No sign-in works any more, a new one and a machine's included. (The
     // first is still trusted for its minute, and what it asks refuses it. The
-    // machine's too: its room is gone.)
+    // machine's too: its room has started anew, and finds no account.)
     expect((await get("/account/devices", me.user)).status).toBe(401);
     expect((await get("/account/devices", me.user, "s2")).status).toBe(401);
     expect((await get(`/chat2/${newId()}/stats`, me.user, "s3")).status).toBe(401);
-    expect((await SELF.fetch(`https://edge.test/device/${me.device}/status`, { headers: { authorization: `Bearer runner:${me.user}@org1:${me.device}` } })).status).toBe(410);
+    expect((await SELF.fetch(`https://edge.test/device/${me.device}/status`, { headers: { authorization: `Bearer runner:${me.user}@org1:${me.device}` } })).status).toBe(404);
+    expect(await stored("device", me.names.device)).toEqual({});
     // The vault was asked to forget them, and only them.
     const forgotten = (await (env.VAULT as unknown as { calls(): Promise<{ method: string; args: { userId: string }[] }[]> }).calls()).filter((c) => c.method === "forgetPerson").map((c) => c.args[0]!.userId);
     expect(forgotten).toContain(me.user);
@@ -134,7 +164,10 @@ describe("deleting an account", () => {
 
   it("is one deletion however often it is started", async () => {
     await using runs = await introspectWorkflow(env.ACCOUNT_DELETE);
-    await runs.modifyAll((m) => m.disableSleeps());
+    await runs.modifyAll(async (m) => {
+      await m.disableSleeps();
+      await m.disableRetryDelays();
+    });
     const user = newUser();
     const answers = await Promise.all([start(user), start(user)]);
     expect(answers.map((r) => r.status)).toEqual([202, 202]);
@@ -163,13 +196,13 @@ describe("deleting an account", () => {
 
   it("waits for a room that comes to the list last", async () => {
     const user = newUser();
-    const directory = env.REGISTRY_ROOMS.get(env.REGISTRY_ROOMS.idFromName(`acct1/${user}`));
     const ask = async (path: string, body: unknown = {}) => {
+      const directory = env.REGISTRY_ROOMS.get(env.REGISTRY_ROOMS.idFromName(`acct1/${user}`));
       const res = await directory.fetch(`https://registry/account-devices/${path}`, { method: "POST", headers: { "x-halterio-auth-user": user }, body: JSON.stringify(body) });
       return { status: res.status, body: (await res.json()) as Record<string, unknown> };
     };
     // Nothing of it can be asked of an account that isn't marked.
-    for (const step of ["rooms", "erased", "finish"]) expect((await ask(`deletion/${step}`)).status, step).toBe(409);
+    for (const step of ["rooms", "erased", "finish", "note", "notes", "drop-notes", "forget-notes"]) expect((await ask(`deletion/${step}`, { kind: "backup" })).status, step).toBe(409);
     await ask("deletion/start", { id: crypto.randomUUID() });
     expect((await ask("deletion/rooms")).body).toEqual({ rooms: [] });
     // A room from before the list, found by the sweep; a new one is refused.
@@ -180,6 +213,7 @@ describe("deleting an account", () => {
     expect((await ask("deletion/rooms")).body).toEqual({ rooms: [old] });
     await ask("deletion/erased", { rooms: [old] });
     expect((await ask("deletion/finish")).body).toEqual({ finished: true });
+    await anew();
     expect((await ask("rooms", old)).status).toBe(410);
     expect((await ask("deletion/finish")).body).toEqual({ finished: true });
   });
@@ -188,22 +222,44 @@ describe("deleting an account", () => {
     const [user, id] = [newUser(), crypto.randomUUID()];
     const chat = newId();
     expect((await get(`/chat2/${chat}/stats`, user)).status).toBe(200);
-    const world: World = { members: [member("m1", user, "org1", admin), member("m2", "x", "org1"), member("m3", user, "org2", admin)] };
+    // The last one had only invited them: it isn't theirs to delete.
+    const world: World = { members: [member("m1", user, "org1", admin), member("m2", "x", "org1"), member("m3", user, "org2", admin), member("m4", user, "org3", { status: "pending" })] };
     const calls = workos(world);
-    const steps: string[] = [];
-    const step = {
-      do: async (name: string, _config: unknown, run: () => Promise<unknown>) => (steps.push(name), run()),
-      sleep: async (name: string) => void steps.push(name)
-    };
-    const real = { ...env, AUTH_MODE: "workos", WORKOS_API_KEY: "sk" } as unknown as Env;
-    expect(await new AccountDeletion(real, step as never, { userId: user, keep: [] }).run(id)).toEqual({});
+    const { names: steps, run } = work({ userId: user }, id);
+    expect(await run).toEqual({});
     expect(world.members).toEqual([member("m2", "x", "org1", admin)]);
-    expect(calls.at(-1)).toBe("DELETE /organizations/org2");
+    expect(calls.filter((c) => c.startsWith("DELETE /organizations"))).toEqual(["DELETE /organizations/org2"]);
+    expect(steps.slice(0, 3)).toEqual(["hold", "mark", "settle"]);
     expect(calls).toContain(`DELETE /user_management/users/${user}`);
     expect(await stored("chat", `chat2/${chat}`)).toEqual({});
     expect(steps.indexOf("vault")).toBeLessThan(steps.indexOf("named-rooms-erase"));
     expect(steps.indexOf("rooms-1-erase")).toBeLessThan(steps.indexOf("user"));
     expect(steps.indexOf("rooms-1-backups")).toBeLessThan(steps.indexOf("rooms-1-erase"));
+  });
+
+  it("knows what it needs still when it is started over", async () => {
+    const [user, id, chat] = [newUser(), crypto.randomUUID(), newId()];
+    expect((await get(`/chat2/${chat}/stats`, user)).status).toBe(200);
+    const backup = `backup/chat2/${idOf("chat", `chat2/${chat}`)}/latest.json`;
+    await env.BLOBS.put(backup, "backup");
+    const world: World = { members: [member("m1", user, "org1", admin), member("m2", "x", "org1"), member("m3", user, "org2", admin)] };
+    const gone = { "GET /user_management/organization_memberships": () => (world.gone?.length && !world.members.length ? new Response("{}", { status: 404 }) : undefined) };
+    workos(world, gone);
+    // Rooms are erased and the user deleted, and then it fails for good.
+    const first = work({ userId: user }, id, (name) => {
+      if (name === "settle-org1") throw new Error("WorkOS is down");
+    });
+    await expect(first.run).rejects.toThrow("WorkOS is down");
+    expect(world.gone).toEqual([user]);
+    expect(await stored("chat", `chat2/${chat}`)).toEqual({});
+    expect(await env.BLOBS.head(backup)).not.toBeNull();
+
+    const calls = workos(world, gone);
+    expect(await work({ userId: user }, id).run).toEqual({});
+    expect(world.members).toEqual([member("m2", "x", "org1", admin)]);
+    expect(calls).toContain("DELETE /organizations/org2");
+    expect(await env.BLOBS.head(backup)).toBeNull();
+    expect(await stored("registry", `acct1/${user}`)).toEqual({ account_deletion: 1 });
   });
 
   it("goes on after a step failed", async () => {
@@ -260,11 +316,18 @@ describe("deleting an account", () => {
     };
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     for (const code of ["", `dev:${user}`, "theirs"]) expect(await ask(code), code).toBe(403);
+    // Their own, from a browser where they had signed in long ago.
+    for (const at of [Date.now() - 3_600_000, null]) {
+      world.signedInAt = at;
+      expect(await ask("mine"), String(at)).toBe(403);
+      world.codes!.mine = user;
+    }
+    world.signedInAt = Date.now() - 5 * 60_000;
     // A code is spent last: not while the machines can't be listed.
     expect(await ask("mine", { "GET /user_management/organization_memberships": () => new Response("{}", { status: 500 }) })).toBe(503);
     expect(created).toEqual([]);
     expect(await ask("mine")).toBe(202);
-    expect(created).toMatchObject([{ params: { userId: user, keep: [] } }]);
+    expect(created).toMatchObject([{ params: { userId: user, orgs: ["org1"], machines: { keep: [], delete: [] } } }]);
     expect(await ask("mine")).toBe(403);
     expect(created).toHaveLength(1);
   });
@@ -282,6 +345,7 @@ describe("while an account may just have been deleted", () => {
       expect(auth).toMatchObject({ userId: user, unchecked: true });
       expect(refuseUnchecked(new Request(there, { method: "PUT" }), away, auth)?.status).toBe(503);
       expect(refuseUnchecked(new Request(there), away, auth)).toBeUndefined();
+      expect(refuseUnchecked(new Request(there, { headers: { upgrade: "websocket" } }), away, auth)?.status).toBe(503);
       expect(refuseUnchecked(new Request(there, { method: "PUT" }), { ...away, ACCOUNT_DELETION: undefined } as Env, auth)).toBeUndefined();
     }
     const runner = new Request("https://edge.test/x", { headers: { authorization: `Bearer runner:${newUser()}@org1:m1` } });
@@ -306,6 +370,29 @@ describe("while an account may just have been deleted", () => {
     expect(await readBody(slow, 100, 30)).toBeUndefined();
     expect(await readBody(new Request("https://edge.test/x", { method: "PUT", body: "abc" }), 100, 30_000)).toHaveLength(3);
   });
+
+  it("nothing that was under way in a room outlives it", async () => {
+    const [user, chat] = [newUser(), newId()];
+    expect((await get(`/chat2/${chat}/stats`, user)).status).toBe(200);
+    let more!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({ start: (c) => void (more = c).enqueue(new TextEncoder().encode("[")) });
+    const upload = env.CHAT_ROOMS.get(env.CHAT_ROOMS.idFromName(`chat2/${chat}`)).fetch(
+      new Request(`https://room/tail?chatId=${chat}`, { method: "PUT", headers: { "x-halterio-auth-user": user }, body, duplex: "half" } as RequestInit)
+    );
+    const ended = upload.then((res) => res.status, () => "cut off");
+    // It is there, and waits for the rest.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await eraseRoom(env as never, { kind: "chat", id: idOf("chat", `chat2/${chat}`) }, user);
+    await anew();
+    try {
+      more.enqueue(new TextEncoder().encode("]"));
+      more.close();
+    } catch {
+      /* the other end is gone */
+    }
+    expect(await ended).toBe("cut off");
+    expect(await stored("chat", `chat2/${chat}`)).toEqual({});
+  });
 });
 
 describe("erasing a room", () => {
@@ -322,10 +409,11 @@ describe("erasing a room", () => {
     expect(direct.status).toBe(404);
     expect((await stored("chat", `chat2/${chat}`)).meta).toBe(1);
 
-    await eraseRoom(env as never, room, owner);
-    expect(await stored("chat", `chat2/${chat}`)).toEqual({});
-    // Again is fine, and it answers nothing else until it starts anew.
-    await eraseRoom(env as never, room, owner);
-    expect((await get(`/chat2/${chat}/stats`, owner)).status).toBe(410);
+    // Again is fine.
+    for (let i = 0; i < 2; i++) {
+      await eraseRoom(env as never, room, owner);
+      await anew();
+      expect(await stored("chat", `chat2/${chat}`)).toEqual({});
+    }
   });
 });

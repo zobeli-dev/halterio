@@ -10,7 +10,9 @@
  *
  * A bearer alone deletes nothing, since one can be copied. `code` is what a
  * sign-in made for this just now came back with: it works once, for ten
- * minutes at most, and only with the verifier of the page that asked.
+ * minutes at most, and only with the verifier of the page that asked. WorkOS
+ * also says when the person last proved who they are, so a code from a browser
+ * that was still signed in isn't enough.
  *
  * deletion-workflow.ts does the work.
  */
@@ -19,13 +21,16 @@ import { cloudAccountStub } from "./cloud/cloud-account-stub";
 import { cloudIndexStub } from "./cloud/cloud-index";
 import type { LeavingMachine } from "./cloud/leaving";
 import { DELETION_ID_RE } from "./deletion-mark";
-import { markAccount, workspacesSeen, type DeletionResult } from "./deletion-workflow";
+import { holdClouds, markAccount, workspacesSeen, type DeletionResult } from "./deletion-workflow";
 import type { Env } from "./env";
 import { json, readJsonBody } from "./http";
-import { WorkOsAuthFailed, exchange } from "./workos";
+import { WorkOsAuthFailed, exchange, signedInAt } from "./workos";
 import { workspacesOf } from "./workos-delete";
 
 export const CONFIRM = "delete my account";
+/** How long ago "just now" may be: the ten minutes of a code, and some for a
+ * slow sign-in and clocks that differ. */
+const JUST_NOW_MS = 15 * 60_000;
 /** Thousands of machines' ids. */
 const MAX_BODY = 512 * 1024;
 
@@ -58,11 +63,12 @@ export const deletionStatusRoute = async (request: Request, env: Env, url: URL):
   }
 };
 
-/** Every Cloud machine of `auth`'s, in any workspace. Any that can't be asked
- * about throws: none is deleted without the person knowing. */
-const machinesOf = async (env: Env, auth: Verified): Promise<LeavingMachine[]> => {
+/** Every Cloud machine of `auth`'s, in any workspace, and those workspaces.
+ * Any that can't be asked about throws: none is deleted without the person
+ * knowing. */
+const cloudOf = async (env: Env, auth: Verified): Promise<{ orgs: string[]; machines: LeavingMachine[] }> => {
   const { userId } = auth;
-  if (!env.CLOUD_ACCOUNTS) return [];
+  if (!env.CLOUD_ACCOUNTS) return { orgs: [], machines: [] };
   const apiKey = env.AUTH_MODE === "dev" ? undefined : env.WORKOS_API_KEY;
   const orgs = new Set([
     ...(auth.orgId ? [auth.orgId] : []),
@@ -70,15 +76,18 @@ const machinesOf = async (env: Env, auth: Verified): Promise<LeavingMachine[]> =
     ...(await workspacesSeen(env, userId)),
     ...((await cloudIndexStub(env)?.orgsOf(userId)) ?? [])
   ]);
-  return (await Promise.all([...orgs].map((orgId) => cloudAccountStub(env, orgId, userId)!.leavingMachines({ orgId, userId })))).flat();
+  const machines = await Promise.all([...orgs].map((orgId) => cloudAccountStub(env, orgId, userId)!.leavingMachines({ orgId, userId })));
+  return { orgs: [...orgs], machines: machines.flat() };
 };
 
 /** Nothing is written for an account that may have just been deleted: the
- * refusal of a change by someone whose sign-in couldn't be checked. */
-export const refuseUnchecked = (request: Request, env: Env, auth: Verified): Response | undefined =>
-  auth.unchecked && env.ACCOUNT_DELETION === "on" && request.method !== "GET" && request.method !== "HEAD"
-    ? json({ error: "unavailable", message: "Halterio couldn’t check your sign-in just now. Try again." }, 503)
-    : undefined;
+ * refusal of a change, or of a socket that could make one, by someone whose
+ * sign-in couldn't be checked. */
+export const refuseUnchecked = (request: Request, env: Env, auth: Verified): Response | undefined => {
+  if (!auth.unchecked || env.ACCOUNT_DELETION !== "on") return undefined;
+  const reads = (request.method === "GET" || request.method === "HEAD") && !request.headers.has("upgrade");
+  return reads ? undefined : json({ error: "unavailable", message: "Halterio couldn’t check your sign-in just now. Try again." }, 503);
+};
 
 const ids = (value: unknown): string[] | undefined => {
   if (value === undefined) return [];
@@ -89,7 +98,8 @@ const ids = (value: unknown): string[] | undefined => {
 const signedInAgain = async (env: Env, auth: Verified, code: string, verifier: string): Promise<boolean> => {
   if (env.AUTH_MODE === "dev") return code === `dev:${auth.userId}`;
   try {
-    return (await exchange(env, env.WORKOS_API_KEY!, code, verifier)).user.id === auth.userId;
+    const { user, accessToken } = await exchange(env, env.WORKOS_API_KEY!, code, verifier);
+    return user.id === auth.userId && Date.now() - (signedInAt(accessToken) ?? 0) <= JUST_NOW_MS;
   } catch (e) {
     if (e instanceof WorkOsAuthFailed) return false;
     throw e;
@@ -101,7 +111,7 @@ export const deletionRoute = async (request: Request, env: Env, auth: Verified, 
   if (url.pathname !== "/account/deletion") return undefined;
   if (!enabled(env) || (env.AUTH_MODE !== "dev" && !env.WORKOS_API_KEY)) return json({ error: "not_found" }, 404);
   if (auth.kind !== "user") return json({ error: "forbidden" }, 403);
-  if (request.method === "GET") return machinesOf(env, auth).then((machines) => json({ machines }), (e) => unavailable("listing the machines", e));
+  if (request.method === "GET") return cloudOf(env, auth).then(({ machines }) => json({ machines }), (e) => unavailable("listing the machines", e));
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
   const body = ((await readJsonBody(request, MAX_BODY)) ?? {}) as { confirm?: unknown; code?: unknown; codeVerifier?: unknown; keep?: unknown; delete?: unknown };
@@ -110,19 +120,23 @@ export const deletionRoute = async (request: Request, env: Env, auth: Verified, 
   if (!keep || !remove || typeof body.code !== "string" || typeof body.codeVerifier !== "string") return json({ error: "bad_request" }, 400);
   try {
     // Each machine is somebody's decision: one that isn't in either list was
-    // made after the page asked.
-    const machines = await machinesOf(env, auth);
-    if (!machines.every((m) => (m.keepable && keep.includes(m.id)) !== remove.includes(m.id))) {
+    // made after the page asked, and one to keep that isn't there any more is
+    // being deleted already.
+    const { orgs, machines } = await cloudOf(env, auth);
+    const there = new Set(machines.map((m) => m.id));
+    if (!machines.every((m) => (m.keepable && keep.includes(m.id)) !== remove.includes(m.id)) || !keep.every((id) => there.has(id))) {
       return json({ error: "machines", message: "Say for each of your Cloud machines whether to delete or keep it.", machines }, 409);
     }
     if (!(await signedInAgain(env, auth, body.code, body.codeVerifier))) {
       return json({ error: "sign_in_again", message: "Sign in again to delete your account." }, 403);
     }
-    // The workflow first, since it also sets the mark: with the mark alone,
-    // the person could neither sign in nor try again.
+    // The workflow first, since it does the other two as well: with the mark
+    // alone, the person could neither sign in nor try again.
     const id = crypto.randomUUID();
-    await env.ACCOUNT_DELETE!.create({ id, params: { userId: auth.userId, keep } });
-    await markAccount(env, auth.userId, id).catch((e: unknown) => console.warn("account deletion: left the mark to the workflow", String(e)));
+    const { userId } = auth;
+    await env.ACCOUNT_DELETE!.create({ id, params: { userId, orgs, machines: { keep, delete: remove } } });
+    const later = (what: string) => (e: unknown) => console.warn(`account deletion: left the ${what} to the workflow`, String(e));
+    await Promise.all([holdClouds(env, userId, orgs).catch(later("hold")), markAccount(env, userId, id).catch(later("mark"))]);
     return json({ id }, 202);
   } catch (e) {
     return unavailable("starting", e);

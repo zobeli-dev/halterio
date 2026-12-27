@@ -166,7 +166,8 @@ export const AUTH_USER_HEADER = "x-halterio-auth-user";
 
 /** Header the Worker stamps with the verified token's sign-in (`sid`), so a
  * room can close a socket once that sign-in has ended (ended-sessions.ts).
- * Same strip-then-stamp discipline; absent for a runner. */
+ * Same strip-then-stamp discipline; for a runner `RUNNER_SIGN_IN` or, where
+ * its device is named too, nothing. */
 export const SESSION_HEADER = "x-halterio-session";
 
 /** Header the Worker stamps on requests forwarded into workspace-doc rooms

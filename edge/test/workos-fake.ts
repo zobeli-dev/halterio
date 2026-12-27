@@ -1,7 +1,11 @@
 import { expect, vi } from "vitest";
 
 export interface Member { id: string; user_id: string; organization_id: string; status: string; role?: { slug: string }; created_at?: string }
-export interface World { members: Member[]; codes?: Record<string, string>; invitations?: { id: string; organization_id: string; state: string }[] }
+/** `signedInAt`: when whoever has a code last proved who they are, in ms
+ * (unless it is now); null: WorkOS doesn't say. `gone`: deleted users. */
+export interface World { members: Member[]; codes?: Record<string, string>; signedInAt?: number | null; invitations?: { id: string; organization_id: string; state: string }[]; gone?: string[] }
+
+const token = (claims: object): string => ["{}", JSON.stringify(claims), "s"].map((part) => btoa(part).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")).join(".");
 
 /** A small WorkOS that keeps its word: lists in pages of two, and what was
  * changed. `extra` answers in place of it. A sign-in code works once. */
@@ -15,7 +19,9 @@ export const workos = (world: World, extra: Record<string, () => Response | unde
       const { code } = JSON.parse(String(init.body)) as { code: string };
       const user = world.codes?.[code];
       delete world.codes?.[code];
-      return user === undefined ? Response.json({ error: "invalid_grant" }, { status: 400 }) : Response.json({ user: { id: user, email: "" }, access_token: "a", refresh_token: "r" });
+      const at = world.signedInAt === undefined ? Date.now() : world.signedInAt;
+      const access_token = token({ sub: user, ...(at === null ? {} : { auth_time: Math.floor(at / 1000) }) });
+      return user === undefined ? Response.json({ error: "invalid_grant" }, { status: 400 }) : Response.json({ user: { id: user, email: "" }, access_token, refresh_token: "r" });
     }
     expect(new Headers(init.headers).get("authorization")).toBe("Bearer sk");
     if (method !== "GET") calls.push(`${key}${init.body ? ` ${String(init.body)}` : ""}`);
@@ -39,7 +45,12 @@ export const workos = (world: World, extra: Record<string, () => Response | unde
       if (method === "PUT") return Response.json(Object.assign(m, { role: { slug: (JSON.parse(String(init.body)) as { role_slug: string }).role_slug } }));
       world.members = world.members.filter((x) => x !== m);
     }
-    if (what === "users") world.members = world.members.filter((m) => m.user_id !== id);
+    if (what === "users") {
+      if (world.gone?.includes(id!)) return new Response("{}", { status: 404 });
+      if (method === "GET") return Response.json({ id });
+      (world.gone ??= []).push(id!);
+      world.members = world.members.filter((m) => m.user_id !== id);
+    }
     if (what === "invitations" && act === "revoke") world.invitations = (world.invitations ?? []).filter((i) => i.id !== id);
     if (url.pathname.startsWith("/organizations/")) world.members = world.members.filter((m) => m.organization_id !== url.pathname.split("/")[2]);
     return new Response(null, { status: 204 });

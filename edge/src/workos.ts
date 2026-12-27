@@ -9,6 +9,7 @@
  * Without WORKOS_API_KEY configured the routes answer 501; in dev mode
  * backends use their userId as the bearer and never call these.
  */
+import { decodeJwt } from "jose";
 import type { Env } from "./env";
 
 const API = "https://api.workos.com";
@@ -111,6 +112,19 @@ export const exchange = async (
     accessToken: r.access_token,
     refreshToken: r.refresh_token
   };
+};
+
+/** When the person behind an access token last signed in themselves, in ms:
+ * WorkOS moves it for a password, a code or a provider's sign-in, never for a
+ * refresh. Only for a token that WorkOS has just handed out: nothing checks
+ * its signature here. */
+export const signedInAt = (accessToken: string): number | undefined => {
+  try {
+    const { auth_time } = decodeJwt(accessToken);
+    return typeof auth_time === "number" ? auth_time * 1000 : undefined;
+  } catch {
+    return undefined;
+  }
 };
 
 /** `authenticateWithRefreshToken`; passing `organizationId` scopes the session

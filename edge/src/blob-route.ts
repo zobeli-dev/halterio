@@ -9,7 +9,7 @@
  */
 import type { Verified } from "./auth";
 import type { Env } from "./env";
-import { json, readBody } from "./http";
+import { MAX_BODY_MS, json, readBody } from "./http";
 import { inertContentType, inertHeaders } from "./inert-content";
 import { runnerChatGate } from "./runner-access";
 
@@ -18,9 +18,6 @@ const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
  * wider than ID_RE but still no slashes, so a part id can't traverse keys. */
 const PART_RE = /^[A-Za-z0-9._:#~-]{1,200}$/;
 const MAX_TOOL_BLOB_BYTES = 1024 * 1024;
-/** An upload is over by then: deleting an account waits that long before it
- * empties the person's folder (deletion-workflow.ts, `SETTLE`). */
-export const MAX_UPLOAD_MS = 2 * 60_000;
 
 /** `decodeURIComponent` that answers `undefined` for malformed %-escapes. */
 export const safeDecode = (segment: string): string | undefined => {
@@ -55,8 +52,8 @@ export const handleBlobRoute = async (
     // Outputs are 4KiB-capped at the harness boundary; diffs can run
     // larger but a sidecar entry is one tool result, never a dump.
     const began = Date.now();
-    const body = await readBody(request, MAX_TOOL_BLOB_BYTES, MAX_UPLOAD_MS);
-    if (!body) return Date.now() - began >= MAX_UPLOAD_MS ? json({ error: "timeout" }, 408) : json({ error: "too_large" }, 413);
+    const body = await readBody(request, MAX_TOOL_BLOB_BYTES);
+    if (!body) return Date.now() - began >= MAX_BODY_MS ? json({ error: "timeout" }, 408) : json({ error: "too_large" }, 413);
     await env.BLOBS.put(key, body, {
       httpMetadata: {
         contentType: inertContentType(request.headers.get("content-type") ?? "text/plain")

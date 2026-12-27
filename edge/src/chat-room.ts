@@ -170,7 +170,7 @@ export class ChatRoom implements DurableObject {
       if (frontier.byteLength === 0 && seqCovered > 0) {
         return json({ error: "bad_frontier", message: "empty frontier on a content checkpoint" }, 400);
       }
-      const body = await readBody(request, MAX_CHECKPOINT_BYTES);
+      const body = await readBody(request, MAX_CHECKPOINT_BYTES, null);
       if (!body) return json({ error: "too_large" }, 413);
       const outcome = commitCheckpoint(sql, this.blobs, seqCovered, frontier, body, Date.now());
       if (!outcome.ok) return json({ error: outcome.error }, 409);
@@ -294,7 +294,7 @@ export class ChatRoom implements DurableObject {
       }
       // Pre-read cap (the WS runtime closes 1 MiB messages before the DO
       // runs; HTTP needs the explicit twin). appendRow re-checks post-read.
-      const payload = await readBody(request, MAX_ROW_BYTES + 4096);
+      const payload = await readBody(request, MAX_ROW_BYTES + 4096, null);
       if (!payload) {
         this.recordPush(device, false);
         return json({ error: "too_large" }, 413);
@@ -323,7 +323,7 @@ export class ChatRoom implements DurableObject {
 
     if ((url.pathname === "/tail" || url.pathname === "/diff") && request.method === "PUT") {
       const name = url.pathname === "/tail" ? "sidecar-tail" : "sidecar-diff";
-      const body = await readBody(request, MAX_SIDECAR_BYTES);
+      const body = await readBody(request, MAX_SIDECAR_BYTES, null);
       if (!body) return json({ error: "too_large" }, 413);
       this.blobs.put(name, body);
       setMeta(sql, `${name}-type`, inertContentType(request.headers.get("content-type") ?? "application/json"));

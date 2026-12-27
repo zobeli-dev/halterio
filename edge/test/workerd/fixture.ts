@@ -318,7 +318,7 @@ export default {
       const notHost = await runnerChatGate(env, auth, parts[1]);
       if (notHost) return notHost;
     }
-    const chat = chatRoute(request, env, auth.userId, auth.sessionId);
+    const chat = chatRoute(request, env, auth);
     if (chat) return chat;
     const blob = await handleBlobRoute(request, env, auth, parts);
     if (blob) return blob;

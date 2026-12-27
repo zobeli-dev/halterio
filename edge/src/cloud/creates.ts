@@ -52,6 +52,8 @@ const LOST_AFTER_MS = 45 * 60_000;
  * still be making it. */
 const SETTLED_AFTER_MS = 5 * 60_000;
 const RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
+/** One that may not go: this Cloud is erased long before. */
+const SPARED_MS = 30 * 24 * 60 * 60_000;
 
 /** What the CloudAccount lends. */
 export interface CreateHost {
@@ -61,6 +63,9 @@ export interface CreateHost {
   take(create: OpenCreate, sandboxId: string): Promise<boolean>;
   /** Some record has this machine. */
   held(sandboxId: string): boolean;
+  /** Whether one that nobody names may go. While the person's account is
+   * being deleted, not where its record is one they keep (leaving.ts). */
+  mayDelete(create: OpenCreate): boolean;
   armAlarm(): Promise<void>;
 }
 
@@ -198,6 +203,10 @@ export class OpenCreates {
         return await this.save(create);
       }
       create.sandboxId = id;
+      if (!this.host.mayDelete(create)) {
+        create.lookAt = now + SPARED_MS;
+        return await this.save(create);
+      }
       await provider.delete(id);
       return await this.end(create.key);
     } catch (e) {
