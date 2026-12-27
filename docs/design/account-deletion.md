@@ -2,7 +2,7 @@
 
 Decided 2026-12-27. Someone with a Halterio account can delete it, and everything Halterio's server
 keeps for them, without writing to anyone. Both app stores ask for this. It is built in steps (§6) and
-stays off (`ACCOUNT_DELETION` unset, so the routes answer 404) until it has been tried on staging:
+stays off (`ACCOUNT_DELETION` unset, so nobody can start one) until it has been tried on staging:
 **nothing deletes an account yet**.
 
 ## 1. What a person sees
@@ -129,13 +129,23 @@ sign-in, never a machine's token:
   go. Starting the work can fail and still have started it, so dropping the claim says whether the
   deletion has begun: then the Clouds stay held, and the answer is its id as usual. If the directory
   can't be asked, they stay held too, and the person is told that it isn't clear yet (503 `unsure`).
+
+  **An `id` gets the claim once, ever.** The work of a deletion that was called off can still turn up,
+  much later, with the answers it was given. If its `id` had the claim again by then, it would begin in
+  the new one's place and could delete a machine the person has since chosen to keep. So the directory
+  room remembers each `id` that had the claim or was called off, until it is emptied, and answers 403
+  `sign_in_again` to one that comes back.
 - The website stands in between ([delete-account.ts](../../site/delete-account.ts)). It keeps the unspent
   code in an encrypted cookie, for the person who was signed in when they asked and with the `id`. The
   page sends back whom it shows and that `id`. If somebody else has signed in since, or the same person
   has confirmed again, nothing is asked of the edge: a tab that was left open deletes nobody.
 - `GET /account/deletion/{id}`: `running`, `done` (with `left`, machines a provider wouldn't delete),
   `failed`, or `not_begun` when the claim was over before the work got to it and nothing was deleted, for
-  whoever has the random id that starting it answered. No sign-in works by then.
+  whoever has the random id that starting it answered. No sign-in works by then. It answers with
+  `ACCOUNT_DELETION` off too, since what has begun goes on. **A 404 says nothing about the account**: the
+  work may not be there yet, or it ended over 30 days ago. Only `not_begun` means that nothing was
+  deleted, and only then does the page say so. The page has the `id` in its address from before it asks,
+  so a reload at any moment leads back to it.
 
 **The work** is a Workflow, [deletion-workflow.ts](../../edge/src/deletion-workflow.ts), so it survives
 restarts, and each step can run again:

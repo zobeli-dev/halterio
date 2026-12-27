@@ -222,6 +222,53 @@ describe("deleting an account", () => {
     expect(await at({ status: "errored" })).toEqual({ state: "failed" });
   });
 
+  it("never begins in the place of another, with the answers it was given", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const user = newUser();
+    const id = crypto.randomUUID();
+    const caller: Verified = { userId: user, kind: "user", sessionId: "s1", orgId: "org1" };
+    const there = new URL("https://edge.test/account/deletion");
+    /** Asked for, and nobody hears that the work will come. */
+    const lost: { id: string; params: DeletionParams }[] = [];
+    const ask = async () => {
+      const create = async (options: (typeof lost)[number]) => {
+        lost.push(options);
+        throw new Error("lost");
+      };
+      const res = (await deletionRoute(new Request(there, { method: "POST", body: JSON.stringify(wanted(user, { id })) }), { ...env, ACCOUNT_DELETE: { create } } as never, caller, there))!;
+      return [res.status, await res.json()];
+    };
+    expect(await ask()).toMatchObject([503, { error: "unavailable" }]);
+    expect(lost).toMatchObject([{ id }]);
+
+    // Asked again under that name, with a new sign-in: it isn't given again,
+    // before the work turns up or after.
+    expect(await claimDeletion(env, user, id)).toEqual({});
+    expect(await ask()).toMatchObject([403, { error: "sign_in_again" }]);
+    const step = { do: async (_name: string, _config: unknown, run: () => Promise<unknown>) => run(), sleep: async () => undefined };
+    expect(await new AccountDeletion(real, step as never, lost[0]!.params).run(id)).toEqual({ begun: false });
+    expect(await ask()).toMatchObject([403, { error: "sign_in_again" }]);
+    expect(lost).toHaveLength(1);
+    expect((await get("/account/devices", user)).status).toBe(200);
+
+    // Nor to two who ask at once, and the second doesn't call off the first.
+    const twice = crypto.randomUUID();
+    const both = await Promise.all([claimDeletion(env, user, twice), claimDeletion(env, user, twice)]);
+    expect(both.map((one) => one.id).sort()).toEqual([twice, undefined]);
+    expect((await start(user, wanted(user, { id: twice }))).status).toBe(403);
+    expect(await deletionState(env, user, twice)).toBe("claimed");
+    // Its time being over is the same, and so is being called off before it
+    // was heard of.
+    await expire(user);
+    const early = crypto.randomUUID();
+    await dropClaim(env, user, early);
+    for (const used of [id, twice, early]) expect([await claimDeletion(env, user, used), await markAccount(env, user, used)]).toEqual([{}, false]);
+    const next = crypto.randomUUID();
+    expect(await claimDeletion(env, user, next)).toEqual({ id: next });
+    expect(await claimDeletion(env, user, id)).toEqual({ id: next });
+    expect(await markAccount(env, user, next)).toBe(true);
+  });
+
   it("waits for a room that comes to the list last", async () => {
     const user = newUser();
     const ask = async (path: string, body: unknown = {}) => {
@@ -343,8 +390,11 @@ describe("deleting an account", () => {
       const there = new URL("https://edge.test/account/deletion");
       const post = new Request(there, { method: "POST", body: JSON.stringify(wanted(user)) });
       expect((await deletionRoute(post, { ...env, ACCOUNT_DELETION: off } as never, caller, there))?.status).toBe(404);
+      // One that is under way goes on, and can be asked about.
       const one = new URL(`https://edge.test/account/deletion/${crypto.randomUUID()}`);
-      expect((await deletionStatusRoute(new Request(one), { ...env, ACCOUNT_DELETION: off } as never, one))?.status).toBe(404);
+      const status = async (more: object) => (await deletionStatusRoute(new Request(one), { ...env, ACCOUNT_DELETION: off, ...more } as never, one))!;
+      expect(await (await status({ ACCOUNT_DELETE: { get: async () => ({ status: async () => ({ status: "running" }) }) } })).json()).toEqual({ state: "running" });
+      for (const more of [{}, { ACCOUNT_DELETE: undefined }]) expect((await status(more)).status).toBe(404);
     }
   });
 

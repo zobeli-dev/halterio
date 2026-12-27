@@ -1,6 +1,7 @@
 /**
  * Deleting an account: the routes (docs/design/account-deletion.md). Off (404)
- * unless the var ACCOUNT_DELETION is `on`.
+ * unless the var ACCOUNT_DELETION is `on`, but for the last: one that has
+ * begun goes on when it is switched off.
  *
  *   GET  /account/deletion       → {machines}: what to ask the person about
  *   POST /account/deletion       {confirm, code, codeVerifier, keep, delete,
@@ -48,9 +49,9 @@ const unavailable = (what: string, e: unknown): Response => {
 export const deletionStatusRoute = async (request: Request, env: Env, url: URL): Promise<Response | undefined> => {
   const [root, what, id, ...rest] = url.pathname.split("/").filter(Boolean);
   if (root !== "account" || what !== "deletion" || id === undefined) return undefined;
-  if (!enabled(env) || rest.length > 0 || request.method !== "GET" || !DELETION_ID_RE.test(id)) return json({ error: "not_found" }, 404);
+  if (!env.ACCOUNT_DELETE || rest.length > 0 || request.method !== "GET" || !DELETION_ID_RE.test(id)) return json({ error: "not_found" }, 404);
   try {
-    const { status, output } = await (await env.ACCOUNT_DELETE!.get(id)).status();
+    const { status, output } = await (await env.ACCOUNT_DELETE.get(id)).status();
     if (status === "unknown") return json({ error: "not_found" }, 404);
     if (status === "errored" || status === "terminated") return json({ state: "failed" });
     if (status !== "complete") return json({ state: "running" });
@@ -107,7 +108,6 @@ export const deletionRoute = async (request: Request, env: Env, auth: Verified, 
 
   const body = ((await readJsonBody(request, MAX_BODY)) ?? {}) as { confirm?: unknown; code?: unknown; codeVerifier?: unknown; keep?: unknown; delete?: unknown; id?: unknown };
   const [keep, remove] = [ids(body.keep), ids(body.delete)];
-  // A sign-in made for it works once, so no two deletions get one name.
   const { code, codeVerifier, id = crypto.randomUUID() } = body;
   if (body.confirm !== CONFIRM) return json({ error: "bad_request", message: "Confirm that the account should be deleted." }, 400);
   if (!keep || !remove || typeof code !== "string" || typeof codeVerifier !== "string" || typeof id !== "string" || !DELETION_ID_RE.test(id)) return json({ error: "bad_request" }, 400);
@@ -122,18 +122,19 @@ export const deletionRoute = async (request: Request, env: Env, auth: Verified, 
   /** What there is to call off unless it begins: the claim, with the Clouds
    * that may be held by it, and the work, once somebody asked for that. */
   const open: { clouds?: string[]; work?: true } = {};
+  const signInAgain = () => json({ error: "sign_in_again", message: "Sign in again to delete your account." }, 403);
   const begin = async (): Promise<Response> => {
     const clouds = await cloudsOf(env, auth);
     if (!answered(machinesIn(clouds), { keep, delete: remove })) return undecided(machinesIn(clouds));
-    if (!(await signedInAgain(env, auth, code, codeVerifier))) {
-      return json({ error: "sign_in_again", message: "Sign in again to delete your account." }, 403);
-    }
+    if (!(await signedInAgain(env, auth, code, codeVerifier))) return signInAgain();
     // One at a time, or two sets of answers would be true at once.
     open.clouds = [];
     const claimed = await claimDeletion(env, userId, id);
     if (claimed.id !== id) {
       open.clouds = undefined;
       if (claimed.started) return json({ id: claimed.id }, 202);
+      // Each sign-in made for this has one name, and one try.
+      if (claimed.id === undefined) return signInAgain();
       return json({ error: "under_way", message: "Your account is being deleted from another page. If it isn’t in a quarter of an hour, try again." }, 409);
     }
     // Things may have moved meanwhile. Each Cloud checks the answers about

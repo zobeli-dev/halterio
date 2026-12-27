@@ -28,28 +28,28 @@
     },
   };
 
-  /** The deletion this browser asked for, until it has heard how that went. It can begin for a
-   * quarter of an hour, and the answer may have been lost. */
-  const ASKED = "halterio_delete_asked";
+  /** When this browser asked for a deletion, until it has heard how that went. It can begin for a
+   * quarter of an hour, and the answer may have been lost. Each has its own entry: another tab may
+   * have asked for another. */
+  const ASKED = "halterio_delete_asked:";
   const ASKED_MS = 20 * 60_000;
   const asked = {
+    /** The first time counts. */
     write: (id) => {
       try {
-        localStorage.setItem(ASKED, JSON.stringify({ id, at: Date.now() }));
+        if (asked.at(id) === undefined) localStorage.setItem(ASKED + id, String(Date.now()));
       } catch {}
     },
-    /** When `id` was asked for here. */
     at: (id) => {
       try {
-        const value = JSON.parse(localStorage.getItem(ASKED) ?? "{}");
-        return value.id === id ? value.at : undefined;
+        return Number(localStorage.getItem(ASKED + id)) || undefined;
       } catch {
         return undefined;
       }
     },
-    clear: () => {
+    clear: (id) => {
       try {
-        localStorage.removeItem(ASKED);
+        localStorage.removeItem(ASKED + id);
       } catch {}
     },
   };
@@ -184,7 +184,10 @@
     button.textContent = "Starting…";
     notice("");
     const id = confirmation;
+    // Its address comes first: the page may be closed or loaded again before there is an answer.
+    const before = asked.at(id);
     asked.write(id);
+    address(id);
     let res;
     let data = {};
     try {
@@ -204,11 +207,14 @@
     if (res?.ok && data.id) {
       choices.clear();
       asked.write(data.id);
-      return track(data.id, "running");
+      address(data.id);
+      return follow(data.id, "running");
     }
-    if (!data.error || data.error === "unsure") return track(id, "unsure");
-    // Anything else is a clear no.
-    asked.clear();
+    if (!data.error || data.error === "unsure") return follow(id, "unsure");
+    // Anything else is a clear no: to this. Another tab may have asked with the same sign-in, and
+    // still wait for its answer.
+    if (before === undefined) asked.clear(id);
+    address();
     if (data.error === "busy" || data.error === "under_way") {
       $("[data-why]").textContent = data.message;
       return show("wait");
@@ -226,18 +232,8 @@
 
   // ---------- how far it is ----------
 
-  /** Follow `id` at its own address, which works after a reload too. */
-  const track = (id, view) => {
-    history.replaceState(null, "", `/delete-account#${id}`);
-    return follow(id, view);
-  };
-  /** It isn't under way: back to the beginning. */
-  const over = async (text) => {
-    asked.clear();
-    history.replaceState(null, "", "/delete-account");
-    await load();
-    notice(text, "error");
-  };
+  /** The address of deletion `id`, which works after a reload too, or this page's own. */
+  const address = (id) => history.replaceState(null, "", id ? `/delete-account#${id}` : "/delete-account");
 
   let following = 0;
   const follow = async (id, view = "loading") => {
@@ -245,21 +241,22 @@
     for (const link of $$("[data-status-link]")) link.href = `/delete-account#${id}`;
     for (const at of $$("[data-id]")) at.textContent = id;
     show(view);
+    // Whether the servers have said anything about it.
+    let known = view === "running";
     for (let wait = 5_000; mine === following; wait = Math.min(wait * 1.5, 60_000)) {
       try {
         const res = await fetch(`/api/delete-account/${id}`, { cache: "no-store" });
         if (mine !== following) return;
-        if (res.status === 404) {
-          const at = asked.at(id);
-          if (at === undefined) return over("That link isn’t known. It works for 30 days after the deletion.");
-          if (Date.now() - at > ASKED_MS) return over("It didn’t start, so nothing was deleted. You can try again.");
-          if (view !== "running") show("unsure");
-        }
+        // That the servers don't know it says nothing about the account: it may be about to start,
+        // or have ended long ago. So this never says that nothing was deleted, and keeps the link.
+        if (res.status === 404 && !known) show(Date.now() - (asked.at(id) ?? 0) < ASKED_MS ? "unsure" : "unknown");
         const data = await res.json();
         if (mine !== following) return;
+        if (data.state) known = true;
+        else if (res.status !== 404 && !known) show("unsure");
         if (data.state === "running") show("running");
         if (data.state === "done") {
-          asked.clear();
+          asked.clear(id);
           const left = Array.isArray(data.left) ? data.left : [];
           $("[data-left]").hidden = left.length === 0;
           // `unsure`: nobody heard whether it was made. Its id is then the name it would have.
@@ -268,9 +265,15 @@
           return show("done");
         }
         if (data.state === "failed") return show("failed");
-        if (data.state === "not_begun") return over("It couldn’t be started, so nothing was deleted. You can try again.");
+        if (data.state === "not_begun") {
+          asked.clear(id);
+          address();
+          await load();
+          return notice("It couldn’t be started, so nothing was deleted. You can try again.", "error");
+        }
       } catch {
         // Asked again after the wait.
+        if (mine === following && !known) show("unsure");
       }
       await new Promise((resolve) => setTimeout(resolve, wait));
     }

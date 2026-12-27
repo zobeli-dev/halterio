@@ -97,7 +97,7 @@
     <!-- It couldn't be loaded -->
     <section class="acct-card" data-view="error" hidden>
       <h2>This couldn’t be loaded</h2>
-      <p class="muted">Nothing was deleted. Try again in a minute.</p>
+      <p class="muted">Try again in a minute.</p>
       <div class="acct-actions"><button class="pill glass" type="button" data-retry>Try again</button></div>
     </section>
 
@@ -146,7 +146,14 @@
     <!-- Nobody knows whether it started -->
     <section class="acct-card" data-view="unsure" hidden aria-busy="true">
       <h2>We can’t tell yet whether it started</h2>
-      <p class="muted">Halterio’s servers gave no clear answer. This page keeps asking them. If nothing has started after 20 minutes, nothing was deleted, and you can try again. You can also look later, in this browser, with <a href="#" data-status-link>this link</a>. If it stays unclear, write to <a href="mailto:support@halterio.com">support@halterio.com</a> with this number: <code data-id></code></p>
+      <p class="muted">Halterio’s servers gave no clear answer. This page keeps asking them, and you can come back to it with <a href="#" data-status-link>this link</a>. It can take 20 minutes until it’s clear. If it stays unclear, write to <a href="mailto:support@halterio.com">support@halterio.com</a> with this number: <code data-id></code></p>
+    </section>
+
+    <!-- Nobody can say what became of it -->
+    <section class="acct-card" data-view="unknown" hidden>
+      <h2>We can’t find this deletion</h2>
+      <p class="muted">Either it hasn’t started, or it ended more than 30 days ago. This page can’t tell which. To find out, write to <a href="mailto:support@halterio.com">support@halterio.com</a> from your account’s email address, with this number: <code data-id></code></p>
+      <div class="acct-actions"><a class="pill glass" href="/delete-account">Start again</a></div>
     </section>
 
     <!-- Under way -->

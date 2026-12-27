@@ -5,7 +5,7 @@
 
 use gpui::{AnyElement, Context, div, prelude::*, px};
 
-use super::{RemoteAccessPage, row_text};
+use super::{RemoteAccessPage, description};
 use crate::settings::widgets;
 use crate::theme::Theme;
 
@@ -24,13 +24,21 @@ impl RemoteAccessPage {
                 .mt(px(0.0))
                 .child(
                     widgets::card_row(theme, true)
-                        .child(row_text(
-                            theme,
-                            "Delete account",
-                            "Deletes your Halterio account and everything synced with it. \
-                             Sessions on this computer stay. It opens halterio.com, which says \
-                             what goes before anything happens.",
-                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(160.0))
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(widgets::row_title(theme, "Delete account"))
+                                .child(description(
+                                    theme,
+                                    "Deletes your Halterio account and everything synced with \
+                                     it. Sessions on this computer stay. It opens halterio.com, \
+                                     which says what goes before anything happens.",
+                                )),
+                        )
                         .child(
                             div().flex_none().child(
                                 widgets::text_action(

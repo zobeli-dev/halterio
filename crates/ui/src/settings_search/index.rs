@@ -320,6 +320,7 @@ pub(super) const SOURCES: &[(&str, Source)] = &[
     ("settings/remote_access.rs", Source::Page(Page::RemoteAccess)),
     ("settings/remote_access/hosts.rs", Source::Page(Page::RemoteAccess)),
     ("settings/remote_access/account_lock.rs", Source::Page(Page::RemoteAccess)),
+    ("settings/remote_access/delete_account.rs", Source::Page(Page::RemoteAccess)),
     ("settings/usage.rs", Source::Page(Page::Usage)),
     ("settings/skills.rs", Source::Page(Page::Skills)),
     // Settings → General: the shortcuts page draws it, with these cards.
