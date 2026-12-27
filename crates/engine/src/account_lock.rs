@@ -136,10 +136,11 @@ pub struct LockStatus {
     /// The edge listed a lock record this computer didn't take, and why.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<String>,
-    /// That record turns the lock off, and this computer keeps it on: the
-    /// device that signed it left the account before this computer read it,
-    /// or it isn't one this computer trusts. Only [`LockChange::ResetHere`]
-    /// gets this computer out of it, since the account's lock is off already.
+    /// That record turns the lock off, and names a device that isn't on the
+    /// account (any more), so this computer can't check it and keeps the lock
+    /// on. If the person did turn it off, only [`LockChange::ResetHere`] gets
+    /// this computer out of it. An "off" with a wrong signature, or by a
+    /// device this computer doesn't trust, is just [`Self::refused`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub off_refused: bool,
     /// Devices the lock approves (or, while off, that are listed).
@@ -519,7 +520,7 @@ impl AccountDevices {
                 .filter(|_| confirm.is_none())
                 .map(|r| r.describe().to_string()),
             off_refused: enabled
-                && state.refused.is_some()
+                && state.refused == Some(Refusal::UnknownSigner)
                 && state.offered.as_ref().is_some_and(|r| !r.enabled),
             devices: match approved {
                 Some(ids) => ids.len(),

@@ -610,7 +610,7 @@ async fn a_forged_lock_off_is_ignored() {
     let status = rig.directory.status.borrow().clone();
     assert!(status.enabled);
     assert!(status.refused.is_some());
-    assert!(status.off_refused);
+    assert!(!status.off_refused, "nothing suggests resetting the lock");
     assert_eq!(ids(&paired_devices(&rig.remote).await), ["pixel-9"]);
 
     // "Off" claiming to be this computer's, without its signature.

@@ -544,8 +544,9 @@ impl Account {
             if active_lock(&listing).is_some() {
                 return Err(failed("Account lock is already on."));
             }
-            let generation = listing.counters.generation + 1;
-            let seq = listing.counters.seq + 1;
+            let Some(LockCounters { generation, seq }) = listing.counters.next() else {
+                return Err(failed("Your account’s lock can’t be read. Try again later."));
+            };
             let mut live: Vec<&DirectoryEntry> =
                 listing.devices.iter().filter(|d| d.revoked_at.is_none()).collect();
             live.sort_by_key(|d| d.device_id != own);
@@ -897,6 +898,13 @@ mod tests {
         let mut l = listing(&[&mac, &phone], Some(&older));
         pin_listing(&mut pin, &mut l);
         assert_eq!(l.counters, counters(3, 6));
+
+        // Nothing is signed that the edge would refuse.
+        const LAST: u64 = (1 << 40) - 1;
+        assert_eq!(counters(3, 6).next(), Some(counters(4, 7)));
+        assert_eq!(counters(LAST - 1, 6).next(), Some(counters(LAST, 7)));
+        assert_eq!(counters(LAST, 6).next(), None);
+        assert_eq!(counters(3, u64::MAX).next(), None);
     }
 
     /// F3-4: a lock turned on by a device the phone didn't see while the

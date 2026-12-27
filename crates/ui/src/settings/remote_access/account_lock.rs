@@ -202,8 +202,7 @@ impl RemoteAccessPage {
         if let Some(code) = self.model.read(cx).recovery_code().map(str::to_string) {
             column = column.child(self.render_recovery_code(theme, &code, cx));
         }
-        // `OffElsewhere` says it on its card, with the way out.
-        if let Some(reason) = status.refused.as_ref().filter(|_| view != LockView::OffElsewhere) {
+        if let Some(reason) = &status.refused {
             column = column.child(widgets::warning_strip(
                 theme,
                 format!(

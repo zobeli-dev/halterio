@@ -41,8 +41,8 @@ pub struct LockStatus {
     pub has_recovery_code: bool,
     pub pending: Vec<PendingDevice>,
     pub refused: Option<String>,
-    /// The account lists the lock as off, but this computer can't check who
-    /// turned it off and keeps it on.
+    /// The account lists the lock as off, by a device that isn't on the
+    /// account any more: this computer can't check that and keeps it on.
     pub off_refused: bool,
     pub devices: usize,
     /// The other approved devices that can approve this one.
@@ -101,8 +101,8 @@ pub enum LockView {
     Confirm {
         lock: LockToConfirm,
     },
-    /// Off on the account, still on here: reset it here, or leave it. The
-    /// other ways to change the lock need it on for the account too.
+    /// Listed as off on the account, still on here: reset it here, or leave
+    /// it. The other ways to change the lock need it on for the account too.
     OffElsewhere,
     /// On, and this computer waits for an approval.
     Waiting {
@@ -246,10 +246,10 @@ pub const RESET_HERE_COPY: &str = "This computer forgets the account lock it has
 /// The card for a lock the account lists as off and this computer keeps on:
 /// its title and copy.
 pub const OFF_ELSEWHERE_COPY: (&str, &str) = (
-    "Turned off on your account, still on here",
-    "This computer can\u{2019}t check who turned account lock off. That happens when the device that \
-     did it has signed out since. If it was you, reset the lock on this computer. If it wasn\u{2019}t, \
-     leave it on and look through your devices.",
+    "Did you turn account lock off?",
+    "Your account lists it as off, by a device that isn\u{2019}t on your account any more, so this \
+     computer can\u{2019}t check it. Only if you turned it off yourself, reset it here too. If you \
+     didn\u{2019}t, leave it on: someone else may have tried to.",
 );
 
 /// "Pixel 9", "the device": a device's name for copy.

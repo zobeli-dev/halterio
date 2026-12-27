@@ -174,6 +174,18 @@ pub(crate) struct LockCounters {
     pub seq: u64,
 }
 
+impl LockCounters {
+    /// The edge takes no counter from here on (`MAX_COUNTER`,
+    /// `edge/src/account-lock.ts`).
+    const END: u64 = 1 << 40;
+
+    /// The next record's counters; `None` when the edge would refuse them.
+    pub fn next(self) -> Option<Self> {
+        let next = |n: u64| n.checked_add(1).filter(|n| *n < Self::END);
+        Some(Self { generation: next(self.generation)?, seq: next(self.seq)? })
+    }
+}
+
 pub(crate) fn seed(bytes: &[u8]) -> Result<[u8; 32], LinkError> {
     bytes.try_into().map_err(|_| LinkError::Failed {
         message: "a signing key seed is 32 bytes".into(),
