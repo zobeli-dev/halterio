@@ -66,6 +66,7 @@ export default defineConfig({
         bindings: {
           AUTH_MODE: "dev",
           WORKOS_CLIENT_ID: "test-only",
+          MAINTENANCE_KEY: "test-maintenance-key-0123456789abcdef",
           // Halterio's own account, for machines from before connections.
           BOAT_API_KEY: "test-boat-key",
           BOAT_API_BASE: "https://boat.test/api/v1",

@@ -53,6 +53,7 @@ import { appendUpdateRow, ensureUpdateLog, readUpdateRows } from "./update-log";
 import { SessionWatch, socketSession } from "./ended-sessions";
 import { AUTH_USER_HEADER, ROOM_KIND_HEADER, type Env } from "./env";
 import { readBody, readJsonBody } from "./http";
+import { RoomListing } from "./owned-rooms";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RETAIN_MS = RETAIN_DAYS * DAY_MS;
@@ -186,11 +187,13 @@ export class SessionRoom implements DurableObject {
   private docIdleTimer: ReturnType<typeof setTimeout> | undefined;
   private lastDocUse = 0;
   private readonly sessions: SessionWatch;
+  private readonly listing: RoomListing;
 
   constructor(ctx: DurableObjectState, env: Env) {
     this.ctx = ctx;
     this.env = env;
     this.sessions = new SessionWatch(ctx, env);
+    this.listing = new RoomListing(ctx, env, "session");
     ensureUpdateLog(ctx.storage.sql);
     ctx.storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
@@ -221,10 +224,19 @@ export class SessionRoom implements DurableObject {
     );
   }
 
+  /** Whose room this is, without a caller to go by: a chat's owner, or the
+   * person in the name of a workspace room (`ws4/{orgId}/{userId}`, and `ws3`
+   * before it). The oldest workspace rooms were shared by the workspace. */
+  private knownOwner(): string | undefined {
+    return this.getMeta("owner") ?? /^ws[34]\/[^/]+\/([^/]+)$/.exec(this.getMeta("chatId") ?? "")?.[1];
+  }
+
   // ── HTTP surface (only reachable through the authed Worker) ──────────────
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    const asked = await this.listing.route(request, url, () => this.knownOwner());
+    if (asked) return asked;
     const userId = request.headers.get(AUTH_USER_HEADER);
     if (!userId) return new Response("unauthenticated", { status: 401 });
     this.sessions.checkDue();
@@ -257,6 +269,7 @@ export class SessionRoom implements DurableObject {
     }
 
     const owner = this.getMeta("owner");
+    if (workspace || owner === userId) this.listing.note(userId);
     if (url.pathname === "/stats" && request.method === "GET") {
       // Observability: what this room holds and who's on it. Owner-gated like
       // every other read (org-membership-gated for workspace rooms).
@@ -331,6 +344,7 @@ export class SessionRoom implements DurableObject {
       if (!workspace) {
         if (!owner) this.setMeta("owner", userId);
         else if (owner !== userId) return json({ error: "forbidden" }, 403);
+        this.listing.note(userId);
       }
       const diff = await readJsonBody(request, MAX_REPAIR_BYTES);
       if (diff === undefined) return json({ error: "bad_request" }, 400);
@@ -553,6 +567,7 @@ export class SessionRoom implements DurableObject {
         return;
       }
     }
+    this.listing.note(state.userId);
     if (!this.getMeta("chatId") && message.roomId) this.setMeta("chatId", message.roomId);
 
     if (message.crdt === CrdtType.Loro) {

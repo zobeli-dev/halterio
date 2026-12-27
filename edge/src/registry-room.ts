@@ -30,6 +30,7 @@ import { approvedIds, parseLockRecord } from "./account-lock";
 import { approveDevice, revokeDevice, setLock, type LockOutcome } from "./account-lock-routes";
 import { ticketRoomRoute } from "./tickets";
 import { readBody, readJsonBody } from "./http";
+import { OwnedRooms, RoomListing, parseOwnedRoom } from "./owned-rooms";
 import { revokeSession } from "./workos";
 
 /** A row that exists and isn't a tombstone. */
@@ -125,6 +126,7 @@ export class RegistryRoom implements DurableObject {
   /** device → last presence beat (epoch ms). Memory-only. */
   private readonly presence = new Map<string, number>();
   private readonly sessions: SessionWatch;
+  private readonly listing: RoomListing;
   /** A round of [`tellWorkos`] is on its way. */
   private telling = false;
 
@@ -132,6 +134,7 @@ export class RegistryRoom implements DurableObject {
     this.ctx = ctx;
     this.env = env;
     this.sessions = new SessionWatch(ctx, env);
+    this.listing = new RoomListing(ctx, env, "registry");
     ctx.storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS rows (kind TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL, deleted INTEGER NOT NULL, del_hlc TEXT, fields TEXT NOT NULL, clocks TEXT NOT NULL, PRIMARY KEY (kind, id))"
     );
@@ -315,6 +318,8 @@ export class RegistryRoom implements DurableObject {
     if (url.pathname === "/account-devices" || url.pathname.startsWith("/account-devices/")) {
       return this.directoryRoute(request, url, userId);
     }
+    // The Worker names every other room of this class after its caller too.
+    this.listing.note(userId);
     if (url.pathname === "/devices-changed" && request.method === "POST") {
       const body = (await request.json()) as { devices?: unknown; lock?: unknown };
       const devices = Array.isArray(body.devices) ? body.devices : [];
@@ -604,6 +609,13 @@ export class RegistryRoom implements DurableObject {
       const body = (await readJsonBody(request, 2048)) as { sid?: unknown } | undefined;
       if (typeof body?.sid !== "string") return json({ error: "bad_request" }, 400);
       await this.endSignIns(directory, signIns, userId, [body.sid]);
+      return json({ ok: true });
+    }
+    // Internal too: one of this person's rooms puts itself on their list.
+    if (sub === "/rooms" && request.method === "POST") {
+      const room = parseOwnedRoom(await readJsonBody(request, 1024));
+      if (!room) return json({ error: "bad_request" }, 400);
+      new OwnedRooms(this.ctx.storage.sql).add(room);
       return json({ ok: true });
     }
     if (sub === "" && request.method === "GET") {

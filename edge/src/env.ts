@@ -99,6 +99,10 @@ export interface Env {
   /** ES256 JWK (JSON) pair for runner JWTs (secrets). */
   RUNNER_JWT_PRIVATE_KEY?: string;
   RUNNER_JWT_PUBLIC_KEY?: string;
+  /** Opens `POST /maintenance/rooms` to its bearer (owned-rooms.ts; secret, 32
+   * characters or more), for scripts/owned-rooms.mjs. Unset ⇒ 404. Set it for
+   * a sweep, then delete it. */
+  MAINTENANCE_KEY?: string;
   /** Outside calls to automations' webhooks (cloud/hooks.ts, H15/HB1):
    * `on` turns on `POST /hooks/{hookId}` and the registration routes.
    * Unset or anything else ⇒ every one of them answers 404. Off on every
