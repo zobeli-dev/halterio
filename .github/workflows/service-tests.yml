@@ -1,0 +1,164 @@
+name: Web, server and Android tests
+
+# What ui-tests.yml doesn't build: the edge, the vault, the web app, the
+# website and the Android app. Each job runs only when its part changed
+# (scripts/ci/changed-parts.sh). The iOS app needs a Mac and isn't here.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  # Main runs only to save the caches that PRs restore, as in ui-tests.yml.
+  push:
+    branches: [main]
+    paths:
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'apps/android/**/*.kts'
+      - 'apps/android/gradle/**'
+      - '.github/workflows/service-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: service-tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 5
+    outputs:
+      edge: ${{ steps.parts.outputs.edge }}
+      vault: ${{ steps.parts.outputs.vault }}
+      web: ${{ steps.parts.outputs.web }}
+      site: ${{ steps.parts.outputs.site }}
+      android: ${{ steps.parts.outputs.android }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # A pull request is checked out as its merge commit; its first parent
+          # is the base branch.
+          fetch-depth: 2
+      - id: parts
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            git diff --name-only HEAD^1 HEAD | scripts/ci/changed-parts.sh
+          else
+            scripts/ci/changed-parts.sh --all
+          fi
+
+  edge:
+    needs: changes
+    if: needs.changes.outputs.edge == 'true'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: edge
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: edge/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  vault:
+    needs: changes
+    if: needs.changes.outputs.vault == 'true'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: edge/vault
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: edge/vault/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: ../../scripts/ci/install-bun.sh
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun run typecheck:server
+      # The tests against a live rig skip themselves.
+      - run: bun run test
+      - run: bun run test:server
+      - run: bun run build
+
+  site:
+    needs: changes
+    if: needs.changes.outputs.site == 'true'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: ../scripts/ci/install-bun.sh
+      - run: bun test
+
+  android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    # A cold build compiles the Rust library three times: for the phone, for
+    # its bindings generator and for the unit tests.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/linux-ci
+        with:
+          rust-cache: android
+          save-rust-cache: 'true'
+      - name: Android target and cargo-ndk
+        run: |
+          rustup target add aarch64-linux-android
+          cargo ndk --version 2>/dev/null | grep -q ' 4\.1\.2$' || cargo install cargo-ndk --version 4.1.2 --locked
+      - name: Restore Gradle's downloads
+        id: gradle
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+          key: gradle-v1-${{ hashFiles('apps/android/**/*.kts', 'apps/android/gradle/**') }}
+          restore-keys: gradle-v1-
+      - name: Debug build and unit tests
+        working-directory: apps/android
+        run: |
+          # The runner image brings the SDK, an NDK and several JDKs.
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          ./gradlew --no-daemon --console=plain :app:assembleDebug :app:testDebugUnitTest
+      - name: Save Gradle's downloads
+        if: github.ref == 'refs/heads/main' && steps.gradle.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+          key: gradle-v1-${{ hashFiles('apps/android/**/*.kts', 'apps/android/gradle/**') }}

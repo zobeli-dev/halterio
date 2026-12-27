@@ -161,6 +161,13 @@ those suites don't depend on (`crates/ui`, mostly) or documentation skips the su
 dependency needs no change there. Keep integration tests out of `crates/ui/tests`: one
 of them makes CI compile the whole UI crate a second time.
 
+`.github/workflows/service-tests.yml` covers the rest: the edge, the vault, the web app,
+the website and the Android app, each in its own job. A job runs only when the pull
+request changes its part or a file its tests read (`scripts/ci/changed-parts.sh`). When a
+test starts reading a file outside its own folder, add that file there. The iOS app needs
+a Mac and has no pull-request CI: build it and run its tests yourself when you change
+`apps/ios` or `crates/mobile-link`.
+
 On Windows, don't use `cargo check --workspace --all-targets`. A few
 integration tests are Unix-only (`crates/engine/tests/adapter_chaos_live.rs`, for
 example) and are only built on Linux and macOS by CI. Use the package lists in
