@@ -1,5 +1,5 @@
 import { SessionWatch, socketSession, type SocketSession } from "./ended-sessions";
-import { AUTH_USER_HEADER, type Env } from "./env";
+import { AUTH_USER_HEADER, PREVIEW_PUBLISHER_HEADER, type Env } from "./env";
 import { RoomListing } from "./owned-rooms";
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -20,8 +20,6 @@ type Attachment = {
   session?: SocketSession;
 };
 
-/** Set by the Worker for runner bearers (stripped from every request first). */
-export const PREVIEW_PUBLISHER_HEADER = "x-halterio-preview-publisher";
 type Service = Record<string, string | number | boolean>;
 
 export function previewCatalog(value: unknown, device: string): Service[] | undefined {

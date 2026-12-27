@@ -1,6 +1,6 @@
 import type { Verified } from "./auth";
 import { signInOf } from "./ended-sessions";
-import { AUTH_USER_HEADER, ROOM_KIND_HEADER, RUNNER_ACCOUNT_HEADER, RUNNER_DEVICE_HEADER, SESSION_HEADER, type Env } from "./env";
+import { AUTH_USER_HEADER, SESSION_HEADER, callerHeaders, type Env } from "./env";
 
 /** Canonical chat identity comes from the authenticated route, never a
  * sender-supplied query. Also used by the workerd routing fixture. */
@@ -30,14 +30,9 @@ export function chatRoute(request: Request, env: Pick<Env, "CHAT_ROOMS">, auth: 
   }
   url.searchParams.set("chatId", chat);
   url.pathname = `/${route}`;
-  const headers = new Headers(request.headers);
-  headers.delete(ROOM_KIND_HEADER);
-  // Worker-controlled runner identity: never passed through from a caller,
-  // nor set here. A room only hears that a machine is behind it (`signInOf`).
-  headers.delete(RUNNER_DEVICE_HEADER);
-  headers.delete(RUNNER_ACCOUNT_HEADER);
-  headers.delete(SESSION_HEADER);
+  const headers = callerHeaders(request);
   headers.set(AUTH_USER_HEADER, auth.userId);
+  // The room only hears that a machine is behind it, not which.
   const signIn = signInOf(auth);
   if (signIn) headers.set(SESSION_HEADER, signIn);
   const room = env.CHAT_ROOMS.get(env.CHAT_ROOMS.idFromName(`chat2/${chat}`));

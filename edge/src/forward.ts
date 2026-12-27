@@ -5,7 +5,7 @@
  * is cleared from the inbound request before the verified values are set.
  */
 import type { Verified } from "./auth";
-import { AUTH_USER_HEADER, ROOM_KIND_HEADER, RUNNER_ACCOUNT_HEADER, RUNNER_DEVICE_HEADER, SESSION_HEADER } from "./env";
+import { AUTH_USER_HEADER, ROOM_KIND_HEADER, RUNNER_ACCOUNT_HEADER, RUNNER_DEVICE_HEADER, SESSION_HEADER, callerHeaders } from "./env";
 
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -28,18 +28,11 @@ export const forward = (
   // sees either.
   if (url.searchParams.has("token")) url.searchParams.delete("token");
   if (url.searchParams.has("ticket")) url.searchParams.delete("ticket");
-  const headers = new Headers(request.headers);
-  // room-kind is a Worker-controlled signal (the DO relaxes owner gating for
-  // workspace rooms): clear any inbound value so only the explicit set below —
-  // reached solely on workspace forwards, after the org-membership check —
-  // can assert it. Do not drop this line; passthrough would let a caller
-  // choose their own room kind.
-  headers.delete(ROOM_KIND_HEADER);
-  // Same discipline for the runner device: only a verified runner JWT sets
-  // it (RegistryRoom narrows such callers to the rows their device hosts).
-  headers.delete(RUNNER_DEVICE_HEADER);
-  headers.delete(RUNNER_ACCOUNT_HEADER);
-  headers.delete(SESSION_HEADER);
+  // Nothing a caller claims about itself gets through: only the sets below
+  // say which kind of room this is (a workspace one relaxes the owner's
+  // claim, and is reached solely after the org-membership check) and which
+  // machine is calling (RegistryRoom narrows it to the rows it hosts).
+  const headers = callerHeaders(request);
   headers.set(AUTH_USER_HEADER, auth.userId);
   if (auth.kind === "user" && auth.sessionId) headers.set(SESSION_HEADER, auth.sessionId);
   if (roomKind) headers.set(ROOM_KIND_HEADER, roomKind);
