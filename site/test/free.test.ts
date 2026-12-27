@@ -10,7 +10,7 @@ const ROOT = path.resolve(import.meta.dir, "..");
 const read = (file: string) => readFileSync(path.join(ROOT, file), "utf8");
 const inPublic = readdirSync(path.join(ROOT, "public")).map((f) => `public/${f}`);
 const PAGES = inPublic.filter((f) => f.endsWith(".html"));
-const TEXTS = [...PAGES, "public/llms.txt", "public/account.js", "public/app.js", "account.ts", "server.ts", "og/og.html", "og/og-wings.html"];
+const TEXTS = [...PAGES, "public/llms.txt", "public/account.js", "public/delete-account.js", "public/app.js", "account.ts", "delete-account.ts", "server.ts", "og/og.html", "og/og-wings.html"];
 
 const SELLING: RegExp[] = [
   /(?:[$€£]\s?\d|US\$|\bUSD\s?\d|\d\s?(?:¢|USD\b|dollars?\b))/i,

@@ -23,6 +23,7 @@ use crate::state::AppState;
 use crate::theme::Theme;
 
 mod account_lock;
+mod delete_account;
 mod hosts;
 pub use account_lock::LockConfirm;
 pub use hosts::{Attempt, NearbyHost};
@@ -2030,6 +2031,9 @@ impl Render for RemoteAccessPage {
         }
         if supported && has_host {
             column = column.child(div().mt(px(32.0)).child(self.render_activity(&theme, cx)));
+        }
+        if let Some(delete) = self.render_delete_account(&theme, cx) {
+            column = column.child(widgets::section(&theme, "Halterio account", delete));
         }
 
         let scrollbar = popover::rail(self, "remote-access-page-scrollbar", &theme, cx);

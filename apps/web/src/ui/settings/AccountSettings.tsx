@@ -1,6 +1,7 @@
 // Settings → Account: who is signed in, as a Halterio pass (name, email, workspace,
 // devices, the lock), then the cloud provider, the account's devices from the account
-// device directory, the account lock with any device waiting to join, and Sign out.
+// device directory, the account lock with any device waiting to join, Sign out, and where
+// to delete the account.
 //
 // The lock's cards and rules come from src/ui/account (LockCards.tsx, account-view.ts),
 // the one place they live, so a request reads the same here as over the conversation.
@@ -47,6 +48,7 @@ export function AccountSettings() {
         </section>
       ) : null}
       <SignOutGroup demo={demo} email={user?.email} signedIn={user !== undefined} />
+      {!demo && user ? <DeleteAccountGroup /> : null}
     </SettingsLayout>
   );
 }
@@ -292,6 +294,21 @@ function LockGroup({ lock, onEnable, onDisable }: { lock: AccountLockView; onEna
         Any device you sign in on joins your account at once, also the ones waiting now. Your computers still tell you when one joins.
       </Dialog>
     </>
+  );
+}
+
+// ───────────────────────────── delete account ─────────────────────────────
+
+/** On the website, the same for every app (docs/design/account-deletion.md): it asks what happens to Cloud machines, and for a fresh sign-in. */
+function DeleteAccountGroup() {
+  return (
+    <SettingsGroup>
+      <SettingsRow title="Delete account" description="Deletes your account and everything synced with it. It opens halterio.com, which says what goes before anything happens.">
+        <a className="btn btn-subtle btn-sm" href="https://halterio.com/delete-account" target="_blank" rel="noopener noreferrer">
+          Delete account…
+        </a>
+      </SettingsRow>
+    </SettingsGroup>
   );
 }
 

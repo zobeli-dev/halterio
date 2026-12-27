@@ -149,6 +149,7 @@ pub const ENTRIES: &[Entry] = &[
     row(Page::RemoteAccess, "Pair a phone or computer", "Show a QR code to scan, or a code to type on another computer.", &["pair", "qr", "phone", "iphone", "android"]),
     row(Page::RemoteAccess, "Connect to another computer", "Control another computer from this one.", &["pair", "remote", "host", "control"]),
     section(Page::RemoteAccess, "Devices", "Devices that can control this computer, paired or signed in.", &["revoke", "phones", "paired", "account"]),
+    row(Page::RemoteAccess, "Delete account", "Delete your Halterio account and everything synced with it.", &["remove", "close", "erase", "privacy", "data", "sign out"]),
     row(Page::RemoteAccess, "Allow older Halterio apps", "Run commands from Halterio apps that don’t sign them yet.", &["unsigned", "older apps", "signed commands", "security", "compatibility"]),
     // Cloud
     section(Page::Cloud, "Cloud provider", "The account your Cloud computers and sandboxes are made in, and who bills you for them.", &["connect", "api key", "sign in", "disconnect", "billing", "cost", "boat", "sprites", "fly.io", "freestyle", "railway", "daytona"]),
@@ -319,6 +320,7 @@ pub(super) const SOURCES: &[(&str, Source)] = &[
     ("settings/remote_access.rs", Source::Page(Page::RemoteAccess)),
     ("settings/remote_access/hosts.rs", Source::Page(Page::RemoteAccess)),
     ("settings/remote_access/account_lock.rs", Source::Page(Page::RemoteAccess)),
+    ("settings/remote_access/delete_account.rs", Source::Page(Page::RemoteAccess)),
     ("settings/usage.rs", Source::Page(Page::Usage)),
     ("settings/skills.rs", Source::Page(Page::Skills)),
     // Settings → General: the shortcuts page draws it, with these cards.

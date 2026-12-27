@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Delete your account · Halterio</title>
+  <meta name="description" content="How to delete your Halterio account, what is deleted with it, what stays, and how long it takes.">
+  <link rel="canonical" href="https://halterio.com/delete-account">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+  <meta name="theme-color" content="#0b0b0d">
+  <meta name="color-scheme" content="dark">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Halterio">
+  <meta property="og:url" content="https://halterio.com/delete-account">
+  <meta property="og:title" content="Delete your Halterio account">
+  <meta property="og:description" content="How to delete your Halterio account, what is deleted with it, what stays, and how long it takes.">
+  <meta property="og:image" content="https://halterio.com/og-wings.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Delete your Halterio account">
+  <meta name="twitter:description" content="How to delete your Halterio account, what is deleted with it, what stays, and how long it takes.">
+  <meta name="twitter:image" content="https://halterio.com/og-wings.jpg">
+  <link rel="icon" href="/favicon.ico" sizes="32x32">
+  <link rel="icon" href="/assets/halterio-tile.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/site.webmanifest">
+  <link rel="preload" href="/fonts/HankenGrotesk-Regular.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/HankenGrotesk-Medium.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/HankenGrotesk-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/base.css">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/pages.css">
+  <script>document.documentElement.classList.replace("no-js", "js")</script>
+</head>
+<body class="account-page page">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header is-scrolled">
+  <div class="bar">
+    <a class="brand" href="/" aria-label="Halterio home">
+      <img src="/assets/halterio-mark.svg" alt="" width="26" height="23">
+      Halterio<span class="beta-tag">Beta</span>
+    </a>
+    <nav class="nav" aria-label="Primary">
+      <a href="/#features">Features</a>
+      <a href="/agents">Agents</a>
+      <a href="/pricing">Pricing</a>
+      <a href="/#everywhere">Devices</a>
+      <a href="/faq">FAQ</a>
+    </nav>
+    <div class="nav-cta">
+      <a class="nav-app" href="https://app.halterio.com/">Web app<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M8 7h9v9"/></svg></a>
+      <a class="pill glass nav-download" href="/download"><span>Download</span></a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="page-hero account-hero" aria-labelledby="page-title">
+    <div class="dotfield" aria-hidden="true"></div>
+    <div class="page-copy">
+      <p class="page-eyebrow">Account</p>
+      <h1 id="page-title">Delete your account</h1>
+      <p class="lead">Your Halterio account, and everything Halterio’s servers keep for it. This can’t be undone.</p>
+    </div>
+  </section>
+
+  <div class="account column">
+    <p class="notice" role="status" data-notice hidden></p>
+
+    <noscript><p class="notice">This page needs JavaScript. You can also write to <a href="mailto:support@halterio.com">support@halterio.com</a> from your account’s email address, and we’ll delete it.</p></noscript>
+
+    <!-- Loading -->
+    <section class="acct-card" data-view="loading" aria-busy="true">
+      <p class="muted">Loading…</p>
+    </section>
+
+    <!-- Signed out -->
+    <div data-view="signed-out" hidden>
+      <section class="acct-card auth" aria-labelledby="signin-title">
+        <h2 id="signin-title">Sign in first</h2>
+        <p class="muted">Use the account you want to delete. Nothing is deleted yet: you’ll see what goes, and you’ll be asked once more.</p>
+        <div class="acct-actions">
+          <a class="pill primary" href="/auth/sign-in?next=/delete-account">Sign in</a>
+        </div>
+      </section>
+    </div>
+
+    <!-- Sign-in is off on this server, or this server can't delete accounts yet -->
+    <section class="acct-card" data-view="closed" hidden>
+      <h2>Write to us to delete it</h2>
+      <p class="muted">You can’t delete your account on this page yet. Write to <a href="mailto:support@halterio.com?subject=Delete%20my%20account">support@halterio.com</a> from your account’s email address, and we’ll delete it within 30 days.</p>
+    </section>
+
+    <!-- It couldn't be loaded -->
+    <section class="acct-card" data-view="error" hidden>
+      <h2>This couldn’t be loaded</h2>
+      <p class="muted">Try again in a minute.</p>
+      <div class="acct-actions"><button class="pill glass" type="button" data-retry>Try again</button></div>
+    </section>
+
+    <!-- What about the machines? -->
+    <form class="acct-card" data-view="choose" hidden>
+      <div class="acct-row">
+        <h2><span class="deleting">Deleting <span data-email></span></span></h2>
+      </div>
+      <div class="machines" data-machines hidden>
+        <p class="muted">You have machines on Halterio Cloud. Say what happens to each one. Work on a machine that isn’t pushed to your repository is lost when the machine is deleted.</p>
+        <div class="acct-actions" data-all hidden>
+          <button class="pill glass small" type="button" data-all-to="delete">Delete all</button>
+          <button class="pill glass small" type="button" data-all-to="keep">Keep all I can</button>
+        </div>
+        <div class="machine-list" data-machine-list></div>
+      </div>
+      <p class="muted" data-again>Next, you sign in once more, so that nobody else can do this for you. Then you’re asked one last time.</p>
+      <div class="acct-actions">
+        <button class="pill primary" type="submit" data-continue>Continue</button>
+        <a class="pill glass" href="/account">Keep my account</a>
+      </div>
+    </form>
+
+    <!-- The last question -->
+    <section class="acct-card" data-view="confirm" hidden aria-labelledby="confirm-title">
+      <h2 id="confirm-title">Delete this account for good?</h2>
+      <p class="muted"><b data-email></b> is signed out everywhere, and everything Halterio’s servers keep for it is deleted. It can’t be undone.</p>
+      <div data-summary hidden></div>
+      <div class="acct-actions">
+        <button class="pill danger" type="button" data-delete>Delete my account</button>
+        <a class="pill glass" href="/account">Keep my account</a>
+        <button class="pill glass" type="button" data-change hidden>Change machines</button>
+      </div>
+    </section>
+
+    <!-- Not at this moment -->
+    <section class="acct-card" data-view="wait" hidden>
+      <h2>It can’t start just now</h2>
+      <p class="muted" data-why></p>
+      <div class="acct-actions">
+        <button class="pill primary" type="button" data-retry>Try again</button>
+        <a class="pill glass" href="/account">Keep my account</a>
+      </div>
+    </section>
+
+    <!-- Nobody knows whether it started -->
+    <section class="acct-card" data-view="unsure" hidden aria-busy="true">
+      <h2>We can’t tell yet whether it started</h2>
+      <p class="muted">Halterio’s servers gave no clear answer. This page keeps asking them, and you can come back to it with <a href="#" data-status-link>this link</a>. It can take 20 minutes until it’s clear. If it stays unclear, write to <a href="mailto:support@halterio.com">support@halterio.com</a> with this number: <code data-id></code></p>
+    </section>
+
+    <!-- Nobody can say what became of it -->
+    <section class="acct-card" data-view="unknown" hidden>
+      <h2>We can’t find this deletion</h2>
+      <p class="muted">Either it hasn’t started, or it ended more than 30 days ago. This page can’t tell which. To find out, write to <a href="mailto:support@halterio.com">support@halterio.com</a> from your account’s email address, with this number: <code data-id></code></p>
+      <div class="acct-actions"><a class="pill glass" href="/delete-account">Start again</a></div>
+    </section>
+
+    <!-- Under way -->
+    <section class="acct-card" data-view="running" hidden aria-busy="true">
+      <h2>Your account is being deleted</h2>
+      <p class="muted">Every device is being signed out. The rest takes about a quarter of an hour, and longer if a cloud provider is slow to delete a machine. You can close this page: it goes on without you. To see how far it is, come back to <a href="#" data-status-link>this link</a>. Keep it to yourself: whoever has it can see that too, and which machines are left at your provider.</p>
+    </section>
+
+    <!-- Done -->
+    <section class="acct-card" data-view="done" hidden>
+      <h2>Your account is deleted</h2>
+      <p class="muted">Halterio’s servers don’t keep anything of it any more, apart from <a href="#stays" data-place>what is listed below</a>. The app still works on your computers without an account.</p>
+      <div data-left hidden>
+        <p class="muted">These machines may still be at your cloud provider. It didn’t let Halterio delete them, or they were made after you chose. They may cost you money: look for them there and delete them.</p>
+        <ul class="left-list" data-left-list></ul>
+      </div>
+    </section>
+
+    <!-- Failed -->
+    <section class="acct-card" data-view="failed" hidden>
+      <h2>It stopped before the end</h2>
+      <p class="muted">Part of your account may be deleted already. Write to <a href="mailto:support@halterio.com">support@halterio.com</a> with this number, and we’ll finish it: <code data-id></code></p>
+    </section>
+
+    <section class="acct-card" id="goes" aria-labelledby="goes-title">
+      <h2 id="goes-title">What is deleted</h2>
+      <ul class="facts">
+        <li><b>Your account</b>: your email address and name, your sign-ins, and the list of your devices.</li>
+        <li><b>What you synced</b>: sessions with their messages, tool output and changes, projects, and the sidebar.</li>
+        <li><b>Halterio Cloud</b>: your settings, and the keys and sign-ins kept for your cloud provider and GitHub. You choose what happens to each machine in your own account at a provider. Older machines that run on Halterio’s account are deleted.</li>
+        <li><b>Workspaces only you are in.</b> One with other people stays, with their data. If you were its only admin, whoever has been in it longest becomes one.</li>
+      </ul>
+    </section>
+
+    <section class="acct-card" id="stays" aria-labelledby="stays-title">
+      <h2 id="stays-title">What stays</h2>
+      <ul class="facts">
+        <li><b>What is on your own devices.</b> Computers and phones are signed out, but their sessions, projects and settings are still there. Delete them in the app, or remove the app.</li>
+        <li><b>What is at other services</b>: your code on GitHub, and the machines you keep. Your cloud provider goes on billing you for those. To take the Halterio app off your GitHub account, remove it in GitHub’s settings.</li>
+        <li><b>For up to 30 days</b>: copies our hosting provider keeps to recover from failures, and a record of the deletion with the numbers of your account and your machines.</li>
+        <li><b>For good</b>: a random number and two dates that say an account was deleted, so that nothing of it can come back. Your name and email address aren’t in it.</li>
+      </ul>
+    </section>
+  </div>
+</main>
+
+<footer class="site-footer account-foot">
+  <p class="column fine">Halterio is in public beta. <a href="/">halterio.com</a> · <a href="/pricing">Pricing</a> · <a href="/faq">FAQ</a> · <a href="/privacy">Privacy</a></p>
+</footer>
+
+<script src="/delete-account.js" defer></script>
+<script src="/app.js" defer></script>
+</body>
+</html>

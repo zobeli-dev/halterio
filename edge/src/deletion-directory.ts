@@ -19,10 +19,12 @@ export const askDirectory = async <T>(env: Rooms, userId: string, what: string, 
 };
 
 /** Ask for deletion `id` to be the one that may begin. The answer names the
- * one that is: another, when that came first, which may have `started`. */
-export const claimDeletion = (env: Rooms, userId: string, id: string): Promise<{ id: string; started?: true }> => askDirectory(env, userId, "claim", { id });
+ * one that is: another, when that came first, which may have `started`. No
+ * name: `id` was used before, and is no other deletion's any more. */
+export const claimDeletion = (env: Rooms, userId: string, id: string): Promise<{ id?: string; started?: true }> => askDirectory(env, userId, "claim", { id });
 
-/** `id` doesn't begin: from now on it can't. False: it already has. */
+/** `id` doesn't begin: from now on it can't, whoever asks. False: it already
+ * has. */
 export const dropClaim = async (env: Rooms, userId: string, id: string): Promise<boolean> => {
   const { started } = await askDirectory<{ started?: boolean }>(env, userId, "drop", { id });
   // A room that still runs the code from before doesn't say.

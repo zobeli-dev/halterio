@@ -4,7 +4,7 @@
 //   CANONICAL_HOST  www.<host> redirects here; other hosts are served with noindex
 //   EDGE            the release edge; /download/* and /install.sh redirect to it
 //   SESSION_SECRET, ACCOUNT_EDGE, WORKOS_CLIENT_ID, SITE_URL
-//                   sign-in (account.ts)
+//                   sign-in (account.ts, delete-account.ts)
 
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -198,6 +198,9 @@ async function serve(req: Request, file: string, status = 200, noindex = false):
 }
 
 Bun.serve({
+  // Longer than any answer of the edge may take (delete-account.ts): the default drops the
+  // connection after 10 s without a byte.
+  idleTimeout: 60,
   port: PORT,
   async fetch(req) {
     const url = new URL(req.url);

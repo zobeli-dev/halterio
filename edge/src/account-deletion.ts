@@ -1,10 +1,13 @@
 /**
  * Deleting an account: the routes (docs/design/account-deletion.md). Off (404)
- * unless the var ACCOUNT_DELETION is `on`.
+ * unless the var ACCOUNT_DELETION is `on`, but for the last: one that has
+ * begun goes on when it is switched off.
  *
  *   GET  /account/deletion       → {machines}: what to ask the person about
- *   POST /account/deletion       {confirm, code, codeVerifier, keep, delete}
- *                                → {id}: it has begun
+ *   POST /account/deletion       {confirm, code, codeVerifier, keep, delete,
+ *                                id?} → {id}: it has begun. The page names it
+ *                                beforehand, to ask about it even if it never
+ *                                hears this answer
  *   GET  /account/deletion/{id}  → {state: running|done|failed|not_begun,
  *                                left?}, for whoever has the id: by then no
  *                                sign-in works
@@ -46,9 +49,9 @@ const unavailable = (what: string, e: unknown): Response => {
 export const deletionStatusRoute = async (request: Request, env: Env, url: URL): Promise<Response | undefined> => {
   const [root, what, id, ...rest] = url.pathname.split("/").filter(Boolean);
   if (root !== "account" || what !== "deletion" || id === undefined) return undefined;
-  if (!enabled(env) || rest.length > 0 || request.method !== "GET" || !DELETION_ID_RE.test(id)) return json({ error: "not_found" }, 404);
+  if (!env.ACCOUNT_DELETE || rest.length > 0 || request.method !== "GET" || !DELETION_ID_RE.test(id)) return json({ error: "not_found" }, 404);
   try {
-    const { status, output } = await (await env.ACCOUNT_DELETE!.get(id)).status();
+    const { status, output } = await (await env.ACCOUNT_DELETE.get(id)).status();
     if (status === "unknown") return json({ error: "not_found" }, 404);
     if (status === "errored" || status === "terminated") return json({ state: "failed" });
     if (status !== "complete") return json({ state: "running" });
@@ -69,13 +72,12 @@ const cloudsOf = async (env: Env, auth: Verified): Promise<{ orgId: string; mach
   const { userId } = auth;
   if (!env.CLOUD_ACCOUNTS) return [];
   const apiKey = env.AUTH_MODE === "dev" ? undefined : env.WORKOS_API_KEY;
-  const orgs = new Set([
-    ...(auth.orgId ? [auth.orgId] : []),
-    ...(apiKey ? (await workspacesOf(apiKey, userId)).map((w) => w.orgId) : []),
-    ...(await workspacesSeen(env, userId)),
-    ...((await cloudIndexStub(env)?.orgsOf(userId)) ?? [])
-  ]);
-  return Promise.all([...orgs].map(async (orgId) => ({ orgId, machines: await cloudAccountStub(env, orgId, userId)!.leavingMachines({ orgId, userId }) })));
+  const names = new Map(apiKey ? (await workspacesOf(apiKey, userId)).map((w) => [w.orgId, w.name]) : []);
+  const orgs = new Set([...(auth.orgId ? [auth.orgId] : []), ...names.keys(), ...(await workspacesSeen(env, userId)), ...((await cloudIndexStub(env)?.orgsOf(userId)) ?? [])]);
+  const clouds = await Promise.all([...orgs].map(async (orgId) => ({ orgId, machines: await cloudAccountStub(env, orgId, userId)!.leavingMachines({ orgId, userId }) })));
+  // Each workspace may have a machine of the same name at the same provider.
+  if (clouds.filter((cloud) => cloud.machines.length > 0).length < 2) return clouds;
+  return clouds.map(({ orgId, machines }) => ({ orgId, machines: machines.map((m) => ({ ...m, workspace: names.get(orgId) ?? orgId })) }));
 };
 
 const ids = (value: unknown): string[] | undefined => {
@@ -104,11 +106,11 @@ export const deletionRoute = async (request: Request, env: Env, auth: Verified, 
   if (request.method === "GET") return cloudsOf(env, auth).then((clouds) => json({ machines: machinesIn(clouds) }), (e) => unavailable("listing the machines", e));
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
-  const body = ((await readJsonBody(request, MAX_BODY)) ?? {}) as { confirm?: unknown; code?: unknown; codeVerifier?: unknown; keep?: unknown; delete?: unknown };
+  const body = ((await readJsonBody(request, MAX_BODY)) ?? {}) as { confirm?: unknown; code?: unknown; codeVerifier?: unknown; keep?: unknown; delete?: unknown; id?: unknown };
   const [keep, remove] = [ids(body.keep), ids(body.delete)];
-  const { code, codeVerifier } = body;
+  const { code, codeVerifier, id = crypto.randomUUID() } = body;
   if (body.confirm !== CONFIRM) return json({ error: "bad_request", message: "Confirm that the account should be deleted." }, 400);
-  if (!keep || !remove || typeof code !== "string" || typeof codeVerifier !== "string") return json({ error: "bad_request" }, 400);
+  if (!keep || !remove || typeof code !== "string" || typeof codeVerifier !== "string" || typeof id !== "string" || !DELETION_ID_RE.test(id)) return json({ error: "bad_request" }, 400);
   // Each machine is somebody's decision: one that isn't in either list was
   // made after the page asked, and one to keep that isn't there any more is
   // being deleted already.
@@ -116,25 +118,25 @@ export const deletionRoute = async (request: Request, env: Env, auth: Verified, 
     machines.some((m) => m.replacing)
       ? json({ error: "busy", message: "A Cloud sandbox is moving to a machine of another size. Try again in a few minutes, or delete that sandbox first.", machines }, 409)
       : json({ error: "machines", message: "Say for each of your Cloud machines whether to delete or keep it.", machines }, 409);
-  const id = crypto.randomUUID();
   const { userId } = auth;
   /** What there is to call off unless it begins: the claim, with the Clouds
    * that may be held by it, and the work, once somebody asked for that. */
   const open: { clouds?: string[]; work?: true } = {};
+  const signInAgain = () => json({ error: "sign_in_again", message: "Sign in again to delete your account." }, 403);
   const begin = async (): Promise<Response> => {
     const clouds = await cloudsOf(env, auth);
     if (!answered(machinesIn(clouds), { keep, delete: remove })) return undecided(machinesIn(clouds));
-    if (!(await signedInAgain(env, auth, code, codeVerifier))) {
-      return json({ error: "sign_in_again", message: "Sign in again to delete your account." }, 403);
-    }
-    // One at a time, or two sets of answers would be true at once.
-    open.clouds = [];
+    if (!(await signedInAgain(env, auth, code, codeVerifier))) return signInAgain();
+    // One at a time, or two sets of answers would be true at once. Without an
+    // answer there is nothing to call off: the claim may be somebody else's,
+    // who asked under the same name, and one nobody uses ends by itself.
     const claimed = await claimDeletion(env, userId, id);
-    if (claimed.id !== id) {
-      open.clouds = undefined;
-      if (claimed.started) return json({ id: claimed.id }, 202);
-      return json({ error: "under_way", message: "Your account is being deleted from another page. If it isn’t in a quarter of an hour, try again." }, 409);
-    }
+    // Begun already, even if under this name: with the answers given then.
+    if (claimed.started) return json({ id: claimed.id }, 202);
+    // Each sign-in made for this has one name, and one try.
+    if (claimed.id === undefined) return signInAgain();
+    if (claimed.id !== id) return json({ error: "under_way", message: "Your account is being deleted from another page. If it isn’t in a quarter of an hour, try again." }, 409);
+    open.clouds = [];
     // Things may have moved meanwhile. Each Cloud checks the answers about
     // its machines and sticks to them in one go.
     const orgs = (open.clouds = clouds.map((cloud) => cloud.orgId));

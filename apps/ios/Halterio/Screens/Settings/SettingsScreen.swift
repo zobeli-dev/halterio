@@ -5,6 +5,7 @@ import SwiftUI
 struct SettingsScreen: View {
     @Environment(AppModel.self) private var app
     @Environment(AccountModel.self) private var account
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         TabRootScroll(heroHeight: 380) {
@@ -62,6 +63,15 @@ struct SettingsScreen: View {
                         Text(app.workspace.isDemo ? "Demo workspace" : account.isSignedIn ? "Account and paired computers" : "Paired computers")
                             .foregroundStyle(Palette.muted)
                     }
+                    Button { openURL(HalterioSite.privacy) } label: {
+                        SettingsRow {
+                            Text("Privacy policy")
+                            Spacer()
+                            Image(systemName: "arrow.up.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.faint)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens halterio.com")
                 }
             }
         }

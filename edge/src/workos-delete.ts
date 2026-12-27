@@ -17,6 +17,7 @@ interface Membership {
   readonly id: string;
   readonly user_id: string;
   readonly organization_id: string;
+  readonly organization_name?: string | null;
   readonly status: "active" | "inactive" | "pending";
   readonly role?: { readonly slug?: string };
   readonly roles?: readonly { readonly slug?: string }[];
@@ -80,15 +81,16 @@ const userGone = async (apiKey: string, userId: string): Promise<boolean> => (aw
 
 /** The workspaces `userId` is in, or invited to. None for a user who is
  * deleted already: the work was started over. */
-export const workspacesOf = async (apiKey: string, userId: string): Promise<LeavingWorkspace[]> => {
+export const workspacesOf = async (apiKey: string, userId: string): Promise<(LeavingWorkspace & { readonly name?: string })[]> => {
   const mine = await memberships(apiKey, { user_id: userId }).catch(async (e: unknown) => {
     if (isGone(e) && (await userGone(apiKey, userId))) return [];
     throw e;
   });
-  return [...new Set(mine.map((m) => m.organization_id))].map((orgId) => ({
-    orgId,
-    invited: mine.filter((m) => m.organization_id === orgId).every((m) => m.status === "pending")
-  }));
+  return [...new Set(mine.map((m) => m.organization_id))].map((orgId) => {
+    const here = mine.filter((m) => m.organization_id === orgId);
+    const name = here[0]?.organization_name;
+    return { orgId, invited: here.every((m) => m.status === "pending"), ...(name ? { name } : {}) };
+  });
 };
 
 /** Everybody in `orgId`, `userId` apart. Undefined: there is no such

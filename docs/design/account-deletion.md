@@ -2,7 +2,7 @@
 
 Decided 2026-12-27. Someone with a Halterio account can delete it, and everything Halterio's server
 keeps for them, without writing to anyone. Both app stores ask for this. It is built in steps (§6) and
-stays off (`ACCOUNT_DELETION` unset, so the routes answer 404) until it has been tried on staging:
+stays off (`ACCOUNT_DELETION` unset, so nobody can start one) until it has been tried on staging:
 **nothing deletes an account yet**.
 
 ## 1. What a person sees
@@ -20,8 +20,8 @@ stays off (`ACCOUNT_DELETION` unset, so the routes answer 404) until it has been
   go of the account there. A machine on Halterio's own account always goes. One that is being deleted
   already isn't asked about.
 - **Only what the person said to delete is deleted.** If a provider won't delete a machine, or one was
-  made after they had chosen, the rest goes on. The page then names what is left there, and what the
-  provider calls it. It also says where one **may** be: a machine that was being made when the provider
+  made after they had chosen, the rest goes on. The page then says what kind of machine is left where,
+  and what the provider calls it, not its name here: whoever has the page's link can see that. It also says where one **may** be: a machine that was being made when the provider
   stopped letting Halterio in, so that nobody knows whether it was (`unsure`).
 - The Halterio app on **GitHub** stays installed until the person removes it there. Halterio's access
   through it is deleted.
@@ -54,8 +54,7 @@ member who has been in it longest becomes one first. An invitation nobody accept
 
 What stays: the mark that the account is deleted (a random id and two dates, in a room named after a
 hash of the user's id), for good, so that nothing of it can come back; the parameters and answers of
-the work, which hold the ids of the user, their workspaces and rooms, and the names of machines that are
-left at a provider, for a month; and what Cloudflare can restore of a room's storage, for up to 30 days.
+the work, which hold the ids of the user, their workspaces, rooms and machines, for a month; and what Cloudflare can restore of a room's storage, for up to 30 days.
 
 ## 3. The list of rooms
 
@@ -108,7 +107,11 @@ before deleting is turned on there.
 sign-in, never a machine's token:
 
 - `GET /account/deletion`: the Cloud machines to ask about. If any workspace's can't be listed, 503.
-- `POST /account/deletion` `{confirm: "delete my account", keep, delete, code, codeVerifier}` starts it.
+  Each comes with what its provider calls it, and with its workspace if there are machines in more than
+  one: two may have the same name here.
+- `POST /account/deletion` `{confirm: "delete my account", keep, delete, code, codeVerifier, id}` starts it.
+  The page makes up the `id`, one for each sign-in made for this, so it can ask how it went even if it
+  never hears the answer.
   Every machine must be in one of the two lists, and every one to keep must still be there; otherwise
   409 with the machines there are now. `code` and `codeVerifier` are what a WorkOS sign-in with
   `max_age=0` came back with a moment ago. The edge trades the code in itself. It must be
@@ -126,9 +129,24 @@ sign-in, never a machine's token:
   go. Starting the work can fail and still have started it, so dropping the claim says whether the
   deletion has begun: then the Clouds stay held, and the answer is its id as usual. If the directory
   can't be asked, they stay held too, and the person is told that it isn't clear yet (503 `unsure`).
+
+  **An `id` gets the claim once, ever.** The work of a deletion that was called off can still turn up,
+  much later, with the answers it was given. If its `id` had the claim again by then, it would begin in
+  the new one's place and could delete a machine the person has since chosen to keep. So the directory
+  room remembers each `id` that had the claim, until it is emptied, and one that comes back is a 403
+  `sign_in_again`. A second request under the `id` of one that is under way changes nothing about it: it
+  only calls off a claim it was given itself, and once the deletion has begun, it gets its `id`.
+- The website stands in between ([delete-account.ts](../../site/delete-account.ts)). It keeps the unspent
+  code in an encrypted cookie, for the person who was signed in when they asked and with the `id`. The
+  page sends back whom it shows and that `id`. If somebody else has signed in since, or the same person
+  has confirmed again, nothing is asked of the edge: a tab that was left open deletes nobody.
 - `GET /account/deletion/{id}`: `running`, `done` (with `left`, machines a provider wouldn't delete),
   `failed`, or `not_begun` when the claim was over before the work got to it and nothing was deleted, for
-  whoever has the random id that starting it answered. No sign-in works by then.
+  whoever has the random id that starting it answered. No sign-in works by then. It answers with
+  `ACCOUNT_DELETION` off too, since what has begun goes on. **A 404 says nothing about the account**: the
+  work may not be there yet, or it ended over 30 days ago. Only `not_begun` means that nothing was
+  deleted, and only then does the page say so. The page has the `id` in its address from before it asks,
+  so a reload at any moment leads back to it.
 
 **The work** is a Workflow, [deletion-workflow.ts](../../edge/src/deletion-workflow.ts), so it survives
 restarts, and each step can run again:

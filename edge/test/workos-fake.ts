@@ -1,6 +1,6 @@
 import { expect, vi } from "vitest";
 
-export interface Member { id: string; user_id: string; organization_id: string; status: string; role?: { slug: string }; created_at?: string }
+export interface Member { id: string; user_id: string; organization_id: string; organization_name?: string; status: string; role?: { slug: string }; created_at?: string }
 /** `signedInAt`: when whoever has a code last proved who they are, in ms
  * (unless it is now); null: WorkOS doesn't say. `gone`: deleted users. */
 export interface World { members: Member[]; codes?: Record<string, string>; signedInAt?: number | null; invitations?: { id: string; organization_id: string; state: string }[]; gone?: string[] }

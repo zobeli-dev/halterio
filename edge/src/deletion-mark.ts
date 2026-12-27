@@ -63,27 +63,35 @@ export class DeletionMark {
 
 /** Which deletion may begin, while none has: one at a time, for
  * [`CLAIM_MS`]. The Clouds hold to the answers of that one only
- * (cloud/leaving.ts), and only it can become the mark. */
+ * (cloud/leaving.ts), and only it can become the mark.
+ *
+ * An id has it once, ever. The work of a deletion that was called off can
+ * still turn up much later, and would go by the answers it was given: with its
+ * id in use again, it would begin in the place of the new one. So the ids stay
+ * here, with `until` 0 once their time is over, until the room is emptied. */
 class DeletionClaim {
   constructor(private readonly sql: MarkSql) {
     sql.exec("CREATE TABLE IF NOT EXISTS deletion_claim (id TEXT PRIMARY KEY, until INTEGER NOT NULL)");
   }
 
-  /** One whose time is over is forgotten here, so it is over for good. */
+  /** One whose time is over loses it here, so it is over for good. */
   get(now: number): string | undefined {
-    this.sql.exec("DELETE FROM deletion_claim WHERE until <= ?", now);
-    return [...this.sql.exec<{ id: string }>("SELECT id FROM deletion_claim LIMIT 1")][0]?.id;
+    this.sql.exec("UPDATE deletion_claim SET until = 0 WHERE until > 0 AND until <= ?", now);
+    return [...this.sql.exec<{ id: string }>("SELECT id FROM deletion_claim WHERE until > 0 LIMIT 1")][0]?.id;
   }
 
-  /** The one that has it: `id`, unless another does. */
-  take(id: string, now: number): string {
+  /** The one that has it: `id`, unless another does. Undefined: `id` had it
+   * before, or has it already for somebody else who asked. */
+  take(id: string, now: number): string | undefined {
     const known = this.get(now);
-    if (known === undefined) this.sql.exec("INSERT INTO deletion_claim (id, until) VALUES (?, ?)", id, now + CLAIM_MS);
-    return known ?? id;
+    if (known !== undefined && known !== id) return known;
+    if ([...this.sql.exec("SELECT 1 FROM deletion_claim WHERE id = ?", id)].length > 0) return undefined;
+    this.sql.exec("INSERT INTO deletion_claim (id, until) VALUES (?, ?)", id, now + CLAIM_MS);
+    return id;
   }
 
   drop(id: string): void {
-    this.sql.exec("DELETE FROM deletion_claim WHERE id = ?", id);
+    this.sql.exec("UPDATE deletion_claim SET until = 0 WHERE id = ?", id);
   }
 }
 

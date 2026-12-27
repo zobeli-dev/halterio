@@ -99,13 +99,26 @@ describe("the Cloud of someone who deletes their account", () => {
     const [u, other] = [newUser(), newUser()];
     const mine = await readySession(u);
     await readySession(other);
-    expect(await machines(u)).toEqual([{ id: mine.deviceId, kind: "session", name: "Cloud chat on acme/app", provider: "Boat", running: true, keepable: true }]);
+    expect(await machines(u)).toEqual([{ id: mine.deviceId, kind: "session", name: "Cloud chat on acme/app", provider: "Boat", providerId: mine.sandboxId, running: true, keepable: true }]);
     for (const choice of [{}, { keep: ["another"] }, { keep: [mine.deviceId], delete: [mine.deviceId] }, { keep: ["gone-already"], delete: [mine.deviceId] }]) {
       const res = await start(u, choice);
       expect(res.status).toBe(409);
       expect(await res.json()).toMatchObject({ error: "machines", machines: [{ id: mine.deviceId }] });
     }
     expect((await call("GET", "/account/devices", userBearer(u))).status).toBe(200);
+  });
+
+  it("says which workspace each machine is in, for someone with some in two", async () => {
+    const one = newUser();
+    const two = { ...one, orgId: "org2" };
+    const made = [];
+    for (const u of [one, two]) {
+      await connectBoat(u);
+      made.push({ ...(await sandbox(u, true)), workspace: u.orgId });
+    }
+    const asked = await machines(one);
+    expect(new Set(asked.map((m) => m.name)).size).toBe(1);
+    expect(asked.map(({ id, providerId, workspace }) => ({ id, sandboxId: providerId, workspace })).sort((a, b) => a.workspace!.localeCompare(b.workspace!))).toEqual(made);
   });
 
   it("deletes a machine at its provider, then all that is kept of it", async () => {
@@ -452,7 +465,7 @@ describe("the Cloud of someone who deletes their account", () => {
     await connectBoat(u);
     const [theirs, late] = [await sandbox(u, true), await sandbox(u, true)];
     expect(await work(u, { keep: [theirs.id], delete: [] })).toEqual({
-      left: [{ name: expect.stringContaining("Cloud sandbox"), provider: "Boat", id: late.sandboxId }]
+      left: [{ name: "Cloud sandbox", provider: "Boat", id: late.sandboxId }]
     });
     for (const machine of [theirs, late]) expect((await atBoat(machine.sandboxId)).deleted).toBe(false);
     expect(await kept(u)).toEqual({ account: 0, index: 0 });
@@ -465,7 +478,7 @@ describe("the Cloud of someone who deletes their account", () => {
     await boatControl("__account", { account: u.userId, revoked: [boatKey(u)] });
     expect(await done(await start(u, { delete: [mine.deviceId] }))).toEqual({
       state: "done",
-      left: [{ name: "Cloud chat on acme/app", provider: "Boat", id: mine.sandboxId }]
+      left: [{ name: "Cloud chat", provider: "Boat", id: mine.sandboxId }]
     });
     expect(await kept(u)).toEqual({ account: 0, index: 0 });
   });
@@ -477,7 +490,7 @@ describe("the Cloud of someone who deletes their account", () => {
     await boatControl("__fail", { sandboxId: mine.sandboxId, op: "delete", status: 403, code: "api_key_action_forbidden", action: "sandbox.delete-own", times: 50 });
     expect(await done(await start(u, { delete: [mine.deviceId] }))).toEqual({
       state: "done",
-      left: [{ name: "Cloud chat on acme/app", provider: "Boat", id: mine.sandboxId }]
+      left: [{ name: "Cloud chat", provider: "Boat", id: mine.sandboxId }]
     });
   });
 });

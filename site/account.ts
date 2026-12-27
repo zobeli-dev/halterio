@@ -6,7 +6,7 @@
 // cookie. Every account call goes through this server, which refreshes the access token
 // when it is about to expire.
 //
-//   GET  /auth/sign-in?next=/account   → WorkOS AuthKit
+//   GET  /auth/sign-in?next=/account   → WorkOS AuthKit (`for=delete`: delete-account.ts)
 //   GET  /auth/callback                → exchange, pick the workspace, → next
 //   POST /auth/sign-out                → clear the cookie, → /
 //   GET  /api/account                  who is signed in and their workspace
@@ -18,6 +18,8 @@
 //   WORKOS_CLIENT_ID  the AuthKit client of that edge's WorkOS environment
 //   WORKOS_API_BASE   AuthKit's origin (default https://api.workos.com; tests use a fake)
 //   SITE_URL          this site's public origin (default https://halterio.com)
+
+import { handleDeleteAccount, keepConfirmation } from "./delete-account";
 
 export interface AccountConfig {
   readonly edge: string;
@@ -41,7 +43,7 @@ export const accountConfig = (env: Record<string, string | undefined>, port: num
 
 // ---------- session cookie ----------
 
-interface Session {
+export interface Session {
   readonly user: { readonly id: string; readonly email: string; readonly name?: string };
   readonly org?: { readonly id: string; readonly name: string };
   readonly accessToken: string;
@@ -56,6 +58,8 @@ interface PendingSignIn {
   readonly verifier: string;
   readonly next: string;
   readonly at: number;
+  /** Made to delete this person's account: its code goes there unspent (delete-account.ts). */
+  readonly deleting?: string;
 }
 
 const SESSION_DAYS = 30;
@@ -101,17 +105,18 @@ export const unseal = async <T>(secret: string, purpose: string, sealed: string 
   }
 };
 
-const cookieNames = (config: AccountConfig) => {
+export const cookieNames = (config: AccountConfig) => {
   // __Host- needs Secure, which plain-http localhost can't set.
   const secure = config.siteUrl.startsWith("https://");
   return {
     secure,
     session: secure ? "__Host-halterio_session" : "halterio_session",
     pending: secure ? "__Host-halterio_signin" : "halterio_signin",
+    confirmed: secure ? "__Host-halterio_delete" : "halterio_delete",
   };
 };
 
-const readCookie = (request: Request, name: string): string | undefined => {
+export const readCookie = (request: Request, name: string): string | undefined => {
   for (const part of (request.headers.get("cookie") ?? "").split(";")) {
     const eq = part.indexOf("=");
     if (eq > 0 && part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim();
@@ -119,10 +124,10 @@ const readCookie = (request: Request, name: string): string | undefined => {
   return undefined;
 };
 
-const setCookie = (config: AccountConfig, name: string, value: string, maxAgeS: number): string =>
+export const setCookie = (config: AccountConfig, name: string, value: string, maxAgeS: number): string =>
   `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeS}${cookieNames(config).secure ? "; Secure" : ""}`;
 
-const clearCookie = (config: AccountConfig, name: string): string => setCookie(config, name, "", 0);
+export const clearCookie = (config: AccountConfig, name: string): string => setCookie(config, name, "", 0);
 
 const readSession = async (config: AccountConfig, request: Request): Promise<Session | undefined> => {
   if (!config.secret) return undefined;
@@ -143,24 +148,27 @@ const sessionCookies = async (config: AccountConfig, session: Session): Promise<
   ];
 };
 
-const clearSession = (config: AccountConfig): string[] => [
+export const clearSession = (config: AccountConfig): string[] => [
   clearCookie(config, cookieNames(config).session),
+  clearCookie(config, cookieNames(config).confirmed),
   clearCookie(config, HINT).replace("; HttpOnly", ""),
 ];
 
 // ---------- the edge ----------
 
-class EdgeError extends Error {
+export class EdgeError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
     message: string,
+    /** All that the edge said. */
+    readonly body: Record<string, unknown> = {},
   ) {
     super(message);
   }
 }
 
-const edgeCall = async <T>(config: AccountConfig, method: string, path: string, opts: { token?: string; body?: unknown } = {}): Promise<T> => {
+export const edgeCall = async <T>(config: AccountConfig, method: string, path: string, opts: { token?: string; body?: unknown; timeoutMs?: number } = {}): Promise<T> => {
   let response: Response;
   try {
     response = await fetch(`${config.edge}${path}`, {
@@ -170,7 +178,7 @@ const edgeCall = async <T>(config: AccountConfig, method: string, path: string, 
         ...(opts.body !== undefined ? { "content-type": "application/json" } : {}),
       },
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000),
     });
   } catch (err) {
     console.error(`edge ${method} ${path}: ${err}`);
@@ -184,10 +192,10 @@ const edgeCall = async <T>(config: AccountConfig, method: string, path: string, 
     parsed = {};
   }
   if (!response.ok) {
-    const body = (parsed ?? {}) as { error?: unknown; message?: unknown };
+    const body = (parsed ?? {}) as Record<string, unknown>;
     const code = typeof body.error === "string" ? body.error : "error";
     const message = typeof body.message === "string" ? body.message : typeof body.error === "string" ? body.error : `The server answered ${response.status}.`;
-    throw new EdgeError(response.status, code, message);
+    throw new EdgeError(response.status, code, message, body);
   }
   return parsed as T;
 };
@@ -232,7 +240,7 @@ const fresh = async (config: AccountConfig, session: Session): Promise<{ session
 
 const SECURITY = { "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "strict-origin-when-cross-origin" };
 
-const json = (value: unknown, status = 200, cookies: string[] = []): Response => {
+export const json = (value: unknown, status = 200, cookies: string[] = []): Response => {
   const headers = new Headers({ "content-type": "application/json; charset=utf-8", ...SECURITY });
   for (const c of cookies) headers.append("set-cookie", c);
   return new Response(JSON.stringify(value), { status, headers });
@@ -244,7 +252,7 @@ const redirect = (location: string, cookies: string[] = [], status = 303): Respo
   return new Response(null, { status, headers });
 };
 
-const errorJson = (err: unknown, cookies: string[] = []): Response => {
+export const errorJson = (err: unknown, cookies: string[] = []): Response => {
   if (err instanceof EdgeError) {
     const status = err.status >= 500 ? 502 : err.status;
     return json({ error: err.code, message: err.message }, status, cookies);
@@ -260,15 +268,15 @@ const sameOrigin = (config: AccountConfig, request: Request): boolean => {
   return request.headers.get("sec-fetch-site") === "same-origin";
 };
 
-/** A path on this site to return to after sign-in: `/account` and its query only. */
+/** A path on this site to return to after sign-in: the account's pages and their query only. */
 const safeNext = (value: string | null): string => {
-  if (!value || !/^\/account(\?[\w=&%.-]*)?$/.test(value)) return "/account";
+  if (!value || !/^\/(delete-)?account(\?[\w=&%.-]*)?$/.test(value)) return "/account";
   return value;
 };
 
-const readBody = async (request: Request): Promise<Record<string, unknown> | undefined> => {
+export const readBody = async (request: Request, max = 2048): Promise<Record<string, unknown> | undefined> => {
   const text = await request.text();
-  if (text.length > 2048) return undefined;
+  if (text.length > max) return undefined;
   try {
     const body = JSON.parse(text) as unknown;
     return typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : undefined;
@@ -293,7 +301,16 @@ export const handleAccount = async (request: Request, url: URL, config: AccountC
   const secret = config.secret;
 
   if (path === "/auth/sign-in" && request.method === "GET") {
-    const pending: PendingSignIn = { state: randomId(24), verifier: randomId(32), next: safeNext(url.searchParams.get("next")), at: Date.now() };
+    const toDelete = url.searchParams.get("for") === "delete";
+    // Whoever the page showed. Nobody: they sign in, and see it first.
+    const who = toDelete ? (await readSession(config, request))?.user : undefined;
+    const pending: PendingSignIn = {
+      state: randomId(24),
+      verifier: randomId(32),
+      next: toDelete ? "/delete-account" : safeNext(url.searchParams.get("next")),
+      at: Date.now(),
+      ...(who ? { deleting: who.id } : {}),
+    };
     const authorize = new URL(`${config.workosBase}/user_management/authorize`);
     authorize.search = new URLSearchParams({
       response_type: "code",
@@ -304,6 +321,8 @@ export const handleAccount = async (request: Request, url: URL, config: AccountC
       code_challenge: await pkceChallenge(pending.verifier),
       code_challenge_method: "S256",
       ...(url.searchParams.get("screen") === "sign-up" ? { screen_hint: "sign-up" } : {}),
+      // Asks for the password or code again, however recent the last sign-in, but not for whom.
+      ...(who ? { max_age: "0", login_hint: who.email } : {}),
     }).toString();
     return redirect(authorize.toString(), [setCookie(config, names.pending, await seal(secret, "pending", pending), PENDING_MS / 1000)], 302);
   }
@@ -313,11 +332,13 @@ export const handleAccount = async (request: Request, url: URL, config: AccountC
     const clear = clearCookie(config, names.pending);
     const code = url.searchParams.get("code");
     const state = url.searchParams.get("state");
-    if (!pending?.verifier || Date.now() - pending.at > PENDING_MS) return redirect("/account?error=expired", [clear]);
+    const failed = (error: string, cookies: string[]) => redirect(`${(pending?.next ?? "/account").split("?")[0]}?error=${error}`, cookies);
+    if (!pending?.verifier || Date.now() - pending.at > PENDING_MS) return failed("expired", [clear]);
     // Another tab started a sign-in since, or this link isn't ours: the
     // sign-in that is under way goes on.
-    if (!state || state !== pending.state) return redirect("/account?error=expired", []);
-    if (!code || url.searchParams.get("error")) return redirect("/account?error=denied", [clear]);
+    if (!state || state !== pending.state) return failed("expired", []);
+    if (!code || url.searchParams.get("error")) return failed("denied", [clear]);
+    if (pending.deleting) return redirect("/delete-account?step=confirm", [clear, await keepConfirmation(config, secret, { code, verifier: pending.verifier, user: pending.deleting })]);
     try {
       const signedIn = await edgeCall<{ user: { id: string; email: string; firstName: string | null; lastName: string | null } } & Tokens>(
         config,
@@ -338,11 +359,12 @@ export const handleAccount = async (request: Request, url: URL, config: AccountC
         const only = orgs[0]!;
         session = { ...session, ...(await scopedTokens(config, session.refreshToken, only.organizationId)), org: { id: only.organizationId, name: only.name } };
       }
-      return redirect(pending.next, [clear, ...(await sessionCookies(config, session))]);
+      // One made to delete an account was for whoever was signed in before.
+      return redirect(pending.next, [clear, clearCookie(config, names.confirmed), ...(await sessionCookies(config, session))]);
     } catch (err) {
       // Not the message: it is the sign-in service's, about somebody's sign-in.
       console.error(`sign-in failed: ${err instanceof EdgeError ? `HTTP ${err.status}` : err instanceof Error ? err.name : "unknown"}`);
-      return redirect("/account?error=signin", [clear]);
+      return failed("signin", [clear]);
     }
   }
 
@@ -350,6 +372,17 @@ export const handleAccount = async (request: Request, url: URL, config: AccountC
     if (!sameOrigin(config, request)) return json({ error: "forbidden", message: "Cross-site request." }, 403);
     return redirect("/", clearSession(config));
   }
+
+  const deletion = await handleDeleteAccount(request, path, config, secret, {
+    sameOrigin: () => sameOrigin(config, request),
+    session: async () => {
+      const stored = await readSession(config, request);
+      if (!stored) return undefined;
+      const { session, changed } = await fresh(config, stored);
+      return { session, cookies: changed ? await sessionCookies(config, session) : [] };
+    },
+  });
+  if (deletion) return deletion;
 
   if (path !== "/api/account" && path !== "/api/workspace") return json({ error: "not_found", message: "Not found." }, 404);
   if (path === "/api/account" ? request.method !== "GET" : request.method !== "POST") {
