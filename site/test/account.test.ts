@@ -94,6 +94,22 @@ describe("account", () => {
     expect((await b.account()).signedIn).toBe(false);
   });
 
+  test("a sign-in finishes only in the browser that started it (PKCE)", async () => {
+    const mine = new Browser();
+    const start = await mine.go("/auth/sign-in");
+    const authorize = new URL(start.headers.get("location")!);
+    expect(authorize.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(authorize.searchParams.get("code_challenge")).toMatch(/^[\w-]{43}$/);
+    const code = new URL((await fetch(authorize, { redirect: "manual" })).headers.get("location")!).searchParams.get("code");
+
+    // The code is stolen: another browser puts it into a sign-in of its own.
+    const theirs = new Browser();
+    const state = new URL((await theirs.go("/auth/sign-in")).headers.get("location")!).searchParams.get("state");
+    const stolen = await theirs.go(`/auth/callback?code=${code}&state=${state}`);
+    expect(stolen.headers.get("location")).toBe("/account?error=signin");
+    expect((await theirs.account()).signedIn).toBe(false);
+  });
+
   test("only this site's pages may post", async () => {
     const b = new Browser();
     await b.signIn();
