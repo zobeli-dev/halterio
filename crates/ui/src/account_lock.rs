@@ -41,6 +41,9 @@ pub struct LockStatus {
     pub has_recovery_code: bool,
     pub pending: Vec<PendingDevice>,
     pub refused: Option<String>,
+    /// The account lists the lock as off, by a device that isn't on the
+    /// account any more: this computer can't check that and keeps it on.
+    pub off_refused: bool,
     pub devices: usize,
     /// The other approved devices that can approve this one.
     pub approvers: Vec<ApproverDevice>,
@@ -98,6 +101,9 @@ pub enum LockView {
     Confirm {
         lock: LockToConfirm,
     },
+    /// Listed as off on the account, still on here: reset it here, or leave
+    /// it. The other ways to change the lock need it on for the account too.
+    OffElsewhere,
     /// On, and this computer waits for an approval.
     Waiting {
         code: String,
@@ -118,6 +124,9 @@ pub fn lock_view(status: Option<&LockStatus>) -> LockView {
         }
         return LockView::Off;
     }
+    if status.off_refused {
+        return LockView::OffElsewhere;
+    }
     if !status.approved {
         return LockView::Waiting {
             code: status.join_code.clone().unwrap_or_default(),
@@ -132,7 +141,7 @@ pub fn lock_view(status: Option<&LockStatus>) -> LockView {
 /// lock waits to be accepted. Settings puts it first then.
 pub fn needs_attention(view: &LockView) -> bool {
     match view {
-        LockView::Waiting { .. } | LockView::Confirm { .. } => true,
+        LockView::Waiting { .. } | LockView::Confirm { .. } | LockView::OffElsewhere => true,
         LockView::On { pending } => !pending.is_empty(),
         LockView::Hidden | LockView::Off => false,
     }
@@ -233,6 +242,15 @@ pub fn turn_on_copy(devices: &[PendingDevice]) -> String {
 pub const RESET_HERE_COPY: &str = "This computer forgets the account lock it has and goes back to \
      trusting every device of your account, as with the lock off. The lock your account lists comes \
      back here only once you accept it. Your other devices don\u{2019}t change.";
+
+/// The card for a lock the account lists as off and this computer keeps on:
+/// its title and copy.
+pub const OFF_ELSEWHERE_COPY: (&str, &str) = (
+    "Did you turn account lock off?",
+    "Your account lists it as off, but this computer can\u{2019}t verify the device that did it: it \
+     may have left your account. Only if you turned it off yourself, reset it here too. If you \
+     didn\u{2019}t, leave it on: someone else may have tried to.",
+);
 
 /// "Pixel 9", "the device": a device's name for copy.
 fn display_name(device: &PendingDevice) -> String {
@@ -418,6 +436,16 @@ mod tests {
         };
         assert_eq!(lock_view(Some(&asked)), LockView::Confirm { lock: held });
         assert!(needs_attention(&lock_view(Some(&asked))));
+        // Off on the account, on here: approved or not, only a reset helps.
+        for approved in [true, false] {
+            let kept: LockStatus = serde_json::from_value(serde_json::json!({
+                "available": true, "enabled": true, "approved": approved,
+                "refused": "its signer isn't on the account", "offRefused": true,
+            }))
+            .unwrap();
+            assert_eq!(lock_view(Some(&kept)), LockView::OffElsewhere);
+            assert!(needs_attention(&LockView::OffElsewhere));
+        }
         let waiting = LockStatus {
             enabled: true,
             join_code: Some("1111-2222-3333-4444".into()),

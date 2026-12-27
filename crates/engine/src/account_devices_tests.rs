@@ -610,6 +610,7 @@ async fn a_forged_lock_off_is_ignored() {
     let status = rig.directory.status.borrow().clone();
     assert!(status.enabled);
     assert!(status.refused.is_some());
+    assert!(!status.off_refused, "nothing suggests resetting the lock");
     assert_eq!(ids(&paired_devices(&rig.remote).await), ["pixel-9"]);
 
     // "Off" claiming to be this computer's, without its signature.
@@ -802,6 +803,43 @@ async fn a_new_computer_waits_and_the_recovery_code_approves_it() {
     .await;
     assert_eq!(ok["status"]["approved"], true);
     assert_eq!(ids(&paired_devices(&rig.remote).await), ["root"]);
+}
+
+/// An approved phone turns the lock off and signs out before this computer
+/// reads the account. The computer can't check the record any more and keeps
+/// the lock, says so, and lets go of it only when the person resets it here.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lock_turned_off_by_a_device_that_left_is_reset_here() {
+    let rig = rig().await;
+    let phone = Identity::generate().unwrap();
+    rig.edge.put(phone_entry(&phone));
+    rig.directory.sync().await.unwrap();
+    change(&rig, json!({ "action": "enable" })).await;
+    assert!(!rig.directory.status.borrow().off_refused);
+
+    let off = Record::signed(USER, false, 1, 2, "mac-1", None, "pixel-9", phone.signing());
+    {
+        let mut state = rig.edge.state.lock().unwrap();
+        state.lock = Some(serde_json::to_value(&off).unwrap());
+        let entry = state.devices.iter_mut().find(|d| d["deviceId"] == "pixel-9");
+        entry.unwrap()["revokedAt"] = 1_764_892_800_000_i64.into();
+    }
+    // Signing in on another computer is enough for the account, not here yet.
+    let laptop = Identity::generate().unwrap();
+    let mut entry = phone_entry(&laptop);
+    entry["deviceId"] = "laptop".into();
+    entry["kind"] = "computer".into();
+    rig.edge.put(entry);
+    rig.directory.sync().await.unwrap();
+    let status = rig.directory.status.borrow().clone();
+    assert!(status.enabled && status.off_refused);
+    assert!(ids(&paired_devices(&rig.remote).await).is_empty());
+
+    let reset = change(&rig, json!({ "action": "resetHere" })).await;
+    assert_eq!(reset["status"]["enabled"], false, "{reset}");
+    assert!(reset["status"]["offRefused"].is_null(), "{reset}");
+    assert!(reset["status"]["refused"].is_null(), "{reset}");
+    assert_eq!(ids(&paired_devices(&rig.remote).await), ["laptop"]);
 }
 
 /// EC-2: with the lock off, a token holder publishes a device and turns the

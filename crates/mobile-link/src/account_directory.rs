@@ -160,6 +160,30 @@ pub(crate) struct Listing {
     /// the phone didn't know turned the lock on (F3-4).
     #[serde(skip)]
     pub held: Option<halterio_remote::LockRecord>,
+    /// What the next lock record counts on from.
+    #[serde(skip)]
+    pub counters: LockCounters,
+}
+
+/// The highest `generation` and `seq` of the directory's lock record and the
+/// phone's pin. They differ when the lock went off before this phone's first
+/// read: the pin ignores a record that is off, but the edge counts on from it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct LockCounters {
+    pub generation: u64,
+    pub seq: u64,
+}
+
+impl LockCounters {
+    /// The edge takes no counter from here on (`MAX_COUNTER`,
+    /// `edge/src/account-lock.ts`).
+    const END: u64 = 1 << 40;
+
+    /// The next record's counters; `None` when the edge would refuse them.
+    pub fn next(self) -> Option<Self> {
+        let next = |n: u64| n.checked_add(1).filter(|n| *n < Self::END);
+        Some(Self { generation: next(self.generation)?, seq: next(self.seq)? })
+    }
 }
 
 pub(crate) fn seed(bytes: &[u8]) -> Result<[u8; 32], LinkError> {

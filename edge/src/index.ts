@@ -49,7 +49,7 @@
  *
  * Account device directory (docs/design/one-connection-model.md §3):
  *   GET|POST /account/devices, POST /account/devices/:id/{revoke,approve},
- *   POST /account/lock[/decline] — user bearer (account-route.ts, account-lock-routes.ts)
+ *   POST /account/lock — user bearer (account-route.ts, account-lock-routes.ts)
  *
  * The Halterio bot (src/bot/routes.ts; 404 unless BOT_INTAKE=on):
  *   POST /bot/{linear,github}/webhook, GET /bot/linear/callback,
