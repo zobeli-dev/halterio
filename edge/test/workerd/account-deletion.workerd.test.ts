@@ -5,6 +5,7 @@ import { SignInUnchecked, authenticate, unlessUnchecked, type Verified } from ".
 import { handleAuthRoute } from "../../src/auth-routes";
 import { chatRoute } from "../../src/chat-route";
 import { claimDeletion, deletionState, dropClaim, markAccount } from "../../src/deletion-directory";
+import { deletionRoomRoute } from "../../src/deletion-mark";
 import { AccountDeletion, type DeletionParams } from "../../src/deletion-workflow";
 import type { Env } from "../../src/env";
 import { readBody } from "../../src/http";
@@ -326,6 +327,49 @@ describe("deleting an account", () => {
     await anew();
     expect((await ask("rooms", old)).status).toBe(410);
     expect((await ask("deletion/finish")).body).toEqual({ finished: true });
+  });
+
+  // Cloudflare holds an answer back until what was written before it is on
+  // disk. The room started anew first, so nobody ever heard that it was done,
+  // and the work asked for ever. Here a write is on disk at once.
+  it("says that it is done before the room starts anew", async () => {
+    const user = newUser();
+    const id = crypto.randomUUID();
+    await claimDeletion(env, user, id);
+    await markAccount(env, user, id);
+    await inRoom("registry", `acct1/${user}`, async ({ storage }) => {
+      const order: string[] = [];
+      const ctx = {
+        storage: {
+          sql: storage.sql,
+          transactionSync: <T>(run: () => T) => storage.transactionSync(run),
+          sync: async () => {
+            await anew();
+            order.push("on disk");
+          }
+        },
+        blockConcurrencyWhile: <T>(run: () => Promise<T>) => run(),
+        abort: () => void order.push("anew")
+      };
+      const finish = () => deletionRoomRoute("/deletion/finish", new Request("https://registry/", { method: "POST" }), { ctx: ctx as never, orgs: () => [], endSignIns: async () => undefined });
+      expect(await (await finish())!.json()).toEqual({ finished: true });
+      order.push("answered");
+      await vi.waitFor(() => expect(order).toEqual(["on disk", "answered", "on disk", "anew"]));
+    });
+  });
+
+  it("says so again to work that didn't hear it, without starting the room anew once more", async () => {
+    const user = newUser();
+    const id = crypto.randomUUID();
+    const finish = async () => (await env.REGISTRY_ROOMS.get(env.REGISTRY_ROOMS.idFromName(`acct1/${user}`)).fetch("https://registry/account-devices/deletion/finish", { method: "POST", headers: { "x-halterio-auth-user": user } })).json();
+    await claimDeletion(env, user, id);
+    await markAccount(env, user, id);
+    expect(await finish()).toEqual({ finished: true });
+    await anew();
+    await inRoom("registry", `acct1/${user}`, (_s, room) => void Object.assign(room as object, { same: true }));
+    expect(await finish()).toEqual({ finished: true });
+    await anew();
+    expect(await inRoom("registry", `acct1/${user}`, (_s, room) => (room as { same?: true }).same)).toBe(true);
   });
 
   it("leaves WorkOS last, and what they shared to the others", async () => {
