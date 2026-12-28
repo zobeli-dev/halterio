@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Which parts of the repository can a pull request's changes reach?
 #
-# usage: git diff --name-only <base> <head> | scripts/ci/changed-parts.sh
+# usage: git diff --no-renames --name-only <base> <head> | scripts/ci/changed-parts.sh
 #        scripts/ci/changed-parts.sh --all
+#
+# `--no-renames` lists a moved file at its old place too: moved out of a part, it
+# still changes that part.
 #
 # Prints `<part>=true|false` for rust, edge, vault, web, site and android (and
 # appends it to $GITHUB_OUTPUT when set). Each part counts its own folder and the files

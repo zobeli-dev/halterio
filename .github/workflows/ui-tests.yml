@@ -49,7 +49,7 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           if [ "$EVENT" = pull_request ]; then
-            git diff --name-only HEAD^1 HEAD | scripts/ci/changed-parts.sh
+            git diff --no-renames --name-only HEAD^1 HEAD | scripts/ci/changed-parts.sh
           else
             scripts/ci/changed-parts.sh --all
           fi
@@ -82,7 +82,7 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt" || : > "$RUNNER_TEMP/changed.txt"
+          git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt" || : > "$RUNNER_TEMP/changed.txt"
           # shellcheck disable=SC2046 # one package per word
           python3 scripts/ci/affected.py $(scripts/ci/test-core.sh --print-packages) < "$RUNNER_TEMP/changed.txt" > "$RUNNER_TEMP/scope.txt" 2> "$RUNNER_TEMP/reason.txt" \
             || echo "run=true" >> "$GITHUB_OUTPUT"
