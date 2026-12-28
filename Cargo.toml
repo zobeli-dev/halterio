@@ -137,7 +137,7 @@ croner = "3"
 chrono-tz = "0.10"
 regex = "1"
 sha2 = "0.10"
-zip = { version = "7.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # Antigravity CLI releases ship as .tar.gz on macOS and Linux.
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 tar = { version = "0.4", default-features = false }
