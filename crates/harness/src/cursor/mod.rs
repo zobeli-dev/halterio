@@ -55,11 +55,11 @@ use halterio_proto::{
 use crate::process::{Child, ChildStdin, Command, Stdio};
 use crate::{Harness, HarnessError, RunControls, Signal, send_signal, shutdown_child};
 
-/// The pinned SDK (public beta 1.0.x line; inspected against 1.0.31's
+/// The pinned SDK (public beta 1.0.x line; inspected against 1.0.40's
 /// typings). Bump deliberately — see the module header — with
 /// `scripts/update-cursor-sdk.py`, which refreshes its lockfile in
 /// `adapter_locks/` too.
-pub(crate) const CURSOR_SDK_PIN: &str = "@cursor/sdk@1.0.32";
+pub(crate) const CURSOR_SDK_PIN: &str = "@cursor/sdk@1.0.40";
 const SHIM_NAME: &str = "halterio-cursor-shim.mjs";
 const SHIM_SOURCE: &str = include_str!("shim.mjs");
 /// A stopped turn normally settles `cancelled` at once. The SDK's cancel can

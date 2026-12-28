@@ -31,7 +31,7 @@ for running your own edge.
   storage, R2 and Workflows).
 - A [WorkOS](https://workos.com) project with AuthKit for sign-in, or `AUTH_MODE=dev`
   for a private test edge.
-- Node.js 22+, `npx wrangler login`.
+- Node.js 22.19+, `npx wrangler login`.
 
 ## 2. Configure
 
