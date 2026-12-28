@@ -1281,8 +1281,15 @@ mod crew {
             })
             .await
             .expect("the turn ended");
-            // Let it park before the next one.
-            tokio::time::sleep(Duration::from_millis(300)).await;
+            // Let it park: a message that meets the turn still in flight
+            // joins it, whatever changed since.
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while core.sessions.turn_in_flight(&session) {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the session parked");
             let started = started.lock().unwrap();
             let last = started.last().unwrap().clone();
             (
