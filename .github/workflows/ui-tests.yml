@@ -6,18 +6,9 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'rust-toolchain.toml'
-      - 'crates/**'
-      - '.github/actions/linux-ci/**'
-      - 'scripts/ci/**'
-      - 'scripts/*cursor-sdk*'
-      - '.github/workflows/cursor-*.yml'
-      - 'scripts/test-linux-browser.sh'
-      - 'scripts/test-browser-storage.py'
-      - '.github/workflows/ui-tests.yml'
+    # No `paths` here: main requires these checks, and a workflow that never
+    # starts leaves a required check waiting forever. A skipped job counts as
+    # passed, so `rust-changes` decides instead.
   # Main runs only to save the dependency cache that PRs restore. The cache
   # holds dependencies, not workspace crates (rust-cache's default), and its
   # key changes only with the files below, so a merge that touches only crate
@@ -41,11 +32,34 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  rust-changes:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.parts.outputs.rust }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # A pull request is checked out as its merge commit; its first parent
+          # is the base branch.
+          fetch-depth: 2
+      - id: parts
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            git diff --name-only HEAD^1 HEAD | scripts/ci/changed-parts.sh
+          else
+            scripts/ci/changed-parts.sh --all
+          fi
+
   # Every Linux Rust test that is not UI: one build, one nextest run (see
   # scripts/ci/test-core.sh). Replaces session-sync-regressions and the Rust
   # steps of cursor-compatibility.
   core-tests:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: rust-changes
+    if: needs.rust-changes.outputs.rust == 'true'
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 30
     steps:
@@ -86,7 +100,8 @@ jobs:
         run: scripts/ci/test-core.sh
 
   ui-tests:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: rust-changes
+    if: needs.rust-changes.outputs.rust == 'true'
     runs-on: blacksmith-4vcpu-ubuntu-2404
     # A cold build (no cache saved from main yet) takes more than 30 minutes.
     timeout-minutes: 60

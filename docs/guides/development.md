@@ -160,9 +160,10 @@ cargo test -p halterio-ui --lib -- --test-threads=1                # UI unit tes
 cd edge && npm ci && npm test                                      # edge
 ```
 
-Pull-request CI (`.github/workflows/ui-tests.yml`) has two jobs. `ui-tests` runs the UI
-crate's unit tests. `core-tests` runs `scripts/ci/test-core.sh`: the harness, engine,
-sync, update, doc, preview and remote suites. A pull request that changes only crates
+Pull-request CI for the Rust code (`.github/workflows/ui-tests.yml`) has two jobs, which run
+only when the pull request changes something they read. `ui-tests` runs the UI crate's unit
+tests. `core-tests` runs `scripts/ci/test-core.sh`: the harness, engine, sync, update, doc,
+preview and remote suites. A pull request that changes only crates
 those suites don't depend on (`crates/ui`, mostly) or documentation skips the suites and
 `core-tests` stays green with a "core-tests skipped" notice.
 `scripts/ci/affected.py` decides that from the crate graph in the manifests, so a new
@@ -171,10 +172,14 @@ of them makes CI compile the whole UI crate a second time.
 
 `.github/workflows/service-tests.yml` covers the rest: the edge, the vault, the web app,
 the website and the Android app, each in its own job. A job runs only when the pull
-request changes its part or a file its tests read (`scripts/ci/changed-parts.sh`). When a
-test starts reading a file outside its own folder, add that file there. The iOS app needs
-a Mac and has no pull-request CI: build it and run its tests yourself when you change
-`apps/ios` or `crates/mobile-link`.
+request changes its part or a file its tests read (`scripts/ci/changed-parts.sh`, which
+decides for the Rust jobs too). When a test starts reading a file outside its own folder,
+add that file there. The iOS app needs a Mac and has no pull-request CI: build it and run
+its tests yourself when you change `apps/ios` or `crates/mobile-link`.
+
+`main` requires all these checks. A skipped job counts as passed, but a workflow that never
+starts leaves its checks waiting and blocks the pull request, so don't give these two
+workflows a `paths` filter for pull requests.
 
 On Windows, don't use `cargo check --workspace --all-targets`. A few
 integration tests are Unix-only (`crates/engine/tests/adapter_chaos_live.rs`, for

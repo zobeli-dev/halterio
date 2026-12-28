@@ -2,11 +2,10 @@
 //! section, for the what's-new dialog and Settings → About → Release notes.
 //!
 //! Each section keeps its Markdown for the history, with links relative to
-//! the repository made plain text (the repository is private, so they would
-//! lead nowhere). The dialog reads each top-level bullet's bold lead and the
-//! first sentence after it ([`Release::short_markdown`]); the paragraphs
-//! before the bullets (the performance budget numbers) stay in the history
-//! only.
+//! the repository made plain text (inside the app they would lead nowhere).
+//! The dialog reads each top-level bullet's bold lead and the first sentence
+//! after it ([`Release::short_markdown`]); the paragraphs before the bullets
+//! (the performance budget numbers) stay in the history only.
 //!
 //! Plain `std`, no GPUI: the tests run against the real changelog.
 

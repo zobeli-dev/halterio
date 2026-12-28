@@ -3047,13 +3047,21 @@ mod tests {
             )
             .await
             .unwrap();
-        let other = repo.join(".git").join("worktrees").join("other");
-        std::fs::create_dir_all(&other).unwrap();
+        // Made aside and moved into place whole. The commit above leaves git's
+        // maintenance running in the background, and newer versions of it (seen
+        // with 2.55) delete a worktree without a `gitdir` file on sight. Git's
+        // own are `locked` while they are made.
+        let half = tmp.path().join("half");
+        std::fs::create_dir_all(&half).unwrap();
         let gitdir = tmp.path().join("other").join(".git");
-        std::fs::write(other.join("gitdir"), format!("{}\n", gitdir.display())).unwrap();
-        std::fs::write(other.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(half.join("gitdir"), format!("{}\n", gitdir.display())).unwrap();
+        std::fs::write(half.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(half.join("commondir"), "").unwrap();
+        let worktrees = repo.join(".git").join("worktrees");
+        std::fs::create_dir_all(&worktrees).unwrap();
+        let other = worktrees.join("other");
+        std::fs::rename(&half, &other).unwrap();
         let commondir = other.join("commondir");
-        std::fs::write(&commondir, "").unwrap();
 
         // The state is the one git stops at.
         let err = repos
