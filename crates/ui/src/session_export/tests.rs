@@ -359,7 +359,7 @@ fn read_zip(bytes: &[u8]) -> HashMap<String, Vec<u8>> {
         let mut file = archive.by_index(ix).unwrap();
         let mut data = Vec::new();
         file.read_to_end(&mut data).unwrap();
-        files.insert(file.name().to_owned(), data);
+        files.insert(file.name().unwrap().into_owned(), data);
     }
     files
 }
