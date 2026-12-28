@@ -4,7 +4,7 @@
 
 | Platform | Install |
 | --- | --- |
-| All | Latest **stable Rust** via rustup (`rustup update stable`). The pinned GPUI needs a recent stable, and 1.92 is too old. Git. Node.js 22+ for `edge/`. |
+| All | Latest **stable Rust** via rustup (`rustup update stable`). The pinned GPUI needs a recent stable, and 1.92 is too old. Git. Node.js 22.19+ for `edge/`. |
 | Windows | Visual Studio C++ Build Tools, Windows SDK (`rc.exe` embeds the icon), CMake. LLVM/`clang` on ARM64. Details: [reference/windows-development.md](../reference/windows-development.md) |
 | macOS | Xcode command-line tools. See `scripts/run-macos-dev.sh` for a signed dev bundle |
 | Linux | The GPUI system packages listed in `.github/workflows/ui-tests.yml` (Wayland/X11, xkbcommon, Vulkan, fontconfig, ALSA, …) |
