@@ -169,8 +169,16 @@ const deletionStep = async (what: string, request: Request, room: DirectoryRoom,
         mark.finish(Date.now());
         return true;
       });
+    // Once: work that didn't hear the answer asks again, and by then nothing
+    // from before the mark is under way.
+    const before = mark.get()?.finished;
     const finished = finish();
-    if (finished) startAnew(room.ctx, "this account was deleted", async () => finish());
+    if (finished && !before) {
+      // An answer is held back until what was written is on disk. Starting
+      // anew before that would end it too, and the work would ask for ever.
+      await storage.sync();
+      startAnew(room.ctx, "this account was deleted", async () => finish());
+    }
     return json({ finished });
   }
   return notesStep(what, body, new DeletionNotes(storage.sql));
