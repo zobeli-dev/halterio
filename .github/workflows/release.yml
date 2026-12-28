@@ -7,8 +7,8 @@ name: release
 #   - Windows per-user installer, portable zip, and updater exe (x86_64) via
 #     scripts/package-windows.ps1
 #   - macOS dmg (Apple silicon) via scripts/package-macos.sh, only when run
-#     manually with `macos: true` (macOS minutes bill 10x on a private repo;
-#     releases build it locally instead)
+#     manually with `macos: true` (releases build it locally instead, on the
+#     Mac that holds the signing keys)
 #
 # Publishing is local: scripts/publish-release.sh downloads these artifacts,
 # adds the macOS build, creates the GitHub Release and uploads everything to
@@ -227,8 +227,8 @@ jobs:
         if: vars.WINDOWS_SIGNING == 'true'
         run: ./scripts/windows-signing-client.ps1
       - name: package installer and portable app
-        # The edge serves the R2 release bucket pre-auth; GitHub Releases of
-        # this private repository are not downloadable without a token.
+        # The updater reads the R2 release bucket, which the edge serves
+        # without sign-in, never GitHub Releases.
         # With WINDOWS_SIGNING on, halterio.exe, the installer and its
         # uninstaller are Authenticode-signed (docs/guides/releasing.md).
         env:

@@ -10,13 +10,13 @@ name: deploy
 # The deploy token lives only in the `edge-production` and `vault-production`
 # environments (Settings → Environments), never as a repository secret, so a
 # workflow run from another branch can't read it (SC-2). Each environment:
-# deployment branches limited to `main` (required reviewers need a GitHub plan
-# with them for private repos; this workflow is manual-only meanwhile), and its
-# own CLOUDFLARE_API_TOKEN secret. That token needs Workers Scripts (edit),
-# Workers Routes (edit) on the zone and Workflows (edit), and no R2 write:
-# release uploads use a separate R2 token that only the release Mac holds
-# (scripts/publish-release.sh), so CI can't replace a release. Account id
-# comes from the CLOUDFLARE_ACCOUNT_ID repo variable (or edge/wrangler.jsonc).
+# deployment branches limited to `main`, required reviewers where the GitHub
+# plan has them, and its own CLOUDFLARE_API_TOKEN secret. That token needs
+# Workers Scripts (edit), Workers Routes (edit) on the zone and Workflows
+# (edit), and no R2 write: release uploads use a separate R2 token that only
+# the release Mac holds (scripts/publish-release.sh), so CI can't replace a
+# release. Account id comes from the CLOUDFLARE_ACCOUNT_ID repo variable (or
+# edge/wrangler.jsonc).
 # The token reaches only the deploy step, not npm ci or the tests.
 
 on:
@@ -53,7 +53,7 @@ jobs:
             || [ -z "$before" ] || ! git cat-file -e "$before" 2>/dev/null; then
             echo "changed=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          if git diff --name-only "$before" "$GITHUB_SHA" | grep -qE "^edge/vault/"; then
+          if git diff --no-renames --name-only "$before" "$GITHUB_SHA" | grep -qE "^edge/vault/"; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -112,7 +112,7 @@ jobs:
             || [ -z "$before" ] || ! git cat-file -e "$before" 2>/dev/null; then
             echo "changed=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          if git diff --name-only "$before" "$GITHUB_SHA" | grep -qE "^(edge/|\.github/workflows/deploy\.yml)"; then
+          if git diff --no-renames --name-only "$before" "$GITHUB_SHA" | grep -qE "^(edge/|\.github/workflows/deploy\.yml)"; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"

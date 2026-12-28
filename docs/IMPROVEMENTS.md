@@ -89,8 +89,8 @@ later version can ask another computer — nothing fans out today.
 **Halterio today.** Absent. Settings → About → Performance has "Copy diagnostics" (Q2).
 
 **Open questions.**
-- Where feedback goes. The repository is private, so a GitHub issue link doesn't work.
-  An edge endpoint or an email are the options.
+- Where feedback goes. A GitHub issue needs an account there; an edge endpoint or an
+  email are the other options.
 - Whether the diagnostics bundle can be attached, and that it is opt-in.
 
 ### IM9: Connectors

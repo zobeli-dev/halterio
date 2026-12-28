@@ -1,9 +1,9 @@
 # Releasing
 
 Releases are built in two places. GitHub Actions builds Linux and Windows on a tag push
-(`.github/workflows/release.yml`). macOS minutes bill 10× on this private repository, so
-the macOS dmg is built locally. `scripts/publish-release.sh` then brings the builds
-together and publishes them.
+(`.github/workflows/release.yml`). The macOS dmg is built locally, on the Mac that holds
+the signing keys. `scripts/publish-release.sh` then brings the builds together and
+publishes them.
 
 macOS builds are signed with a Developer ID and notarized from 0.5.1 on
 ([macOS signing](#macos-signing)). Windows builds are unsigned: the Azure Artifact
@@ -13,8 +13,8 @@ updates without that signature ([Release signing](#release-signing)).
 
 ## Where releases go
 
-- **GitHub Release** `v<version>`: every artifact plus `manifest.json`. The repository
-  is private, so only people with access can download from it.
+- **GitHub Release** `v<version>`: every artifact plus `manifest.json`. Nothing installs or
+  updates from it.
 - **R2 bucket `halterio-releases`**, served without sign-in at
   `https://api.halterio.com/releases/*`. The updater (`crates/update`, also behind the
   Windows installer's update feed, WSL engine installs and `ApplyUpdate`), `install.sh` and
@@ -201,8 +201,7 @@ as local builds always are.
   `AZURE_CLIENT_SECRET`. The secret was made on 2026-11-11 for two years; renew it before
   it expires with
   `az ad sp credential reset --id <AZURE_CLIENT_ID> --years 2` and set the new one with
-  `gh secret set AZURE_CLIENT_SECRET`. The repository is on GitHub Free, so GitHub
-  environments (and an environment-scoped OIDC login) aren't available to it.
+  `gh secret set AZURE_CLIENT_SECRET`.
 - **Scripts.** `scripts/windows-signing-client.ps1` fetches the pinned
   `Microsoft.ArtifactSigning.Client` (SignTool's dlib, checked by SHA-256) and writes the
   account metadata. `scripts/windows-sign.ps1 <file>…` signs with the newest Windows SDK
