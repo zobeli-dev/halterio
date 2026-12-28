@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.0
 
 - **Signing in is enough.** Sign in on a new computer, phone or browser and your other computers are there, with no approval on another device. Until now a new account turned on account lock by itself, so every new device had to be approved first. Your computers still tell you when a device joins, and Settings → Remote access lists it for a week with Remove. If you already have account lock on, turn it off there, or on the phone and in the web app under Settings → Account. If you’d like to approve each new device, leave it on or turn it on in the same place: without it, someone who gets into your sign-in can reach your computers.
 
@@ -27,6 +27,8 @@
 - **Your computers show up on a busy network.** On a network with many Halterio computers, the ones you paired are always found, even when the list is full.
 
 - **Signing out works while another program uses Halterio’s port.** With an older Halterio still running, or anything else on that port, signing out waited ten seconds and then failed with “the daemon did not finish stopping”. Now it signs you out right away.
+
+- **Delete your account in one place.** halterio.com/delete-account shows what goes and what stays before anything happens, and lets you decide for each of your Cloud machines. Sessions on your computers stay where they are. You get there from Settings → Remote access on the desktop, Settings → Account in the web app, and the account page on the phones.
 
 ## 0.13.0
 
