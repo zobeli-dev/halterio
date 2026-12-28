@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Can a pull request's changes reach a test job?
 
-usage: git diff --name-only <base> <head> | affected.py <package>...
+usage: git diff --no-renames --name-only <base> <head> | affected.py <package>...
 
 The packages are the ones the job tests. Prints `run=true` or `run=false` (and
 appends it to $GITHUB_OUTPUT when set), with the reason on stderr.
