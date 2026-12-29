@@ -1,0 +1,10 @@
+.ascii-agent/models-config.json
+.claude.json
+.config/ascii/boat/config.json
+.config/ascii/computer-mcp.py
+.config/google-chrome/Default/Preferences
+.config/google-chrome/First Run
+.config/google-chrome/Local State
+.local/share/keyrings/Default_keyring.keyring
+.local/share/keyrings/default
+.ssh/authorized_keys
