@@ -182,8 +182,11 @@ pub fn spawn(peers: Arc<RemotePeers>, previews: PreviewService) -> tokio::task::
         loop {
             // The hosts themselves, connected now. A device a host relays
             // stays that host's: its id is not one this engine paired with.
-            let live: HashMap<String, Arc<RpcClient>> = overlay
-                .borrow_and_update()
+            // The list is copied out first: `peers` publishes it holding its
+            // own lock, which `is_host` and `client` take, so reading them
+            // with the list still borrowed blocks both for good.
+            let listed = overlay.borrow_and_update().clone();
+            let live: HashMap<String, Arc<RpcClient>> = listed
                 .devices
                 .iter()
                 .filter(|d| d.supports(capabilities::HOST_PREVIEWS_V1))
