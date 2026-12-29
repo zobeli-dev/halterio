@@ -21,7 +21,9 @@ One you can wait on goes under Needs you in {DIGEST_FILE}, and when its answer i
 three short options, end the line with them in square brackets, split by |: `Ship the Safari \
 fix behind a flag, or to everyone? [Behind a flag | To everyone]`. Halterio shows them as \
 buttons; the person's tap comes back as a message from them quoting the line, then the answer. \
-Keep each answer to {CHOICE_CHARS} characters at most, and take the line out once it's answered.\n"
+Keep each answer to {CHOICE_CHARS} characters at most, and take the line out once it's answered. \
+If you would pick one of them, mark it: `The test is flaky since #41. Fix it, or quarantine it? \
+[Fix first (suggested) | Quarantine]`. At most one, and only when the line says why.\n"
     )
 }
 
@@ -51,6 +53,10 @@ mod tests {
             need_line(example).choices,
             ["Behind a flag", "To everyone"]
         );
+        // And so is the one with a suggested answer.
+        let suggested = need_line(text.split('`').nth(3).unwrap());
+        assert_eq!(suggested.choices, ["Fix first", "Quarantine"]);
+        assert_eq!(suggested.suggested, Some(0));
     }
 
     /// What `prepare` writes: this section once, between the guide and the
