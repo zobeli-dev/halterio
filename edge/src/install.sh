@@ -24,7 +24,7 @@ set -eu
 BASE="${HALTERIO_BASE_URL:-https://api.halterio.com}"
 
 release_keys="${HALTERIO_RELEASE_KEYS:-Rf1yCuY7pbjpwdhfz5xSWAvlCAh6Rn1u0G9wk+MB0bw= YC/k+nmGrenOJz1bhClfUspr48hU7FuFN2EIXaqtCGI=}"
-release_min="${HALTERIO_RELEASE_MIN:-0.13.0}"
+release_min="${HALTERIO_RELEASE_MIN:-0.14.0}"
 # --- release checks (edge/src/release-keys.ts; keep install.sh's copy equal) ---
 release_verify() {
   command -v openssl >/dev/null 2>&1 || { echo "openssl is needed to check the release signature" >&2; return 1; }
