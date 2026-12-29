@@ -33,6 +33,8 @@ use crate::theme::Theme;
 
 /// Settings → Cloud → How agents use Cloud.
 mod agent_use;
+/// Settings → Cloud → a computer's "Sign in to Claude".
+mod claude_sign_in;
 /// Settings → Cloud → Cloud provider.
 mod provider;
 /// Settings → Cloud → Sandboxes.
@@ -135,6 +137,8 @@ pub struct CloudPage {
     computers: Option<CloudComputers>,
     /// This engine's paired hosts: id → state (`connected`, `offline`, …).
     paired: std::collections::HashMap<String, String>,
+    /// Whether each computer has a Claude sign-in (`claude_sign_in`).
+    claude: claude_sign_in::ClaudeSignIns,
     /// The computer (or `"add"`) whose action is in flight.
     computer_busy: Option<String>,
     /// The method of that action, for its busy label.
@@ -199,6 +203,7 @@ impl CloudPage {
             github_only: false,
             computers: None,
             paired: Default::default(),
+            claude: Default::default(),
             computer_busy: None,
             computer_busy_method: None,
             confirm_delete: None,
@@ -476,6 +481,7 @@ impl CloudPage {
                 page.after_computers(cx);
                 // A computer that came up can now say who uses sandboxes.
                 page.load_sandbox_switches(cx);
+                page.load_claude_sign_ins(cx);
                 cx.notify();
             })
             .ok();
@@ -1691,16 +1697,26 @@ impl CloudPage {
                 );
             }
             // Agents sign in on the machine itself (docs/design/agent-sign-in.md
-            // §3.4): Providers aimed at this computer's engine.
+            // §3.4): Providers aimed at this computer's engine. Asked for
+            // when the computer says it has no Claude sign-in.
             if let (true, Some(_), Some(device)) =
                 (computer.is_ready(), paired.as_ref(), computer.device_id.clone())
             {
+                let missing = self.claude.missing(&device);
                 actions.push(
                     action(
                         theme,
                         ("cloud-computer-sign-in", ix),
-                        tone("sign-in"),
-                        "Sign in to Claude",
+                        if missing {
+                            tone("sign-in")
+                        } else {
+                            widgets::ActionTone::Quiet
+                        },
+                        if missing {
+                            "Sign in to Claude"
+                        } else {
+                            "Agent sign-ins"
+                        },
                         idle,
                     )
                     .debug_selector(|| "cloud-computer-sign-in".into())
@@ -2072,8 +2088,9 @@ mod tests {
         }
     }
 
-    /// A running, paired Cloud computer offers "Sign in to Claude", which asks
-    /// for Providers aimed at its engine; an unpaired one doesn't.
+    /// A running, paired Cloud computer leads to its agent sign-ins
+    /// (Providers aimed at its engine), as "Sign in to Claude" when it has
+    /// none; an unpaired one doesn't.
     #[gpui::test]
     fn a_paired_cloud_computer_offers_sign_in(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();

@@ -7298,6 +7298,10 @@ impl Composer {
     /// vault. "Open the browser again" while it waits just reopens the page.
     fn connect_claude_plan(&mut self, cx: &mut Context<Self>) {
         use crate::cloud_plan_connect::{self as plan, PlanConnect};
+        if !plan::RUNS_HERE {
+            cx.defer(crate::cloud_providers::open_cloud_settings);
+            return;
+        }
         if let PlanConnect::Waiting { url: Some(url) } = &self.plan_connect {
             crate::settings::accounts::open_login_url(url, cx);
             return;
@@ -12311,8 +12315,11 @@ impl Render for Composer {
             .children(cloud_hold)
             .when_some(failure.clone().filter(|_| offers_claude_plan), |el, _| {
                 // A Cloud send that needs the Claude plan: offer it here.
-                let step = self.plan_connect.clone();
-                let button = step.action_label().map(|label| {
+                let (message, label) = crate::cloud_plan_connect::offer(
+                    &self.plan_connect,
+                    crate::cloud_plan_connect::RUNS_HERE,
+                );
+                let button = label.map(|label| {
                     let this = cx.entity().downgrade();
                     crate::cloud_plan_connect::action_button(label, &theme, move |_, _, cx| {
                         this.update(cx, |composer, cx| composer.connect_claude_plan(cx))
@@ -12324,7 +12331,7 @@ impl Render for Composer {
                         &theme,
                         true,
                         crate::cloud_plan_connect::LABEL,
-                        step.message(),
+                        message,
                         NoticeChipIcon::Plain,
                         button,
                     )
