@@ -196,6 +196,12 @@ pub mod methods {
     /// wait showed the parent the child's state, or `{op: "report", chatId, report}` for
     /// `create_chat { report }` → `{ok}`.
     pub const PARENT_WAKE: &str = "ParentWake";
+    /// A bug in the Hive asks another bug (H22, `ask_bug`): `{chatId, bug,
+    /// message, agentOrigin?}` → `{bug, chatId}` of the bug asked, `bug` in
+    /// the params being its name or its session's id. On the asker's engine,
+    /// never forwarded: it sends the message, and the answer comes back to
+    /// `chatId` as a report. An agent's token may only name its own session.
+    pub const ASK_HIVE_BUG: &str = "AskHiveBug";
     /// How the host resolved a queued command, read from this device's copy
     /// of the chat doc: `{chatId, commandId}` → `{status: pending | applied |
     /// rejected | expired | superseded | cancelled | null (not here yet),

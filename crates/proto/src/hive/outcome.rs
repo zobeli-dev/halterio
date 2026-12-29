@@ -210,6 +210,17 @@ impl HiveOutcome {
         self.budget().is_some_and(|budget| used >= budget)
     }
 
+    /// How many of this week's turns are left. `None` before the person set
+    /// a budget.
+    pub fn turns_left(&self, today: NaiveDate) -> Option<u32> {
+        let used = if self.week == Some(week_of(today)) {
+            self.turns_used
+        } else {
+            0
+        };
+        self.budget().map(|budget| budget.saturating_sub(used))
+    }
+
     /// Whether `value` meets the target.
     pub fn met_by(&self, value: f64) -> bool {
         self.target.is_some_and(|target| match self.better {

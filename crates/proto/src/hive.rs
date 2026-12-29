@@ -30,6 +30,11 @@ pub use needs::*;
 // H20: one number a bug is trying to move.
 mod outcome;
 pub use outcome::*;
+mod outcome_work;
+pub use outcome_work::*;
+// H22: a bug asks another bug.
+mod ask;
+pub use ask::*;
 // H18: templates of the person's own.
 pub mod own_templates;
 mod upkeep;

@@ -77,6 +77,7 @@ fn method_allowed(method: &str) -> bool {
             | methods::REQUEST_SECRET
             | methods::PROPOSE_HIVE_BUG
             | methods::HIVE_OUTCOME
+            | methods::ASK_HIVE_BUG
             // Automations: read, propose (the person approves), run, the
             // run's own memory, result and next time.
             | methods::LIST_AUTOMATIONS

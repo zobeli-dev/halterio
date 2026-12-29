@@ -255,6 +255,8 @@ pub const RULES: &[(&str, Rule)] = &[
     (methods::GOAL, Remote(Drive)),
     // The parent's own MCP server marks child results seen (O3), over IPC.
     (methods::PARENT_WAKE, LocalOnly),
+    // An agent's tool on its own computer; its engine asks the other bug.
+    (methods::ASK_HIVE_BUG, LocalOnly),
     // The MCP server's waits read a command's outcome, over IPC.
     (methods::GET_COMMAND_STATUS, LocalOnly),
     // The MCP server reads this device's delegation limits (O7), over IPC.
