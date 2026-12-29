@@ -154,9 +154,7 @@ other. New bug, "Add this session" and Edit… show nine swatches: "Its own colo
 the eight others, each with a name for a screen reader. `setHiveBug {hue}` is sent only when
 the colour changed in the dialog, -1 for the species' own, so a Save never takes off a colour
 picked meanwhile on another device. The swatches are hidden while this app's engine doesn't
-say `HIVE_OUTCOMES_V1`. Colour is paint only: nothing is laid out by it. While a new Cloud
-bug's session is being made its row and greeting wear the species' colour (`PendingBug` has
-no hue).
+say `HIVE_OUTCOMES_V1`. Colour is paint only: nothing is laid out by it.
 
 Code: the matrices, hues and tones are `halterio_proto::hive::face_rows` and `face_palette`;
 the swatches and tiles are `shell/hive/dialog/look.rs`; the desktop paints them in `crates/ui/src/shell/hive/face.rs`, the phones through

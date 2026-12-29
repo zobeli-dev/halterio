@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **New bug starts from the job.** Say what the bug should take care of, or pick one of nine templates: each shows its rules and an example of what it would tell you before you create anything. “Save as template…” keeps one of your own bugs as a template on all your devices, without the rules you untick. A bug made from a template offers its first jobs as buttons, and its face can wear any of nine colors.
+
+- **Outcomes: a number your bug works on.** A bug can propose one number and the command that measures it, such as flaky failures a week. Nothing runs until you approve that exact command; after that the computer the bug lives on measures it, not the bug. Set a target and how many turns a week it may use, and it works toward it a step a day. When the week’s turns are used it stops and asks you. Your own messages always go through.
+
+- **“Needs you” is quicker to answer.** The bug marks the answer it suggests, a line about a pull request opens it, and “Later” puts a line off or lets it go. An answer goes to the conversation that asked.
+
+- **A page for the whole Hive.** Click “Hive” in the sidebar to see everything that waits on you, then every bug with its crew and its outcome.
+
+- **Bugs can ask each other.** A bug asks another one a question and gets the answer when it’s done. The question says that another bug asked, not you.
+
+- **A message that fails to send no longer replaces your draft.** Its text comes back together with what you’ve written since.
+
 - **Talk to your agent by holding the microphone.** On the phones, hold the microphone, speak and let go: your message is sent. Slide up to keep recording hands-free, or left to cancel. A tap records hands-free too, with Stop to put the words in your draft and Send to send them right away. It listens from the moment you touch it, so the first word isn’t lost, and the composer shows your voice while you speak. A hands-free recording goes on when you leave the app. As before, This phone turns speech into text on the phone, and nothing leaves it.
 
 ## 0.14.0
