@@ -380,8 +380,7 @@ impl Halterio {
         }
         // This build decodes every part kind (`transcript.rs` skips a
         // proposal); an older host ignores the param.
-        params[halterio_doc::hive_proposal::KNOWN_PARTS_PARAM] =
-            json!([halterio_doc::hive_proposal::KIND]);
+        halterio_doc::known_parts::ask_for_all(&mut params);
         let mut rx = self.subscribe(methods::WATCH_DOC_MESSAGES, params).await?;
         let mut entries = Vec::new();
         let deadline = Instant::now() + SNAPSHOT_TIMEOUT;

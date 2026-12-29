@@ -328,6 +328,9 @@ struct Inner {
     /// to read `statuses`; terminal activity is merged at this boundary.
     activity_tx: OnceLock<watch::Sender<Vec<Session>>>,
     activity_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// What this engine's agents ask the person (`crate::agent_dialogs`),
+    /// projected onto the rows like terminal activity.
+    open_dialogs: OnceLock<watch::Receiver<crate::agent_dialogs::OpenDialogs>>,
     /// Last dispatched request per chat — the steer→new-turn fallback re-derives its
     /// run config from this (chat config rows land with the workspace doc in M4).
     last_requests: Mutex<HashMap<String, RunRequest>>,
@@ -429,6 +432,7 @@ impl SessionsEngine {
                 forget_after_run: Mutex::new(std::collections::HashSet::new()),
                 sessions_tx,
                 activity_tx: OnceLock::new(),
+                open_dialogs: OnceLock::new(),
                 activity_task: Mutex::new(None),
                 last_requests: Mutex::new(HashMap::new()),
                 harness_sessions: Mutex::new(HashMap::new()),
@@ -2556,6 +2560,7 @@ impl Inner {
                     last_turn_outcome: None,
                     terminal_activity: None,
                     running_subagents: 0,
+                    open_dialogs: Vec::new(),
                 });
             // `started_at` is the elapsed-timer base and must only ever mean
             // "this turn". Entering Working from a settled state always

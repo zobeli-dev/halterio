@@ -85,6 +85,8 @@ export const CAP = {
   relayedDevice: "relayed-device",
   cloudSession: "cloud-session",
   cloudAccount: "cloud-account",
+  /** The host keeps a bug's outcome (H20); it came with own templates, a face's colour and lines put off. */
+  hiveOutcomes: "hive-outcomes-v1",
   /** H13: the host keeps a bug's other conversations ("New conversation"). */
   hiveThreads: "hive-threads-v1",
 } as const;

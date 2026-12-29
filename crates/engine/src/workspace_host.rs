@@ -422,6 +422,8 @@ impl WorkspaceHost {
             hive: doc.hive_bugs(),
             hive_needs: doc.hive_needs(),
             hive_threads: doc.hive_threads(),
+            hive_outcomes: doc.hive_outcomes(),
+            hive_templates: doc.hive_own_templates(),
         });
         let (mesh_tx, _) = watch::channel(doc.mesh_settings());
         let (changed_tx, changed_rx) = watch::channel(0u64);
@@ -985,6 +987,59 @@ impl WorkspaceHost {
     /// `crate::hive_upkeep`). Only that field is written.
     pub fn set_hive_tidy_notes(&self, chat_id: &str, on: bool) -> Result<(), EngineError> {
         Ok(self.mutate(|doc| doc.set_hive_tidy_notes(chat_id, on))?)
+    }
+
+    /// The colour of a bug's face (H18); anything that isn't a hue is the
+    /// species' own.
+    pub fn set_hive_hue(&self, chat_id: &str, hue: i64) -> Result<(), EngineError> {
+        Ok(self.mutate(|doc| doc.set_hive_hue(chat_id, hue))?)
+    }
+
+    /// Put off one of a bug's "Needs you" lines, let it go or bring it back
+    /// (H19).
+    pub fn snooze_hive_need(
+        &self,
+        chat_id: &str,
+        item: &str,
+        put_off: halterio_doc::NeedPutOff,
+    ) -> Result<(), EngineError> {
+        Ok(self.mutate(|doc| doc.snooze_hive_need(chat_id, item, put_off, Utc::now()))?)
+    }
+
+    /// Keep a template of the person's own (H18).
+    pub fn save_hive_template(
+        &self,
+        template: &halterio_proto::hive::own_templates::OwnTemplate,
+    ) -> Result<(), EngineError> {
+        Ok(self.mutate(|doc| doc.save_hive_template(template))?)
+    }
+
+    pub fn remove_hive_template(&self, id: &str) -> Result<(), EngineError> {
+        Ok(self.mutate(|doc| doc.remove_hive_template(id))?)
+    }
+
+    pub fn hive_own_template(
+        &self,
+        id: &str,
+    ) -> Option<halterio_proto::hive::own_templates::OwnTemplate> {
+        self.read(|doc| doc.hive_own_template(id))
+    }
+
+    /// Publish a bug's outcome for other devices to show (H20). Its host
+    /// writes this from its own file and never reads it back to act on.
+    pub fn put_hive_outcome(
+        &self,
+        outcome: &halterio_proto::hive::HiveOutcome,
+    ) -> Result<bool, EngineError> {
+        Ok(self.mutate(|doc| doc.put_hive_outcome(outcome))?)
+    }
+
+    pub fn clear_hive_outcome(&self, chat_id: &str) -> bool {
+        self.mutate(|doc| doc.clear_hive_outcome(chat_id))
+    }
+
+    pub fn hive_outcomes(&self) -> Vec<halterio_proto::hive::HiveOutcome> {
+        self.read(|doc| doc.hive_outcomes())
     }
 
     /// Pause a bug, or resume it (H11, `crate::hive_pause`).
@@ -2199,6 +2254,8 @@ impl WorkspaceHostInner {
         let hive = doc.hive_bugs();
         let hive_needs = doc.hive_needs();
         let hive_threads = doc.hive_threads();
+        let hive_outcomes = doc.hive_outcomes();
+        let hive_templates = doc.hive_own_templates();
         self.sidebar_preferences_tx.send_if_modified(|current| {
             // Readiness is sticky for this host. A caller that sampled stats
             // before another publisher acquired the lock must not regress it.
@@ -2221,6 +2278,8 @@ impl WorkspaceHostInner {
                 && current.hive == hive
                 && current.hive_needs == hive_needs
                 && current.hive_threads == hive_threads
+                && current.hive_outcomes == hive_outcomes
+                && current.hive_templates == hive_templates
             {
                 return false;
             }
@@ -2244,6 +2303,8 @@ impl WorkspaceHostInner {
                 hive,
                 hive_needs,
                 hive_threads,
+                hive_outcomes,
+                hive_templates,
             };
             true
         });
@@ -3078,6 +3139,7 @@ mod tests {
             last_turn_outcome: None,
             terminal_activity: None,
             running_subagents: 0,
+            open_dialogs: Vec::new(),
         }
     }
 

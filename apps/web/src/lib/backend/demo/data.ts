@@ -26,6 +26,7 @@ import type {
 } from "../../model/types";
 import type { Org, User } from "../backend";
 import type { HiveBug, HiveThread } from "../../model/hive";
+import { needKey } from "../../model/hive-needs";
 import { DEMO_PATCH } from "./patch";
 
 export const MIN = 60_000;
@@ -53,11 +54,14 @@ const CAPS = [
   "hive-threads-v1",
 ];
 
+/** Bugs' outcomes (H20): not on build-box, which is a version behind. */
+const OUTCOMES = "hive-outcomes-v1";
+
 export function demoDevices(t0: number): Device[] {
   return [
-    { id: MAC, name: "Mara’s MacBook Pro", platform: "macos", version: "0.5.0", createdAt: t0 - 70 * DAY, lastSeenAt: t0, capabilities: [...CAPS, "desktop-notifications-v1", "remote-link-v1"] },
+    { id: MAC, name: "Mara’s MacBook Pro", platform: "macos", version: "0.5.0", createdAt: t0 - 70 * DAY, lastSeenAt: t0, capabilities: [...CAPS, OUTCOMES, "desktop-notifications-v1", "remote-link-v1"] },
     { id: BOX, name: "build-box", platform: "linux", version: "0.5.0", createdAt: t0 - 41 * DAY, lastSeenAt: t0 - 19 * HOUR, capabilities: [...CAPS, "remote-link-v1"] },
-    { id: CLOUD, name: "Cloud computer", platform: "cloud", version: "0.5.0", createdAt: t0 - 6 * DAY, lastSeenAt: t0, capabilities: [...CAPS, "direct-link-host"] },
+    { id: CLOUD, name: "Cloud computer", platform: "cloud", version: "0.5.0", createdAt: t0 - 6 * DAY, lastSeenAt: t0, capabilities: [...CAPS, OUTCOMES, "direct-link-host"] },
     { id: "ios-91be22c0", name: "Mara’s iPhone", platform: "ios", version: "0.5.0", createdAt: t0 - 30 * DAY, lastSeenAt: t0 - 2 * HOUR, capabilities: [] },
   ];
 }
@@ -214,10 +218,15 @@ export function demoSessions(t0: number): Session[] {
   ];
 }
 
+/** Two of Checkout's lines the person put off and let go (H19), after the ones that still ask. */
+const CHECKOUT_LATER = "Say which countries the new VAT rules start with";
+const CHECKOUT_LET_GO = "Look at the old checkout’s screenshots";
+
 /**
  * The Hive's rows, the oldest first: the docs keeper (paused, three things wait for it), the
- * nightly builds on build-box (offline), the lead (a purpose, and its digest asks two things,
- * one with answers), then the one just made.
+ * nightly builds on build-box (offline), the lead (a purpose, its digest asks two things, one
+ * with answers, and its other conversation a third; two more were put off and let go), then
+ * the one just made. The ones with an outcome are in fixtures/hive-outcomes.ts.
  */
 export function demoHive(t0: number): HiveBug[] {
   return [
@@ -231,9 +240,16 @@ export function demoHive(t0: number): HiveBug[] {
       createdAt: t0 - 2 * DAY,
       purpose: "The checkout flow in kestrel: correct totals, fewer abandoned carts",
       tidyNotes: true,
-      needs: ["VAT for EU orders: round per line or once per order? [Per line | Per order]", "Approve the cart rounding pull request #418 when CI is green", "Pick a retry budget for the payment webhooks [3 tries | 5 tries]"],
-      // The last line is the Morning check conversation's (H13): it opens there, with no buttons.
-      needsFrom: [S.lead, S.lead, S.leadThread],
+      needs: [
+        "VAT for EU orders: round per line or once per order? [Per line (suggested) | Per order]",
+        "Approve the cart rounding pull request #418 when CI is green",
+        "Pick a retry budget for the payment webhooks [3 tries | 5 tries]",
+        CHECKOUT_LATER,
+        CHECKOUT_LET_GO,
+      ],
+      // The third line is the Morning check conversation's (H13): it is answered there.
+      needsFrom: [S.lead, S.lead, S.leadThread, S.lead, S.lead],
+      snoozed: [{ item: needKey(CHECKOUT_LATER), untilMs: t0 + 20 * HOUR }, { item: needKey(CHECKOUT_LET_GO) }],
       needsAt: t0 - 8 * MIN,
     },
     { sessionId: S.fresh, species: "moth", spaceIds: [], githubRepos: [], createdAt: t0 - 20_000 },
@@ -274,6 +290,8 @@ export function demoPullRequests(t0: number): SessionPullRequestLink[] {
     link(S.v1routes, pr(197, "Remove the legacy v1 routes", "merged", "halterio/dusty-lark"), 4 * DAY),
     link(S.detox, pr(58, "Detox tests for onboarding", "open", "halterio/mild-tern", "tidepool-app"), 100 * MIN),
     link(S.runners, pr(51, "Bump CI runners to Ubuntu 24.04", "closed", "ci/ubuntu-24", "tidepool-app"), 8 * DAY),
+    // The one Checkout's second line names (H19): "Open pull request".
+    link(S.crewPrice, pr(418, "Round prices per line in the cart", "open", "halterio/tidy-shrike"), 20 * MIN),
     // A settled crew session's own pull request: Done shows "#409 · merged".
     link(S.crewCoupons, pr(409, "Coupon codes at checkout", "merged", "halterio/bold-crane"), 26 * HOUR),
   ];

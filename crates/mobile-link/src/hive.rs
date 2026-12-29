@@ -95,6 +95,9 @@ pub fn hive_bugs(preferences_json: String) -> Vec<HiveMember> {
     let Ok(preferences) = serde_json::from_str::<Preferences>(&preferences_json) else {
         return Vec::new();
     };
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX));
     let mut bugs: Vec<HiveMember> = preferences
         .hive
         .into_iter()
@@ -103,6 +106,16 @@ pub fn hive_bugs(preferences_json: String) -> Vec<HiveMember> {
                 .hive_needs
                 .iter()
                 .find(|needs| needs.session_id == bug.session_id);
+            // H19: the lines the person put off or let go are left out here,
+            // so nothing lists or counts them. One comes back the next time
+            // the host's preferences do.
+            let open: Vec<(&String, &str)> = needs.map_or_else(Vec::new, |needs| {
+                let items = needs.items.iter().enumerate();
+                items
+                    .filter(|(_, item)| !needs.is_hidden(item, now_ms))
+                    .map(|(ix, item)| (item, hive::need_from(needs, ix)))
+                    .collect()
+            });
             let mut threads: Vec<&hive::HiveThread> =
                 hive::threads_of(&preferences.hive_threads, &bug.session_id)
                     .into_iter()
@@ -115,11 +128,13 @@ pub fn hive_bugs(preferences_json: String) -> Vec<HiveMember> {
                 (a.created_at, &a.session_id).cmp(&(b.created_at, &b.session_id))
             });
             HiveMember {
-                needs: needs.map_or_else(Vec::new, |needs| needs.items.clone()),
+                needs: open.iter().map(|(item, _)| (*item).clone()).collect(),
                 // `need_from`'s rule: another length means all are the bug's.
-                needs_from: needs
-                    .filter(|needs| needs.from.len() == needs.items.len())
-                    .map_or_else(Vec::new, |needs| needs.from.clone()),
+                needs_from: if needs.is_some_and(|needs| needs.from.len() == needs.items.len()) {
+                    open.iter().map(|(_, from)| (*from).to_owned()).collect()
+                } else {
+                    Vec::new()
+                },
                 needs_at_ms: needs.map(|needs| needs.updated_at.timestamp_millis()),
                 purpose: bug.purpose.as_deref().and_then(hive::clean_purpose),
                 paused: bug.paused,
@@ -960,6 +975,8 @@ mod tests {
                 held: 3,
                 purpose: Some("Keep  the checkout green".into()),
                 tidy_notes: false,
+                hue: None,
+                template: None,
             }],
             hive_needs: vec![hive::HiveNeeds {
                 session_id: "c1".into(),
@@ -969,6 +986,7 @@ mod tests {
                 ],
                 updated_at: chrono::DateTime::from_timestamp_millis(1_763_400_000_000).unwrap(),
                 from: vec!["c1".into(), "t1".into()],
+                snoozed: Vec::new(),
             }],
             hive_threads: vec![
                 hive::HiveThread {
@@ -1052,6 +1070,28 @@ mod tests {
         let bug = hive_bugs(json).remove(0);
         assert!(bug.needs_from.is_empty());
         assert_eq!(bug.purpose, None);
+    }
+
+    /// H19: what the person put off or let go is neither listed nor counted,
+    /// and what is left keeps the conversation that listed it.
+    #[test]
+    fn lines_put_off_are_left_out() {
+        let json = serde_json::json!({
+            "synced": true, "initialized": true,
+            "hive": [{"sessionId": "a", "species": "bee", "createdAt": "2026-11-17T10:00:00Z"}],
+            "hiveNeeds": [{"sessionId": "a", "updatedAt": "2026-11-17T10:00:00Z",
+                "items": ["Merge #4? [Yes (suggested) | No]", "Name it", "Pay", "Ship"],
+                "from": ["a", "t", "t", "a"],
+                "snoozed": [
+                    {"item": "name it"},
+                    {"item": "pay", "untilMs": 1_000},
+                    {"item": "ship", "untilMs": 9_000_000_000_000_i64},
+                ]}],
+        })
+        .to_string();
+        let bug = hive_bugs(json).remove(0);
+        assert_eq!(bug.needs, ["Merge #4? [Yes (suggested) | No]", "Pay"]);
+        assert_eq!(bug.needs_from, ["a", "t"]);
     }
 
     /// H6, H10, H11 on the row: what it is for, the answers a line offers,

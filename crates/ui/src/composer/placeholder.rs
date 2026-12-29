@@ -1,6 +1,7 @@
 //! The composer's resting placeholder (docs/design/halterio-identity.md §8):
 //! "Describe a task for your agent…" on the new-session canvas, "Reply to
-//! {agent}…" in a session. A question panel borrows the input with its own
+//! {agent}…" in a session, "Message {bug}…" in a session of the Hive (H19,
+//! docs/design/hive.md §4). A question panel borrows the input with its own
 //! placeholder and keeps it until the panel goes.
 
 use gpui::{Context, SharedString};
@@ -11,6 +12,23 @@ use super::Composer;
 pub(crate) const NEW_SESSION: &str = "Describe a task for your agent…";
 /// A session whose agent has no name we know.
 pub(crate) const REPLY_UNNAMED: &str = "Reply to your agent…";
+
+/// A bug's name past this many characters is cut, so the line stays short.
+const BUG_NAME_CHARS: usize = 32;
+
+/// The placeholder in a session that is a bug, or one of its conversations.
+pub(crate) fn message_bug(name: &str) -> Option<SharedString> {
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    if name.chars().count() <= BUG_NAME_CHARS {
+        return Some(format!("Message {name}…").into());
+    }
+    // Its own "…" says the name goes on; one is enough.
+    let cut: String = name.chars().take(BUG_NAME_CHARS).collect();
+    Some(format!("Message {}…", cut.trim_end()).into())
+}
 
 /// The placeholder for a composer on the new-session canvas (`new_session`)
 /// or in a session run by `agent` (its display name, when known).
@@ -32,6 +50,15 @@ impl Composer {
         // A side chat's draft has a row before anything is sent; it is
         // still a new task.
         let new_session = state.selected_chat.is_none() || state.side_chat_unsaved();
+        if !new_session
+            && let Some(line) = state
+                .selected_chat
+                .as_deref()
+                .and_then(|chat_id| crate::shell::hive_speaker(state, chat_id))
+                .and_then(|bug| message_bug(&bug.name))
+        {
+            return line;
+        }
         let pickers = self.pickers.read(cx);
         // The session's own agent, else (a row synced without its config)
         // the agent its model chip shows.
@@ -46,6 +73,12 @@ impl Composer {
             .flatten()
             .and_then(|harness| pickers.agent_name(harness));
         resting_placeholder(new_session, agent.as_deref())
+    }
+
+    /// What the input says while it is empty.
+    #[cfg(test)]
+    pub(crate) fn shown_placeholder(&self, cx: &gpui::App) -> String {
+        self.input.read(cx).placeholder.to_string()
     }
 
     /// Put the resting placeholder on the input when it changed. Leaves a
@@ -76,6 +109,16 @@ impl Composer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bug_is_messaged_by_name_and_a_long_name_is_cut() {
+        assert_eq!(message_bug("Checkout").unwrap(), "Message Checkout…");
+        assert_eq!(message_bug("  "), None);
+        assert_eq!(
+            message_bug("The one that keeps an eye on every release").unwrap(),
+            "Message The one that keeps an eye on eve…"
+        );
+    }
 
     #[test]
     fn the_placeholder_names_the_task_or_the_agent() {

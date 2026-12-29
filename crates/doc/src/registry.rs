@@ -47,6 +47,7 @@ mod auto_fix_ci;
 mod cloud_sandbox;
 mod goals;
 mod hive;
+pub use hive::NeedPutOff;
 mod hive_template;
 mod hive_crew;
 pub use hive_crew::CrewError;
@@ -1635,6 +1636,7 @@ impl RegistryDoc {
             ("startedAt", opt_ms(session.started_at)),
             ("updatedAt", json!(session.updated_at.timestamp_millis())),
             ("runningSubagents", json!(session.running_subagents)),
+            ("openDialogs", json!(session.open_dialogs)),
         ]);
         self.write(KIND_SESSIONS, &session.chat_id.clone(), OpKind::Upsert, set);
         Ok(())
@@ -1828,6 +1830,7 @@ impl RegistryDoc {
                     ("startedAt", opt_ms(session.started_at)),
                     ("updatedAt", json!(session.updated_at.timestamp_millis())),
                     ("runningSubagents", json!(session.running_subagents)),
+                    ("openDialogs", json!(session.open_dialogs)),
                 ]),
             );
         }

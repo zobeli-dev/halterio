@@ -135,6 +135,11 @@ ChatGPT and others), connects GitHub and keeps secrets, and Boat gives them to e
 - Boat gives a machine the sign-ins of the person's **own** default profile. Those made under an
   organization reach only machines on an environment that names that profile.
 - `noEnv` is for good at Boat, so a computer made without them never gets them. Add another one.
+- **Never from the base image.** What is made from a `noEnv` machine's snapshot is `noEnv` too,
+  whatever the create asks, and the base image is built `noEnv`. So a computer that starts with the
+  person's sign-ins is made from Boat's plain image and runs the installer. Found live on 2026-12-29:
+  computers made from the image had no Claude, Codex or GitHub sign-in and `holdsCreatorLogins:
+  false`, one from the plain image had them all.
 - **Which sign-in a run uses:** one made on the computer, then the provider's, then the plan or key
   in Halterio's vault. Boat puts Claude's in the variables of login shells and renews it while the
   machine runs, so the engine asks a clean login shell before each run
@@ -386,7 +391,8 @@ doesn't revoke at the provider what another connection of the same login still u
 prefix, and Halterio lists and touches only its own.
 
 Base image: a Boat machine starts from the share code in `BOAT_BASE_SHARE` when it is set, and
-from Boat's plain image plus the installer when it isn't, or when Boat refuses the code.
+from Boat's plain image plus the installer when it isn't, when Boat refuses the code, or when the
+machine starts with the person's sign-ins (§3).
 
 ## 8. Live check, before a provider is offered in production
 

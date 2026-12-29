@@ -22,6 +22,12 @@ export const openBugDialog = (mode: BugDialogMode): void => dialog.set(mode);
 export const closeBugDialog = (): void => dialog.set(null);
 export const useBugDialog = (): BugDialogMode | null => useSyncExternalStore(dialog.subscribe, dialog.get, dialog.get);
 
+/** The bug "Save as template…" is open for (H18). */
+const saving = createStore<string | null>(null);
+export const openTemplateDialog = (chatId: string): void => saving.set(chatId);
+export const closeTemplateDialog = (): void => saving.set(null);
+export const useTemplateDialog = (): string | null => useSyncExternalStore(saving.subscribe, saving.get, saving.get);
+
 const SHOWN_KEY = "halterio.hive.overviewShown";
 /** At most this many bugs are remembered; the oldest are forgotten first. */
 const SHOWN_MAX = 200;

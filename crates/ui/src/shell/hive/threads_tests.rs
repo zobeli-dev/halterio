@@ -175,6 +175,7 @@ fn a_line_a_conversation_listed_opens_it(cx: &mut TestAppContext) {
                     items: vec!["Pick a provider".into(), "Approve the 0.9 notes".into()],
                     updated_at: Utc::now(),
                     from: vec!["b".into(), "t2".into()],
+                    snoozed: Vec::new(),
                 }];
             });
             let state = shell.state.read(cx);

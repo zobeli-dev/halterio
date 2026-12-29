@@ -588,6 +588,11 @@ describe("placeholder", () => {
   test("a new session asks for a task", () => {
     expect(NEW_SESSION_PLACEHOLDER).toBe("Describe a task for your agent…");
   });
+  test("a bug's session names the bug (H19)", () => {
+    expect(replyPlaceholder("claude-code", "Checkout")).toBe("Message Checkout…");
+    expect(replyPlaceholder(undefined, " Docs keeper ")).toBe("Message Docs keeper…");
+    expect(replyPlaceholder("claude-code", " ")).toBe("Reply to Claude Code…");
+  });
   test("a session names its agent, or says “your agent”", () => {
     expect(replyPlaceholder("claude-code")).toBe("Reply to Claude Code…");
     expect(replyPlaceholder("codex")).toBe("Reply to Codex…");

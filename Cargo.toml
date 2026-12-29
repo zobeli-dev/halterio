@@ -105,7 +105,10 @@ async-trait = "0.1"
 
 # serialization
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# float_roundtrip: a number reads back as it was written. Without it a synced
+# f64 (an outcome's measurement) can come back one bit off, and a host that
+# keeps its row equal to its file would write it again for ever.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 json5 = "0.4"
 # antigravity writes `settings.json` but reads it back with `hjson.load`, so a
 # user's comments and unquoted keys have to survive our read of the same file.

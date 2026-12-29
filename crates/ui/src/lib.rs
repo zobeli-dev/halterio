@@ -14,6 +14,7 @@
 
 pub mod account_lock;
 mod account_usage;
+pub mod agent_dialog;
 pub mod agent_usage;
 pub mod app_menus;
 pub mod app_update;

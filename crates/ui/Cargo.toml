@@ -35,6 +35,8 @@ goal-strip-fixture = ["gpui_platform/test-support"]
 prompt-suggestion-fixture = ["gpui_platform/test-support"]
 # What the agent waits on: the "Waiting on" line.
 waiting-line-fixture = ["gpui_platform/test-support"]
+# A dialog an agent asks with: its card, the line and the dialog itself.
+agent-dialog-fixture = ["ui-fixture"]
 # Cloud sandboxes: the line above the composer, the Sandbox pane, the Cloud
 # page, and the transcript's `sandbox_run` card.
 sandbox-line-fixture = ["gpui_platform/test-support"]
@@ -188,6 +190,10 @@ required-features = ["prompt-suggestion-fixture"]
 [[example]]
 name = "waiting-line-fixture"
 required-features = ["waiting-line-fixture"]
+
+[[example]]
+name = "agent-dialog-fixture"
+required-features = ["agent-dialog-fixture"]
 
 [[example]]
 name = "sandbox-line-fixture"

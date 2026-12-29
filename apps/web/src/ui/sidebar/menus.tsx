@@ -91,7 +91,7 @@ function buildItems(sessions: SessionView[], page: Page, setPage: (p: Page) => v
       { id: "hive-back", label: "Move to the Hive", icon: "alt-arrow-left", keepOpen: true, onSelect: () => setPage("main") },
       { type: "separator" },
       ...crewChoices(ws, one.id).map(
-        (c): MenuItem => ({ id: `hive-bug-${c.chatId}`, label: c.name, leading: <FacePlate species={c.species} side={22} pitch={2.2} />, onSelect: () => api.moveToHive(one.id, c.chatId) }),
+        (c): MenuItem => ({ id: `hive-bug-${c.chatId}`, label: c.name, leading: <FacePlate species={c.species} hue={c.hue} side={22} pitch={2.2} />, onSelect: () => api.moveToHive(one.id, c.chatId) }),
       ),
     ];
   }

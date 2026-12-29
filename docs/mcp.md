@@ -234,6 +234,8 @@ device).
 | `unlink_pull_request` | `Mutate unlinkChatPullRequest {chatId, url}` (origin chat) |
 | `list_pull_requests` | `WatchSidebarPreferences` snapshot, filtered to the origin chat |
 | `request_secret`   | `RequestSecret {chatId, label, reason, placeholder?, delivery?, timeoutMs?}` (origin chat; waits for the person; see [Secrets](#secrets)) |
+| `ask_with_dialog`  | `OpenDialog {chatId, dialog, images}` (origin chat; returns at once; see [Dialogs](#dialogs)) |
+| `close_dialog`     | `CloseDialog {chatId, dialogId?}` (origin chat) |
 | `waiting_on`       | `SetChatWaiting {chatId, on, needsYou?, link?}` or `{chatId, ended: true}` (origin chat; returns at once; see [Waiting on](#waiting-on)) |
 | `watch`            | `StartWatcher {chatId, on, link?, triggers, note?, expiresInHours?}` (origin chat; starts at once, no approval; see [Waiting on](#waiting-on)) |
 | `sandbox_run`      | `CloudSandboxRun {chatId, command, cwd?, timeoutSecs?, background?, needs?, env?}` → `SandboxRunResult` (origin chat; listed only when `CloudSandboxTools` says so; see [Cloud sandboxes](#cloud-sandboxes)) |
@@ -509,6 +511,16 @@ it fires and then ends. It starts at once, with no approval, and shows as the sa
 Dismiss, or `waiting_on` with `done: true`, stops the conversation's watchers. Not listed
 in an automation run. Recurring work still goes through `create_automation` and the
 person's approval ([design/waiting.md](design/waiting.md#watchers)).
+
+### Dialogs
+
+`ask_with_dialog {title, blocks, approval?}` asks the person something in a dialog the agent
+puts together from text, images, choices and fields; Halterio draws it. It returns at once,
+and the agent ends its turn: the answer arrives as the person's next message, now or days
+later. Images are files the MCP server reads as the agent, checked as `show_image`'s are.
+`close_dialog` takes one back, or all of the session's. Listed only when `HALTERIO_CHAT_ID`
+is set. `read_chat` and `get_chat` name a session's open ones; no tool answers them
+([design/agent-dialogs.md](design/agent-dialogs.md)).
 
 ### Cloud sandboxes
 

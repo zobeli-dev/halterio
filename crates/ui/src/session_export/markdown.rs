@@ -346,6 +346,16 @@ fn write_parts(
                     }
                 }
             }
+            // What the agent asked with a dialog. The answer is the person's
+            // next message, so its end says only when there is none.
+            MessagePart::Dialog { dialog, .. } => {
+                let _ = writeln!(out, "*Asked: {}*\n", escape_inline(&dialog.title));
+            }
+            MessagePart::DialogDone { outcome, .. } => {
+                if *outcome == halterio_proto::dialogs::DialogOutcome::Withdrawn {
+                    out.push_str("*Took the question back*\n\n");
+                }
+            }
             // A bug's proposal of another bug: the card's line, its purpose
             // under it.
             MessagePart::HiveProposal { name, purpose, .. } => {

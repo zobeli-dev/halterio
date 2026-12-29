@@ -318,6 +318,7 @@ mod tests {
             terminal_activity: None,
             last_completed_turn: None,
             running_subagents: 0,
+            open_dialogs: Vec::new(),
         };
         assert!(session.retry_pending());
         assert_eq!(session.activity_status(), crate::SessionStatus::Idle);

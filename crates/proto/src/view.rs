@@ -480,6 +480,7 @@ mod gate_tests {
             last_turn_outcome: None,
             terminal_activity: None,
             running_subagents: running,
+            open_dialogs: Vec::new(),
         }
     }
 

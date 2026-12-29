@@ -8,7 +8,71 @@ use gpui::{
     size,
 };
 use gpui::{ParentElement as _, prelude::FluentBuilder as _};
-use halterio_proto::hive::Species;
+use halterio_proto::hive::{HiveBug, Species};
+
+/// A bug's face: its species, in the hue the person picked for it (H18), else
+/// the species' own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Face {
+    pub species: Species,
+    pub hue: Option<u16>,
+}
+
+impl Face {
+    pub(crate) fn of(bug: &HiveBug) -> Self {
+        Self {
+            species: bug.species,
+            hue: bug.hue,
+        }
+    }
+
+    /// The face alone, at `pitch` px a cell: a square of nine cells.
+    pub(crate) fn draw(self, pitch: f32) -> impl IntoElement + use<> {
+        let side = px(pitch * FACE_CELLS as f32);
+        let tones = self.tones(crate::theme::current_appearance().is_dark());
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| paint_face(window, bounds, self.species, tones),
+        )
+        .w(side)
+        .h(side)
+        .flex_none()
+    }
+
+    /// The face on its tile: a `side` px square in its colour, with `ring`
+    /// drawn around it when it is the picked one.
+    pub(crate) fn plate(self, side: f32, pitch: f32, ring: Option<Hsla>) -> gpui::Div {
+        let tones = self.tones(crate::theme::current_appearance().is_dark());
+        div()
+            .flex_none()
+            .size(px(side))
+            .rounded(px((side * 0.25).round()))
+            .bg(tones.plate)
+            .flex()
+            .items_center()
+            .justify_center()
+            .when_some(ring, |plate, ring| plate.border_2().border_color(ring))
+            .child(self.draw(pitch))
+    }
+
+    fn tones(self, dark: bool) -> FaceTones {
+        let tone = |c: halterio_proto::hive::Hsla| hsla(c.h / 360.0, c.s, c.l, c.a);
+        let palette = halterio_proto::hive::face_palette_in(self.species, self.hue, dark);
+        FaceTones {
+            body: tone(palette.body),
+            deep: tone(palette.deep),
+            limb: tone(palette.limb),
+            glow: tone(palette.glow),
+            plate: tone(palette.plate),
+        }
+    }
+}
+
+impl From<Species> for Face {
+    fn from(species: Species) -> Self {
+        Self { species, hue: None }
+    }
+}
 
 /// Columns and rows of the matrix; the middle column is the centre line.
 pub(crate) const FACE_CELLS: usize = halterio_proto::hive::FACE_CELLS;
@@ -85,16 +149,9 @@ impl FaceTones {
     }
 }
 
-pub(crate) fn face_tones(species: Species, dark: bool) -> FaceTones {
-    let tone = |c: halterio_proto::hive::Hsla| hsla(c.h / 360.0, c.s, c.l, c.a);
-    let palette = halterio_proto::hive::face_palette(species, dark);
-    FaceTones {
-        body: tone(palette.body),
-        deep: tone(palette.deep),
-        limb: tone(palette.limb),
-        glow: tone(palette.glow),
-        plate: tone(palette.plate),
-    }
+#[cfg(test)]
+fn face_tones(species: Species, dark: bool) -> FaceTones {
+    Face::from(species).tones(dark)
 }
 
 /// The matrix in device pixels at `cell_px` and `scale`: `(pitch, dot)`,
@@ -131,35 +188,6 @@ fn paint_face(window: &mut Window, bounds: Bounds<Pixels>, species: Species, ton
             window.paint_quad(fill(quad, tone).corner_radii(px(dot / scale / 2.0)));
         }
     }
-}
-
-/// `species`' face at `pitch` px a cell: a square of nine cells.
-pub(crate) fn face(species: Species, pitch: f32) -> impl IntoElement {
-    let side = px(pitch * FACE_CELLS as f32);
-    let tones = face_tones(species, crate::theme::current_appearance().is_dark());
-    canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| paint_face(window, bounds, species, tones),
-    )
-    .w(side)
-    .h(side)
-    .flex_none()
-}
-
-/// The face on its tile: a `side` px square in the species' colour, with
-/// `ring` drawn around it when it is the picked one.
-pub(crate) fn face_plate(species: Species, side: f32, pitch: f32, ring: Option<Hsla>) -> gpui::Div {
-    let tones = face_tones(species, crate::theme::current_appearance().is_dark());
-    div()
-        .flex_none()
-        .size(px(side))
-        .rounded(px((side * 0.25).round()))
-        .bg(tones.plate)
-        .flex()
-        .items_center()
-        .justify_center()
-        .when_some(ring, |plate, ring| plate.border_2().border_color(ring))
-        .child(face(species, pitch))
 }
 
 #[cfg(test)]
@@ -231,6 +259,18 @@ mod tests {
         }
         // A Retina sidebar row at 3 px a cell: 5 px dots, 1 px gaps.
         assert_eq!(face_dot_metrics(3.0, 2.0), (6.0, 5.0));
+    }
+
+    #[test]
+    fn a_picked_hue_colours_the_face_and_its_tile() {
+        for dark in [true, false] {
+            let own = Face::from(Species::Ant);
+            assert_eq!(own.tones(dark), face_tones(Species::Ant, dark));
+            let tones = Face { hue: Some(210), ..own }.tones(dark);
+            for tone in [tones.body, tones.deep, tones.limb, tones.plate] {
+                assert!((tone.h - 210.0 / 360.0).abs() < 1e-4, "{tone:?}");
+            }
+        }
     }
 
     #[test]

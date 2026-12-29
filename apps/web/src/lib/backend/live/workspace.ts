@@ -11,6 +11,8 @@ import { canHost, isCloudDevice, type Preferences, type SidebarSectionRow } from
 import type { RegistryReplica, RegistryRow } from "../../protocol/registry-replica";
 import { SANDBOX_ROW_PREFIX, parseSessionSandbox, type SessionSandbox } from "../../model/cloud-sandbox";
 import { HIVE_PREFIX, HIVE_THREAD_PREFIX, parseHiveRow, parseHiveThreadRow, type HiveBug, type HiveThread } from "../../model/hive";
+import { OUTCOME_PREFIX, parseOutcome, type HiveOutcome } from "../../model/hive-outcome";
+import { OWN_TEMPLATE_PREFIX, parseOwnTemplate, type OwnTemplate } from "../../model/hive-own-templates";
 
 export interface RegistryProjection {
   devices: Device[];
@@ -26,6 +28,10 @@ export interface RegistryProjection {
   hive: HiveBug[];
   /** A bug's other conversations (`hive-thread:<chatId>` rows, H13), as the rows come. */
   hiveThreads: HiveThread[];
+  /** The bugs' outcomes (`hive-outcome:<chatId>` rows, H20). */
+  hiveOutcomes: HiveOutcome[];
+  /** The person's own templates (`hive-template:<id>` rows, H18). */
+  hiveTemplates: OwnTemplate[];
   /** Sessions' sandbox records (`cloud-sandbox:<chatId>` rows, docs/design/cloud-sandboxes.md §10.2). */
   sandboxes: SessionSandbox[];
 }
@@ -74,6 +80,8 @@ export function projectRegistry(replica: RegistryReplica): RegistryProjection {
   const preferences: Partial<Preferences> = {};
   const hive: HiveBug[] = [];
   const hiveThreads: HiveThread[] = [];
+  const hiveOutcomes: HiveOutcome[] = [];
+  const hiveTemplates: OwnTemplate[] = [];
   const sandboxes: SessionSandbox[] = [];
   for (const row of replica.list("preferences")) {
     const f = row.fields;
@@ -98,6 +106,12 @@ export function projectRegistry(replica: RegistryReplica): RegistryProjection {
       // H13. Not checked here either: the view decides which conversations are live.
       const thread = cached(row, (fields) => parseHiveThreadRow(row.id.slice(HIVE_THREAD_PREFIX.length), fields as Record<string, unknown>));
       if (thread) hiveThreads.push(thread);
+    } else if (row.id.startsWith(OUTCOME_PREFIX)) {
+      const outcome = cached(row, (fields) => parseOutcome(row.id.slice(OUTCOME_PREFIX.length), fields));
+      if (outcome) hiveOutcomes.push(outcome);
+    } else if (row.id.startsWith(OWN_TEMPLATE_PREFIX)) {
+      const template = cached(row, (fields) => parseOwnTemplate(row.id.slice(OWN_TEMPLATE_PREFIX.length), fields as Record<string, unknown>));
+      if (template) hiveTemplates.push(template);
     } else if (row.id.startsWith(SANDBOX_ROW_PREFIX)) {
       // `buildWorkspace` puts a record on its session; one whose session this view lacks shows nowhere.
       const chatId = row.id.slice(SANDBOX_ROW_PREFIX.length);
@@ -157,6 +171,8 @@ export function projectRegistry(replica: RegistryReplica): RegistryProjection {
     sections,
     hive,
     hiveThreads: conversations,
+    hiveOutcomes,
+    hiveTemplates,
     sandboxes,
   };
 }

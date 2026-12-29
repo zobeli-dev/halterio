@@ -14,6 +14,7 @@
 //!   setChatArchived, deleteChat, renameDevice, removeDevice, markChatSeen, setChatSnooze,
 //!   setChatNotifyLevel, setHiveBug, removeHiveBug, setHiveNeeds, setHivePullRequestNews,
 //!   setHivePaused, setHivePurpose, setHiveThread, setHiveTidyNotes,
+//!   snoozeHiveNeed, saveHiveTemplate, removeHiveTemplate,
 //!   adoptIntoCrew, releaseFromCrew,
 //!   setSettleOnMerge, setChatSettleOnMerge, setSettleIdleDays, setAutoFixCi,
 //!   setChatAutoFixCi, setLimitResume,
@@ -68,6 +69,8 @@ mod design;
 mod html;
 // Images an agent shows in its chat (`show_image`).
 mod shown_images;
+// An agent asks the person in a dialog (docs/design/agent-dialogs.md).
+mod agent_dialogs;
 mod secret_requests;
 mod project_env;
 mod project_copy;
@@ -84,6 +87,7 @@ mod session_import;
 mod session_trash;
 mod storage;
 mod hive_crew;
+mod hive_outcome;
 mod hive_thread;
 mod hive_settle;
 mod simulators;
@@ -882,6 +886,10 @@ enum MutateParams {
         /// doesn't know the field never wipes it; blank clears it.
         #[serde(default)]
         purpose: Option<String>,
+        /// The colour of its face (H18), in whole degrees; -1 is the
+        /// species' own. Missing leaves it as it is.
+        #[serde(default)]
+        hue: Option<i64>,
         /// The template a new bug was made from (H7), and the time zone of
         /// the computer that made it. Written once: a row that has one keeps
         /// it. Its host seeds the home and proposes its timer from them.
@@ -933,6 +941,34 @@ enum MutateParams {
     /// `crate::hive_threads`). For life: there is no op to undo it.
     #[serde(rename_all = "camelCase")]
     SetHiveThread { chat_id: String, bug_chat_id: String },
+    /// Put off one of a bug's "Needs you" lines (H19): until `untilMs`, with
+    /// none until its words change, or bring it back with `restore`. This
+    /// account's view of the line; the bug's digest keeps it.
+    #[serde(rename_all = "camelCase")]
+    SnoozeHiveNeed {
+        chat_id: String,
+        item: String,
+        #[serde(default)]
+        until_ms: Option<i64>,
+        #[serde(default)]
+        restore: bool,
+    },
+    /// Keep a template of the person's own (H18), or save it again.
+    #[serde(rename_all = "camelCase")]
+    SaveHiveTemplate {
+        id: String,
+        name: String,
+        #[serde(default)]
+        description: String,
+        #[serde(default)]
+        purpose: String,
+        #[serde(default)]
+        rules: Vec<String>,
+        #[serde(default)]
+        crew: Vec<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    RemoveHiveTemplate { id: String },
     /// What a bug's digest says needs the person, published by its host
     /// when the digest changes (`crate::hive`, docs/design/hive.md §5).
     #[serde(rename_all = "camelCase")]
@@ -1021,6 +1057,8 @@ pub struct EngineRpc {
     /// IM9: MCP servers every new session here gets (`rpc/connectors.rs`).
     connectors: Option<crate::connectors::Connectors>,
     parent_wake: Option<crate::parent_wake::ParentWake>,
+    hive_outcomes: Option<crate::hive_outcome::HiveOutcomes>,
+    agent_dialogs: Option<crate::agent_dialogs::AgentDialogs>,
     /// This device's `ui-settings.json`, for the delegation limits (O7).
     ui_settings: Option<std::path::PathBuf>,
     previews: Option<halterio_preview::PreviewService>,
@@ -1125,6 +1163,8 @@ impl EngineRpc {
             transcriber: None,
             connectors: None,
             parent_wake: None,
+            hive_outcomes: None,
+            agent_dialogs: None,
             ui_settings: None,
             previews: None,
             change_requests,
@@ -1208,6 +1248,16 @@ impl EngineRpc {
 
     pub fn with_parent_wake(mut self, parent_wake: crate::parent_wake::ParentWake) -> Self {
         self.parent_wake = Some(parent_wake);
+        self
+    }
+
+    pub fn with_hive_outcomes(mut self, outcomes: crate::hive_outcome::HiveOutcomes) -> Self {
+        self.hive_outcomes = Some(outcomes);
+        self
+    }
+
+    pub fn with_agent_dialogs(mut self, dialogs: crate::agent_dialogs::AgentDialogs) -> Self {
+        self.agent_dialogs = Some(dialogs);
         self
     }
 
@@ -1427,7 +1477,8 @@ impl EngineRpc {
             // here even when the bug's session is a paired computer's.
             "setHiveBug" | "removeHiveBug" | "setHiveNeeds" | "setHivePullRequestNews"
             | "setHivePaused" | "setHivePurpose" | "setHiveThread"
-            | "setHiveTidyNotes" => None,
+            | "setHiveTidyNotes" | "snoozeHiveNeed" | "saveHiveTemplate"
+            | "removeHiveTemplate" => None,
             // A crew is this account's too: its sessions are in this
             // registry, never sent on to a paired computer.
             "adoptIntoCrew" | "releaseFromCrew" => {
@@ -2825,6 +2876,7 @@ impl EngineRpc {
                 space_ids,
                 github_repos,
                 purpose,
+                hue,
                 template,
                 template_tz,
                 rejoin,
@@ -2837,6 +2889,10 @@ impl EngineRpc {
             })
             .and_then(|()| match purpose {
                 Some(purpose) => self.workspace.set_hive_purpose(&chat_id, &purpose),
+                None => Ok(()),
+            })
+            .and_then(|()| match hue {
+                Some(hue) => self.workspace.set_hive_hue(&chat_id, hue),
                 None => Ok(()),
             })
             .map(|()| {
@@ -2872,6 +2928,44 @@ impl EngineRpc {
                 .workspace
                 .set_hive_purpose(&chat_id, &purpose)
                 .map_err(failed),
+            MutateParams::SnoozeHiveNeed {
+                chat_id,
+                item,
+                until_ms,
+                restore,
+            } => {
+                use halterio_doc::NeedPutOff;
+                let put_off = match (restore, until_ms) {
+                    (true, _) => NeedPutOff::Restore,
+                    (false, Some(until)) => NeedPutOff::Until(until),
+                    (false, None) => NeedPutOff::LetGo,
+                };
+                self.workspace
+                    .snooze_hive_need(&chat_id, &item, put_off)
+                    .map_err(failed)
+            }
+            MutateParams::SaveHiveTemplate {
+                id,
+                name,
+                description,
+                purpose,
+                rules,
+                crew,
+            } => self
+                .workspace
+                .save_hive_template(&halterio_proto::hive::own_templates::OwnTemplate {
+                    id,
+                    name,
+                    description,
+                    purpose,
+                    rules,
+                    crew,
+                    created_at: chrono::Utc::now(),
+                })
+                .map_err(failed),
+            MutateParams::RemoveHiveTemplate { id } => {
+                self.workspace.remove_hive_template(&id).map_err(failed)
+            }
             MutateParams::AdoptIntoCrew {
                 chat_id,
                 bug_chat_id,
@@ -3345,6 +3439,7 @@ pub(crate) fn forwardable(method: &str) -> bool {
             | methods::GOAL
             // Only the host writes the chat's messages.
             | methods::SET_CHAT_WAITING
+            | methods::RESOLVE_DIALOG
             | methods::TAKE_PROJECT_ACTION_SETUP
             | methods::WATCH_DOC_MESSAGES
             // The queue lives on the chat doc, and only its host may send from
@@ -3405,6 +3500,9 @@ pub(crate) fn forwardable(method: &str) -> bool {
             // A bug's home is on the bug's host.
             | methods::HIVE_FILES
             | methods::WRITE_HIVE_FILE
+            // Its host measures a bug's outcome and counts its turns (H20).
+            | methods::HIVE_OUTCOME
+            | methods::APPROVE_HIVE_OUTCOME
             | methods::REMOVE_CHAT_WORKTREE
             // Settings → Storage measures and cleans the computer it names.
             | methods::GET_STORAGE_USAGE
@@ -3955,6 +4053,9 @@ impl RpcService for EngineRpc {
         if shown_images::handles(method) {
             return self.shown_images(method, params).await;
         }
+        if agent_dialogs::handles(method) {
+            return Box::pin(self.agent_dialogs(method, params)).await;
+        }
         if pull_request_tool::handles(method) {
             return Box::pin(self.pull_request_tool(params)).await;
         }
@@ -4372,6 +4473,10 @@ impl RpcService for EngineRpc {
                         .map_err(RpcError::Failed)?,
                 )
             }
+            methods::HIVE_OUTCOME | methods::APPROVE_HIVE_OUTCOME => {
+                self.hive_outcome(method, params)
+            }
+            methods::ASK_HIVE_BUG => self.ask_hive_bug(params),
             methods::GET_CHAT_CHECKOUT | methods::REMOVE_CHAT_WORKTREE => {
                 Box::pin(self.chat_checkout(method, params)).await
             }
@@ -4607,9 +4712,9 @@ impl RpcService for EngineRpc {
                     .get("openingTail")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
-                // A watcher that didn't name `hiveProposal` gets empty text
-                // in its place: v0.8.0 desktops can't decode the kind.
-                let older_watcher = !halterio_doc::hive_proposal::watcher_knows(&params);
+                // Kinds this watcher didn't name go as text: v0.8.0 desktops
+                // can't decode them.
+                let unknown = halterio_doc::known_parts::unknown_to(&params);
                 let p: ChatParams = parse_params(params)?;
                 // An open transcript keeps its chat's checkout diff live (and
                 // discardable) even when the chat is archived; the guard lives
@@ -4628,8 +4733,8 @@ impl RpcService for EngineRpc {
                     stream
                         .map(move |mut frame| {
                             let _held = &interest;
-                            if older_watcher {
-                                halterio_doc::hive_proposal::fold_for_older_watcher(&mut frame);
+                            if !unknown.is_empty() {
+                                halterio_doc::known_parts::fold(&mut frame, &unknown);
                             }
                             frame
                         })

@@ -9,8 +9,8 @@ import type { CrewRow } from "./logic";
 
 /** One thing that needs the person. */
 export type Need =
-  /** A line of the bug's digest: its words, the answers it offers, and the crew session it names. */
-  | { kind: "digest"; text: string; choices: string[]; crew?: string; from?: string }
+  /** A line of the bug's digest: its words, the answers it offers (and which one the bug suggests, H19), and the crew session it names. */
+  | { kind: "digest"; text: string; choices: string[]; suggested?: number; crew?: string; from?: string }
   /** A crew session that waits on an answer or failed, which no line names. */
   | { kind: "crew"; row: CrewRow };
 
@@ -42,7 +42,7 @@ export function mergedNeeds(digest: readonly string[], crew: readonly CrewRow[],
     const row = namedCrew(line.text, crew);
     if (row) named.add(row.chatId);
     const by = ids?.[ix];
-    return { kind: "digest", text: line.text, choices: line.choices, ...(row ? { crew: row.chatId } : {}), ...(by !== undefined && by !== from?.bug ? { from: by } : {}) };
+    return { kind: "digest", text: line.text, choices: line.choices, ...(line.suggested !== undefined ? { suggested: line.suggested } : {}), ...(row ? { crew: row.chatId } : {}), ...(by !== undefined && by !== from?.bug ? { from: by } : {}) };
   });
   for (const row of crew) if (crewNeeds(row) && !named.has(row.chatId)) needs.push({ kind: "crew", row });
   return needs;

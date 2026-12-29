@@ -288,6 +288,7 @@ impl Rig {
             started_at: Some(now),
             updated_at: now,
             running_subagents: 0,
+            open_dialogs: Vec::new(),
         };
         self.service.observe(&[session]).await;
     }
@@ -1922,6 +1923,7 @@ fn session_row(chat: &str, status: SessionStatus) -> Session {
         started_at: Some(now),
         updated_at: now,
         running_subagents: 0,
+        open_dialogs: Vec::new(),
     }
 }
 

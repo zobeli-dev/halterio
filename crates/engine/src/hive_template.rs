@@ -11,12 +11,19 @@
 //! template arrived (the kickoff ran on a host the row hadn't reached yet)
 //! is still seeded on the next run, without touching a file that has rules
 //! in it already.
+//!
+//! One of the person's own templates (H18, an id starting `my-`) is read
+//! from its row here the same way: its rules, and no timer. Its row may
+//! reach this host after the bug does; the next run seeds the home then.
 
 use std::io::Write;
 use std::path::Path;
 
 use halterio_proto::HarnessId;
-use halterio_proto::hive::templates::{BugTemplate, crew_file, rules_file, timer_automation};
+use halterio_proto::hive::own_templates::valid_own_id;
+use halterio_proto::hive::templates::{
+    BugTemplate, crew_file, own_crew_file, own_rules_file, rules_file, timer_automation,
+};
 
 use crate::automations::Automations;
 use crate::hive::{CREW_FILE, RULES_FILE};
@@ -56,6 +63,11 @@ fn has_no_rules(path: &Path) -> bool {
 /// home was seeded before. When a write fails the marker is taken back, so
 /// the next `prepare` tries again rather than leave the bug half seeded.
 pub fn seed_home(home: &Path, name: &str, t: &BugTemplate) -> std::io::Result<bool> {
+    seed_files(home, t.id, &rules_file(name, t), &crew_file(name, t))
+}
+
+/// [`seed_home`] with the template `id`'s two files as they go in.
+fn seed_files(home: &Path, id: &str, rules: &str, crew: &str) -> std::io::Result<bool> {
     std::fs::create_dir_all(home)?;
     let marker_path = home.join(SEEDED_FILE);
     let marker = std::fs::OpenOptions::new()
@@ -68,11 +80,8 @@ pub fn seed_home(home: &Path, name: &str, t: &BugTemplate) -> std::io::Result<bo
         Err(error) => return Err(error),
     };
     let written = (|| -> std::io::Result<()> {
-        marker.write_all(t.id.as_bytes())?;
-        for (file, text) in [
-            (RULES_FILE, rules_file(name, t)),
-            (CREW_FILE, crew_file(name, t)),
-        ] {
+        marker.write_all(id.as_bytes())?;
+        for (file, text) in [(RULES_FILE, rules), (CREW_FILE, crew)] {
             let path = home.join(file);
             if has_no_rules(&path) {
                 std::fs::write(path, text)?;
@@ -135,8 +144,9 @@ pub fn propose_timers(automations: &Automations, seed: &HiveSeed) -> usize {
 }
 
 /// `chat_id`'s seed, when its row names a template this build knows and its
-/// home hasn't been seeded yet: the files are written now. One registry read
-/// for a bug without a template, as `prepare` runs before every bug run.
+/// home hasn't been seeded yet: the files are written now. `None` for one of
+/// the person's own templates, which has no timers to propose. One registry
+/// read for a bug without a template, as `prepare` runs before every bug run.
 pub(crate) fn seed(
     workspace: &crate::workspace_host::WorkspaceHost,
     chat_id: &str,
@@ -144,8 +154,18 @@ pub(crate) fn seed(
     home: &Path,
 ) -> Option<HiveSeed> {
     let (id, tz) = workspace.hive_template(chat_id)?;
-    let template = halterio_proto::hive::templates::find(&id)?;
-    match seed_home(home, name, template) {
+    let own = valid_own_id(&id)
+        .then(|| workspace.hive_own_template(&id))
+        .flatten();
+    let template = halterio_proto::hive::templates::find(&id);
+    let seeded = match (&own, template) {
+        (Some(own), _) => {
+            seed_files(home, &id, &own_rules_file(name, own), &own_crew_file(name, own))
+        }
+        (None, Some(template)) => seed_home(home, name, template),
+        (None, None) => return None,
+    };
+    match seeded {
         Ok(true) => {}
         Ok(false) => return None,
         Err(error) => {
@@ -153,6 +173,7 @@ pub(crate) fn seed(
             return None;
         }
     }
+    let template = template.filter(|_| own.is_none())?;
     let chat = workspace.chat(chat_id).ok().flatten();
     let chat = chat.as_ref();
     Some(HiveSeed {
@@ -200,6 +221,58 @@ mod tests {
             std::fs::read_to_string(home.join(RULES_FILE)).unwrap(),
             "# Rules for Green\n"
         );
+    }
+
+    /// H18: one of the person's own templates seeds the same two files, and
+    /// proposes no timer. Its row may come after the bug's.
+    #[tokio::test]
+    async fn a_template_of_the_person_s_own_seeds_its_rules_and_no_timer() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = crate::workspace_host::WorkspaceHost::open(
+            std::sync::Arc::new(halterio_sync::DocsStore::open(&dir.path().join("docs")).unwrap()),
+            crate::workspace_host::WorkspaceHostConfig {
+                device_id: "d".into(),
+                device_name: "Test device".into(),
+                platform: "macos".into(),
+                org_id: "test-org".into(),
+                user_id: "test-user".into(),
+                edge: None,
+                local_only: false,
+            },
+        )
+        .unwrap();
+        workspace
+            .create_chat("b", None, Some("d"), None, Some("/tmp".into()))
+            .unwrap();
+        workspace
+            .set_hive_bug("b", halterio_proto::hive::Species::Ant, &[], &[])
+            .unwrap();
+        workspace.set_hive_template("b", "my-0a1b", None).unwrap();
+        let home = dir.path().join("home");
+        assert!(seed(&workspace, "b", "Shop", &home).is_none());
+        assert!(!home.join(SEEDED_FILE).exists(), "its row isn't here yet");
+
+        let own: halterio_proto::hive::own_templates::OwnTemplate =
+            serde_json::from_value(serde_json::json!({
+                "id": "my-0a1b", "name": "Shop keeper", "createdAt": "2026-12-28T10:00:00Z",
+                "rules": ["Never push."], "crew": ["Run the tests."],
+            }))
+            .unwrap();
+        workspace.save_hive_template(&own).unwrap();
+        assert!(seed(&workspace, "b", "Shop", &home).is_none(), "no timers to propose");
+        assert_eq!(
+            std::fs::read_to_string(home.join(RULES_FILE)).unwrap(),
+            own_rules_file("Shop", &own)
+        );
+        assert!(own_rules_file("Shop", &own).contains("- Never push."));
+        assert_eq!(
+            std::fs::read_to_string(home.join(CREW_FILE)).unwrap(),
+            own_crew_file("Shop", &own)
+        );
+        // Changed or deleted later: a bug keeps what it was made with.
+        std::fs::write(home.join(RULES_FILE), "# Rules\n").unwrap();
+        assert!(seed(&workspace, "b", "Shop", &home).is_none());
+        assert_eq!(std::fs::read_to_string(home.join(RULES_FILE)).unwrap(), "# Rules\n");
     }
 
     /// A write that fails takes the marker back, so the next `prepare`

@@ -69,6 +69,8 @@ pub struct SessionNotificationState {
     indicator: Indicator,
     last_completed_turn: Option<String>,
     fresh: bool,
+    /// The dialogs its agent waits on (`crate::agent_dialogs`), by id.
+    dialogs: Vec<String>,
 }
 
 impl SessionNotificationState {
@@ -80,6 +82,7 @@ impl SessionNotificationState {
                 .signed_duration_since(session.updated_at)
                 .num_milliseconds()
                 <= halterio_proto::view::SESSION_STALE_MS,
+            dialogs: session.open_dialogs.iter().map(|open| open.id.clone()).collect(),
         }
     }
 
@@ -93,8 +96,14 @@ impl SessionNotificationState {
         {
             return Some(Ping::Request);
         }
+        // A new dialog asks for the person when it opens; the turn that asked
+        // ending right after isn't more news.
+        if self.dialogs.iter().any(|id| !prev.dialogs.contains(id)) {
+            return Some(Ping::Request);
+        }
         if !send_pending
             && self.fresh
+            && self.dialogs.is_empty()
             && self.last_completed_turn.is_some()
             && self.last_completed_turn != prev.last_completed_turn
         {
@@ -401,18 +410,20 @@ impl Notifier {
         }
     }
 
-    /// What the bugs' digests say needs the person now. Returns when a
-    /// digest banner is next due.
+    /// What the bugs' digests and outcomes say needs the person now. Returns
+    /// when to look again: a digest banner is due, or a line is back.
     fn hive_needs(
         &mut self,
         preferences: &halterio_proto::SidebarPreferencesState,
         now: Instant,
     ) -> Option<Instant> {
-        self.hive.observe(
+        self.hive.observe_all(
             &preferences.hive_needs,
+            &preferences.hive_outcomes,
             &preferences.hive,
             now,
             chrono::Utc::now(),
+            chrono::Local::now().date_naive(),
         )
     }
 
@@ -550,8 +561,9 @@ pub(crate) fn spawn(core: &crate::EngineCore, data_dir: PathBuf) -> tokio::task:
             chrono::Utc::now(),
         );
         notifier.connectivity(connectivity.borrow_and_update().state, Instant::now());
-        notifier.hive_needs(&preferences.borrow_and_update(), Instant::now());
-        let mut hive_due: Option<tokio::time::Instant> = None;
+        let mut hive_due = notifier
+            .hive_needs(&preferences.borrow_and_update(), Instant::now())
+            .map(tokio::time::Instant::from_std);
         let mut updates_due: Option<tokio::time::Instant> =
             Some(tokio::time::Instant::now() + UPDATE_DEBOUNCE);
         loop {
@@ -585,6 +597,9 @@ pub(crate) fn spawn(core: &crate::EngineCore, data_dir: PathBuf) -> tokio::task:
                     }
                 } => {
                     let (sessions, chats) = (sessions.borrow().clone(), chats.borrow().clone());
+                    // A line that was put off may be back.
+                    let listed = preferences.borrow().clone();
+                    notifier.hive_needs(&listed, Instant::now());
                     hive_due = notifier
                         .hive_due(&sessions, &chats, Instant::now())
                         .map(tokio::time::Instant::from_std);
@@ -619,7 +634,25 @@ mod tests {
             indicator,
             last_completed_turn: turn.map(str::to_owned),
             fresh: true,
+            dialogs: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_dialog_rings_when_it_opens_and_its_turn_ending_doesnt() {
+        let with = |turn, dialogs: &[&str]| SessionNotificationState {
+            dialogs: dialogs.iter().map(|id| (*id).to_owned()).collect(),
+            ..baseline(Indicator::None, turn)
+        };
+        let before = baseline(Indicator::Working, None);
+        let asked = with(None, &["a"]);
+        assert_eq!(asked.ping_since(&before, false), Some(Ping::Request));
+        let ended = with(Some("first"), &["a"]);
+        assert_eq!(ended.ping_since(&asked, false), None);
+        // A second one is news; answering one isn't.
+        let two = with(Some("first"), &["a", "b"]);
+        assert_eq!(two.ping_since(&ended, false), Some(Ping::Request));
+        assert_eq!(with(Some("first"), &["b"]).ping_since(&two, false), None);
     }
 
     #[test]
@@ -1009,6 +1042,8 @@ mod tests {
                     held: 0,
                     purpose: None,
                     tidy_notes: false,
+                    hue: None,
+                    template: None,
                 })
                 .into_iter()
                 .collect(),
@@ -1018,6 +1053,7 @@ mod tests {
                     items: items.iter().map(|item| (*item).to_owned()).collect(),
                     updated_at: now,
                     from: Vec::new(),
+                    snoozed: Vec::new(),
                 })
                 .into_iter()
                 .collect(),

@@ -284,59 +284,9 @@ pub fn proposed_recently(entries: &[SessionMessageEntry], name: &str) -> bool {
         })
 }
 
-/// The `WatchDocMessages` param a watcher sends to receive parts that
-/// v0.8.0 and older desktops can't decode: `{"knownParts": ["hiveProposal"]}`.
-/// Those desktops decode frames with a strict `MessagePart` enum; when one
-/// watches a chat on a newer computer (Direct Link, a Cloud computer), an
-/// unknown kind fails every frame and the watch retries for ever. So the
-/// host sends a proposal only to a watcher that asked for it.
-pub const KNOWN_PARTS_PARAM: &str = "knownParts";
-/// The part's kind, in the doc and on the wire.
+/// The part's kind, in the doc and on the wire. Sent only to a watcher that
+/// names it ([`crate::known_parts`]).
 pub const KIND: &str = "hiveProposal";
-
-/// Whether a `WatchDocMessages` call's `params` ask for proposals.
-pub fn watcher_knows(params: &serde_json::Value) -> bool {
-    params
-        .get(KNOWN_PARTS_PARAM)
-        .and_then(serde_json::Value::as_array)
-        .is_some_and(|kinds| kinds.iter().any(|kind| kind == KIND))
-}
-
-/// Fold every proposal in a serialized `TranscriptUpdate` (its `reset`
-/// entries and its `upsert`s' entries) to an empty text part with the same
-/// id: what an older build reading the doc makes of it, so it shows nothing.
-pub fn fold_for_older_watcher(frame: &mut serde_json::Value) {
-    fn fold_entry(entry: &mut serde_json::Value) {
-        let Some(parts) = entry
-            .get_mut("parts")
-            .and_then(serde_json::Value::as_array_mut)
-        else {
-            return;
-        };
-        for part in parts {
-            if part.get("kind").and_then(serde_json::Value::as_str) == Some(KIND) {
-                let id = part.get("id").cloned().unwrap_or_default();
-                *part = serde_json::json!({ "kind": "text", "id": id, "text": "" });
-            }
-        }
-    }
-    if let Some(entries) = frame
-        .get_mut("reset")
-        .and_then(serde_json::Value::as_array_mut)
-    {
-        entries.iter_mut().for_each(fold_entry);
-    }
-    if let Some(upserts) = frame
-        .get_mut("upsert")
-        .and_then(serde_json::Value::as_array_mut)
-    {
-        for upsert in upserts {
-            if let Some(entry) = upsert.get_mut("entry") {
-                fold_entry(entry);
-            }
-        }
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -496,10 +446,11 @@ mod tests {
         use crate::transcript_delta::{TranscriptFrame, TranscriptUpdate, diff_transcript};
         let proposal = Proposal::validate("Docs", Some("Keeps the docs"), None, &[], &[]).unwrap();
         let entry = proposal.entry("p1", 1, "dev");
-        assert!(!watcher_knows(&serde_json::json!({ "chatId": "c" })));
-        assert!(!watcher_knows(&serde_json::json!({ "knownParts": ["waiting"] })));
-        assert!(watcher_knows(
-            &serde_json::json!({ "chatId": "c", "knownParts": ["hiveProposal"] })
+        let knows = |params| !crate::known_parts::unknown_to(&params).contains(&KIND);
+        assert!(!knows(serde_json::json!({ "chatId": "c" })));
+        assert!(!knows(serde_json::json!({ "knownParts": ["waiting"] })));
+        assert!(knows(
+            serde_json::json!({ "chatId": "c", "knownParts": ["hiveProposal"] })
         ));
         for frame in [
             TranscriptFrame::reset(std::slice::from_ref(&entry)),
@@ -513,7 +464,7 @@ mod tests {
             })
             .unwrap();
             assert!(value.to_string().contains("\"kind\":\"hiveProposal\""));
-            fold_for_older_watcher(&mut value);
+            crate::known_parts::fold(&mut value, &[KIND]);
             let text = value.to_string();
             assert!(!text.contains("hiveProposal"), "{text}");
             assert!(!text.contains("Keeps the docs"), "{text}");

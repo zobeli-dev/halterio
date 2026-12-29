@@ -5,7 +5,9 @@
 
 import type { WorkspaceSnapshot } from "../model/view";
 import { createStore, type ReadableStore, type Store } from "../store";
-import { HiveBanners, digestBody, digestTitle } from "./hive";
+import { askedAt, outcomeNeed } from "../model/hive-outcome";
+import type { HiveBug } from "../model/hive";
+import { HiveBanners, digestBody, digestTitle, type BannerBug } from "./hive";
 import { duePings, type DuePing, type NotifyBaseline } from "./rule";
 
 const KEY = "halterio.notifications";
@@ -55,6 +57,12 @@ const realClock = {
   clearTimeout: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>),
 };
 
+/** `bug` with what its outcome asks (H20). */
+function withAsk(bug: HiveBug, ws: WorkspaceSnapshot): BannerBug {
+  const need = outcomeNeed(ws.hiveOutcomes.find((o) => o.sessionId === bug.sessionId), ws.now);
+  return need ? { ...bug, ask: { key: `${need.outcome.id}:${need.ask}`, text: need.text, at: askedAt(need) } } : bug;
+}
+
 /**
  * Watch the workspace and post what `duePings` and the bugs' digests find, only while
  * allowed and hidden. Returns the unsubscribe. Nothing runs while idle: the one timer is the
@@ -94,7 +102,7 @@ export function watchSessions(workspace: ReadableStore<WorkspaceSnapshot>, deps:
   const check = () => {
     const ws = workspace.get();
     const due = duePings(ws, baselines);
-    if (ws.loaded) schedule(hive.observe(ws.hive, clock.now(), ws.now));
+    if (ws.loaded) schedule(hive.observe(ws.hive.map((bug) => withAsk(bug, ws)), clock.now(), ws.now));
     // A bug's finished run stays quiet when its digest rang for it, or is about to.
     const pings = due.filter((p) => p.ping !== "done" || !ws.hive.some((b) => b.sessionId === p.chatId) || !hive.coversDone(p.chatId, clock.now()));
     if (pings.length === 0 || !show()) return;

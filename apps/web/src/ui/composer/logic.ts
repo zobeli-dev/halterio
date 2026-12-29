@@ -27,8 +27,13 @@ import { REASONING_LABELS, agentName, attachmentFits, defaultReasoning, harnessE
 /** The empty composer on the new-session canvas (docs/design/halterio-identity.md §8). */
 export const NEW_SESSION_PLACEHOLDER = "Describe a task for your agent…";
 
-/** The empty composer in a session: "Reply to Claude Code…", or "Reply to your agent…" when the agent isn't known. */
-export function replyPlaceholder(harness: string | null | undefined): string {
+/**
+ * The empty composer in a session: "Reply to Claude Code…", or "Reply to your agent…" when the
+ * agent isn't known. In a bug's session, and in its other conversations, you talk to the bug
+ * (H19): "Message Checkout…".
+ */
+export function replyPlaceholder(harness: string | null | undefined, bug?: string): string {
+  if (bug !== undefined && bug.trim() !== "") return `Message ${bug.trim()}…`;
   const name = harness ? agentName(harness) : undefined;
   // `agentName` echoes an id it doesn't know; that is no name to show.
   return name && name !== harness ? `Reply to ${name}…` : "Reply to your agent…";

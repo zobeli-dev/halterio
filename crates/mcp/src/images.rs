@@ -69,9 +69,9 @@ struct Args {
 
 /// One file, read and checked: what the engine is sent.
 #[derive(Debug)]
-struct Image {
-    name: String,
-    bytes: Vec<u8>,
+pub(crate) struct Image {
+    pub(crate) name: String,
+    pub(crate) bytes: Vec<u8>,
 }
 
 pub(crate) async fn call(halterio: &Halterio, args: Value) -> anyhow::Result<Value> {
@@ -134,7 +134,7 @@ pub(crate) async fn call(halterio: &Halterio, args: Value) -> anyhow::Result<Val
 
 /// Read one file and check it's a picture a reader can show. `Err` is text
 /// for the model.
-async fn read_image(path: &str) -> Result<Image, String> {
+pub(crate) async fn read_image(path: &str) -> Result<Image, String> {
     use tokio::io::AsyncReadExt as _;
     let metadata = tokio::fs::metadata(path)
         .await

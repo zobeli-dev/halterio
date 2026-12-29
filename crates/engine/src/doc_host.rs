@@ -6580,21 +6580,36 @@ impl DocHost {
         if !self.row_gate().is_some_and(|gate| !gate.allow_older_apps()) {
             return Ok(());
         }
-        if let (Some(workspace), Some(repos)) = (self.workspace(), self.inner.repos.get())
-            && !workspace.gave_folder(chat_id, &request.cwd)
-            && let Err(refusal) =
-                crate::run_trust::check_chat_cwd(workspace, repos, space_id, &request.cwd)
-        {
-            tracing::warn!(chat = %chat_id, cwd = %request.cwd,
-                "chat row's folder refused for a host-started turn: {refusal}");
-            return Err(refusal.to_string());
-        }
+        self.guard_row_folder(chat_id, space_id, &request.cwd)?;
         if request.sandbox == halterio_proto::SandboxLevel::DangerFullAccess
             && !self
                 .workspace()
                 .is_some_and(|workspace| workspace.gave_full_access(chat_id))
         {
             request.sandbox = halterio_proto::SandboxLevel::WorkspaceWrite;
+        }
+        Ok(())
+    }
+
+    /// The folder half of [`Self::guard_row_request`], for what else a host
+    /// runs by itself in a synced row's folder (a bug's measurement).
+    pub(crate) fn guard_row_folder(
+        &self,
+        chat_id: &str,
+        space_id: Option<&str>,
+        cwd: &str,
+    ) -> Result<(), String> {
+        if !self.row_gate().is_some_and(|gate| !gate.allow_older_apps()) {
+            return Ok(());
+        }
+        if let (Some(workspace), Some(repos)) = (self.workspace(), self.inner.repos.get())
+            && !workspace.gave_folder(chat_id, cwd)
+            && let Err(refusal) =
+                crate::run_trust::check_chat_cwd(workspace, repos, space_id, cwd)
+        {
+            tracing::warn!(chat = %chat_id, %cwd,
+                "chat row's folder refused for a host-started turn: {refusal}");
+            return Err(refusal.to_string());
         }
         Ok(())
     }

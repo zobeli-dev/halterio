@@ -67,6 +67,7 @@ use crate::theme::Theme;
 use crate::transcript::{self, Transcript, TranscriptEvent};
 
 mod actions_ui;
+mod agent_dialog;
 mod annotation;
 mod canvas_panels;
 mod chat_dropzone;
@@ -119,6 +120,8 @@ use panel_layout::{AuxiliaryPanel, FitInputs, HorizontalPanelFit, panel_content_
 #[cfg(test)]
 mod cloud_screen_pane_tests;
 #[cfg(test)]
+mod agent_dialog_tests;
+#[cfg(test)]
 mod panel_interaction_tests;
 #[cfg(test)]
 mod sidebar_selection_tests;
@@ -162,7 +165,9 @@ mod sidebar_working;
 mod sidebar_model;
 mod hive;
 // A bug's face, for the composer's `@` list and the selection menu (H16).
-pub(crate) use hive::face::face_plate as hive_face;
+pub(crate) use hive::starters::{render_bug_starters, starters_for};
+pub(crate) use hive::face::Face as HiveFace;
+pub(crate) use hive::speaker::speaker as hive_speaker;
 mod search_warm;
 mod settings_search_ui;
 mod session_export;
@@ -277,7 +282,7 @@ pub(crate) fn restore_mounted_focus(
 /// Tab groups order their descendants but do not trap focus. The trailing
 /// non-tab-stop handle gives reverse traversal a stable end boundary even
 /// when a page adds or removes controls.
-fn move_settings_focus(
+pub(crate) fn move_settings_focus(
     start: &FocusHandle,
     end: &FocusHandle,
     reverse: bool,
@@ -416,7 +421,11 @@ fn composer_target_width(panel_width: f32, content_width: f32, docked: bool) -> 
 fn titlebar_new_session_alpha(route: &Route, has_selected_chat: bool) -> f32 {
     if matches!(
         route,
-        Route::PullRequests | Route::Automations | Route::Cloud | Route::Customization(_)
+        Route::PullRequests
+            | Route::Automations
+            | Route::Cloud
+            | Route::Hive
+            | Route::Customization(_)
     ) || (matches!(route, Route::Chat) && has_selected_chat)
     {
         1.0
@@ -1004,6 +1013,8 @@ pub enum Route {
     /// Halterio: the Cloud page, everything that runs in the cloud
     /// (`crate::cloud_sandbox::page`).
     Cloud,
+    /// Every bug on one page (`shell/hive/page.rs`).
+    Hive,
     /// Halterio: a customization's page, from the item it adds to the
     /// sidebar nav (`shell/customization_pane.rs`, docs/customizations.md).
     Customization(u64),
@@ -1188,6 +1199,8 @@ pub enum NavEntry {
     Automations,
     /// Halterio: the Cloud page.
     Cloud,
+    /// The Hive page.
+    Hive,
     /// Halterio: a customization's page (docs/customizations.md).
     Customization(u64),
     /// One pull request's detail view over the board, and the device whose
@@ -2464,6 +2477,8 @@ pub struct Shell {
     working_shelf: sidebar_working::WorkingShelf,
     /// The Hive: its section, menus and dialog (`shell/hive.rs`).
     hive: hive::HiveState,
+    /// The open agent dialog (`shell/agent_dialog.rs`).
+    agent_dialog: agent_dialog::DialogHost,
     /// Settles and snoozes that ⌘Z or their toast can still undo.
     undo_stack: sidebar_undo::UndoStack,
     /// Sessions whose new title hasn't come back yet.
@@ -3058,6 +3073,9 @@ impl Shell {
                     this.on_question_fork_event(event, cx)
                 }
                 ComposerEvent::HandedToBug { .. } => this.on_handed_to_bug(event, cx),
+                ComposerEvent::OpenDialog { asked } => {
+                    this.open_agent_dialog(this.state.clone(), asked.clone(), cx)
+                }
             }
         });
         // Spawn chips open their subagent's transcript as a right-pane tab.
@@ -3102,6 +3120,7 @@ impl Shell {
             Some("pull-requests") => Route::PullRequests,
             Some("automations") => Route::Automations,
             Some("cloud") => Route::Cloud,
+            Some("hive") => Route::Hive,
             Some(route) if route == "settings" || route.starts_with("settings/") => {
                 match settings_open_route(route, settings.settings_section) {
                     Some(section) => {
@@ -3154,6 +3173,7 @@ impl Shell {
             Route::PullRequests => NavEntry::PullRequests,
             Route::Automations => NavEntry::Automations,
             Route::Cloud => NavEntry::Cloud,
+            Route::Hive => NavEntry::Hive,
             Route::Customization(page) => NavEntry::Customization(page),
             Route::Settings(section) => NavEntry::Settings(section),
         });
@@ -3223,6 +3243,7 @@ impl Shell {
             working_open: false,
             working_shelf: Default::default(),
             hive: Default::default(),
+            agent_dialog: Default::default(),
             undo_stack: Default::default(),
             regenerating_titles: Default::default(),
             session_export: Default::default(),
@@ -5197,6 +5218,13 @@ impl Shell {
             TranscriptEvent::ReviewProposedBug { proposal } => {
                 self.open_proposed_bug(proposal, cx)
             }
+            TranscriptEvent::OpenDialog { asked } => {
+                let state = transcript.read(cx).app_state().clone();
+                self.open_agent_dialog(state, asked.clone(), cx)
+            }
+            TranscriptEvent::SendStarter { chat_id, text } => {
+                self.send_bug_starter(chat_id, text, cx)
+            }
         }
     }
 
@@ -6658,6 +6686,7 @@ impl Shell {
             }
             NavEntry::Automations => self.set_route(Route::Automations, cx),
             NavEntry::Cloud => self.set_route(Route::Cloud, cx),
+            NavEntry::Hive => self.set_route(Route::Hive, cx),
             NavEntry::Customization(page) => self.set_route(Route::Customization(page), cx),
             NavEntry::Settings(section) => {
                 if !matches!(self.route, Route::Settings(_)) {
@@ -7513,6 +7542,7 @@ impl Shell {
             || self.section_dialog.is_some()
             || self.section_menu.is_some()
             || self.hive.overlay_open()
+            || self.agent_dialog.is_open()
             || self.add_space.is_some()
             || self.composer.read(cx).pickers().read(cx).is_open()
             || self.open_side_chat_pickers(cx).is_some()
@@ -8861,7 +8891,7 @@ impl Shell {
     fn render_title_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         match self.route {
             Route::PullRequests => self.render_pull_request_title_bar(cx),
-            Route::Automations | Route::Cloud | Route::Customization(_) => {
+            Route::Automations | Route::Cloud | Route::Hive | Route::Customization(_) => {
                 let bar = div().w_full().h(px(Theme::TITLEBAR_HEIGHT)).flex_none();
                 self.titlebar_drag_region("page-titlebar", bar, cx)
                     .into_any_element()
@@ -12167,6 +12197,9 @@ impl Shell {
             self.close_import_sessions(cx);
             return true;
         }
+        if self.dismiss_agent_dialog(cx) {
+            return true;
+        }
         if self.close_hive_overlay(cx) {
             return true;
         }
@@ -12520,6 +12553,7 @@ impl Shell {
         overlays.extend(self.render_session_export_overlay(viewport, window, cx));
         overlays.extend(self.render_section_overlays(viewport, window, cx));
         overlays.extend(self.render_hive_overlays(viewport, window, cx));
+        overlays.extend(self.render_agent_dialog(cx));
         if let Some(overlay) =
             self.with_sidebar_model(|this| this.render_command_palette(viewport, window, cx))
         {
@@ -12779,6 +12813,7 @@ impl Shell {
         let nav_page = match self.route {
             Route::Automations => Some(self.render_automations_page(theme, cx)),
             Route::Cloud => Some(self.render_cloud_page(cx)),
+            Route::Hive => Some(self.render_hive_page(theme, cx)),
             Route::Customization(page) => Some(self.render_customization_page(page, theme, cx)),
             _ => None,
         };
@@ -16406,6 +16441,7 @@ mod tests {
             last_turn_outcome: None,
             terminal_activity: None,
             running_subagents: 0,
+            open_dialogs: Vec::new(),
         }
     }
 

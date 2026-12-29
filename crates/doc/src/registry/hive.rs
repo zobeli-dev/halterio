@@ -1,7 +1,7 @@
 //! The Hive's bugs (docs/design/hive.md) in `preferences` rows:
 //! `hive:<chatId>` holds `species`, `spaceIds`, `githubRepos`, `createdAt`,
 //! `member`, `pullRequestNews` (absent means on) and `purpose` (H6,
-//! [`purpose`]), `tidyNotes` (H14, [`upkeep`]; absent means off), and for
+//! [`purpose`]), `hue` (H18, [`face`]), `needsSnoozed` (H19, [`snooze`]), `tidyNotes` (H14, [`upkeep`]; absent means off), and for
 //! a paused bug `paused` and its host's `held` count
 //! (absent means running, nothing). One
 //! row per session because field names can't carry an id, like the
@@ -15,8 +15,14 @@ use halterio_proto::hive::{
     HIVE_PREFIX, HiveBug, HiveNeeds, Species, clean_github_repos, clean_space_ids,
 };
 
+mod face;
+mod outcome;
+mod own_templates;
 mod purpose;
+mod snooze;
 mod upkeep;
+
+pub use snooze::NeedPutOff;
 
 fn row_id(chat_id: &str) -> Result<String, DocError> {
     let id = format!("{HIVE_PREFIX}{chat_id}");
@@ -85,6 +91,8 @@ fn parse(row: &RegistryRow, chat_id: &str) -> Option<HiveBug> {
             .get("tidyNotes")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        hue: face::read(row),
+        template: super::hive_template::read_id(row),
     })
 }
 
@@ -162,6 +170,8 @@ impl RegistryDoc {
             set.insert("paused".into(), json!(false));
             set.insert("purpose".into(), json!(""));
             set.insert("tidyNotes".into(), json!(false));
+            set.insert("hue".into(), json!(-1));
+            set.insert("needsSnoozed".into(), json!([]));
         }
         self.write(KIND_PREFERENCES, &id, OpKind::Upsert, set);
         Ok(())
@@ -237,6 +247,7 @@ impl RegistryDoc {
                     items,
                     updated_at,
                     from,
+                    snoozed: snooze::read(row),
                 })
             })
             .collect();
@@ -298,18 +309,21 @@ impl RegistryDoc {
         if current == items && current_from == from {
             return Ok(false);
         }
+        let snoozed = row.as_ref().map(snooze::read).unwrap_or_default();
         let seen = row.and_then(|row| row.max_clock().map(str::to_owned));
         self.observe_clock(seen.as_deref());
-        self.write(
-            KIND_PREFERENCES,
-            &id,
-            OpKind::Upsert,
-            fields([
-                ("needs", json!(items)),
-                ("needsFrom", json!(from)),
-                ("needsAt", json!(now.to_rfc3339())),
-            ]),
-        );
+        let mut set = fields([
+            ("needs", json!(items)),
+            ("needsFrom", json!(from)),
+            ("needsAt", json!(now.to_rfc3339())),
+        ]);
+        // H19: a line that left the list is no longer put off, so the same
+        // words listed again ask again. Written only when it changes.
+        let kept = halterio_proto::hive::clean_snoozed(&snoozed, &items, now.timestamp_millis());
+        if kept != snoozed {
+            set.insert("needsSnoozed".into(), json!(kept));
+        }
+        self.write(KIND_PREFERENCES, &id, OpKind::Upsert, set);
         Ok(true)
     }
 
@@ -334,6 +348,8 @@ impl RegistryDoc {
                 ("paused", json!(false)),
                 ("purpose", json!("")),
                 ("tidyNotes", json!(false)),
+                ("hue", json!(-1)),
+                ("needsSnoozed", json!([])),
             ]),
         );
         Ok(())
@@ -461,6 +477,8 @@ mod tests {
                     held: 0,
                     purpose: None,
                     tidy_notes: false,
+                    hue: None,
+                    template: None,
                 },
                 HiveBug {
                     session_id: "c1".into(),
@@ -473,6 +491,8 @@ mod tests {
                     held: 0,
                     purpose: None,
                     tidy_notes: false,
+                    hue: None,
+                    template: None,
                 },
             ]
         );

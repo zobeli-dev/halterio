@@ -357,7 +357,7 @@ fn foreign_message(commands: &[SessionCommandEntry], since_ms: i64) -> bool {
 /// way. A new session's first prompt sits here when the composer sets the
 /// goal right behind it (DAN-108); the session still reads as idle, and a
 /// continuation sent now would race that prompt.
-fn turn_on_its_way(commands: &[SessionCommandEntry]) -> bool {
+pub(crate) fn turn_on_its_way(commands: &[SessionCommandEntry]) -> bool {
     commands.iter().any(|command| {
         matches!(command.status, SessionCommandStatus::Pending)
             && matches!(
@@ -375,6 +375,38 @@ fn latest_stop(commands: &[SessionCommandEntry], since_ms: i64) -> Option<DateTi
         .map(|command| command.issued_at)
         .max()
         .and_then(DateTime::from_timestamp_millis)
+}
+
+/// The Run of a turn the host starts by itself (a goal's next turn, an
+/// outcome's work, `crate::hive_outcome`): as a queued message goes, with the
+/// chat's config and the last run's approval setting and worktree. It never
+/// widens a session's permissions.
+pub(crate) fn host_turn_request(
+    workspace: &WorkspaceHost,
+    doc_host: &DocHost,
+    sessions: &SessionsEngine,
+    chat: &Chat,
+    prompt: &str,
+) -> Result<halterio_proto::RunRequest, String> {
+    let mut request = doc_host
+        .request_from_chat_row(&chat.id, prompt)
+        .ok_or("the session has no settings to run with")?;
+    if let Some(previous) = sessions.last_request(&chat.id) {
+        request.auto_approve = previous.auto_approve;
+        request.worktree = previous.worktree;
+    }
+    if request.cwd.is_empty() {
+        request.cwd = chat
+            .space_id
+            .as_deref()
+            .and_then(|space| workspace.space(space).ok().flatten())
+            .map(|space| space.path)
+            .ok_or("the session has no folder")?;
+    }
+    if let Some(account) = chat.config.as_ref().and_then(|c| c.account.clone()) {
+        request.account = Some(account);
+    }
+    Ok(request)
 }
 
 #[derive(Clone)]
@@ -661,28 +693,13 @@ impl Goals {
             return Ok(None);
         };
         let prompt = continuation_prompt(&goal, goal.turns_used, now);
-        // As a queued message goes: the chat's config, the last run's
-        // approval setting and worktree.
-        let mut request = self
-            .inner
-            .doc_host
-            .request_from_chat_row(&chat.id, &prompt)
-            .ok_or("the session has no settings to run with")?;
-        if let Some(previous) = self.inner.sessions.last_request(&chat.id) {
-            request.auto_approve = previous.auto_approve;
-            request.worktree = previous.worktree;
-        }
-        if request.cwd.is_empty() {
-            request.cwd = chat
-                .space_id
-                .as_deref()
-                .and_then(|space| self.inner.workspace.space(space).ok().flatten())
-                .map(|space| space.path)
-                .ok_or("the session has no folder")?;
-        }
-        if let Some(account) = chat.config.as_ref().and_then(|c| c.account.clone()) {
-            request.account = Some(account);
-        }
+        let request = host_turn_request(
+            &self.inner.workspace,
+            &self.inner.doc_host,
+            &self.inner.sessions,
+            chat,
+            &prompt,
+        )?;
         let message_id = uuid::Uuid::new_v4().to_string();
         let command_id = self
             .inner

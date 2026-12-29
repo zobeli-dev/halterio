@@ -3,6 +3,7 @@
 use super::super::tests::composer_focus_window;
 use super::*;
 use chrono::{Duration as ChronoDuration, Utc};
+use halterio_proto::hive::Species;
 use std::cell::RefCell;
 use std::rc::Rc;
 

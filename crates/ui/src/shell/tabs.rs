@@ -440,6 +440,15 @@ impl Shell {
         // header over the empty canvas was noise); the bar keeps its height,
         // drag region, and buttons. Where a session runs, and its side-chat
         // and project actions, live in the session card.
+        // H19: a bug's session wears its face where another wears its agent's icon.
+        let bug_face = {
+            let state = self.state.read(cx);
+            state
+                .selected_chat
+                .as_deref()
+                .and_then(|chat_id| hive_speaker(state, chat_id))
+                .map(|bug| bug.face)
+        };
         let (title, harness, on_canvas): (SharedString, Option<halterio_proto::HarnessId>, bool) = {
             let state = self.state.read(cx);
             match state.selected_chat_row() {
@@ -717,9 +726,11 @@ impl Shell {
                 let customized_title = (!on_canvas)
                     .then(|| crate::customizations::header_replacement(&self.state, cx))
                     .flatten();
-                let harness = harness.filter(|_| {
-                    !crate::customizations::hidden(halterio_customize::Element::SessionHeaderAgent, cx)
-                });
+                let shows_agent = !crate::customizations::hidden(
+                    halterio_customize::Element::SessionHeaderAgent,
+                    cx,
+                );
+                let harness = harness.filter(|_| shows_agent);
                 el.child(
                     div()
                         .min_w_0()
@@ -729,8 +740,18 @@ impl Shell {
                         .items_center()
                         .gap(px(6.0))
                         .when_some(
+                            bug_face
+                                .filter(|_| shows_agent && customized_title.is_none()),
+                            |el, face| {
+                                el.child(
+                                    face.plate(16.0, 1.6, None)
+                                        .debug_selector(|| "session-header-face".into()),
+                                )
+                            },
+                        )
+                        .when_some(
                             harness
-                                .filter(|_| customized_title.is_none())
+                                .filter(|_| bug_face.is_none() && customized_title.is_none())
                                 .map(crate::pickers::harness_brand_icon),
                             |el, (path, tint)| {
                                 el.child(

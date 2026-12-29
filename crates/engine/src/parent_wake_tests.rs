@@ -40,6 +40,7 @@ fn session(chat_id: &str, status: halterio_proto::SessionStatus, turn: Option<&s
         }),
         terminal_activity: None,
         running_subagents: 0,
+        open_dialogs: Vec::new(),
     }
 }
 
@@ -361,6 +362,41 @@ fn a_runaway_loop_is_held_back() {
     rig.observe(&[session("kid-a", Idle, Some("fresh"))]);
     rig.later(COALESCE);
     assert_eq!(rig.due(ParentState::Idle).len(), 1);
+}
+
+/// H22: past the limit a report is let go, and an answer waits: its asker
+/// ended its turn to hear it.
+#[test]
+fn past_the_limit_an_answer_waits_and_isnt_lost() {
+    let mut rig = Rig::new();
+    for n in 0..RATE_MAX {
+        rig.observe(&[session("kid-a", Idle, Some(&format!("t{n}")))]);
+        rig.later(COALESCE);
+        assert_eq!(rig.due(ParentState::Idle).len(), 1, "report {n}");
+    }
+    let ask = Ask {
+        id: "q1".into(),
+        asker: "parent".into(),
+        asker_bug: "parent".into(),
+        bug: "api".into(),
+        text: "?".into(),
+        at: Utc::now(),
+        sent_at: None,
+        before: None,
+        turns: Vec::new(),
+    };
+    rig.tracker.stored.asks.push(ask.clone());
+    rig.tracker
+        .observe_answers(vec![(ask, AskEnd::Answered("Yes.".into()))], rig.at);
+    rig.later(COALESCE);
+    assert_eq!(rig.due(ParentState::Idle), []);
+    assert_eq!(rig.tracker.stored.asks.len(), 1, "a restart would still have it");
+    rig.later(RATE_WINDOW);
+    assert_eq!(
+        rig.due(ParentState::Idle),
+        [("parent".to_owned(), vec![("api".to_owned(), ReportKind::Finished)])]
+    );
+    assert!(rig.tracker.stored.asks.is_empty());
 }
 
 /// H11: a paused bug's reports are handed over to be held even while it

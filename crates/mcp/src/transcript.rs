@@ -162,7 +162,10 @@ fn render_one(entry: &SessionMessageEntry, options: RenderOptions) -> RenderedMe
             | MessagePart::Switch { .. }
             | MessagePart::Handoff { .. }
             | MessagePart::Waiting { .. }
-            | MessagePart::HiveProposal { .. } => {}
+            | MessagePart::HiveProposal { .. }
+            // The answer to a dialog comes as the person's message.
+            | MessagePart::Dialog { .. }
+            | MessagePart::DialogDone { .. } => {}
             MessagePart::Result {
                 status,
                 summary,

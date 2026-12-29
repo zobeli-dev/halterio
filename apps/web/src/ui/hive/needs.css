@@ -1,0 +1,164 @@
+/* "Needs you" (NeedsYou.tsx): the Overview's and the Hive page's. */
+
+.ny {
+  display: flex;
+  flex-direction: column;
+  outline: none;
+}
+.ny-row {
+  display: flex;
+  flex: none;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 7px 8px;
+  border-radius: var(--radius-row);
+}
+.ny-row > .ov-dot {
+  margin-top: 6px;
+}
+.ny-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+.ny-text {
+  color: var(--text);
+  font-size: var(--text-13);
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.ny-open {
+  border-radius: var(--radius-xs);
+  color: inherit;
+  text-align: left;
+}
+.ny-open:hover .ny-text,
+.ny-bug:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--text-faint);
+  text-underline-offset: 2px;
+}
+.ny-by {
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  line-height: 17px;
+  overflow-wrap: anywhere;
+}
+.ny-by > * + * {
+  margin-left: 4px;
+}
+.ny-bug {
+  max-width: 100%;
+  text-align: left;
+  border-radius: var(--radius-xs);
+  color: inherit;
+  font: inherit;
+}
+.ny-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 100%;
+  margin-top: 6px;
+}
+.ny-button {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  gap: 5px;
+  align-items: center;
+  max-width: 280px;
+  min-height: 26px;
+  padding: 3px 10px;
+  border-radius: var(--radius-row);
+  background: var(--ink-08);
+  color: var(--text);
+  font-size: var(--text-12);
+  font-weight: 500;
+  text-decoration: none;
+}
+.ny-button:hover {
+  background: var(--hover);
+}
+.ny-button[data-primary] {
+  background: var(--plate);
+  color: var(--on-plate);
+}
+.ny-button[data-primary]:hover {
+  background: var(--plate-hover);
+}
+.ny-suggested {
+  flex: none;
+  font-weight: 400;
+}
+.ny-later {
+  background: none;
+  color: var(--text-muted);
+}
+.ny-button[data-state] {
+  cursor: default;
+}
+.ny-button[data-state="chosen"] {
+  background: var(--ink-08);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--text);
+}
+.ny-button[data-state="quiet"] {
+  background: none;
+  color: var(--text-muted);
+  opacity: 0.7;
+}
+.ny-button:disabled {
+  opacity: 0.5;
+}
+.ny-hint {
+  max-width: 100%;
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.ny-fold {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  align-self: flex-start;
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius-row);
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.ny-fold:hover {
+  background: var(--hover);
+}
+.ny-chevron {
+  transition: transform var(--dur-chevron) var(--ease-out);
+}
+.ny-fold[aria-expanded="false"] .ny-chevron {
+  transform: rotate(-90deg);
+}
+.ny-put-off .ny-text {
+  color: var(--text-muted);
+}
+.ny-put-off > .ov-dot {
+  background: var(--status-idle);
+}
+
+@media (pointer: coarse) {
+  .ny-buttons {
+    gap: 10px;
+  }
+  .ny-button {
+    min-height: 36px;
+  }
+  .ny-fold {
+    min-height: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ny-chevron {
+    transition: none;
+  }
+}

@@ -8,6 +8,9 @@
 
 import { createStore, type ReadableStore, type Store } from "../../store";
 import type { HomeFile, HomeFiles, Species } from "../../model/hive";
+import type { PutOff } from "../../model/hive-needs";
+import type { HiveOutcome, OutcomeAction, OutcomeApproval } from "../../model/hive-outcome";
+import type { OwnTemplateInput } from "../../model/hive-own-templates";
 import type { TimersSnapshot } from "../../model/hive-schedule";
 import type { ChatConfig } from "../../model/types";
 import type { Loadable, NewSessionProgress, NewSessionResult, NewSessionTarget } from "../backend";
@@ -40,6 +43,17 @@ export const HIVE_ACTION = {
   resumeHive: "resume the Hive",
   adopt: "move the session to the crew",
   release: "release the session from its crew",
+  putOff: "put the line off",
+  bringBack: "bring the line back",
+  saveTemplate: "save the template",
+  removeTemplate: "remove the template",
+  /** H20. */
+  outcome: "read the outcome",
+  approveOutcome: "track the number",
+  setGoal: "set the goal",
+  addTurns: "add turns to this week",
+  measureNow: "measure it now",
+  endOutcome: "end the outcome",
 } as const;
 
 /** What a bug lists besides its session's own project. */
@@ -55,6 +69,11 @@ export interface BugRowInput {
    * it has one. An older engine ignores it.
    */
   purpose?: string;
+  /**
+   * The colour of its face (H18): one of `FACE_HUES`, or `OWN_HUE` for the species' own.
+   * Undefined leaves the row's as it is. An older engine ignores it.
+   */
+  hue?: number;
 }
 
 export interface NewBugInput extends BugRowInput {
@@ -69,9 +88,10 @@ export interface NewBugInput extends BugRowInput {
    */
   config: ChatConfig;
   /**
-   * The template it starts from (H7, `BUG_TEMPLATES` id): the create's `setHiveBug` carries
-   * it with `templateTz` (this browser's zone), and the kickoff is `templateKickoff`. An
-   * Edit never sends it; an older engine ignores it.
+   * The template it starts from (H7, a `BUG_TEMPLATES` id, or H18, one of the person's own):
+   * the create's `setHiveBug` carries it with `templateTz` (this browser's zone), and the
+   * kickoff is `templateKickoff` or `ownKickoff`. An Edit never sends it; an older engine
+   * ignores it.
    */
   template?: string;
   /** Mint it to show the bug before the call resolves. */
@@ -88,7 +108,7 @@ export interface HiveApi {
    * `Mutate setHiveBug` (home), then `QueueCommand run` with the kickoff.
    */
   create(input: NewBugInput): Promise<NewSessionResult>;
-  /** Put a session in the Hive, or change its face, other projects and purpose. RPC: `Mutate setHiveBug {chatId, species, spaceIds, githubRepos, purpose?}` (home). */
+  /** Put a session in the Hive, or change its face, other projects and purpose. RPC: `Mutate setHiveBug {chatId, species, spaceIds, githubRepos, purpose?, hue?}` (home). */
   set(chatId: string, row: BugRowInput): Promise<void>;
   /**
    * Whether news about its crew's pull requests wakes it (H4). Not optimistic: for a bug on a
@@ -158,6 +178,32 @@ export interface HiveApi {
    * failure `Mutate deleteChat`.
    */
   newConversation(bugChatId: string): Promise<string>;
+  /**
+   * Put off one of its "Needs you" lines, let it go or bring it back (H19); shown at once.
+   * `item` is the line as the row lists it. RPC: `Mutate snoozeHiveNeed {chatId, item,
+   * untilMs? | restore?}` (home).
+   */
+  putOff(chatId: string, item: string, how: PutOff): Promise<void>;
+  /** Keep a template of the person's own (H18), in place of the one with its id. RPC: `Mutate saveHiveTemplate {id, name, description, purpose, rules, crew}` (home). */
+  saveTemplate(template: OwnTemplateInput): Promise<void>;
+  /** Bugs made from it stay as they are. RPC: `Mutate removeHiveTemplate {id}` (home). */
+  removeTemplate(id: string): Promise<void>;
+  /**
+   * The bug's outcome as its host answers it, read again every 30 s while subscribed: for a
+   * host whose rows this account doesn't have (paired over Direct Link). The others' are in
+   * `WorkspaceSnapshot.hiveOutcomes`. `data.outcome` null: none. `idle` while the host
+   * can't be reached or doesn't keep outcomes. RPC: `HiveOutcome {chatId, action: {kind:
+   * "get"}}` (the bug's host).
+   */
+  outcome(chatId: string): ReadableStore<Loadable<{ outcome: HiveOutcome | null }>>;
+  /** What the person decides about it: goal, turns, measure now, end. RPC: `HiveOutcome {chatId, action}` (the bug's host). */
+  changeOutcome(chatId: string, action: OutcomeAction): Promise<void>;
+  /**
+   * "Track it": let the bug's host run `approval.command`, exactly as given. Rejects with
+   * code `scope` when this browser isn't allowed to (it needs `admin` there). RPC:
+   * `ApproveHiveOutcome {chatId, id, command, every, timeoutSecs}` (the bug's host).
+   */
+  approveOutcome(chatId: string, approval: OutcomeApproval): Promise<void>;
 }
 
 /** How old a listing may get while the Overview shows it (overview.rs `FILES_FRESH_FOR`). */

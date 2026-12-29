@@ -138,6 +138,7 @@ async fn script(command: &str, timeout_secs: u32, max_items: u32, ctx: Context<'
     }
     let timeout = Duration::from_secs(u64::from(timeout_secs.clamp(1, 600)));
     if let Err(err) = proc::shell(
+        "preflight",
         command,
         ctx.project_path,
         &[

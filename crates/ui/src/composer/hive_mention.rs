@@ -9,10 +9,10 @@
 //! files and review comments live on this session's computer. Not from a
 //! side chat: its view doesn't carry the Hive.
 
-use halterio_proto::hive::Species;
 use halterio_proto::hive_handoff;
 
 use super::*;
+use crate::shell::HiveFace;
 
 /// The `@` list shows at most this many bugs.
 pub(crate) const SHOWN: usize = 5;
@@ -22,7 +22,7 @@ pub(crate) const SHOWN: usize = 5;
 pub(crate) struct BugRow {
     pub chat_id: String,
     pub name: String,
-    pub species: Species,
+    pub face: HiveFace,
 }
 
 /// The heading over the bugs in the `@` list.
@@ -85,7 +85,7 @@ pub(crate) fn bugs(state: &AppState, own: Option<&str>) -> Vec<BugRow> {
                 BugRow {
                     chat_id: chat.id.clone(),
                     name: name_of(chat),
-                    species: bug.species,
+                    face: HiveFace::of(bug),
                 },
             ))
         })
@@ -186,7 +186,7 @@ impl Composer {
                     }))
                     .child(crate::popover::completion_row_content(
                         theme,
-                        crate::shell::hive_face(row.species, 16.0, 1.6, None).into_any_element(),
+                        row.face.plate(16.0, 1.6, None).into_any_element(),
                         row.name.clone().into(),
                         subline(&row.name).into(),
                     ));
