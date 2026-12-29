@@ -437,3 +437,13 @@ export function pickSummary(names: readonly string[], isNew: boolean): { text: s
   if (names.length === 1) return { text: names[0] as string, placeholder: false };
   return { text: `${names[0]} + ${names.length - 1} more`, placeholder: false };
 }
+
+/** The bug `chatId` is, or is a conversation of (H13): its session's row and its name. A crew session is itself. */
+export function talksTo(ws: Pick<WorkspaceSnapshot, "byId" | "hive" | "hiveThreads">, chatId: string): { bug: HiveBug; name: string } | undefined {
+  const id = ws.byId.get(chatId)?.bug ? chatId : threadBug(ws, chatId);
+  const view = id !== undefined ? ws.byId.get(id) : undefined;
+  return view?.bug ? { bug: view.bug, name: bugName(view) } : undefined;
+}
+
+/** The row whose face stands for `chatId` in its header (H19); the same object while nothing about it changed. */
+export const bugFace = (ws: Pick<WorkspaceSnapshot, "byId" | "hive" | "hiveThreads">, chatId: string): HiveBug | undefined => talksTo(ws, chatId)?.bug;

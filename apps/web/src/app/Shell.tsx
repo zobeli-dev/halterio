@@ -10,6 +10,9 @@ import { AccountLockBanner } from "../ui/account/AccountLockBanner";
 import { NewSession } from "../ui/new-session/NewSession";
 import { AgentMark, EmptyState, ErrorBoundary, IconButton, PanelGlyph, Resizer, Spinner, ToastHost } from "../ui/primitives";
 import { Sidebar } from "../ui/sidebar/Sidebar";
+import { FacePlate } from "../ui/hive/Face";
+import { HiveDialogs } from "../ui/hive/HiveDialogs";
+import { bugFace } from "../ui/hive/logic";
 import { contextKey } from "../ui/surfaces/context";
 import { closeComputerPane } from "../ui/surfaces/open";
 import { paneActions, requestPaneFocus, useActiveSurface, usePane, usePaneComputer, useWantsWidth } from "../ui/surfaces/store";
@@ -64,6 +67,8 @@ function AppShell() {
   const sidebarColumn = shape.sidebarWidth > 0;
   const chatId = route.name === "session" ? route.chatId : undefined;
   const session = useSessionView(chatId);
+  // H19: you talk to the bug, in its own session and in its other conversations.
+  const face = useWorkspace((ws) => (chatId !== undefined ? bugFace(ws, chatId) : undefined));
   // The right pane is about the open session, or, on the Computers page, a computer that
   // `openSurface(…, { computer })` opened it for.
   const paneComputer = usePaneComputer();
@@ -231,7 +236,7 @@ function AppShell() {
         <div className="titlebar-title" hidden={maximized || overlay || drawerOpen} style={{ left: sidebarColumn ? layout.sidebarWidth + 16 : undefined }}>
           {route.name === "session" ? (
             <>
-              <AgentMark agent={session?.harness} size={14} />
+              {face ? <FacePlate species={face.species} hue={face.hue} side={22} pitch={2} /> : <AgentMark agent={session?.harness} size={14} />}
               <span className="truncate">{session?.title ?? "New session"}</span>
             </>
           ) : route.name === "computers" ? (
@@ -254,6 +259,7 @@ function AppShell() {
         {anyWorking ? <div className="activity-hairline" aria-hidden="true" /> : null}
       </header>
 
+      <HiveDialogs />
       <ToastHost />
     </div>
   );
