@@ -96,6 +96,10 @@ npx wrangler secret delete MAINTENANCE_KEY          # closes the route again
   since the list, isn't found. Nobody can open it either. A chat, session or device room without
   an owner needs a look before the first deletion on that server: `--ids` prints them, and
   `--ownerless <n>` says that this many have been looked at.
+  **A device room without an owner is empty.** Its socket, its sidecar slots and its nudges all refuse
+  until it has one, and did in every version of `device-room.ts`; but asking about a device that never
+  connected (`/status`, a client's `/ws`) already makes the room, with empty tables. So those can be
+  counted in without opening them. Chat and session rooms can't.
 - **failed**: the room couldn't be asked. Run it again.
 
 It ends with **Ready** and exit code 0 only when nothing is left to do. That has to have happened once
