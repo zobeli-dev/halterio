@@ -204,7 +204,7 @@ fn card(
                 .size(px(15.0))
                 .text_color(theme.text_muted)
                 .into_any_element(),
-            "LAP-DASC1",
+            "WORK-LAPTOP",
         ))
         .child(open_in_row(theme, app, expanded, cx));
     if expanded {
@@ -234,7 +234,7 @@ fn card(
             .size(px(15.0))
             .text_color(gpui::rgb(0x3dd68c))
             .into_any_element(),
-        "portal-meta",
+        "storefront",
     ))
     .child(
         info_row(
@@ -270,7 +270,7 @@ fn card(
 /// The card for a session on another computer, through the same row
 /// builders the Shell uses (`ssh_remote`).
 fn remote_card(theme: &theme::Theme, host: Option<&str>, expanded: bool) -> gpui::Div {
-    let path = "/home/me/portal-meta";
+    let path = "/home/me/storefront";
     div()
         .w(px(272.0))
         .flex()
@@ -297,7 +297,7 @@ fn remote_card(theme: &theme::Theme, host: Option<&str>, expanded: bool) -> gpui
                 .size(px(15.0))
                 .text_color(gpui::rgb(0x3dd68c))
                 .into_any_element(),
-            "portal-meta",
+            "storefront",
         ))
         .child(info_row(
             theme,
