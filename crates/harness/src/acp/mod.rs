@@ -818,39 +818,36 @@ pub fn prune_superseded_antigravity_installs() {
     let Some(running) = running_command_lines() else {
         return;
     };
-    let superseded = antigravity_cli::trusted_installs()
-        .into_iter()
-        .filter(|(version, _)| *version < newest)
-        .map(|(version, entry)| (antigravity_cli::ARCHIVE_NAME, version, entry))
-        .chain(
-            legacy_antigravity_installs()
-                .into_iter()
-                .map(|(version, entry)| (ANTIGRAVITY_ARCHIVE_NAME, version, entry)),
-        );
-    for (name, version, entry) in superseded {
-        let Some(dir) = entry.parent() else {
-            continue;
-        };
-        let prefixes = install_path_prefixes(dir);
-        if running.iter().any(|line| {
-            let line = comparable_path(line);
-            prefixes.iter().any(|prefix| line.contains(prefix))
-        }) {
-            continue;
-        }
-        // windows also refuses to rename a directory holding a running
-        // image, which covers processes the scan could not open.
-        let trash = adapters.join(format!(".trash-{name}-{version}-{}", std::process::id()));
-        if std::fs::rename(dir, &trash).is_ok()
-            && let Err(error) = std::fs::remove_dir_all(&trash)
-        {
-            tracing::warn!(%error, %version, "could not remove a superseded Antigravity install");
-        }
+    for dir in superseded_by(Some(&newest)) {
+        crate::unused_installs::remove_idle(&adapters, &dir, &running);
     }
 }
 
+/// the folders of managed runtimes nothing launches: CLIs older than
+/// `newest`, and every server from before the CLI.
+fn superseded_by(newest: Option<&semver::Version>) -> Vec<PathBuf> {
+    antigravity_cli::trusted_installs()
+        .into_iter()
+        .filter(|(version, _)| newest.is_some_and(|newest| version < newest))
+        .chain(legacy_antigravity_installs())
+        .filter_map(|(_, entry)| entry.parent().map(Path::to_path_buf))
+        .collect()
+}
+
+/// [`superseded_by`] the CLI a launch resolves to, the user's own or a
+/// managed one. without any, the newest server still launches: nothing.
+pub(crate) fn superseded_antigravity_folders() -> Vec<PathBuf> {
+    let newest = antigravity_cli::newest_install().map(|(version, _)| version);
+    if newest.is_none()
+        && (legacy_antigravity_installs().is_empty() || antigravity_cli::find_user_cli().is_none())
+    {
+        return Vec::new();
+    }
+    superseded_by(newest.as_ref())
+}
+
 #[cfg(unix)]
-fn running_command_lines() -> Option<Vec<String>> {
+pub(crate) fn running_command_lines() -> Option<Vec<String>> {
     let output = std::process::Command::new("/bin/ps")
         .args(["-axww", "-o", "command="])
         .stdin(std::process::Stdio::null())
@@ -868,7 +865,7 @@ fn running_command_lines() -> Option<Vec<String>> {
 
 /// the image path of every process this user can inspect.
 #[cfg(windows)]
-fn running_command_lines() -> Option<Vec<String>> {
+pub(crate) fn running_command_lines() -> Option<Vec<String>> {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
@@ -915,14 +912,14 @@ fn running_command_lines() -> Option<Vec<String>> {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn running_command_lines() -> Option<Vec<String>> {
+pub(crate) fn running_command_lines() -> Option<Vec<String>> {
     None
 }
 
 /// how a process may name files under `dir`: as halterio spawned it, and in its
 /// canonical form, which windows reports for images even when the adapters
 /// directory was reached through an 8.3 short name such as `RUNNER~1`.
-fn install_path_prefixes(dir: &Path) -> Vec<String> {
+pub(crate) fn install_path_prefixes(dir: &Path) -> Vec<String> {
     let with_separator = |path: &Path| {
         let path = path.display().to_string();
         let path = path.strip_prefix(r"\\?\").unwrap_or(&path);
@@ -937,7 +934,7 @@ fn install_path_prefixes(dir: &Path) -> Vec<String> {
 }
 
 /// windows paths compare case-insensitively.
-fn comparable_path(path: &str) -> String {
+pub(crate) fn comparable_path(path: &str) -> String {
     if cfg!(windows) {
         path.to_lowercase()
     } else {

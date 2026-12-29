@@ -18,7 +18,7 @@ pub struct NpmTool {
 }
 
 impl NpmTool {
-    fn pin(&self) -> NpmPin {
+    pub(crate) fn pin(&self) -> NpmPin {
         NpmPin {
             name: self.package,
             version: self.version,

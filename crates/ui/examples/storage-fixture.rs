@@ -73,6 +73,11 @@ fn usage(empty: bool) -> StorageUsage {
             bytes: 8_400_000,
         },
         logs: sized(&format!("{data}/logs"), 12_900_000),
+        agent_installs: sized("/Users/me/.halterio/adapters", 486_000_000),
+        unused_installs: Cleanable {
+            count: 2,
+            bytes: 61_000_000,
+        },
         worktrees: vec![
             worktree(
                 "brave-otter",
@@ -134,6 +139,7 @@ fn usage(empty: bool) -> StorageUsage {
         usage.database_reclaimable = 0;
         usage.orphan_journals = Cleanable::default();
         usage.upload_staging = Cleanable::default();
+        usage.unused_installs = Cleanable::default();
         usage.worktrees.retain(|w| !w.removable());
     }
     usage

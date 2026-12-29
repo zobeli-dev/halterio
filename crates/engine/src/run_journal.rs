@@ -16,8 +16,8 @@
 //! ends with `Done` nor what the turn's tail says (`sessions::turn_tail`). Every read
 //! writes the chat's batch first, so a replay misses nothing a live stream sent.
 //!
-//! Bounded-window compaction is deferred (whole file kept for now, per M2 scope); a torn
-//! trailing line from a crash mid-write is tolerated everywhere.
+//! Finished turns don't stay: a background pass cuts each journal down to its last turn
+//! ([`trim`]). A torn trailing line from a crash mid-write is tolerated everywhere.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -28,6 +28,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use serde::{Deserialize, Serialize};
 
 use halterio_proto::AgentEvent;
+
+pub mod trim;
 
 #[derive(Debug, thiserror::Error)]
 pub enum JournalError {
@@ -69,6 +71,9 @@ struct ChatJournal {
     wrote_delta: bool,
     /// Likewise a subagent event.
     wrote_subagent: bool,
+    /// The last command list written, hashed. Some agents send the same one
+    /// (20 KB) every few seconds: 75% of a 2.8 MB journal.
+    commands: Option<u64>,
 }
 
 impl ChatJournal {
@@ -266,7 +271,8 @@ impl RunJournal {
         let _ = std::fs::remove_file(self.attempts_path(chat_id));
     }
 
-    /// Append one event; returns its journal seq.
+    /// Append one event; returns its journal seq. A command list equal to the
+    /// last one written isn't written again (the last seq comes back).
     pub fn append(&self, chat_id: &str, event: &AgentEvent) -> Result<u64, JournalError> {
         let mut files = self.lock();
         if !files.contains_key(chat_id) {
@@ -296,6 +302,7 @@ impl RunJournal {
                     batch_since: None,
                     wrote_delta: false,
                     wrote_subagent: false,
+                    commands: None,
                 },
             );
         }
@@ -305,6 +312,15 @@ impl RunJournal {
                 "journal entry vanished under lock",
             )));
         };
+        if let AgentEvent::AvailableCommands { commands } = event {
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut hasher = DefaultHasher::new();
+            serde_json::to_vec(commands)?.hash(&mut hasher);
+            let hash = hasher.finish();
+            if journal.commands.replace(hash) == Some(hash) {
+                return Ok(journal.next_seq - 1);
+            }
+        }
         let seq = journal.next_seq;
         let line = serde_json::to_vec(&JournalLineRef { seq, event })?;
         if journal.needs_newline {
@@ -415,7 +431,7 @@ impl RunJournal {
         freed
     }
 
-    /// Remove a chat's journal file entirely (tests / future compaction).
+    /// Remove a chat's journal file entirely (tests).
     pub fn discard(&self, chat_id: &str) -> Result<(), JournalError> {
         if let Some(mut journal) = self.lock().remove(chat_id) {
             journal.batch.clear(); // its file goes too
@@ -536,6 +552,11 @@ impl RevLines {
     }
 
     fn next_line(&mut self) -> std::io::Result<Option<Vec<u8>>> {
+        Ok(self.next_line_at()?.map(|(_, line)| line))
+    }
+
+    /// [`Self::next_line`] with the line's offset in the file.
+    fn next_line_at(&mut self) -> std::io::Result<Option<(u64, Vec<u8>)>> {
         loop {
             if self.finished {
                 return Ok(None);
@@ -543,11 +564,11 @@ impl RevLines {
             if let Some(i) = self.buf.iter().rposition(|b| *b == b'\n') {
                 let line = self.buf.split_off(i + 1);
                 self.buf.truncate(i);
-                return Ok(Some(line));
+                return Ok(Some((self.pos + i as u64 + 1, line)));
             }
             if self.pos == 0 {
                 self.finished = true;
-                return Ok(Some(std::mem::take(&mut self.buf)));
+                return Ok(Some((0, std::mem::take(&mut self.buf))));
             }
             self.fill()?;
         }

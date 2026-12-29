@@ -7040,6 +7040,82 @@ mod tests {
         assert!(tail_of(vec![done(DoneStatus::Completed), steered], false).reached_provider);
     }
 
+    /// Trimming a journal (`run_journal::trim`) changes nothing recovery
+    /// reads: every mix of a few events, three turns of them.
+    #[test]
+    fn a_trimmed_journal_recovers_the_same() {
+        use crate::run_journal::trim::Keep;
+        let named = |id: &str| AgentEvent::Done {
+            status: DoneStatus::Interrupted,
+            result: None,
+            error: Some(SHUTDOWN_NOTE.into()),
+            session_id: Some(id.into()),
+        };
+        let mut unnamed = started();
+        if let AgentEvent::SessionStarted { session_id, cwd, .. } = &mut unnamed {
+            session_id.clear();
+            *cwd = "/unnamed".into();
+        }
+        let sub = |event| AgentEvent::Subagent {
+            parent_tool_use_id: "t".into(),
+            event: Box::new(event),
+        };
+        let kinds = [
+            started(),
+            unnamed,
+            text("out"),
+            text(" "),
+            sub(text("theirs")),
+            AgentEvent::Usage { input_tokens: 1, output_tokens: 1 },
+            AgentEvent::InputRequested { request_id: "q".into(), questions: vec![] },
+            AgentEvent::InputResolved { request_id: "q".into() },
+            done(DoneStatus::Completed),
+            named("hs2"),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let journal = Arc::new(RunJournal::open(dir.path()).unwrap());
+        let sessions = SessionsEngine::new(
+            "device".into(),
+            journal.clone(),
+            Arc::new(crate::HarnessRegistry::new()),
+        );
+        let read = |chat: &str| {
+            let tail = |closed| {
+                let events = journal.events_rev(chat).unwrap();
+                turn_tail(events.map(|e| e.unwrap().1), closed)
+            };
+            (
+                tail(true),
+                tail(false),
+                sessions.inner.journal_harness_session(chat),
+                sessions.inner.ended_by_shutdown(chat),
+                journal.last_event(chat).unwrap(),
+            )
+        };
+        let mut state = 7u64;
+        let mut next = |n: usize| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (state >> 33) as usize % n
+        };
+        let mut trimmed = 0;
+        for case in 0..300 {
+            let chat = format!("c{case}");
+            // Something to cut, whatever follows.
+            journal.append(&chat, &sub(text(&"x".repeat(40_000)))).unwrap();
+            journal.append(&chat, &done(DoneStatus::Completed)).unwrap();
+            for _ in 0..next(12) {
+                journal.append(&chat, &kinds[next(kinds.len())]).unwrap();
+            }
+            journal.append(&chat, &kinds[8 + next(2)]).unwrap();
+            let before = read(&chat);
+            for keep in [Keep::LastTurn, Keep::Outline] {
+                trimmed += usize::from(journal.trim(&chat, keep).unwrap() > 0);
+                assert_eq!(read(&chat), before, "{chat} {keep:?}");
+            }
+        }
+        assert!(trimmed >= 300, "{trimmed}");
+    }
+
     #[test]
     fn turn_tail_flags_open_questions_and_finished_turns() {
         let asked = |id: &str| AgentEvent::InputRequested {
