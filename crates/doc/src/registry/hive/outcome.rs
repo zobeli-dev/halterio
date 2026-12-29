@@ -129,4 +129,20 @@ mod tests {
         doc.remove_hive_bug("c1").unwrap();
         assert!(doc.hive_outcomes().is_empty(), "it goes with the bug");
     }
+
+    /// The host writes its row again whenever it isn't what its file says, so
+    /// a number has to come back from the relay exactly as it went.
+    #[test]
+    fn a_measurement_survives_its_trip_as_json() {
+        // Some of these come back one bit off without `float_roundtrip`.
+        for value in [90.33333333333333_f64, 1.0 / 3.0, 7.0 / 3.0 * 1e-9, 123_456.789_012_345_67] {
+            let text = serde_json::to_string(&value).unwrap();
+            assert_eq!(serde_json::from_str::<f64>(&text).unwrap(), value, "{text}");
+        }
+        for n in 1..2_000_u32 {
+            let value = f64::from(n) * 100.0 / 7.0;
+            let text = serde_json::to_string(&value).unwrap();
+            assert_eq!(serde_json::from_str::<f64>(&text).unwrap(), value, "{text}");
+        }
+    }
 }

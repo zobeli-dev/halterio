@@ -120,7 +120,8 @@ fn a_click_sends_the_line_and_keeps_the_draft(cx: &mut TestAppContext) {
     change(&shell, cx, |shell, _, cx| {
         assert_eq!(shell.composer.read(cx).current_key, "b");
         shell.composer.update(cx, |composer, cx| {
-            composer.set_starter_test_draft("half a thought", cx)
+            composer.set_starter_test_draft("half a thought", cx);
+            composer.set_debug_mode(true, cx);
         });
     });
     settled(&shell, cx);
@@ -150,7 +151,9 @@ fn a_click_sends_the_line_and_keeps_the_draft(cx: &mut TestAppContext) {
             shell.composer.read(cx).starter_test_draft(cx),
             "half a thought"
         );
+        assert!(shell.composer.read(cx).debug_mode(), "armed for the draft");
     });
+    assert!(!format!("{sent:?}").contains(halterio_proto::debug_mode::BLOCK.lines().next().unwrap()));
 }
 
 /// Drawn under the reply, and clickable there.

@@ -25,7 +25,8 @@ import { FacePlate } from "./Face";
 import { answered, choicesState, forget, markQueued, markSending, pruneAnswered } from "./answered";
 import { ASK_BUTTONS, askButtonLabel, type AskButton, type BugNeeds, type HiddenLine, type LineNeed } from "./bugNeeds";
 import { bugName, type CrewRow } from "./logic";
-import { changeOutcome, openOutcomeDialog } from "./outcome/actions";
+import { changeOutcome } from "./outcome/actions";
+import { openOutcomeDialog } from "./outcome/dialog";
 import { openBug } from "./HiveSection";
 import "../surfaces/overview/overview.css";
 import "./needs.css";
@@ -59,6 +60,14 @@ export function NeedsYou({ bugs, named = false, onOpenCrew, onOpenThread, crewRo
         b.needs.map((need) => {
           if (need.kind === "outcome") return <OutcomeRow key={`${b.chatId}:outcome`} bugId={b.chatId} need={need} named={named} />;
           if (need.kind === "digest") return <LineRow key={`${b.chatId}:${needKey(need.item)}`} bugId={b.chatId} need={need} named={named} onOpenCrew={onOpenCrew} onOpenThread={onOpenThread} onGone={keepFocus} />;
+          if (need.kind === "question")
+            return (
+              <Row key={`${b.chatId}:question:${need.chatId}`} bugId={b.chatId} named={named} text="Answer its question" note={need.thread !== undefined ? inConversation(need.thread) : undefined} testId={`hive-question-${need.chatId}`}>
+                <button type="button" className="ny-button" onClick={() => onOpenThread(need.chatId)}>
+                  Answer
+                </button>
+              </Row>
+            );
           if (crewRow) return <div key={need.row.chatId}>{crewRow(b.chatId, need.row)}</div>;
           return (
             <Row key={need.row.chatId} bugId={b.chatId} named={named} tone={need.row.status === "errored" ? "failed" : "needs-you"} text={need.row.title} note={need.row.status === "errored" ? "Failed" : "Waits on your answer"} age={need.row.age} testId={`hive-need-crew-${need.row.chatId}`}>

@@ -44,7 +44,7 @@
 //! parking (a fast Claude turn) can finish without a `lastCompletedTurn`,
 //! and every completion stamps exactly one outcome.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -151,6 +151,10 @@ struct Stored {
     /// Bugs' questions to other bugs, until the answer went (H22).
     #[serde(default)]
     asks: Vec<Ask>,
+    /// By bug: when it asked in a turn the person didn't start, in the last
+    /// day ([`asks::MAX_UNTYPED_ASKS`]).
+    #[serde(default)]
+    untyped_asks: BTreeMap<String, Vec<DateTime<Utc>>>,
 }
 
 impl Stored {
@@ -466,9 +470,24 @@ impl Tracker {
             if !ready {
                 continue;
             }
-            let (group, rest): (Vec<_>, Vec<_>) =
-                self.pending.drain(..).partition(|r| r.parent == id);
+            let recent = self.delivered.entry(id.clone()).or_default();
+            while recent
+                .front()
+                .is_some_and(|t| at.duration_since(*t) > RATE_WINDOW)
+            {
+                recent.pop_front();
+            }
+            let full = state == ParentState::Idle && recent.len() >= RATE_MAX;
+            // Past the limit an answer waits its time: its asker ended its
+            // turn to hear it.
+            let (group, rest): (Vec<_>, Vec<_>) = self
+                .pending
+                .drain(..)
+                .partition(|r| r.parent == id && !(full && r.answer.is_some()));
             self.pending = rest;
+            if group.is_empty() {
+                continue;
+            }
             for report in &group {
                 changed |= self.stored.handle(report);
             }
@@ -479,18 +498,11 @@ impl Tracker {
                 deliveries.push((id, group, true));
                 continue;
             }
-            let recent = self.delivered.entry(id.clone()).or_default();
-            while recent
-                .front()
-                .is_some_and(|t| at.duration_since(*t) > RATE_WINDOW)
-            {
-                recent.pop_front();
-            }
-            if recent.len() >= RATE_MAX {
+            if full {
                 tracing::warn!(parent = %id, dropped = group.len(), "side chat reports held back: too many in ten minutes");
                 continue;
             }
-            recent.push_back(at);
+            self.delivered.entry(id.clone()).or_default().push_back(at);
             deliveries.push((id, group, false));
         }
         (deliveries, changed)

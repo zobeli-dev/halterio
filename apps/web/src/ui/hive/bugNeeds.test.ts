@@ -9,7 +9,7 @@ import { BUG_TEMPLATES } from "../../lib/model/hive-templates";
 import { kickoffPrompt } from "../../lib/model/hive";
 import type { HiveOutcome } from "../../lib/model/hive-outcome";
 import { ASK_BUTTONS, askButtonLabel, bugNeeds, openLines, type LineNeed } from "./bugNeeds";
-import { hiveRows, talksTo } from "./logic";
+import { hiveRows, keepsTemplates, talksTo } from "./logic";
 import { CARD_CREW, hivePage } from "./page/page";
 import { TEMPLATES_SHOWN, choicesShown, fieldsAfterPick, templateChoices } from "./pickTemplate";
 import { startersToShow } from "./starters";
@@ -39,6 +39,33 @@ describe("Needs you", () => {
     expect(bugNeeds(b.workspace.get(), S.lead).putOff).toHaveLength(3);
     await b.hive.putOff(S.lead, item, "restore");
     expect(lines(bugNeeds(b.workspace.get(), S.lead).needs).map((n) => n.item)).toEqual(lines(now.needs).map((n) => n.item));
+    b.dispose();
+  });
+
+  test("a bug, or a conversation of its, that waits on its own question leads the Hive page and counts there", () => {
+    const b = demo();
+    const ws = b.workspace.get();
+    const quiet = hivePage(ws, "sidebar").needs.find((n) => n.needs.length === 0)!.chatId;
+    const asking = (id: string) => ({ ...ws, byId: new Map(ws.byId).set(id, { ...ws.byId.get(id)!, indicator: "awaitingInput" as const }) });
+    const before = hivePage(ws, "needs");
+    const page = hivePage(asking(quiet), "needs");
+    expect(page.needs.find((n) => n.chatId === quiet)?.needs).toEqual([{ kind: "question", chatId: quiet }]);
+    expect(page.count).toBe(before.count + 1);
+    const at = (p: typeof page) => p.cards.findIndex((c) => c.row.chatId === quiet);
+    expect(at(page)).toBeLessThan(page.cards.findIndex((c) => page.needs.find((n) => n.chatId === c.row.chatId)?.needs.length === 0));
+    const thread = hivePage(asking(S.leadThread), "needs").needs.find((n) => n.chatId === S.lead)!;
+    expect(thread.needs[0]).toMatchObject({ kind: "question", chatId: S.leadThread });
+    b.dispose();
+  });
+
+  test("“Save as template…” is there only when the home engine keeps templates", () => {
+    const b = demo();
+    const ws = b.workspace.get();
+    const home = b.connection.get().home.deviceId;
+    expect(keepsTemplates(ws, home)).toBe(true);
+    expect(keepsTemplates(ws, null)).toBe(false);
+    const old = [...ws.deviceById.values()].find((d) => d.device.capabilities.length > 0 && !d.device.capabilities.includes("hive-outcomes-v1"))!;
+    expect(keepsTemplates(ws, old.id)).toBe(false);
     b.dispose();
   });
 

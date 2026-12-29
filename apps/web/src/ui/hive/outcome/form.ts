@@ -2,6 +2,8 @@
 
 import { DEFAULT_WEEKLY_TURNS, MAX_MEASURE_SECS, MAX_WEEKLY_TURNS, TARGET_NOT_A_NUMBER, commandProblem, metBy, readNumber, type HiveOutcome, type MeasureEvery, type OutcomeApproval } from "../../../lib/model/hive-outcome";
 import type { BackendError } from "../../../lib/backend/errors";
+import type { WorkspaceSnapshot } from "../../../lib/model/view";
+import type { Chat } from "../../../lib/model/types";
 
 export interface ApproveForm {
   command: string;
@@ -11,6 +13,16 @@ export interface ApproveForm {
 }
 
 export const approveForm = (o: HiveOutcome): ApproveForm => ({ command: o.command, every: o.every, timeoutSecs: String(o.timeoutSecs) });
+
+/**
+ * Where the bug's host runs it: its project's folder, or its own when it has no project
+ * (hive_outcome.rs `project_folder`). Not where its session works, which may be a worktree.
+ * Undefined when this view doesn't know.
+ */
+export function outcomeFolder(ws: Pick<WorkspaceSnapshot, "projects">, chat: Pick<Chat, "spaceId" | "cwd">): string | undefined {
+  const folder = chat.spaceId === undefined ? chat.cwd : ws.projects.flatMap((p) => p.spaces).find((s) => s.id === chat.spaceId)?.path;
+  return folder === "" ? undefined : folder;
+}
 
 const whole = (typed: string, max: number): number | undefined => {
   const n = readNumber(typed);

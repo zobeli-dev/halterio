@@ -584,6 +584,10 @@ pub struct ApproveOutcome {
     pub every: MeasureEvery,
     #[serde(default)]
     pub timeout_secs: Option<u32>,
+    /// The folder they were told it runs in. The host refuses when it would
+    /// be another; absent from a view that doesn't know it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
 }
 
 #[cfg(test)]

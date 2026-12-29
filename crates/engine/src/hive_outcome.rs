@@ -60,6 +60,7 @@ mod starter;
 
 use decide::{Kept, Moment, Seen, Sending};
 pub(crate) use guide::guide_section;
+pub(crate) use starter::person_started;
 
 pub const STORE_FILE: &str = "hive-outcomes.json";
 
@@ -354,6 +355,12 @@ impl HiveOutcomes {
         self.inner
             .doc_host
             .guard_row_folder(&bug.id, bug.space_id.as_deref(), &folder)?;
+        // The person approved it for the folder they were shown.
+        if approved.folder.as_deref().is_some_and(|shown| shown != folder) {
+            return Err(format!(
+                "This bug’s project is in another folder now: {folder}. Look at it again."
+            ));
+        }
         self.not_held(&bug.id)?;
         // Read before the look: a run that starts after it counts.
         let enforcement = self.inner.sessions.enforcement();

@@ -1,7 +1,7 @@
 //! A starter's send (H18, `shell/hive/starters.rs`): a line a new bug's
 //! template offers, sent as the person's ordinary message in the open
-//! session. What they had in the composer, words, files and comments, isn't
-//! part of it and stays there.
+//! session. What they had in the composer, words, files, comments and debug
+//! mode, isn't part of it and stays there.
 
 use super::*;
 
@@ -24,7 +24,9 @@ impl Composer {
         let comments = self
             .state
             .update(cx, |state, _| state.take_review_comments(&key));
+        let debug = self.debug_mode.remove(&key);
         self.send(text.to_owned(), false, cx);
+        self.restore_debug_mode(&key, debug);
         if let Some(files) = files {
             self.attachments.insert(key.clone(), files);
         }

@@ -358,11 +358,11 @@ export function hive({ core, sessions, cloud }: LiveApiDeps): HiveApi {
       await askOutcome(chatId, OUTCOME_ACTION[action.kind], "HiveOutcome", { action });
     },
 
-    async approveOutcome(chatId, { id, command, every, timeoutSecs }) {
+    async approveOutcome(chatId, { id, command, every, timeoutSecs, folder }) {
       // The dialog checks it too; nothing that can't be read on a screen leaves this tab.
       const problem = commandProblem(command);
       if (problem !== undefined) throw new BackendError("rejected", HIVE_ACTION.approveOutcome, { detail: problem });
-      await askOutcome(chatId, HIVE_ACTION.approveOutcome, "ApproveHiveOutcome", { id, command, every, timeoutSecs });
+      await askOutcome(chatId, HIVE_ACTION.approveOutcome, "ApproveHiveOutcome", { id, command, every, timeoutSecs, ...(folder !== undefined ? { folder } : {}) });
     },
 
     async writeFile(chatId, name, content, base) {

@@ -5,7 +5,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { BackendError } from "../../../lib/backend/errors";
 import type { HiveOutcome } from "../../../lib/model/hive-outcome";
-import { alreadyMet, approvalOf, approveForm, approveProblem, goalForm, goalOf } from "./form";
+import { closeOutcomeDialog, closeOutcomeDialogOf, currentOutcomeDialog, openOutcomeDialog, type OutcomeDialogMode } from "./dialog";
+import { alreadyMet, approvalOf, approveForm, approveProblem, goalForm, goalOf, outcomeFolder } from "./form";
 import { TREND_PAD, nearestDot, pointTime, targetLabel, trendOf, trendWords, valueRange } from "./trend";
 
 const DAY = 86_400_000;
@@ -146,4 +147,25 @@ test("the target's words stand where the trend doesn't run", () => {
   expect(crowded.y).toBeGreaterThan(10);
   expect(crowded.y).toBeLessThan(113);
   expect(targetLabel(trendOf({ points: [{ at: 0, value: 1 }] }, { width: 320, height: 132 })!, 110, 40, 312, 132)).toBeUndefined();
+});
+
+describe("which folder, and whose dialog", () => {
+  test("the folder said is the project's, where the host runs it, not the session's worktree", () => {
+    const projects = [{ spaces: [{ id: "s1", path: "/src/kestrel" }] }] as unknown as Parameters<typeof outcomeFolder>[0]["projects"];
+    expect(outcomeFolder({ projects }, { spaceId: "s1", cwd: "/src/worktrees/foo" })).toBe("/src/kestrel");
+    expect(outcomeFolder({ projects }, { spaceId: "gone", cwd: "/src/worktrees/foo" })).toBeUndefined();
+    expect(outcomeFolder({ projects }, { cwd: "/scratch/b" })).toBe("/scratch/b");
+  });
+
+  test("a late answer closes only its own dialog", () => {
+    const mode = (chatId: string): OutcomeDialogMode => ({ kind: "approve", chatId, outcome: outcome([]) });
+    const [a, b] = [mode("a"), mode("b")];
+    openOutcomeDialog(a);
+    openOutcomeDialog(b);
+    closeOutcomeDialogOf(a);
+    expect(currentOutcomeDialog()).toBe(b);
+    closeOutcomeDialogOf(b);
+    expect(currentOutcomeDialog()).toBeNull();
+    closeOutcomeDialog();
+  });
 });

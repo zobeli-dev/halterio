@@ -2,7 +2,7 @@
 // that need the person first or in the sidebar's order, and what each card says. Pure.
 
 import type { BugNeeds } from "../bugNeeds";
-import { bugNeeds } from "../bugNeeds";
+import { bugNeeds, bugQuestions } from "../bugNeeds";
 import { hiveRows, type BugRow, type CrewRow } from "../logic";
 import { budgetLine, budgetOf, budgetSpent, dayOf, progressLine, turnsUsed } from "../../../lib/model/hive-outcome";
 import type { WorkspaceSnapshot } from "../../../lib/model/view";
@@ -31,7 +31,10 @@ export interface HivePageModel {
 
 export function hivePage(ws: WorkspaceSnapshot, order: PageOrder): HivePageModel {
   const today = dayOf(ws.now);
-  const all = hiveRows(ws).map((row) => ({ row, needs: bugNeeds(ws, row.chatId) }));
+  const all = hiveRows(ws).map((row) => {
+    const needs = bugNeeds(ws, row.chatId);
+    return { row, needs: { ...needs, needs: [...bugQuestions(ws, row.chatId), ...needs.needs] } };
+  });
   // The sort is stable: within each half, the sidebar's order.
   const sorted = order === "needs" ? [...all].sort((a, b) => Number(b.needs.needs.length > 0) - Number(a.needs.needs.length > 0)) : all;
   const cards = sorted.map(({ row }): BugCard => {

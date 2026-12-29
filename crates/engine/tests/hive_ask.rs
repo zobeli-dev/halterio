@@ -19,7 +19,8 @@ use serde_json::{Value, json};
 
 const PROJECT: &str = "space-ask";
 
-/// Records each prompt. A question is answered once `answer` is let through.
+/// Records each prompt. A question, or a message with "slowly", is answered
+/// once `answer` is let through.
 struct Answering {
     prompts: Arc<Mutex<Vec<String>>>,
     answer: Arc<tokio::sync::Semaphore>,
@@ -51,23 +52,25 @@ impl Harness for Answering {
         _: RunControls,
     ) -> Result<BoxStream<'static, Result<AgentEvent, HarnessError>>, HarnessError> {
         let ask = is_ask(&request.prompt);
+        let waits = ask || request.prompt.contains("slowly");
         self.prompts.lock().unwrap().push(request.prompt);
         let answer = self.answer.clone();
-        Ok(async_stream(ask, answer))
+        Ok(async_stream(ask, waits, answer))
     }
 }
 
 fn async_stream(
     ask: bool,
+    waits: bool,
     answer: Arc<tokio::sync::Semaphore>,
 ) -> BoxStream<'static, Result<AgentEvent, HarnessError>> {
     futures::stream::once(async move {
-        if ask {
+        if waits {
             answer.acquire().await.unwrap().forget();
         }
         futures::stream::iter(vec![
             Ok(AgentEvent::TextDelta {
-                text: if ask { "Frozen since Monday." } else { "ok" }.into(),
+                text: if ask { "Frozen since Monday." } else if waits { "For you only." } else { "ok" }.into(),
             }),
             Ok(AgentEvent::Done {
                 status: DoneStatus::Completed,
@@ -320,5 +323,34 @@ async fn an_answer_to_a_paused_bug_waits_for_it() {
         .await;
     let resume = rig.last(|p| p.contains("Frozen since Monday."));
     assert!(halterio_engine::hive_pause::is_resume(&resume), "{resume}");
+    rig.core.shutdown().await;
+}
+
+/// The person writes to the asked bug while it works on the answer: their
+/// message starts the next turn at once, and what that one says isn't the
+/// asker's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_to_the_person_isnt_the_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = rig(dir.path());
+    rig.ask("shop", "api", "Is v2 frozen?").await.unwrap();
+    rig.wait_for("the question", |rig| rig.count(is_ask) == 1).await;
+    rig.call(
+        Caller::Local,
+        methods::QUEUE_MESSAGE,
+        json!({"chatId": "api", "text": "Look at the login, slowly", "holdForTurnEnd": true}),
+    )
+    .await
+    .unwrap();
+    rig.answer.add_permits(1);
+    rig.wait_for("the person's turn", |rig| rig.count(|p| p.contains("slowly")) == 1).await;
+    // Told while that turn still runs.
+    rig.wait_for("the answer", |rig| rig.count(is_answer) == 1).await;
+    let answer = rig.last(is_answer);
+    assert!(answer.contains("answered your question:\nFrozen since Monday."), "{answer}");
+    rig.answer.add_permits(1);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(rig.count(is_answer), 1);
+    assert_eq!(rig.count(|p| p.contains("For you only.")), 0);
     rig.core.shutdown().await;
 }

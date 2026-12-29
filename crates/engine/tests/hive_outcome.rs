@@ -266,6 +266,18 @@ async fn the_person_approves_the_command_and_then_the_goal() {
     let stale = rig.approve(Caller::Local, "another", "echo 8").await.unwrap_err();
     assert!(stale.contains("It changed. Look at it again."), "{stale}");
 
+    // They were told another folder than the one it would run in.
+    let elsewhere = rig
+        .call(
+            Caller::Local,
+            methods::APPROVE_HIVE_OUTCOME,
+            json!({"chatId": BUG, "id": id, "command": "echo 8", "folder": "/some/worktree"}),
+        )
+        .await
+        .unwrap_err();
+    assert!(elsewhere.contains("is in another folder now"), "{elsewhere}");
+    assert_eq!(rig.row().unwrap().status, halterio_proto::hive::OutcomeStatus::Proposed);
+
     // The command they read, which they changed, is what runs.
     let approved = rig.approve(Caller::Local, &id, "echo 8").await.unwrap();
     assert_eq!(approved["outcome"]["status"], "tracking");

@@ -31,6 +31,12 @@ pub(super) const ASK_POLL: Duration = Duration::from_secs(3);
 /// How much of an answer the asker gets; the rest is a `read_chat` away.
 const ANSWER_LIMIT: usize = 4_000;
 
+/// How many questions a bug may ask in a day in turns the person didn't
+/// start. An answer starts a turn, which may ask again: two bugs could go on
+/// like that with nobody there.
+pub(super) const MAX_UNTYPED_ASKS: usize = 20;
+const UNTYPED_WINDOW: chrono::Duration = chrono::Duration::hours(24);
+
 /// A question on its way to another bug, or waiting for its answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,6 +54,11 @@ pub(super) struct Ask {
     pub at: DateTime<Utc>,
     #[serde(default)]
     pub sent_at: Option<DateTime<Utc>>,
+    /// When each turn of the bug asked began, as seen since it was sent. A
+    /// queued message starts a turn without a command, so this is what tells
+    /// it from a message sent into the running one ([`ended`]).
+    #[serde(default)]
+    pub turns: Vec<DateTime<Utc>>,
 }
 
 impl Ask {
@@ -116,6 +127,15 @@ pub(super) fn find_bug<'a>(bugs: &'a [Bug], wanted: &str) -> Result<&'a Bug, Str
     }
 }
 
+/// The message that started the turn begun at `started`: the last one written
+/// before it. One sent into the turn is written after.
+fn starter_at(entries: &[SessionMessageEntry], started: DateTime<Utc>) -> Option<usize> {
+    let started = started.timestamp_millis();
+    entries
+        .iter()
+        .rposition(|entry| entry.role == MessageRole::User && entry.created_at <= started)
+}
+
 /// How the turn `ask` started ended, or `None` while it hasn't.
 pub(super) fn ended(
     ask: &Ask,
@@ -159,11 +179,17 @@ pub(super) fn ended(
     // Up to the next turn somebody started; a message sent into this one
     // doesn't end it.
     let after = &entries[at + 1..];
-    let next = after.iter().position(|entry| {
+    let started: Vec<usize> = ask
+        .turns
+        .iter()
+        .filter_map(|turn| starter_at(entries, *turn))
+        .collect();
+    let next = after.iter().enumerate().position(|(ix, entry)| {
         entry.role == MessageRole::User
-            && commands
-                .iter()
-                .any(|command| run_id(command).as_ref() == Some(&entry.id))
+            && (started.contains(&(at + 1 + ix))
+                || commands
+                    .iter()
+                    .any(|command| run_id(command).as_ref() == Some(&entry.id)))
     });
     if next.is_none() && busy {
         return None;
@@ -325,7 +351,9 @@ final reply, and say there what you need from it."
             text: ask_message(&asker, &p.chat_id, message),
             at: Utc::now(),
             sent_at: None,
+            turns: Vec::new(),
         };
+        let untyped = !self.person_started(&p.chat_id);
         {
             let mut tracker = lock(&self.inner.tracker);
             let open = tracker
@@ -340,18 +368,42 @@ final reply, and say there what you need from it."
 your next turns: wait for one."
                 ));
             }
+            if untyped {
+                let asked = tracker.stored.untyped_asks.entry(own.clone()).or_default();
+                asked.retain(|at| ask.at - *at < UNTYPED_WINDOW);
+                if asked.len() >= MAX_UNTYPED_ASKS {
+                    return Err(format!(
+                        "You have asked other bugs {MAX_UNTYPED_ASKS} questions today without the \
+person writing to you. Go on with what you know, and if you need more, say so under Needs you in \
+your digest."
+                    ));
+                }
+                asked.push(ask.at);
+            }
             tracker.stored.asks.push(ask.clone());
         }
         if !self.save() {
-            lock(&self.inner.tracker)
-                .stored
-                .asks
-                .retain(|open| open.id != ask.id);
+            let mut tracker = lock(&self.inner.tracker);
+            tracker.stored.asks.retain(|open| open.id != ask.id);
+            if let Some(asked) = tracker.stored.untyped_asks.get_mut(&own) {
+                asked.retain(|at| *at != ask.at);
+            }
             return Err("Halterio couldn’t save the question. Try again.".into());
         }
         tracing::info!(asker = %p.chat_id, bug = %bug.id, "a bug asks another");
         self.inner.asked.notify_one();
         Ok(serde_json::json!({ "bug": bug.name, "chatId": bug.id }))
+    }
+
+    /// Whether the person started the turn `chat` runs.
+    fn person_started(&self, chat: &str) -> bool {
+        self.inner.doc_host.open(chat).is_ok_and(|handle| {
+            let doc = handle.doc();
+            crate::hive_outcome::person_started(
+                &doc.read_commands().unwrap_or_default(),
+                &doc.read_entries().unwrap_or_default(),
+            )
+        })
     }
 
     /// Whether `bug` waits for an answer from `own`: it asked here, or the
@@ -366,17 +418,18 @@ your next turns: wait for one."
             return true;
         }
         // Only while that turn runs: once it ended, the question is answered.
-        let running = {
+        let started = {
             let sessions = self.inner.sessions.borrow();
             let session = sessions.iter().find(|session| session.chat_id == chat);
-            matches!(
+            let running = matches!(
                 effective_indicator(session, Utc::now()),
                 Indicator::Working | Indicator::AwaitingInput
-            )
+            );
+            if !running {
+                return false;
+            }
+            session.and_then(|session| session.started_at)
         };
-        if !running {
-            return false;
-        }
         let Ok(handle) = self.inner.doc_host.open(chat) else {
             return false;
         };
@@ -384,9 +437,19 @@ your next turns: wait for one."
         let commands = doc.read_commands().unwrap_or_default();
         let entries = doc.read_entries().unwrap_or_default();
         // What started it, not a message sent into it.
-        entries
+        let until = match started {
+            Some(started) => match starter_at(&entries, started) {
+                Some(at) => at + 1,
+                None => return false,
+            },
+            None => entries.len(),
+        };
+        entries[..until]
             .iter()
             .rev()
+            .filter(|entry| entry.role == MessageRole::User)
+            // A queued message has no command, and is no question.
+            .take(if started.is_some() { 1 } else { usize::MAX })
             .find_map(|entry| {
                 commands.iter().find_map(|command| match &command.payload {
                     SessionCommandPayload::Run {
@@ -452,7 +515,22 @@ your next turns: wait for one."
             .filter(|ask| ask.sent_at.is_some())
             .map(|ask| ask.bug.clone())
             .collect();
-        for ask in open {
+        let mut noted: Vec<(String, DateTime<Utc>)> = Vec::new();
+        for mut ask in open {
+            let session = sessions.iter().find(|session| session.chat_id == ask.bug);
+            let busy = matches!(
+                effective_indicator(session, now),
+                Indicator::Working | Indicator::AwaitingInput
+            );
+            if ask.sent_at.is_some()
+                && busy
+                && let Some(turn) = session.and_then(|session| session.started_at)
+                && !ask.turns.contains(&turn)
+            {
+                noted.push((ask.id.clone(), turn));
+                ask.turns.push(turn);
+            }
+            let ask = ask;
             let gone = |why: &str| (ask.clone(), AskEnd::None(why.to_owned()));
             if now - ask.at > ASK_TTL {
                 ends.push(gone("a day went by"));
@@ -462,14 +540,12 @@ your next turns: wait for one."
                 ends.push(gone("it was deleted"));
                 continue;
             };
-            let session = sessions.iter().find(|session| session.chat_id == ask.bug);
-            let busy = matches!(
-                effective_indicator(session, now),
-                Indicator::Working | Indicator::AwaitingInput
-            );
-            // Its turn runs: the sessions say when it ends.
             if ask.sent_at.is_some() && busy {
-                continue;
+                // Its turn runs: the sessions say when it ends. With another
+                // one begun since, look what began it.
+                if ask.turns.len() < 2 {
+                    continue;
+                }
             }
             let Ok(handle) = self.inner.doc_host.open(&ask.bug) else {
                 again = true;
@@ -530,9 +606,14 @@ your next turns: wait for one."
                 }
             }
         }
-        let changed = !sent.is_empty();
+        let changed = !sent.is_empty() || !noted.is_empty();
         if changed {
             let mut tracker = lock(&self.inner.tracker);
+            for (id, turn) in noted {
+                if let Some(ask) = tracker.stored.asks.iter_mut().find(|ask| ask.id == id) {
+                    ask.turns.push(turn);
+                }
+            }
             for ask in tracker
                 .stored
                 .asks

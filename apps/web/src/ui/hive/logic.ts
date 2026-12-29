@@ -7,7 +7,7 @@ import type { NewSessionTarget } from "../../lib/backend/backend";
 import { bugLine, bugStatus, crewRank, CREW_SHOWN, sortBugs, type BugLine, type HiveBug, type HomeFile, type Species } from "../../lib/model/hive";
 import { reportFor, reportLine, reportPullRequest } from "../../lib/model/hive-done";
 import type { ChatIndicator, GithubRepo, Space } from "../../lib/model/types";
-import { chatTitle, formatTimeAgo, type DeviceView, type ProjectView, type SessionView, type WorkspaceSnapshot } from "../../lib/model/view";
+import { chatTitle, formatTimeAgo, keepsOutcomes, type DeviceView, type ProjectView, type SessionView, type WorkspaceSnapshot } from "../../lib/model/view";
 import { bugThreads, isThread, threadBug, threadTitle } from "../../lib/model/hive-threads";
 import { preview as handoffPreview } from "../../lib/model/hive-handoff";
 import { digestOnly } from "./needs";
@@ -447,3 +447,6 @@ export function talksTo(ws: Pick<WorkspaceSnapshot, "byId" | "hive" | "hiveThrea
 
 /** The row whose face stands for `chatId` in its header (H19); the same object while nothing about it changed. */
 export const bugFace = (ws: Pick<WorkspaceSnapshot, "byId" | "hive" | "hiveThreads">, chatId: string): HiveBug | undefined => talksTo(ws, chatId)?.bug;
+
+/** Whether "Save as template…" is offered: `home`, the engine that would keep it, keeps templates (save_template.rs `offered`). */
+export const keepsTemplates = (ws: Pick<WorkspaceSnapshot, "deviceById">, home: string | null): boolean => home !== null && keepsOutcomes(ws.deviceById.get(home));

@@ -287,6 +287,8 @@ export interface OutcomeApproval {
   command: string;
   every: MeasureEvery;
   timeoutSecs: number;
+  /** The folder the dialog says it runs in, when this view knows it: the host refuses for another. */
+  folder?: string;
 }
 
 /** What "Track a number…" puts in the bug's composer. */

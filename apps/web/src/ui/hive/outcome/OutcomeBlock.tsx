@@ -15,7 +15,8 @@ import { prefillComposer } from "../../composer/prefill";
 import { Button } from "../../primitives";
 import { contextKey } from "../../surfaces/context";
 import { paneActions } from "../../surfaces/store";
-import { changeOutcome, openOutcomeDialog } from "./actions";
+import { changeOutcome } from "./actions";
+import { openOutcomeDialog } from "./dialog";
 import { TrendChart } from "./TrendChart";
 import "./outcome.css";
 

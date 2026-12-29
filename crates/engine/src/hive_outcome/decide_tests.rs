@@ -34,6 +34,7 @@ fn approval(id: &str, command: &str) -> ApproveOutcome {
         command: command.into(),
         every: MeasureEvery::Hour,
         timeout_secs: None,
+        folder: None,
     }
 }
 

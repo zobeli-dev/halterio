@@ -22,7 +22,7 @@ import { openSurface } from "../surfaces/open";
 import { FacePlate } from "./Face";
 import { crewMenuItems, threadMenuItems } from "./crewMenu";
 import { CAP } from "../../lib/model/types";
-import { bugName, hiveCandidate, hiveRows, type BugRow, type CrewRow, type ThreadRow } from "./logic";
+import { bugName, hiveCandidate, hiveRows, type BugRow, type CrewRow, type ThreadRow, keepsTemplates } from "./logic";
 import { firstOpen, openBugDialog, openTemplateDialog } from "./store";
 import "./hive.css";
 
@@ -114,7 +114,7 @@ export function bugMenuItems(chatId: string, backend: Backend, bug?: Pick<HiveBu
           },
         ]
       : []),
-    { id: "bug-template", label: "Save as template…", icon: "document", onSelect: () => openTemplateDialog(chatId) },
+    ...(keepsTemplates(backend.workspace.get(), backend.connection.get().home.deviceId) ? [{ id: "bug-template", label: "Save as template…", icon: "document" as const, onSelect: () => openTemplateDialog(chatId) }] : []),
     { type: "separator" },
     {
       id: "bug-remove",

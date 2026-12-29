@@ -723,6 +723,13 @@ The guide names the other bugs with what each is for (`hive/others.rs`). The too
   back doesn't stop an answer. No answer is told too: the turn stopped, the message was refused,
   the bug was settled, deleted or left the Hive, or a day went by.
 
+The turn that counts ends where the next one begins. A message the person queued meanwhile starts
+that next one without a command of its own, so the ask keeps when each turn began (`Ask::turns`)
+and its reply is never taken for the answer. An answer starts a turn, which may ask again: a bug
+asks at most 20 questions a day in turns the person didn't start, and an answer past the limit of
+20 reports in ten minutes waits instead of being dropped. The guide quotes what each other bug
+says it is for, as its own words and not a rule.
+
 An answer that depends on a third bug doesn't wait for it: the asked bug's turn ends when it asks,
 and what it said until then is its reply.
 
@@ -1480,6 +1487,7 @@ sandbox. So:
 - It runs in the folder the bug's project had when the person approved it, kept in the same file:
   the project's row is synced too, and a command is only as safe as where it runs. A project that
   moved isn't measured; end the outcome and approve it again.
+  The approval names the folder the dialog showed, and the host refuses it for another.
 - That folder follows the rules every turn the host starts from a synced row does (RC-3 in the
   security audit). A bug held to Read only or Can edit isn't measured: it could change a script
   that then runs outside what holds it.

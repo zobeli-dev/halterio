@@ -168,6 +168,7 @@ fn track_it_sends_exactly_the_text_shown(cx: &mut TestAppContext) {
         sent[0]["params"],
         json!({
             "chatId": "b", "id": "o1", "command": edited, "every": "hour", "timeoutSecs": 300,
+            "folder": "/code/web",
         })
     );
     // It fails: the panel stays, with what went wrong, and what was typed.
@@ -181,6 +182,37 @@ fn track_it_sends_exactly_the_text_shown(cx: &mut TestAppContext) {
     reply(&runtime, &replies, cx, &sent[0], "ok", json!({ "outcome": null }));
     settled(&shell, cx);
     assert!(!shown(cx, "hive-outcome-panel"));
+}
+
+/// The host answers about a panel that was closed: the one open now stays,
+/// with what was typed in it.
+#[gpui::test]
+fn a_late_answer_leaves_another_panel_open(cx: &mut TestAppContext) {
+    let runtime = runtime();
+    let _guard = runtime.enter();
+    let (engine, mut requests, replies) = fake_engine();
+    let (_dir, shell, cx) = overview(cx, engine, vec![proposed()]);
+    press(&shell, cx, "hive-outcome-ask-review");
+    press(&shell, cx, "hive-outcome-track-it");
+    cx.run_until_parked();
+    let sent = calls(&mut requests);
+    assert_eq!(sent.len(), 1);
+    let mut other = proposed();
+    other.id = "o2".into();
+    change(&shell, cx, |shell, window, cx| {
+        shell.close_outcome_panel(cx);
+        put(shell, vec![other.clone()], cx);
+        shell.open_outcome_review("b", &other, window, cx);
+        let input = shell.hive.outcomes.panel.as_ref().unwrap().command().unwrap().clone();
+        input.update(cx, |input, cx| input.set_text("echo mine", cx));
+    });
+    settled(&shell, cx);
+    reply(&runtime, &replies, cx, &sent[0], "ok", json!({ "outcome": null }));
+    settled(&shell, cx);
+    shell.read_with(cx, |shell, cx| {
+        let input = shell.hive.outcomes.panel.as_ref().unwrap().command().unwrap();
+        assert_eq!(input.read(cx).text(), "echo mine");
+    });
 }
 
 #[gpui::test]

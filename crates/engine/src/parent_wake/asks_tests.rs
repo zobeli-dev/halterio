@@ -10,6 +10,7 @@ fn ask() -> Ask {
         text: ask_message("Shop", "shop", "Is it frozen?"),
         at: Utc::now(),
         sent_at: Some(Utc::now()),
+        turns: Vec::new(),
     }
 }
 
@@ -115,4 +116,41 @@ fn an_ask_that_got_no_answer_says_why() {
     let message = answer_message(&[answer_block("api", None, &AskEnd::Answered("Yes.".into()))]);
     assert!(is_report(&message) && message.contains("answered your question:\nYes."));
     assert!(!message.contains("side chat"));
+}
+
+/// A queued message starts a turn without a command, so when the turns began
+/// is what tells it from one sent into the asked turn.
+#[test]
+fn an_ask_doesnt_get_the_reply_to_a_queued_message() {
+    use MessageRole::{Assistant, User};
+    let now = Utc::now();
+    let ms = now.timestamp_millis();
+    let at = |mut entry: SessionMessageEntry, after: i64| {
+        entry.created_at = ms + after;
+        entry
+    };
+    let turn = |after: i64| DateTime::from_timestamp_millis(ms + after).unwrap();
+    let done = Some(MessageStatus::Complete);
+    let commands = [run("q1", "applied", None)];
+    let mut entries = vec![
+        at(entry("q1", User, "Is it frozen?", None), 0),
+        at(entry("a1", Assistant, "Let me look.", done), 20),
+        at(entry("s1", User, "Hurry", None), 1_000),
+        at(entry("a2", Assistant, "Yes, since Monday.", done), 1_010),
+        at(entry("m1", User, "Also fix the login", None), 5_000),
+        at(entry("a3", Assistant, "On it", Some(MessageStatus::Streaming)), 5_020),
+    ];
+    let mut ask = ask();
+    ask.turns = vec![turn(10), turn(5_005)];
+    let answer = Some(AskEnd::Answered("Yes, since Monday.".into()));
+    assert_eq!(ended(&ask, &commands, &entries, Some(&session("working")), now), answer);
+    // Looked at only once that turn ended, or was stopped: the same.
+    entries[5].status = Some(MessageStatus::Aborted);
+    assert_eq!(ended(&ask, &commands, &entries, Some(&session("idle")), now), answer);
+    // Only the second turn was seen running: the same.
+    ask.turns = vec![turn(5_005)];
+    assert_eq!(ended(&ask, &commands, &entries, Some(&session("idle")), now), answer);
+    // The same turn sent again after a limit is still its own.
+    ask.turns = vec![turn(10), turn(900)];
+    assert_eq!(ended(&ask, &commands, &entries[..2], Some(&session("working")), now), None);
 }

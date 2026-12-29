@@ -9,6 +9,7 @@ import { hiddenBy, needLine, needPullUrl } from "../../lib/model/hive-needs";
 import { outcomeNeed, type HiveOutcome, type OutcomeAsk, type OutcomeNeed } from "../../lib/model/hive-outcome";
 import type { SessionView, WorkspaceSnapshot } from "../../lib/model/view";
 import { safeUrl } from "../../lib/url";
+import { bugThreads, threadTitle } from "../../lib/model/hive-threads";
 import { crewRow, crewUnion, type CrewRow } from "./logic";
 import { mergedNeeds } from "./needs";
 
@@ -26,7 +27,9 @@ export type LineNeed = {
   /** The pull request it names, when the bug or its crew has linked it. */
   pull?: string;
 };
-export type BugNeed = OutcomeNeed | LineNeed | { kind: "crew"; row: CrewRow };
+/** The bug's own session, or one of its conversations, waits on the answer to a question it asked there. */
+export type QuestionNeed = { kind: "question"; chatId: string; thread?: string };
+export type BugNeed = OutcomeNeed | LineNeed | { kind: "crew"; row: CrewRow } | QuestionNeed;
 
 /** A line the person put off, or let go. */
 export interface HiddenLine {
@@ -67,6 +70,12 @@ export function linkedPulls(ws: Pick<Ws, "byId" | "hiveThreads">, bugId: string)
     for (const child of s?.sideChats.childIds ?? []) add(ws.byId.get(child));
   }
   return [...urls];
+}
+
+/** The questions `bugId` and its conversations wait on, for the Hive page: beside its Overview the session shows its own (page.rs `Question`). */
+export function bugQuestions(ws: Pick<Ws, "byId" | "hive" | "hiveThreads">, bugId: string): QuestionNeed[] {
+  const own: QuestionNeed[] = ws.byId.get(bugId)?.indicator === "awaitingInput" ? [{ kind: "question", chatId: bugId }] : [];
+  return [...own, ...bugThreads(ws, bugId).flatMap((t): QuestionNeed[] => (t.indicator === "awaitingInput" ? [{ kind: "question", chatId: t.id, thread: threadTitle(t) }] : []))];
 }
 
 /** `outcome` is the one the Overview asked the host for, when no row says one. */

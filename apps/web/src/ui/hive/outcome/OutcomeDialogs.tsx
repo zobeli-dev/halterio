@@ -10,8 +10,8 @@ import { MEASURE_EVERY, latestValue, outcomeValue, type MeasureEvery } from "../
 import { Button, Dialog, SegmentedControl, TextField, toast, toastError } from "../../primitives";
 import { bugName } from "../logic";
 import { place } from "../where";
-import { closeOutcomeDialog, useOutcomeDialog, type OutcomeDialogMode } from "./actions";
-import { alreadyMet, approvalOf, approveForm, approveProblem, goalForm, goalOf } from "./form";
+import { closeOutcomeDialog, closeOutcomeDialogOf, useOutcomeDialog, type OutcomeDialogMode } from "./dialog";
+import { alreadyMet, approvalOf, approveForm, approveProblem, goalForm, goalOf, outcomeFolder } from "./form";
 import "./outcome.css";
 
 export function OutcomeDialogs() {
@@ -23,11 +23,11 @@ export function OutcomeDialogs() {
   return <EndDialog key={key} mode={mode} />;
 }
 
-/** The bug's name, its computer's and its folder there. */
+/** The bug's name, its computer's and the folder its host measures in. */
 function usePlace(chatId: string): { name: string; computer: string; folder: string | undefined } {
   const ws = useWorkspace();
   const view = ws.byId.get(chatId);
-  return { name: view ? bugName(view) : "The bug", computer: view ? place(ws, view.deviceId) : "its computer", folder: view?.chat.cwd };
+  return { name: view ? bugName(view) : "The bug", computer: view ? place(ws, view.deviceId) : "its computer", folder: view ? outcomeFolder(ws, view.chat) : undefined };
 }
 
 const Problem = ({ children }: { children: ReactNode }) => (
@@ -68,7 +68,8 @@ function useWholeText(text: string) {
   return ref;
 }
 
-function ApproveDialog({ mode: { chatId, outcome } }: { mode: OutcomeDialogMode }) {
+function ApproveDialog({ mode }: { mode: OutcomeDialogMode }) {
+  const { chatId, outcome } = mode;
   const backend = useBackend();
   const { name, computer, folder } = usePlace(chatId);
   const [form, setForm] = useState(() => approveForm(outcome));
@@ -86,8 +87,8 @@ function ApproveDialog({ mode: { chatId, outcome } }: { mode: OutcomeDialogMode 
     setBusy(true);
     setProblem(undefined);
     try {
-      await backend.hive.approveOutcome(chatId, checked.approval);
-      closeOutcomeDialog();
+      await backend.hive.approveOutcome(chatId, { ...checked.approval, ...(folder !== undefined ? { folder } : {}) });
+      closeOutcomeDialogOf(mode);
     } catch (e) {
       setProblem(approveProblem(e, computer));
       setBusy(false);
@@ -140,7 +141,8 @@ function ApproveDialog({ mode: { chatId, outcome } }: { mode: OutcomeDialogMode 
   );
 }
 
-function GoalDialog({ mode: { chatId, outcome } }: { mode: OutcomeDialogMode }) {
+function GoalDialog({ mode }: { mode: OutcomeDialogMode }) {
+  const { chatId, outcome } = mode;
   const backend = useBackend();
   const { name } = usePlace(chatId);
   const [form, setForm] = useState(() => goalForm(outcome));
@@ -161,7 +163,7 @@ function GoalDialog({ mode: { chatId, outcome } }: { mode: OutcomeDialogMode }) 
     setProblem(undefined);
     try {
       await backend.hive.changeOutcome(chatId, { kind: "setGoal", id: outcome.id, ...goal });
-      closeOutcomeDialog();
+      closeOutcomeDialogOf(mode);
     } catch (e) {
       setProblem(e instanceof Error && e.message !== "" ? e.message : "Couldn’t set the goal. Try again.");
       setBusy(false);
@@ -214,7 +216,8 @@ function GoalDialog({ mode: { chatId, outcome } }: { mode: OutcomeDialogMode }) 
   );
 }
 
-function EndDialog({ mode: { chatId, outcome } }: { mode: OutcomeDialogMode }) {
+function EndDialog({ mode }: { mode: OutcomeDialogMode }) {
+  const { chatId, outcome } = mode;
   const backend = useBackend();
   const { name } = usePlace(chatId);
   const [busy, setBusy] = useState(false);
@@ -233,7 +236,7 @@ function EndDialog({ mode: { chatId, outcome } }: { mode: OutcomeDialogMode }) {
               setBusy(true);
               backend.hive.changeOutcome(chatId, { kind: "end", id: outcome.id }).then(
                 () => {
-                  closeOutcomeDialog();
+                  closeOutcomeDialogOf(mode);
                   toast(`Ended “${outcome.title}”`);
                 },
                 (e: unknown) => {

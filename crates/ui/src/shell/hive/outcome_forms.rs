@@ -134,21 +134,30 @@ pub(super) fn more_line(command: &str) -> String {
 }
 
 impl Shell {
+    /// Where the host will run it: the bug's project's folder, or its own
+    /// when it has no project (`HiveOutcomes::project_folder`). Not where its
+    /// session works, which may be a worktree. `None` when this view doesn't
+    /// know.
+    fn outcome_folder(&self, bug: &str, cx: &App) -> Option<String> {
+        let state = self.state.read(cx);
+        let chat = state.chats.iter().find(|chat| chat.id == bug)?;
+        match chat.space_id.as_deref() {
+            Some(space) => state.space_row(space).map(|space| space.path.clone()),
+            None => chat.cwd.clone(),
+        }
+        .filter(|path| !path.is_empty())
+    }
+
     /// "Runs on Studio, in ~/code/kestrel, as you".
     pub(super) fn runs_where(&self, bug: &str, cx: &App) -> String {
         let state = self.state.read(cx);
-        let chat = state.chats.iter().find(|chat| chat.id == bug);
-        let device = chat.map_or("", |chat| chat.device_id.as_str());
-        let folder = chat.and_then(|chat| {
-            chat.space_id
-                .as_deref()
-                .and_then(|space| state.space_row(space))
-                .map(|space| space.path.clone())
-                .filter(|path| !path.is_empty())
-                .or_else(|| chat.cwd.clone())
-        });
+        let device = state
+            .chats
+            .iter()
+            .find(|chat| chat.id == bug)
+            .map_or("", |chat| chat.device_id.as_str());
         let place = host_line::place(state, device);
-        match folder {
+        match self.outcome_folder(bug, cx) {
             Some(folder) => format!("Runs on {place}, in {}, as you", tilde(&folder)),
             None => format!("Runs on {place}, as you"),
         }
@@ -295,7 +304,9 @@ impl Shell {
             command,
             every: form.every,
             timeout_secs: Some(form.timeout_secs),
+            folder: self.outcome_folder(&bug, cx),
         };
+        let about = (bug.clone(), form.id.clone());
         let mut params = serde_json::json!(approve);
         // Its host, when that isn't this computer.
         if let Some(device) = self.hive_files_params(&bug, None, cx).get("targetDeviceId") {
@@ -306,7 +317,7 @@ impl Shell {
             &bug,
             params,
             cx,
-            |shell, error, cx| shell.panel_answered("track it", error, cx),
+            move |shell, error, cx| shell.panel_answered("track it", (&about.0, &about.1), error, cx),
         );
     }
 
@@ -324,30 +335,42 @@ impl Shell {
             return;
         };
         let (bug, id) = (form.bug.clone(), form.id.clone());
+        let about = (bug.clone(), id.clone());
         let mut params = self.hive_files_params(&bug, None, cx);
         params["action"] = serde_json::json!(OutcomeAction::SetGoal {
             id,
             target,
             weekly_turns,
         });
-        self.call_outcome(methods::HIVE_OUTCOME, &bug, params, cx, |shell, error, cx| {
-            shell.panel_answered("set the goal", error, cx)
+        self.call_outcome(methods::HIVE_OUTCOME, &bug, params, cx, move |shell, error, cx| {
+            shell.panel_answered("set the goal", (&about.0, &about.1), error, cx)
         });
     }
 
-    /// The host answered: the panel closes, or stays with what went wrong.
+    /// The host answered about `about` (the bug and its outcome): its panel
+    /// closes, or stays with what went wrong. Another one opened meanwhile is
+    /// left as it is.
     fn panel_answered(
         &mut self,
         verb: &'static str,
+        about: (&str, &str),
         error: Option<halterio_rpc::RpcError>,
         cx: &mut Context<Self>,
     ) {
+        let open = self
+            .hive
+            .outcomes
+            .panel
+            .as_ref()
+            .is_some_and(|panel| panel.about() == about);
         let Some(error) = error else {
-            self.close_outcome_panel(cx);
+            if open {
+                self.close_outcome_panel(cx);
+            }
             return;
         };
         let message = crate::user_error::rpc(verb, &error);
-        match &mut self.hive.outcomes.panel {
+        match self.hive.outcomes.panel.as_mut().filter(|_| open) {
             Some(Panel::Review(form)) => form.error = Some(message.into()),
             Some(Panel::Goal(form)) => form.error = Some(message.into()),
             // Closed meanwhile.
