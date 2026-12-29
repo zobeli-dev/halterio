@@ -37,8 +37,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     SetKeyboardState,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, ChildWindowFromPointEx,
-    GUITHREADINFO, GWL_EXSTYLE, GWL_STYLE, GetForegroundWindow, GetGUIThreadInfo,
+    CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, ChildWindowFromPointEx, GA_ROOT,
+    GUITHREADINFO, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetForegroundWindow, GetGUIThreadInfo,
     GetWindowLongPtrW, GetWindowThreadProcessId, HTCLIENT, HTTRANSPARENT, IsHungAppWindow,
     RealChildWindowFromPoint, SMTO_ABORTIFHUNG, SendMessageTimeoutW, SetWindowLongPtrW, WM_KEYDOWN,
     WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
@@ -50,7 +50,7 @@ use super::action::{Key, Modifier, MouseButton};
 use super::apps::Foreground;
 use super::windows::virtual_key;
 use super::windows_apps::{class_name, post, thread_focus};
-use super::windows_lift::{Lifted, on_top_at};
+use super::windows_lift::{Lifted, Rank, on_top_at};
 
 /// The user has to have been quiet this long before input goes to the window
 /// they are in.
@@ -498,6 +498,26 @@ pub(super) fn wheel(root: HWND, at: POINT, vertical: i32, horizontal: i32) -> an
     Ok(())
 }
 
+/// For a thread that has joined the queue of `window`. The focus raises the
+/// window, so it goes right back down.
+fn take_focus(window: HWND) {
+    // SAFETY: plain window calls.
+    unsafe {
+        let rank = Rank::of(GetAncestor(window, GA_ROOT));
+        SetFocus(window);
+        rank.restore();
+    }
+}
+
+/// Give `window` the focus within its app's own queue. The user's stays where
+/// it is.
+pub(super) fn focus(window: HWND) -> anyhow::Result<()> {
+    let _held = Held::hold(window, &[])?;
+    take_focus(window);
+    settle(window);
+    Ok(())
+}
+
 /// Press `key` in `window` (the one with the app's own keyboard focus) while
 /// `modifiers` are down.
 pub(super) fn chord(window: HWND, modifiers: &[Modifier], key: Key) -> anyhow::Result<()> {
@@ -519,11 +539,9 @@ pub(super) fn chord(window: HWND, modifiers: &[Modifier], key: Key) -> anyhow::R
         (WM_KEYDOWN, WM_KEYUP)
     };
     let _held = Held::hold(window, &modifier_keys(modifiers))?;
-    // WPF drops keys while it has no focus. This one is the focus within the
-    // app's own queue; the user's stays where it is.
+    // WPF drops keys while it has no focus.
     if delivery(&class_name(window)) == Delivery::Keys && thread_focus(window).is_none() {
-        // SAFETY: a plain window call, on a queue this thread has joined.
-        unsafe { SetFocus(window) };
+        take_focus(window);
         settle(window);
     }
     post(window, down, vk as usize, base)?;

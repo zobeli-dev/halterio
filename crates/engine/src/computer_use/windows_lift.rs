@@ -12,6 +12,8 @@
 use std::time::{Duration, Instant};
 
 use anyhow::ensure;
+use windows::Win32::Foundation::HWND as UiaHwnd;
+use windows::Win32::UI::Accessibility::NotifyWinEvent;
 use windows_sys::Win32::Foundation::{HWND, POINT};
 use windows_sys::Win32::Graphics::Gdi::{
     CombineRgn, CreateRectRgn, DeleteObject, GetWindowRgn, RGN_ERROR, RGN_OR, SetWindowRgn,
@@ -22,14 +24,14 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GA_ROOT, GW_ENABLEDPOPUP, GW_HWNDPREV, GWL_EXSTYLE, GetAncestor, GetCursorPos,
-    GetForegroundWindow, GetWindow, GetWindowLongPtrW, HWND_NOTOPMOST, HWND_TOPMOST,
-    IsHungAppWindow, IsWindow, IsWindowVisible, LWA_ALPHA, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSENDCHANGING, SWP_NOSIZE, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
-    WS_EX_LAYERED, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WindowFromPoint,
+    EVENT_OBJECT_LOCATIONCHANGE, GA_ROOT, GW_ENABLEDPOPUP, GW_HWNDNEXT, GW_HWNDPREV, GWL_EXSTYLE,
+    GetAncestor, GetCursorPos, GetForegroundWindow, GetWindow, GetWindowLongPtrW, HWND_NOTOPMOST,
+    HWND_TOPMOST, IsHungAppWindow, IsWindowVisible, LWA_ALPHA, OBJID_WINDOW, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSENDCHANGING, SWP_NOSIZE, SetLayeredWindowAttributes, SetWindowLongPtrW,
+    SetWindowPos, WS_EX_LAYERED, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WindowFromPoint,
 };
 
-use super::windows::DpiScope;
+use super::windows::{DpiScope, window_pid};
 use super::windows_apps::window_rect;
 use super::windows_input::as_window;
 
@@ -43,7 +45,7 @@ const SCALE: i32 = 4;
 const REST: Duration = Duration::from_millis(300);
 const REST_WAIT: Duration = Duration::from_secs(4);
 /// Chromium notices within this that its window can be seen.
-const NOTICED: Duration = Duration::from_millis(250);
+const NOTICED: Duration = Duration::from_millis(400);
 
 /// The top-level window at a point in physical screen pixels.
 pub(super) fn on_top_at(at: POINT) -> HWND {
@@ -67,8 +69,7 @@ fn covered(window: HWND) -> bool {
 /// A window above the others until dropped.
 pub(super) struct Lifted {
     window: HWND,
-    /// The one it was right under.
-    above: HWND,
+    rank: Rank,
     added: isize,
     /// Whether it is cut down to dots.
     cut: bool,
@@ -104,6 +105,17 @@ impl Lifted {
             return None;
         }
         let lifted = Self::lift(window, WS_EX_LAYERED | WS_EX_TRANSPARENT, &[])?;
+        // Chromium works out what can be seen when a window has moved, and
+        // does not hear of a change of order alone.
+        // SAFETY: tells listeners about a live window; nothing moves.
+        unsafe {
+            NotifyWinEvent(
+                EVENT_OBJECT_LOCATIONCHANGE,
+                UiaHwnd(window),
+                OBJID_WINDOW,
+                0,
+            );
+        }
         std::thread::sleep(NOTICED);
         Some(lifted)
     }
@@ -120,7 +132,7 @@ impl Lifted {
             let style = GetWindowLongPtrW(window, GWL_EXSTYLE);
             let mut lifted = Lifted {
                 window,
-                above: GetWindow(window, GW_HWNDPREV),
+                rank: Rank::of(window),
                 added: styles as isize & !style,
                 cut: false,
             };
@@ -164,6 +176,58 @@ fn shaped(window: HWND) -> bool {
     }
 }
 
+/// Where a window is among the others.
+#[derive(Clone, Copy)]
+pub(super) struct Rank {
+    window: HWND,
+    /// The next one above it of another app.
+    above: HWND,
+}
+// SAFETY: window handles are names, good on any thread.
+unsafe impl Send for Rank {}
+
+impl Rank {
+    pub(super) fn of(window: HWND) -> Self {
+        // Its own popups and helper windows rise along with it.
+        let ours = window_pid(window);
+        // SAFETY: plain window queries.
+        unsafe {
+            let mut above = GetWindow(window, GW_HWNDPREV);
+            while !above.is_null() && window_pid(above) == ours {
+                above = GetWindow(above, GW_HWNDPREV);
+            }
+            // While lifted it has no place of its own.
+            if GetWindowLongPtrW(window, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 {
+                above = std::ptr::null_mut();
+            }
+            Rank { window, above }
+        }
+    }
+
+    /// Back under its neighbor, if it has risen above it. The user's own
+    /// window stays where they put it.
+    pub(super) fn restore(self) {
+        // SAFETY: plain window calls.
+        unsafe {
+            // Right under an always-on-top one, it was as high as it can be.
+            if self.above.is_null()
+                || GetWindowLongPtrW(self.above, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0
+                || GetWindowLongPtrW(self.window, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0
+                || GetForegroundWindow() == self.window
+            {
+                return;
+            }
+            let mut below = GetWindow(self.window, GW_HWNDNEXT);
+            while !below.is_null() && below != self.above {
+                below = GetWindow(below, GW_HWNDNEXT);
+            }
+            if !below.is_null() {
+                place(self.window, self.above);
+            }
+        }
+    }
+}
+
 fn place(window: HWND, after: HWND) {
     // SAFETY: a plain window call.
     unsafe {
@@ -179,21 +243,21 @@ fn place(window: HWND, after: HWND) {
     }
 }
 
+// SAFETY: window handles are names, good on any thread.
+unsafe impl Send for Lifted {}
+
+impl Lifted {
+    pub(super) fn window(&self) -> HWND {
+        self.window
+    }
+}
+
 impl Drop for Lifted {
     fn drop(&mut self) {
         // SAFETY: plain window calls; removes only the styles `lift` added.
         unsafe {
             place(self.window, HWND_NOTOPMOST);
-            // Unless the user has just gone to it, back under its neighbor.
-            // Under an always-on-top one, it is where it was already.
-            let topmost = |w: HWND| GetWindowLongPtrW(w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0;
-            if GetForegroundWindow() != self.window
-                && !self.above.is_null()
-                && IsWindow(self.above) != 0
-                && !topmost(self.above)
-            {
-                place(self.window, self.above);
-            }
+            self.rank.restore();
             if self.cut {
                 SetWindowRgn(self.window, std::ptr::null_mut(), 1);
             }

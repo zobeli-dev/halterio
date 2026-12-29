@@ -467,9 +467,10 @@ What no pattern covers (canvases, drags, context menus, clicks with keys held) g
 window as input of its own (`windows_input.rs`): mouse messages posted to the innermost
 control, with the held keys marked in that thread's key state only. Some apps look at what is on
 screen: Windows Forms drops a click when another window lies over the spot, and Chromium stops
-drawing a page that is fully covered. For the moment such a step takes, the window goes above the
+drawing a page that is fully covered, and then opens no lists either. For the moment such a step takes, the window goes above the
 others at 1/255 opacity, without the focus, and then back to its place (`windows_lift.rs`). It
-stays out of reach of the user's own clicks: Chromium's lets them through, and of a Forms window
+stays there while a menu it opened waits for the next step, 15 seconds at most, and out of
+reach of the user's own clicks: Chromium's lets them through, and of a Forms window
 only a dot around the point goes up. WPF takes posted keys but no mouse messages, and XAML takes
 neither, so there only patterns work and a custom-drawn spot needs the whole-screen tools.
 Injected touch would reach WPF, but Windows turns it into mouse input that takes the user's
@@ -481,7 +482,9 @@ without opening it. A window `PrintWindow` draws black is captured with Windows 
 Capture (`windows_capture.rs`), a minimized one is restored behind the others, and a browser's
 first look waits for its page, which Chromium describes only once asked. While it gets input, a
 window carries the no-activation style, so an app that was never in front doesn't take that
-place; if one still does, the user's window is put back and the result says so. `windows_live.rs`
+place. During a step Windows lets no program take the foreground, and for three seconds after it
+a thread gives it back at once, unless the user clicked or pressed Alt to go there
+(`windows_front.rs`). The window also goes back to its place among the others. `windows_live.rs`
 checks all this against Forms, WPF and Edge windows, by hand. Apps that are not running are started by
 name only (a Start menu shortcut's target, without its arguments; an App Paths entry; a
 system program or Store alias), never from a path or `PATH`, and never a script host or

@@ -6,8 +6,10 @@
 use std::os::windows::process::CommandExt;
 use std::process::Command;
 
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{INPUT, SendInput};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, HWND_NOTOPMOST, HWND_TOPMOST, SW_SHOWMINNOACTIVE,
+    GW_HWNDNEXT, GW_HWNDPREV, GetCursorPos, SW_SHOWMINNOACTIVE, SetForegroundWindow, WS_EX_LAYERED,
+    WS_EX_TRANSPARENT,
 };
 
 use super::super::apps::render_tree;
@@ -120,6 +122,34 @@ impl Live {
         Live::find(title, Some(process))
     }
 
+    /// Edge with the test page, in a profile of its own.
+    fn edge() -> Live {
+        let dir = std::env::temp_dir().join("halterio-live-edge");
+        std::fs::create_dir_all(&dir).unwrap();
+        let page = dir.join("page.html");
+        std::fs::write(&page, PAGE).unwrap();
+        // Minimized from the start, so it never covers the user's work.
+        Command::new("cmd")
+            .args(["/c", "start", "", "/min", "msedge"])
+            .arg(format!("--user-data-dir={}", dir.join("profile").display()))
+            .args(["--no-first-run", "--no-default-browser-check"])
+            .arg(format!(
+                "--app=file:///{}",
+                page.display().to_string().replace('\\', "/")
+            ))
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .unwrap();
+        let live = Live::find("Halterio live page", None);
+        // Behind everything from the first moment: the page is drawn for the
+        // first time when it is looked at.
+        // SAFETY: a plain window call.
+        unsafe { ShowWindowAsync(live.window, SW_SHOWNOACTIVATE) };
+        std::thread::sleep(Duration::from_millis(400));
+        live.send_to_bottom();
+        live
+    }
+
     fn find(title: &str, process: Option<std::process::Child>) -> Live {
         let started = Instant::now();
         let found = loop {
@@ -197,10 +227,43 @@ impl Live {
         println!("covered by other windows: {hidden}%");
     }
 
+    /// How many windows with something to see it is above of.
+    fn windows_under(&self) -> usize {
+        let mut under = 0;
+        // SAFETY: plain window queries.
+        unsafe {
+            let mut next = GetWindow(self.window, GW_HWNDNEXT);
+            while !next.is_null() {
+                under += (IsWindowVisible(next) != 0
+                    && !minimized(next)
+                    && window_pid(next) != window_pid(self.window)
+                    && window_title(next).is_some_and(|t| !t.is_empty()))
+                    as usize;
+                next = GetWindow(next, GW_HWNDNEXT);
+            }
+        }
+        under
+    }
+
     fn assert_behind(&self) {
-        // SAFETY: a plain window query.
-        let front = unsafe { GetForegroundWindow() };
-        assert_ne!(front, self.window, "the window came to the front");
+        // SAFETY: plain window queries.
+        unsafe {
+            // Lifted for its open menu: over the others, but not to be seen.
+            let style = GetWindowLongPtrW(self.window, GWL_EXSTYLE) as u32;
+            let unseen = WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT;
+            if style & unseen == unseen {
+                return;
+            }
+            let front = GetForegroundWindow();
+            assert_ne!(front, self.window, "the window came to the front");
+            let mut above = GetWindow(self.window, GW_HWNDPREV);
+            while !above.is_null() && above != front {
+                above = GetWindow(above, GW_HWNDPREV);
+            }
+            assert!(!above.is_null(), "the window rose above the one in front");
+        }
+        let under = self.windows_under();
+        assert!(under < 8, "the window rose above {under} others");
     }
 
     fn index(snapshot: &Snapshot, label: &str) -> usize {
@@ -238,7 +301,7 @@ impl Live {
             ),
             tried => {
                 let how = tried.unwrap().how;
-                println!("> {label}: {how}");
+                println!("> {label}: {how}; above {} windows", self.windows_under());
                 assert!(!how.contains("to the front"), "{how}");
             }
         }
@@ -257,7 +320,11 @@ impl Live {
         };
         let before = cursor();
         let done = self.apps.pointer(&self.app, snapshot, &input).unwrap();
-        println!("> {done:?}; cursor {before:?} -> {:?}", cursor());
+        println!(
+            "> {done:?}; above {} windows; cursor {before:?} -> {:?}",
+            self.windows_under(),
+            cursor()
+        );
         self.assert_behind();
         let how = done?.how;
         assert!(!how.contains("to the front"), "{how}");
@@ -266,8 +333,25 @@ impl Live {
 
     fn perform(&self, step: Step<'_>) -> anyhow::Result<Performed> {
         let done = self.apps.perform(&self.app, step);
-        println!("> {done:?}");
+        println!("> {done:?}; above {} windows", self.windows_under());
         done
+    }
+
+    /// Bring the window to the front as an app that barges in does. How long
+    /// it stays there.
+    fn barge_in(&self) -> Duration {
+        // SAFETY: one zeroed mouse event and plain window calls.
+        unsafe {
+            let nothing: INPUT = std::mem::zeroed();
+            SendInput(1, &nothing, size_of::<INPUT>() as i32);
+            SetForegroundWindow(self.window);
+            let started = Instant::now();
+            while GetForegroundWindow() == self.window && started.elapsed() < Duration::from_secs(2)
+            {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            started.elapsed()
+        }
     }
 
     fn chord(&self, chord: &str) -> anyhow::Result<Performed> {
@@ -406,6 +490,30 @@ fn forms_in_the_background() {
     assert!(seen.pixels.is_ok_and(|p| !windows_capture::blank(&p)));
 }
 
+/// An app that comes forward a while after a step is put back at once, and
+/// typing still lands in the field it was in.
+#[test]
+#[ignore = "opens Edge with a profile of its own"]
+fn the_user_keeps_the_front() {
+    let live = Live::edge();
+    let seen = live.look();
+    live.click(&seen, "Name", MouseButton::Left, 1);
+    live.perform(Step::Type { text: "Ada" }).unwrap();
+    std::thread::sleep(Duration::from_millis(800));
+    let took = live.barge_in();
+    println!(
+        "in front for {took:?}, focus {:?}",
+        thread_focus(live.window)
+    );
+    assert!(took < Duration::from_millis(100), "{took:?}");
+    live.perform(Step::Type { text: " L" }).unwrap();
+    let typed = live.look();
+    assert_eq!(
+        typed.nodes[Live::index(&typed, "Name")].value.as_deref(),
+        Some("Ada L")
+    );
+}
+
 /// While a covered window is lifted, input reaches it and the screen looks the
 /// same; after that it is back where it was.
 #[test]
@@ -511,46 +619,14 @@ fn wpf_in_the_background() {
 #[test]
 #[ignore = "opens Edge with a profile of its own"]
 fn edge_behind_other_windows() {
-    let dir = std::env::temp_dir().join("halterio-live-edge");
-    std::fs::create_dir_all(&dir).unwrap();
-    let page = dir.join("page.html");
-    std::fs::write(&page, PAGE).unwrap();
-    // Minimized from the start, so it never covers the user's work.
-    Command::new("cmd")
-        .args(["/c", "start", "", "/min", "msedge"])
-        .arg(format!("--user-data-dir={}", dir.join("profile").display()))
-        .args(["--no-first-run", "--no-default-browser-check"])
-        .arg(format!(
-            "--app=file:///{}",
-            page.display().to_string().replace('\\', "/")
-        ))
-        .creation_flags(CREATE_NO_WINDOW)
-        .status()
-        .unwrap();
-    let live = Live::find("Halterio live page", None);
-    // Edge loads a page into its window only once it can be seen. After that
-    // it goes behind everything.
-    let place = |after: HWND| {
-        // SAFETY: plain window calls.
-        unsafe {
-            ShowWindowAsync(live.window, SW_SHOWNOACTIVATE);
-            SetWindowPos(
-                live.window,
-                after,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-            );
-        }
-    };
-    place(HWND_TOPMOST);
-    std::thread::sleep(Duration::from_millis(1500));
-    place(HWND_NOTOPMOST);
-    place(HWND_BOTTOM);
+    let live = Live::edge();
     let seen = live.look();
     live.print_cover();
+    // A list opens before anything else had the focus, too.
+    live.click(&seen, "Size", MouseButton::Left, 1);
+    let open = live.look();
+    live.click(&open, "Large", MouseButton::Left, 1);
+    live.says("size Large");
     live.click(&seen, "Name", MouseButton::Left, 1);
     live.perform(Step::Type { text: "Ada" }).unwrap();
     let typed = live.look();
@@ -564,8 +640,8 @@ fn edge_behind_other_windows() {
     live.says("canvas click");
     live.click(&seen, "Size", MouseButton::Left, 1);
     let open = live.look();
-    live.click(&open, "Large", MouseButton::Left, 1);
-    live.says("size Large");
+    live.click(&open, "Small", MouseButton::Left, 1);
+    live.says("size Small");
     live.pointer(
         &seen,
         Pointer::Click {

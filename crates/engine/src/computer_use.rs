@@ -66,6 +66,8 @@ mod windows_apps;
 #[cfg(windows)]
 mod windows_capture;
 #[cfg(windows)]
+mod windows_front;
+#[cfg(windows)]
 mod windows_input;
 #[cfg(windows)]
 mod windows_lift;

@@ -58,7 +58,7 @@ use windows_sys::Win32::System::Registry::{
 use windows_sys::Win32::System::Threading::GetProcessId;
 use windows_sys::Win32::UI::HiDpi::{GetWindowDpiAwarenessContext, SetThreadDpiAwarenessContext};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_MOUSE, IsWindowEnabled, MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput,
+    IsWindowEnabled, MAPVK_VK_TO_VSC, MapVirtualKeyW,
 };
 use windows_sys::Win32::UI::Shell::{
     SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
@@ -72,8 +72,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     IsIconic, IsWindowVisible, MENUITEMINFOW, MFS_CHECKED, MFS_DISABLED, MFT_SEPARATOR, MIIM_FTYPE,
     MIIM_ID, MIIM_STATE, MIIM_STRING, MIIM_SUBMENU, PW_RENDERFULLCONTENT, PostMessageW,
     SMTO_ABORTIFHUNG, SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SendMessageTimeoutW, SetForegroundWindow, SetWindowPos, ShowWindowAsync, WM_CHAR,
-    WM_CLOSE, WM_COMMAND, WM_KEYDOWN, WM_KEYUP, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    SWP_NOSIZE, SendMessageTimeoutW, SetWindowPos, ShowWindowAsync, WM_CHAR, WM_CLOSE, WM_COMMAND,
+    WM_KEYDOWN, WM_KEYUP, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 use super::Rgba;
@@ -87,6 +87,7 @@ use super::windows::{
     DpiScope, Gdi, app_for_pid, automation, executable, file_description, halterio_executable,
     virtual_key, wide, window_pid,
 };
+use super::windows_front::{Front, has_lost_focus};
 use super::windows_input::{self, Delivery};
 use super::windows_lift::Lifted;
 use super::{windows_capture, windows_popups};
@@ -97,10 +98,14 @@ const MAX_DEPTH: usize = 60;
 /// Menus nest this deep at most in a listing.
 const MAX_MENU_DEPTH: usize = 4;
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a page keeps drawing after a step.
+const REACTS: Duration = Duration::from_millis(150);
+/// How long an open menu waits for the agent's next step.
+const MENU_WAITS: Duration = Duration::from_secs(15);
 /// How long after its first window an app may still come to the front.
 const LAUNCH_SETTLES: Duration = Duration::from_millis(2_400);
 /// How long a browser may take to describe its page the first time.
-const PAGE_WAIT: Duration = Duration::from_millis(2_000);
+const PAGE_WAIT: Duration = Duration::from_millis(4_000);
 /// Keys that can move an app's own caret to another field.
 const LEAVES_FIELD: [NamedKey; 3] = [NamedKey::Tab, NamedKey::Enter, NamedKey::Escape];
 /// How long a posted key press gets to be translated before the next input.
@@ -722,7 +727,7 @@ fn windowed_pids() -> Vec<(u32, usize)> {
 
 /// The window an agent works in: the app's frontmost, preferring one that
 /// is not minimized.
-fn main_window(pid: u32) -> Option<HWND> {
+pub(super) fn main_window(pid: u32) -> Option<HWND> {
     let windows: Vec<HWND> = app_windows()
         .into_iter()
         .filter(|w| w.pid == pid)
@@ -757,6 +762,32 @@ pub(super) fn thread_focus(window: HWND) -> Option<HWND> {
         };
         (thread != 0 && GetGUIThreadInfo(thread, &mut info) != 0 && !info.hwndFocus.is_null())
             .then_some(info.hwndFocus)
+    }
+}
+
+/// Chromium keeps its own record of the focused field, but takes keys for it
+/// only while its window has the focus within the app. A window that came to
+/// the front and was put back has lost it.
+fn refocus(app: &AppRef, window: HWND) -> anyhow::Result<()> {
+    if has_lost_focus(app.pid as u32)
+        && class_name(window).starts_with("Chrome_WidgetWin_")
+        && thread_focus(window).is_none()
+    {
+        windows_input::focus(window)?;
+    }
+    Ok(())
+}
+
+/// A web page opens a list only while it has the focus within its app.
+fn focus_page(app: &AppRef) -> anyhow::Result<()> {
+    match main_window(app.pid as u32) {
+        Some(window)
+            if class_name(window).starts_with("Chrome_WidgetWin_")
+                && thread_focus(window).is_none() =>
+        {
+            windows_input::focus(window)
+        }
+        _ => Ok(()),
     }
 }
 
@@ -861,25 +892,48 @@ fn place_below(app: &AppRef, front: HWND) {
     }
 }
 
-/// A browser window kept drawing while a step runs and a moment longer, for
-/// the page to react.
-struct Drawn(#[allow(dead_code)] Lifted);
-
-fn drawn(window: HWND) -> Option<Drawn> {
+/// A covered browser window, kept drawing while a step runs.
+fn drawn(window: HWND) -> Option<Lifted> {
+    let held = HELD.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some((_, drawn)) = held
+        && drawn.window() == window
+    {
+        return Some(drawn);
+    }
     class_name(window)
         .starts_with("Chrome_WidgetWin_")
-        .then(|| Lifted::to_be_drawn(window).map(Drawn))
+        .then(|| Lifted::to_be_drawn(window))
         .flatten()
 }
 
-impl Drop for Drawn {
-    fn drop(&mut self) {
-        std::thread::sleep(Duration::from_millis(150));
+/// Chromium closes its menus and lists once its window is covered again. If
+/// the step opened one, the window stays up for the next step, unseen.
+fn done_drawing(drawn: Option<Lifted>) {
+    let Some(drawn) = drawn else { return };
+    // The page gets this long to react, too.
+    let started = Instant::now();
+    while windows_popups::open(drawn.window()).is_empty() {
+        if started.elapsed() >= REACTS {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(25));
     }
+    let since = Instant::now();
+    *HELD.lock().unwrap_or_else(|e| e.into_inner()) = Some((since, drawn));
+    std::thread::spawn(move || {
+        std::thread::sleep(MENU_WAITS);
+        let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        if held.as_ref().is_some_and(|(at, _)| *at == since) {
+            *held = None;
+        }
+    });
 }
 
+/// The window kept up for its open menu, and since when.
+static HELD: Mutex<Option<(Instant, Lifted)>> = Mutex::new(None);
+
 /// Wait a moment for a list or menu to be open, so the next state shows it.
-fn opened(expand: &IUIAutomationExpandCollapsePattern) {
+fn opened(app: &AppRef, element: &Element, expand: &IUIAutomationExpandCollapsePattern) {
     let started = Instant::now();
     // SAFETY: a property read on a live pattern.
     while unsafe { expand.CurrentExpandCollapseState() } == Ok(ExpandCollapseState_Collapsed)
@@ -887,53 +941,14 @@ fn opened(expand: &IUIAutomationExpandCollapsePattern) {
     {
         std::thread::sleep(Duration::from_millis(50));
     }
-}
-
-/// Put `front` back in front of `now`. Windows lets only a program with recent
-/// input, or one just started, choose the window in front. The engine is
-/// neither, so it first sends an empty mouse event: the pointer stays put.
-fn give_front(front: HWND, now: HWND) -> bool {
-    // SAFETY: plain window calls and one zeroed mouse event.
-    unsafe {
-        if front.is_null() || IsWindowVisible(front) == 0 {
-            return false;
+    // A list opens in a window of its own, a little later.
+    if element.role() == "comboBox"
+        && let Some(window) = main_window(app.pid as u32)
+    {
+        while windows_popups::open(window).is_empty() && started.elapsed() < Duration::from_secs(1)
+        {
+            std::thread::sleep(Duration::from_millis(25));
         }
-        SetForegroundWindow(front);
-        if GetForegroundWindow() == now {
-            let nothing = INPUT {
-                r#type: INPUT_MOUSE,
-                ..std::mem::zeroed()
-            };
-            SendInput(1, &nothing, size_of::<INPUT>() as i32);
-            SetForegroundWindow(front);
-        }
-        GetForegroundWindow() != now
-    }
-}
-
-/// Some controls' UI Automation routes bring their window to the front. If
-/// `app` took the foreground from `front` during a step, give it back.
-fn keep_behind(app: &AppRef, front: HWND) -> Option<String> {
-    // SAFETY: plain window queries and a best-effort activation.
-    unsafe {
-        let now = GetForegroundWindow();
-        if now == front || now.is_null() {
-            return None;
-        }
-        let root = GetAncestor(now, GA_ROOT);
-        if window_pid(if root.is_null() { now } else { root }) != Some(app.pid as u32) {
-            return None;
-        }
-        let restored = give_front(front, now);
-        Some(format!(
-            ". Windows brought {} to the front for this{}",
-            app.target.name,
-            if restored {
-                "; the user's window was put back in front"
-            } else {
-                ""
-            }
-        ))
     }
 }
 
@@ -1301,13 +1316,12 @@ fn capture_app(window: HWND) -> Result<(Rgba, RECT), String> {
 
 /// Bring a minimized window back behind all others, without activating it:
 /// a minimized window draws nothing and hides its elements.
-fn unminimize(app: &AppRef, window: HWND) {
+fn unminimize(window: HWND) {
     if !minimized(window) {
         return;
     }
     // SAFETY: plain window calls that do not wait for the app.
-    let front = unsafe {
-        let front = GetForegroundWindow();
+    unsafe {
         ShowWindowAsync(window, SW_SHOWNOACTIVATE);
         SetWindowPos(
             window,
@@ -1318,15 +1332,13 @@ fn unminimize(app: &AppRef, window: HWND) {
             0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
         );
-        front
-    };
+    }
     let started = Instant::now();
     while minimized(window) && started.elapsed() < Duration::from_secs(1) {
         std::thread::sleep(Duration::from_millis(30));
     }
     // It draws itself afresh.
     std::thread::sleep(Duration::from_millis(250));
-    keep_behind(app, front);
 }
 
 fn intersects(a: &RECT, b: &RECT) -> bool {
@@ -1952,6 +1964,8 @@ impl WinApps {
         {
             return;
         }
+        // It has nothing to describe until it was drawn once.
+        let _drawn = drawn(window);
         let started = Instant::now();
         while started.elapsed() < PAGE_WAIT {
             // SAFETY: a search on a live client.
@@ -2080,9 +2094,12 @@ impl WinApps {
                         let state = unsafe { expand.CurrentExpandCollapseState() }?;
                         if state != ExpandCollapseState_LeafNode {
                             if state == ExpandCollapseState_Collapsed {
+                                if element.role() == "comboBox" {
+                                    focus_page(app)?;
+                                }
                                 // SAFETY: as above.
                                 unsafe { expand.Expand() }?;
-                                opened(&expand);
+                                opened(app, &element, &expand);
                                 return Ok(format!("Expanded {}", element.describe()));
                             }
                             // SAFETY: as above.
@@ -2369,12 +2386,13 @@ impl AppDesktop for WinApps {
                 // shows; the user stays where they were.
                 let shown = Instant::now();
                 let mut put_back = false;
+                let watch = Front::of(&app, front);
                 place_below(&app, front);
                 while shown.elapsed() < LAUNCH_SETTLES
                     && !(put_back && shown.elapsed() > LAUNCH_SETTLES / 3)
                 {
                     std::thread::sleep(Duration::from_millis(50));
-                    put_back |= keep_behind(&app, front).is_some();
+                    put_back |= watch.note(&app).is_some();
                 }
                 place_below(&app, front);
                 return Ok(app);
@@ -2390,7 +2408,8 @@ impl AppDesktop for WinApps {
     fn snapshot(&self, app: &AppRef, expanded: Option<&str>) -> anyhow::Result<Snapshot> {
         let window = self.window(app)?;
         let _dpi = DpiScope::enter();
-        unminimize(app, window);
+        let _front = Front::watch(app);
+        unminimize(window);
         let automation = automation()?;
         // SAFETY: an element lookup on a live client.
         let root = unsafe { automation.ElementFromHandle(UiaHwnd(window)) }.with_context(|| {
@@ -2500,16 +2519,15 @@ impl AppDesktop for WinApps {
     }
 
     fn perform(&self, app: &AppRef, step: Step<'_>) -> anyhow::Result<Performed> {
-        // SAFETY: a plain window query.
-        let front = unsafe { GetForegroundWindow() };
+        let front = Front::watch(app);
         let window = main_window(app.pid as u32);
         let inactive = window.map(windows_input::Inactive::keep);
         let drawn = window.and_then(drawn);
         let performed = self.act(app, step);
-        drop(drawn);
+        done_drawing(drawn);
         drop(inactive);
         let mut performed = performed?;
-        if let Some(note) = keep_behind(app, front) {
+        if let Some(note) = front.note(app) {
             performed.how.push_str(&note);
         }
         Ok(performed)
@@ -2521,15 +2539,14 @@ impl AppDesktop for WinApps {
         snapshot: &Snapshot,
         input: &Pointer<'_>,
     ) -> Option<anyhow::Result<Performed>> {
-        // SAFETY: a plain window query.
-        let front = unsafe { GetForegroundWindow() };
+        let front = Front::watch(app);
         let window = main_window(app.pid as u32);
         let inactive = window.map(windows_input::Inactive::keep);
         let drawn = window.and_then(drawn);
         let sent = self.send_pointer(app, snapshot, input);
-        drop(drawn);
+        done_drawing(drawn);
         drop(inactive);
-        let note = keep_behind(app, front).unwrap_or_default();
+        let note = front.note(app).unwrap_or_default();
         Some(sent.map(|how| Performed {
             how: how + &note,
             expand_menu: None,
@@ -2586,7 +2603,7 @@ impl WinApps {
                         // SAFETY: pattern calls on a live element.
                         "expand" => {
                             unsafe { expand.Expand() }?;
-                            opened(&expand);
+                            opened(app, target, &expand);
                             return done(format!("Expanded {}", target.describe()));
                         }
                         "collapse" => {
@@ -2746,6 +2763,7 @@ impl WinApps {
             Step::Type { text } => {
                 let window = self.window(app)?;
                 windows_input::wait_for_quiet(window)?;
+                refocus(app, window)?;
                 let (field, element) = self.key_window(app, window);
                 if !text_control(field) {
                     let drawn_by = windows_input::delivery(&class_name(window));
@@ -2788,6 +2806,7 @@ impl WinApps {
                 let window = self.window(app)?;
                 let held = |m: Modifier| chord.modifiers.contains(&m);
                 windows_input::wait_for_quiet(window)?;
+                refocus(app, window)?;
                 // An open classic menu has the keyboard until it closes.
                 if chord.modifiers.is_empty()
                     && let Some((menu, _)) = windows_popups::open(window)
