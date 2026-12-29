@@ -4,6 +4,8 @@
 
 - **Talk to your agent by holding the microphone.** On the phones, hold the microphone, speak and let go: your message is sent. Slide up to keep recording hands-free, or left to cancel. A tap records hands-free too, with Stop to put the words in your draft and Send to send them right away. It listens from the moment you touch it, so the first word isn’t lost, and the composer shows your voice while you speak. A hands-free recording goes on when you leave the app. As before, This phone turns speech into text on the phone, and nothing leaves it.
 
+- **Persistent is a reasoning level in the model picker.** For GPT-6.3-Astra it’s now the last choice under Reasoning, after Ultra, and no longer a separate switch, because Codex runs at Persistent instead of the level you picked. The button in the composer says Persistent too. Pick any other level to leave it. Desktop, web app and phones.
+
 ## 0.14.0
 
 - **Signing in is enough.** Sign in on a new computer, phone or browser and your other computers are there, with no approval on another device. Until now a new account turned on account lock by itself, so every new device had to be approved first. Your computers still tell you when a device joins, and Settings → Remote access lists it for a week with Remove. If you already have account lock on, turn it off there, or on the phone and in the web app under Settings → Account. If you’d like to approve each new device, leave it on or turn it on in the same place: without it, someone who gets into your sign-in can reach your computers.

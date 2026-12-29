@@ -397,6 +397,26 @@ describe("model picker panel", () => {
     expect(upgradeUltracode(high, claude)).toBe(high);
   });
 
+  test("Codex's persistent effort is the last level, not a switch", () => {
+    const persistent = { id: "persistent", label: "Persistent", defaultChoice: "off", choices: [{ id: "off", label: "Off" }, { id: "on", label: "On" }] };
+    const astra = m("gpt-6.3-astra", { reasoningLevels: ["high", "ultra"], options: [persistent] });
+    expect(switchOptions(astra)).toEqual([]);
+    expect(settingOptions(astra, false)).toEqual([]);
+    const picked = (c: ChatConfig) => effortLevels(astra, [], c).filter((l) => l.selected).map((l) => l.label);
+    const pick = (c: ChatConfig, label: string) => effortLevels(astra, [], c).find((l) => l.label === label)!.pick(c);
+    const high: ChatConfig = { ...config, reasoning: "high", modelOptions: {} };
+    expect(effortLevels(astra, [], high).map((l) => l.label)).toEqual(["High", "Ultra", "Persistent"]);
+    expect(picked(high)).toEqual(["High"]);
+    const on = pick(high, "Persistent");
+    expect(on).toMatchObject({ reasoning: "high", modelOptions: { persistent: "on" } });
+    expect(picked(on)).toEqual(["Persistent"]);
+    // Any level turns it off, the one kept underneath too.
+    expect(pick(on, "High")).toMatchObject({ reasoning: "high", modelOptions: { persistent: "off" } });
+    expect(picked(pick(on, "Ultra"))).toEqual(["Ultra"]);
+    // A model without it never shows it.
+    expect(effortLevels(m("b", { reasoningLevels: ["high"] }), [], on).map((l) => [l.label, l.selected])).toEqual([["High", true]]);
+  });
+
   test("effort: the model's ladder, else the agent's, else an effort option", () => {
     const levels = effortLevels(m("a", { reasoningLevels: ["low", "medium", "high", "max"] }), [], { ...config, reasoning: "max" });
     expect(levels.map((l) => [l.label, l.selected, l.isDefault])).toEqual([

@@ -58,7 +58,7 @@ fn workspace_footer_row() -> gpui::Div {
 use crate::composer::{ComposerInput, ComposerInputEvent};
 use crate::motion;
 use crate::popover::{self, Loadable, MenuKey};
-use crate::settings::composer::{ComposerDefaults, ULTRACODE_OPTION};
+use crate::settings::composer::{ComposerDefaults, PERSISTENT_OPTION, ULTRACODE_OPTION};
 use crate::state::{AppState, EngineHandle};
 use crate::theme::Theme;
 
@@ -6704,6 +6704,14 @@ impl Pickers {
         cx.notify();
     }
 
+    /// The last reasoning level: Persistent, on a model that has it.
+    pub fn fixture_pick_last_level(&mut self, cx: &mut Context<Self>) {
+        if let Some(effort) = self.compact_effort(cx) {
+            let last = effort.labels.len().saturating_sub(1);
+            self.pick_compact_effort(effort, last, cx);
+        }
+    }
+
     pub fn fixture_compact_state(&self, cx: &App) -> CompactPickerFixtureState {
         let focused = self
             .compact_model_list
@@ -7420,7 +7428,14 @@ impl Render for Pickers {
         // None for the title picker (titles always run at minimal reasoning).
         let chip_suffix = effort
             .filter(|_| self.title.is_none())
-            .map(|level| (SharedString::from(reasoning_label(level)), None))
+            .map(|level| {
+                let label = if self.persistent_picked(cx) {
+                    compact::PERSISTENT_LABEL
+                } else {
+                    reasoning_label(level)
+                };
+                (SharedString::from(label), None)
+            })
             .or_else(|| {
                 self.title
                     .is_none()
@@ -11092,6 +11107,62 @@ mod tests {
                     picker.model_rows(cx)[picker.active].harness,
                     HarnessId::ClaudeCode
                 );
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn persistent_is_the_last_reasoning_level_not_a_switch(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        cx.update(|cx| {
+            cx.set_global(Theme::dark());
+            crate::settings::init(crate::settings::UiSettings::default(), dir.path(), cx);
+        });
+        let handle = cx.add_window(|_, cx| {
+            let state = cx.new(|_| AppState::new());
+            Pickers::new(state, cx)
+        });
+        handle
+            .update(cx, |picker, _, cx| {
+                let mut astra = bare_model("gpt-6.3-astra", "GPT-6.3-Astra");
+                astra.reasoning_levels = vec![ReasoningLevel::High, ReasoningLevel::Ultra];
+                astra.options = vec![ModelOption {
+                    id: "persistent".into(),
+                    label: "Persistent".into(),
+                    default_choice: "off".into(),
+                    choices: [("off", "Off"), ("on", "On")]
+                        .iter()
+                        .map(|(id, label)| ModelOptionChoice {
+                            id: (*id).into(),
+                            label: (*label).into(),
+                        })
+                        .collect(),
+                }];
+                picker.config.harness = Some(HarnessId::Codex);
+                picker.harnesses = Loadable::Ready(vec![descriptor(HarnessId::Codex, "Codex")]);
+                picker
+                    .models
+                    .insert(HarnessId::Codex, Loadable::Ready(vec![astra]));
+                picker.pick_model("gpt-6.3-astra".into(), cx);
+                let effort = picker.compact_effort(cx).unwrap();
+                assert_eq!(effort.labels, ["High", "Ultra", "Persistent"]);
+                assert_eq!((effort.selected, effort.default_index()), (0, Some(0)));
+                assert!(picker.panel_switches(cx).is_empty());
+                assert!(picker.panel_setting_groups(cx).is_empty());
+                assert_eq!(picker.panel_footer_height(cx), 0.0);
+
+                picker.pick_compact_effort(effort, 2, cx);
+                assert_eq!(picker.compact_effort(cx).unwrap().selected, 2);
+                assert!(picker.persistent_picked(cx));
+                let sent = picker.resolved(cx);
+                assert_eq!(sent.model_options["persistent"], "on");
+                assert_eq!(sent.reasoning, Some(ReasoningLevel::High));
+
+                // Any level turns it off, the one kept underneath too.
+                let effort = picker.compact_effort(cx).unwrap();
+                picker.pick_compact_effort(effort, 0, cx);
+                assert_eq!(picker.compact_effort(cx).unwrap().selected, 0);
+                assert!(picker.resolved(cx).model_options.is_empty());
             })
             .unwrap();
     }
