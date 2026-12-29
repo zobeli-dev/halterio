@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Computer Use on Windows works in the background like on a Mac.** Agents can now right-click and pick from the menu, drag, draw, double-click, select several items with Ctrl or Shift, use any of an app’s shortcuts and type into web pages, all in a window behind yours, even one that is fully covered, while your pointer and keyboard stay with you. The agent decides which way fits each step and takes your pointer only when an app leaves no other. Apps it opens go below the window you’re in, minimized windows open again behind your others, and if you’re busy in the same app it waits for a pause. Dragging files from one place to another still needs your pointer, and so do the custom-drawn parts of some apps, such as those built with WPF.
+
 - **Agents can ask with a dialog.** When a question is easier to answer by looking, your agent puts together a dialog: what you need to know, pictures of the options, choices, fields, or something to approve. It never pops up: the session says it needs you, and you open it when you like. Close it and what you filled in stays, and your answer is the agent’s next message. On the desktop for now.
 
 - **New bug starts from the job.** Say what the bug should take care of, or pick one of nine templates: each shows its rules and an example of what it would tell you before you create anything. “Save as template…” keeps one of your own bugs as a template on all your devices, without the rules you untick. A bug made from a template offers its first jobs as buttons, and its face can wear any of nine colors.
