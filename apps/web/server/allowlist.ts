@@ -61,6 +61,8 @@ export const ROUTES: readonly Route[] = [
   // A page that plays a running computer's screen (Cloud desktop, Cloud browser). Its URL
   // carries a short-lived secret: passed through, never logged.
   route("POST", "/cloud/{org}/computers/{cc}/screen"),
+  // An address for the browser that page plays, which takes no paste.
+  route("POST", "/cloud/{org}/computers/{cc}/open"),
   // Cloud sandboxes (edge/src/cloud/sandbox-routes.ts): the account's list, and Start, Stop
   // and Delete, which work while the computer that owns one sleeps. Not here on purpose:
   // create, resize, pair, activity and port, which only the sandbox's host engine calls.

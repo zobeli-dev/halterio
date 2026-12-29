@@ -226,6 +226,15 @@ describe("Cloud computers", () => {
     expect(((await browser.json()) as { url: string }).url).toBe(
       `https://${sandboxId}-8190.on.boat.dev/stream.html?_token=port-secret&hostId=1&appId=2&theme=dark&width=1920&height=1080&fps=60&overlay=0#token=stream-secret`
     );
+    // A link for that browser, which takes no paste: told to the machine.
+    const openPath = `/cloud/${u.orgId}/computers/${created.id}/open`;
+    const opened = await call("POST", openPath, userBearer(u), { url: "http://localhost:5173/" });
+    expect(opened.status, await opened.clone().text()).toBe(200);
+    expect(await opened.json()).toEqual({ ok: true });
+    for (const url of [undefined, "", "localhost:5173", "file:///etc/passwd", "chrome://policy", "javascript:alert(1)", "https://me:secret@example.com/", `https://example.com/${"a".repeat(5000)}`]) {
+      expect((await call("POST", openPath, userBearer(u), { url })).status, String(url).slice(0, 40)).toBe(400);
+    }
+    expect((await call("POST", openPath, `Bearer runner:${u.userId}@${u.orgId}:cloud-x`, { url: "http://localhost:5173/" })).status).toBe(403);
     // A stream Boat is still preparing is asked for again before the app has to.
     await boatControl("__fail", { sandboxId, op: "desktop", status: 503, code: "desktop_not_ready" });
     expect((await call("POST", screenPath, userBearer(u), { view: "desktop" })).status).toBe(200);
@@ -273,6 +282,8 @@ describe("Cloud computers", () => {
     const dark = await call("POST", `/cloud/${u.orgId}/computers/${id}/screen`, userBearer(u), { view: "desktop" });
     expect(dark.status).toBe(409);
     expect((await dark.json()) as { error: string; message: string }).toEqual({ error: "not_ready", message: "Start this Cloud computer first." });
+    const link = await call("POST", `/cloud/${u.orgId}/computers/${id}/open`, userBearer(u), { url: "http://localhost:5173/" });
+    expect(link.status).toBe(409);
     expect((await act(u, id, "start")).status).toBe(200);
     expect((await waitFor(u, id, "ready"))?.stoppedAt).toBeUndefined();
     const record = await runInDurableObject(account(u), (instance) => (instance as unknown as { computers: Map<string, { stoppedAt?: number }> }).computers.get(id));

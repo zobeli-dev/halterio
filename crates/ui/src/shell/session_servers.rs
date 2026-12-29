@@ -118,6 +118,15 @@ fn ordered_servers<'a>(
 }
 
 impl Shell {
+    /// Where `url`, a localhost address in `chat_id`'s session, opens on
+    /// this computer, if the list at hand has its server.
+    pub(super) fn session_server_address(&self, chat_id: &str, url: &str) -> Option<String> {
+        let servers = &self.session_servers;
+        (servers.snapshot_chat.as_deref() == Some(chat_id) && servers._watch.is_some())
+            .then(|| crate::browser::model::preview_address(url, &servers.snapshot))
+            .flatten()
+    }
+
     /// Follow the open chat's previews (idempotent per chat); retries every
     /// 2s while the stream fails or ends.
     fn ensure_session_servers(&mut self, chat_id: &str, cx: &mut Context<Self>) {

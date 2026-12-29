@@ -39,6 +39,7 @@ describe("matchEdgeRoute", () => {
     ["POST", `/cloud/${ORG}/computers/${CC}/stop`],
     ["POST", `/cloud/${ORG}/computers/${CC}/update`],
     ["POST", `/cloud/${ORG}/computers/${CC}/screen`],
+    ["POST", `/cloud/${ORG}/computers/${CC}/open`],
     ["GET", `/cloud/${ORG}/sandboxes`],
     ["DELETE", `/cloud/${ORG}/sandboxes/${SB}`],
     ["POST", `/cloud/${ORG}/sandboxes/${SB}/start`],
@@ -116,6 +117,7 @@ describe("matchEdgeRoute", () => {
     ["GET", `/vault/${ORG}/credentials/github`],
     ["HEAD", `/cloud/${ORG}`],
     ["GET", `/cloud/${ORG}/computers/${CC}/screen`],
+    ["GET", `/cloud/${ORG}/computers/${CC}/open`],
     // The browser lists, starts, stops and deletes; it never makes one.
     ["POST", `/cloud/${ORG}/sandboxes`],
     ["GET", `/cloud/${ORG}/sandboxes/${SB}/start`],

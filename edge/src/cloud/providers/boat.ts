@@ -53,6 +53,7 @@
  *   Sunshine restarts, so `screen` repairs that first (boat-browser-stream.ts).
  */
 import { BOAT_BROWSER_STREAM_REPAIR_TIMEOUT_S, boatBrowserStreamRepairCommand } from "./boat-browser-stream";
+import { BOAT_OPEN_LINK_NOT_RUNNING, BOAT_OPEN_LINK_TIMEOUT_S, boatOpenLinkCommand } from "./boat-open-link";
 import type { Env } from "../../env";
 import {
   SandboxError,
@@ -510,6 +511,16 @@ export class BoatProvider implements SandboxProvider {
       throw new SandboxError("retryable", "Boat hasn't started the screen stream yet", "screen_not_ready", PROVIDER);
     }
     return { url, expiresAt: asked + BOAT_SCREEN_TTL_MS };
+  }
+
+  async openLink(sandboxId: string, url: string): Promise<void> {
+    const done = await this.exec(sandboxId, { command: boatOpenLinkCommand(url), timeoutSeconds: BOAT_OPEN_LINK_TIMEOUT_S });
+    if (done.exitCode === BOAT_OPEN_LINK_NOT_RUNNING) {
+      throw new SandboxError("retryable", "The Cloud browser isn't running yet", "screen_not_ready", PROVIDER);
+    }
+    if (done.exitCode !== 0) {
+      throw new SandboxError("retryable", `Opening a link ended with ${done.exitCode ?? "no exit code"}`, "open_link_failed", PROVIDER);
+    }
   }
 
   /** Whose account it is and what it can start (`ProviderDefinition.verify`). */

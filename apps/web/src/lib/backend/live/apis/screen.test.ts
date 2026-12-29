@@ -95,6 +95,16 @@ describe("screen API (live)", () => {
     expect(m).not.toContain("HTTP");
   });
 
+  test("a link for the Cloud browser goes to the edge whole; an older edge says it can't yet", async () => {
+    const link = "http://localhost:5173/a?b=1#c";
+    const { api, seen } = rig(() => ({ status: 200, body: { ok: true } }));
+    await api.open(CC, link);
+    expect(seen[0]).toMatchObject({ url: `/api/edge/cloud/${ORG}/computers/${CC}/open`, method: "POST", body: { url: link } });
+    const message = async (reply: Reply) => ((await rig(() => reply).api.open(CC, link).catch((e: unknown) => e)) as BackendError).message;
+    expect(await message({ status: 404, body: { error: "not_found", message: "Not found." } })).toBe("Couldn’t open the link in the Cloud browser. Halterio’s servers can’t open links there yet. They need an update.");
+    expect(await message({ status: 409, body: { error: "browser_not_ready", message: "The Cloud browser isn't running yet. Open it, then try again." } })).toBe("Couldn’t open the link in the Cloud browser. The Cloud browser isn’t running yet. Open it, then try again.");
+  });
+
   test("a stopped computer's refusal keeps its code for the surface (not_ready)", async () => {
     const { api } = rig(() => ({ status: 409, body: { error: "not_ready", message: "Start this Cloud computer first." } }));
     const error = (await api.page(CC, "desktop", "dark").catch((e: unknown) => e)) as BackendError;

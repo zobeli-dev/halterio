@@ -171,6 +171,12 @@ pub const RULES: &[(&str, Rule)] = &[
     (methods::CANCEL_VOICE_ATTEMPT_V2, LocalOnly),
     // Previews are discovered on, and tunnelled to, the viewing device.
     (methods::WATCH_PREVIEWS, LocalOnly),
+    // A paired computer opens this one's dev servers through a tunnel of its
+    // own. They answer on loopback, so it takes what reaching loopback
+    // already takes: a shell.
+    (methods::WATCH_HOST_PREVIEWS, Remote(Terminal)),
+    (methods::OPEN_PREVIEW_TUNNEL, Remote(Terminal)),
+    (methods::SEND_PREVIEW_TUNNEL, Remote(Terminal)),
     // Harness catalog and device settings.
     (methods::LIST_HARNESSES, Remote(Observe)),
     (methods::CANCEL_INSTALL, Remote(Admin)),
@@ -604,6 +610,7 @@ pub const RULES: &[(&str, Rule)] = &[
     (methods::CLOUD_COMPUTER_DELETE, LocalOnly),
     (methods::CLOUD_COMPUTER_CONNECT, LocalOnly),
     (methods::CLOUD_COMPUTER_SCREEN, LocalOnly),
+    (methods::CLOUD_COMPUTER_OPEN_LINK, LocalOnly),
     (methods::RESOLVE_CLOUD_COMPUTER, Remote(Cloud)),
     // Cloud sandboxes (docs/design/cloud-sandboxes.md). The agent's own
     // MCP server runs and exposes, over IPC.
@@ -1464,6 +1471,7 @@ mod tests {
             methods::CLOUD_COMPUTER_DELETE,
             methods::CLOUD_COMPUTER_CONNECT,
             methods::CLOUD_COMPUTER_SCREEN,
+            methods::CLOUD_COMPUTER_OPEN_LINK,
             methods::CLOUD_VAULT_ENROLL,
             methods::BOT_ACCOUNT_SETTINGS,
             methods::BOT_SET_TARGET,

@@ -26,6 +26,8 @@
 //!   ([`CloudScreenWindow`]); the pane waits until that window closes, then
 //!   shows it again.
 
+mod link_bar;
+
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -262,6 +264,8 @@ pub struct CloudScreen {
     popout: Option<WindowHandle<CloudScreenWindow>>,
     /// Brings the stream back when that window closes.
     popout_watch: Option<Subscription>,
+    /// The browser view's "open a link" field.
+    link: link_bar::LinkBar,
     _subs: [Subscription; 2],
 }
 
@@ -314,6 +318,7 @@ impl CloudScreen {
             windowed: false,
             popout: None,
             popout_watch: None,
+            link: link_bar::LinkBar::new(cx),
             _subs: [page, watch],
         }
     }
@@ -439,6 +444,7 @@ impl CloudScreen {
         if self.phase != phase {
             self.phase = phase;
             self.apply_presentation(cx);
+            self.send_queued_link(cx);
             cx.emit(CloudScreenEvent::Changed);
             cx.notify();
         }
@@ -680,6 +686,7 @@ impl CloudScreen {
             let external = ask.external || !embeds();
             let wanted = this
                 .update(cx, |this, cx| {
+                    this.link.set_computer(&id);
                     if ask.external {
                         // The web app's page asks for its own stream.
                         let base = web_app_url(
@@ -849,7 +856,8 @@ impl CloudScreen {
             )
             .child(
                 div()
-                    .flex_1()
+                    // The browser's link field takes the room there is.
+                    .when(self.view == ScreenView::Desktop, |el| el.flex_1())
                     .min_w_0()
                     .flex()
                     .items_center()
@@ -873,6 +881,7 @@ impl CloudScreen {
                             .child(name),
                     ),
             )
+            .children(self.render_link_field(theme, cx))
             .children(status)
             .when(embeds(), |bar| {
                 bar.child(
@@ -1123,6 +1132,7 @@ impl Render for CloudScreen {
                 }
             }))
             .child(toolbar)
+            .children(self.render_link_problem(&theme))
             .child(
                 div()
                     .relative()

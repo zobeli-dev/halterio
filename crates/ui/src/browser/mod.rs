@@ -258,6 +258,14 @@ impl BrowserSurface {
         let _ = keymap;
     }
 
+    /// Take the keyboard back from the native page, for the host's own chrome.
+    pub fn release_keyboard(&self) {
+        #[cfg(any(target_os = "macos", windows))]
+        if let Some(native) = &self.native {
+            native.focus_chrome();
+        }
+    }
+
     pub fn focus_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.embedded {
             return;
@@ -376,6 +384,12 @@ impl BrowserSurface {
                 cx.notify();
                 return;
             }
+        };
+        // In a session on another computer, localhost is that computer's.
+        let url = if self.remote {
+            model::preview_address(&url, &self.previews).unwrap_or(url)
+        } else {
+            url
         };
         self.validation = None;
         self.address

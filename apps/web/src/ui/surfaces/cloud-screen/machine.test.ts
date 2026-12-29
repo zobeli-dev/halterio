@@ -54,7 +54,8 @@ const settle = async () => {
 
 /** A fake edge: a list, a start, and pages. Counts what was asked. */
 function fakeApi(initial: CloudComputer[]) {
-  const calls = { refresh: 0, start: 0, page: 0, themes: [] as ScreenTheme[] };
+  const calls = { refresh: 0, start: 0, page: 0, themes: [] as ScreenTheme[], opened: [] as [string, string][] };
+  let refusal: Error | undefined;
   let list = initial;
   let pages: (ScreenPage | Error)[] = [];
   const api = {
@@ -80,6 +81,13 @@ function fakeApi(initial: CloudComputer[]) {
       const next = pages.shift();
       if (next instanceof Error) throw next;
       return next ?? { kind: "page", url: URL_DESKTOP, expiresAt: 1 };
+    },
+    refuseLinks(error: Error) {
+      refusal = error;
+    },
+    async open(id: string, url: string) {
+      if (refusal) throw refusal;
+      calls.opened.push([id, url]);
     },
   };
   return api;
@@ -544,5 +552,56 @@ describe("ScreenController", () => {
     expect(c.phase.kind).toBe("paused");
     expect(api.calls.page).toBe(0);
     expect(clock.pending()).toBe(0);
+  });
+});
+
+describe("a link for the Cloud browser", () => {
+  const URL_BROWSER = "https://sb1-browser.on.boat.dev/stream.html?overlay=0#token=t";
+
+  test("waits until the browser shows, then goes once", async () => {
+    const api = fakeApi([computer("ready")]);
+    api.pages([{ kind: "page", url: URL_BROWSER, expiresAt: 1 }]);
+    const { c } = make(api, "browser");
+    c.openLink("http://localhost:5173/");
+    c.setShown(true);
+    await settle();
+    expect(c.phase.kind).toBe("connecting");
+    expect(api.calls.opened).toEqual([]);
+    expect(c.link.get().queued).toBe("http://localhost:5173/");
+    c.pageLoaded(c.state.get().pageSeq);
+    await settle();
+    expect(api.calls.opened).toEqual([["cc-1", "http://localhost:5173/"]]);
+    expect(c.link.get()).toEqual({ queued: undefined, sent: { url: "http://localhost:5173/" }, problem: undefined });
+    // On screen, the next goes at once.
+    c.openLink("http://localhost:3000/");
+    await settle();
+    expect(api.calls.opened).toHaveLength(2);
+    c.dispose();
+  });
+
+  test("never starts a stopped computer; it opens once the person did", async () => {
+    const api = fakeApi([computer("stopped")]);
+    const { c } = make(api, "browser");
+    c.setShown(true);
+    await settle();
+    c.openLink("http://localhost:5173/");
+    await settle();
+    expect(c.phase.kind).toBe("stopped");
+    expect(api.calls.start).toBe(0);
+    expect(c.link.get().queued).toBe("http://localhost:5173/");
+    c.dispose();
+  });
+
+  test("one that didn't open says why", async () => {
+    const api = fakeApi([computer("ready")]);
+    api.refuseLinks(new BackendError("rejected", "open the link in the Cloud browser", { detail: "The Cloud browser isn’t running yet. Open it, then try again." }));
+    const { c } = make(api, "browser");
+    c.setShown(true);
+    await settle();
+    c.pageLoaded(c.state.get().pageSeq);
+    c.openLink("http://localhost:5173/");
+    await settle();
+    expect(c.link.get().problem).toBe("Couldn’t open the link in the Cloud browser. The Cloud browser isn’t running yet. Open it, then try again.");
+    c.dispose();
   });
 });

@@ -2,6 +2,7 @@
 //! bytes through the same multiplexed stream, including WebSocket close frames.
 use crate::{
     catalog::Catalog,
+    link::Links,
     mux::{Mux, Stream},
     peer::Peers,
 };
@@ -27,11 +28,15 @@ pub struct Router {
     pub catalog: Catalog,
     pub local: Mux,
     pub peers: Peers,
+    /// Computers reached over Direct Link; tried before [`Self::peers`].
+    pub links: Links,
 }
 impl Router {
     async fn open(&self, device: &str, service: &str, websocket: bool) -> anyhow::Result<Stream> {
         if device == self.catalog.device_id() {
             self.local.open(service, websocket).await
+        } else if let Some(linked) = self.links.open(device, service, websocket).await {
+            linked
         } else {
             self.peers.open(device, service, websocket).await
         }

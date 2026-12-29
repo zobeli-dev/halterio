@@ -14,6 +14,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useBackend, useSessionView } from "../../../app/hooks";
 import { constantStore, useStore } from "../../../lib/store";
 import { Button, EmptyState, Icon, Spinner, toast, toastError } from "../../primitives";
+import { useHostLinks } from "../cloud-screen/useHostLinks";
 import type { SurfaceProps } from "../types";
 import { TerminalController, type TerminalPhase } from "./controller";
 import { IS_MAC } from "./links";
@@ -78,8 +79,9 @@ function SessionTerminal({ chatId, contextKey, params, tab, setParams }: Surface
   const phase = useStore(controller?.phase ?? IDLE);
 
   const focusWanted = useRef(false);
-  const live = useRef({ params, setParams, active: tab.active, hostName });
-  live.current = { params, setParams, active: tab.active, hostName };
+  const links = useHostLinks(chatId, view?.deviceId);
+  const live = useRef({ params, setParams, active: tab.active, hostName, links });
+  live.current = { params, setParams, active: tab.active, hostName, links };
 
   // xterm and the controller: made once per tab, torn down when the tab unmounts (the
   // shell keeps running; only closing the tab ends it, in index.ts `onClose`).
@@ -93,7 +95,7 @@ function SessionTerminal({ chatId, contextKey, params, tab, setParams }: Surface
       const family = readFontFamily(el);
       await fontReady(family, readFontSize(el));
       if (disposed) return;
-      const term = new Terminal(terminalOptions(el, setHover));
+      const term = new Terminal(terminalOptions(el, setHover, () => live.current.links));
       blockSideEffects(term);
       const undoCsp = openUnderCsp(term, el);
       // Every paste (⌘V, Ctrl+Shift+V, middle-click, the context menu) is cleaned first.
@@ -119,7 +121,7 @@ function SessionTerminal({ chatId, contextKey, params, tab, setParams }: Surface
       const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
       fonts?.addEventListener("loadingdone", refit);
       void fonts?.ready.then(() => !disposed && refit());
-      const links = term.registerLinkProvider(urlLinkProvider(term, setHover));
+      const links = term.registerLinkProvider(urlLinkProvider(term, setHover, () => live.current.links));
       term.attachCustomKeyEventHandler((e) => keyFilter(term, e));
       term.textarea?.setAttribute("aria-label", `Terminal on ${live.current.hostName}`);
       // Tab goes to the shell; this is the way out (RightPane moves focus to the tab).

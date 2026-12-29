@@ -7,6 +7,7 @@
 
 import { createContext, memo, useContext, useRef, type ComponentType, type ReactNode } from "react";
 import type { Token, Tokens } from "marked";
+import { HostLinkContext, isOwnLocalhost } from "../../surfaces/cloud-screen/links";
 import { decodeEntities, fenceLanguage, parseMarkdown, safeHref, type MdBlock, type MdDoc } from "./parse";
 
 export interface CodeBlockProps {
@@ -55,6 +56,38 @@ function LocalLink({ href, children }: { href: string; children: ReactNode }) {
       {chip?.line !== undefined ? <span className="md-file-line">{` · L${chip.line}`}</span> : null}
     </button>
   );
+}
+
+/** A web link. A localhost page of a session on a Cloud computer opens there (HostLinkContext), not in a tab here. */
+function WebLink({ href, title, children }: { href: string; title?: string; children: ReactNode }) {
+  const host = useContext(HostLinkContext);
+  const there = host !== null && isOwnLocalhost(href);
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={title ?? (there ? "Open in the Cloud browser" : undefined)}
+      onClick={
+        there
+          ? (e) => {
+              e.preventDefault();
+              host.open(href);
+            }
+          : undefined
+      }
+    >
+      {children}
+    </a>
+  );
+}
+
+/** Inline code. Agents write a dev server's address as code: where such a page can open, it is a link. */
+function CodeSpan({ text }: { text: string }) {
+  const host = useContext(HostLinkContext);
+  const code = <code>{text}</code>;
+  const href = host !== null && isOwnLocalhost(text) ? safeHref(text) : undefined;
+  return href !== undefined ? <WebLink href={href}>{code}</WebLink> : code;
 }
 
 /** The component that draws fenced code. The transcript provides one with a header, copy and highlighting. */
@@ -221,7 +254,7 @@ function renderInlineToken(token: Token, key: number): ReactNode {
     case "del":
       return <del key={key}>{renderInline((token as Tokens.Del).tokens)}</del>;
     case "codespan":
-      return <code key={key}>{(token as Tokens.Codespan).text}</code>;
+      return <CodeSpan key={key} text={(token as Tokens.Codespan).text} />;
     case "br":
       return <br key={key} />;
     case "link": {
@@ -238,9 +271,9 @@ function renderInlineToken(token: Token, key: number): ReactNode {
         );
       }
       return (
-        <a key={key} href={href} target="_blank" rel="noopener noreferrer" title={t.title ?? undefined}>
+        <WebLink key={key} href={href} title={t.title ?? undefined}>
           {body}
-        </a>
+        </WebLink>
       );
     }
     case "image": {

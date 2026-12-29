@@ -23,9 +23,23 @@ struct Inner {
 struct State {
     names: Names,
     routes: HashMap<String, LocalRoute>,
+    /// What account devices advertise, by device ([`Catalog::set_remote`]).
     remote: HashMap<String, Vec<PreviewService>>,
+    /// What computers reached over Direct Link serve, by device; stands in
+    /// for the same device's entry in `remote` ([`Catalog::set_linked`]).
+    linked: HashMap<String, Vec<PreviewService>>,
     proxy_port: u16,
     error: Option<String>,
+}
+impl State {
+    fn others(&self) -> impl Iterator<Item = &PreviewService> {
+        self.linked.values().flatten().chain(
+            self.remote
+                .iter()
+                .filter(|(device, _)| !self.linked.contains_key(*device))
+                .flat_map(|(_, services)| services),
+        )
+    }
 }
 #[derive(Clone)]
 pub struct LocalRoute {
@@ -126,6 +140,7 @@ impl Catalog {
                 names,
                 routes: HashMap::new(),
                 remote: HashMap::new(),
+                linked: HashMap::new(),
                 proxy_port: PREVIEW_PROXY_PORT,
                 error: None,
             }),
@@ -170,11 +185,7 @@ impl Catalog {
         {
             return Some(route.service.clone());
         }
-        let mut matches = state
-            .remote
-            .values()
-            .flatten()
-            .filter(|s| s.hostname == hostname);
+        let mut matches = state.others().filter(|s| s.hostname == hostname);
         let result = matches.next()?.clone();
         matches.next().is_none().then_some(result)
     }
@@ -184,10 +195,19 @@ impl Catalog {
         state.error = error;
         self.publish(&state);
     }
-    pub fn set_remote(
+    pub fn set_remote(&self, device: &str, services: Vec<PreviewService>) -> anyhow::Result<()> {
+        self.set_other(device, services, |state| &mut state.remote)
+    }
+    /// What a computer reached over Direct Link serves, until
+    /// [`Self::remove_linked`]. Signaling coming and going leaves it alone.
+    pub fn set_linked(&self, device: &str, services: Vec<PreviewService>) -> anyhow::Result<()> {
+        self.set_other(device, services, |state| &mut state.linked)
+    }
+    fn set_other(
         &self,
         device: &str,
         mut services: Vec<PreviewService>,
+        kept_in: fn(&mut State) -> &mut HashMap<String, Vec<PreviewService>>,
     ) -> anyhow::Result<()> {
         anyhow::ensure!(
             device != self.device_id(),
@@ -229,13 +249,18 @@ impl Catalog {
                     format!("{label}.{}", service.hostname.split_once('.').unwrap().1);
             }
         }
-        state.remote.insert(device.to_owned(), services);
+        kept_in(&mut state).insert(device.to_owned(), services);
         self.publish(&state);
         Ok(())
     }
     pub fn remove_remote(&self, device: &str) {
         let mut state = self.0.state.lock().unwrap();
         state.remote.remove(device);
+        self.publish(&state);
+    }
+    pub fn remove_linked(&self, device: &str) {
+        let mut state = self.0.state.lock().unwrap();
+        state.linked.remove(device);
         self.publish(&state);
     }
     pub fn clear_remote(&self) {
@@ -263,7 +288,7 @@ impl Catalog {
             .routes
             .values()
             .map(|r| r.service.clone())
-            .chain(state.remote.values().flatten().cloned())
+            .chain(state.others().cloned())
             .collect();
         services.sort_by(|a, b| {
             (

@@ -2560,3 +2560,175 @@ async fn a_bug_s_switches_reach_the_paired_computer_it_runs_on() {
 
     controller.core.shutdown().await;
 }
+
+/// A page a session runs on a paired computer opens here (docs/design/
+/// cloud-computer.md, "Pages the session runs"): the controller lists the
+/// host's dev server for that session and its own local address serves it,
+/// over the Direct Link alone, with no account on either side.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paired_computer_opens_a_page_the_host_runs() {
+    use halterio_preview::{mux, peer::Peers, proxy};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio_util::sync::CancellationToken;
+
+    struct NothingHere;
+    #[async_trait]
+    impl mux::Connector for NothingHere {
+        async fn connect(&self, _: &str) -> anyhow::Result<mux::BoxIo> {
+            anyhow::bail!("nothing runs on the controller")
+        }
+    }
+
+    let host = Host::start().await;
+    let controller = Controller::start().await;
+    let host_id = host.core.device_id.clone();
+    let offer = host.call(methods::BEGIN_PAIRING, json!({})).await;
+    let mut events = controller
+        .local
+        .subscribe(methods::ADD_REMOTE_HOST, json!({ "link": offer["uri"] }))
+        .await
+        .unwrap();
+    let pending = pending_request(&host.local).await;
+    host.call(
+        methods::APPROVE_PAIRING,
+        json!({
+            "requestId": pending["requestId"],
+            "scopes": Scopes::computer().with(Scope::Terminal),
+            "fingerprintConfirmed": pending["confirmFingerprint"],
+        }),
+    )
+    .await;
+    within("pairing", async {
+        while events.recv().await.expect("pairing ended")["event"] != "paired" {}
+    })
+    .await;
+
+    // A session on the host, and the dev server it left running there.
+    let project = host.dir.path().join("site");
+    std::fs::create_dir_all(&project).unwrap();
+    let project = project.canonicalize().unwrap();
+    host.core
+        .workspace
+        .create_chat("page", None, Some(&host_id), None, Some(project.to_string_lossy().into_owned()))
+        .unwrap();
+    let body = "x".repeat(600_000);
+    let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server_port = server.local_addr().unwrap().port();
+    let page = body.clone();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = server.accept().await {
+            let page = page.clone();
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    match socket.read_u8().await {
+                        Ok(byte) => head.push(byte),
+                        Err(_) => return,
+                    }
+                }
+                let answer = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+                    page.len()
+                );
+                let _ = socket.write_all(answer.as_bytes()).await;
+            });
+        }
+    });
+    let mut listener = tokio::task::spawn_blocking(halterio_preview::discovery::listeners)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|l| l.address.port() == server_port)
+        .expect("discovery sees the server");
+    listener.address = ([127, 0, 0, 1], server_port).into();
+    host.core
+        .previews
+        .catalog()
+        .replace_local(vec![(project.clone(), listener)])
+        .unwrap();
+
+    // The session's page is listed on the controller, as the host's.
+    let service = within("the host's page on the controller", async {
+        loop {
+            // Refused until the host's sessions arrived.
+            if let Ok(mut previews) = controller
+                .local
+                .subscribe(methods::WATCH_PREVIEWS, json!({ "chatId": "page" }))
+                .await
+            {
+                while let Some(snapshot) = previews.recv().await {
+                    if let Some(service) = snapshot["services"].get(0) {
+                        assert_eq!(snapshot["remote"], true);
+                        return service.clone();
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert_eq!(service["deviceId"], host_id.as_str());
+    assert_eq!(service["port"], server_port);
+
+    // It opens through the controller's own local address. The proxy is
+    // served on a free port here: 7331 may be a running app's.
+    let stop = CancellationToken::new();
+    let catalog = controller.core.previews.catalog().clone();
+    let nothing: Arc<dyn mux::Connector> = Arc::new(NothingHere);
+    let (peers, _signals) =
+        Peers::new(controller.core.device_id.clone(), nothing.clone(), stop.clone());
+    let (port, _serving) = proxy::serve(
+        proxy::Router {
+            catalog: catalog.clone(),
+            local: mux::local(nothing, stop.clone()),
+            peers,
+            links: controller.core.previews.links(),
+        },
+        0,
+        stop.clone(),
+    )
+    .await
+    .unwrap();
+    catalog.set_proxy_status(port, None);
+    let hostname = service["hostname"].as_str().unwrap();
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .resolve(hostname, ([127, 0, 0, 1], port).into())
+        .build()
+        .unwrap();
+    let url = format!("http://{hostname}:{port}/");
+    let pages = futures::future::join_all((0..8).map(|_| async {
+        client.get(&url).send().await.unwrap().text().await.unwrap()
+    }));
+    let pages = within("the pages over the link", pages).await;
+    assert!(pages.iter().all(|page| *page == body), "every page arrives whole");
+
+    // A device without the scope can't list or reach the host's servers.
+    let phone = pair(&host, "Test phone", "ios", Scopes::phone()).await;
+    let link = phone.resume(&host.addr).await.unwrap();
+    assert_forbidden(
+        link.client()
+            .call(methods::SEND_PREVIEW_TUNNEL, json!({ "tunnelId": "t", "data": "" }))
+            .await,
+        "terminal",
+        "a page tunnel without the scope",
+    );
+    // Nor is there one on this computer itself, or through the relay.
+    assert!(
+        host.local
+            .call(methods::SEND_PREVIEW_TUNNEL, json!({ "tunnelId": "t", "data": "" }))
+            .await
+            .is_err()
+    );
+
+    // The host gone, so is its page.
+    host.core.shutdown().await;
+    within("the page to go with the host", async {
+        while catalog.by_hostname(hostname).is_some() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    stop.cancel();
+    controller.core.shutdown().await;
+}
