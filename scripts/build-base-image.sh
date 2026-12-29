@@ -8,7 +8,10 @@
 #   2. provision it (scripts/base-image/provision.sh): every harness at a pinned
 #      version, the release `<version>` and halterio.service, enabled but never
 #      started, no sign-ins; checked and scrubbed,
-#   3. stop it, save it as the snapshot (saving under a used name replaces the
+#   3. take Boat's own token for the builder off its disk
+#      (scripts/base-image/scrub.sh), stop it, look at the stopped disk once
+#      more: nothing is saved while the token or a credential file is on it,
+#   4. save it as the snapshot (saving under a used name replaces the
 #      old one, so one is kept), delete the builder.
 #
 #   scripts/build-base-image.sh 0.5.0                             # → halterio-base
@@ -109,7 +112,13 @@ node --input-type=module -e "
   process.stdout.write(m.computerImageCommand(process.argv[2], process.argv[3]));
 " "$WORK/computer-script.mjs" "$RELEASES" "$VERSION" >"$WORK/upload/image-install.cmd" \
   || die "couldn't read the installer from edge/src/cloud/computer-script.ts"
-cp "$ROOT/scripts/base-image/provision.sh" "$ROOT/scripts/base-image/ipc-call.mjs" "$WORK/upload/"
+cp "$ROOT/scripts/base-image/provision.sh" "$ROOT/scripts/base-image/ipc-call.mjs" \
+  "$ROOT/scripts/base-image/scrub.sh" "$ROOT/scripts/base-image/boats-own.txt" "$WORK/upload/"
+# The credential files no image may have: the list the sandbox goes by.
+sed -n '/^pub const HOME_CREDENTIALS/,/^];/s/^ *"\([^"]*\)",$/\1/p' "$ROOT/crates/harness/src/sandbox.rs" \
+  >"$WORK/upload/credentials.txt"
+grep -qx '.ascii/host-token' "$WORK/upload/credentials.txt" \
+  || die "couldn't read HOME_CREDENTIALS from crates/harness/src/sandbox.rs"
 PROVISION_ENV="HALTERIO_VERSION='$VERSION'"
 if [[ -n "$TARBALL" ]]; then
   cp "$TARBALL" "$WORK/upload/halterio.tar.gz"
@@ -130,8 +139,11 @@ for f in "$WORK"/upload/*; do
 done
 log "provisioning (about 4 minutes)"
 boat ssh "$BUILDER" "$PROVISION_ENV bash /tmp/halterio-base/provision.sh" </dev/null | tee "$WORK/summary.json"
-boat ssh "$BUILDER" 'rm -rf /tmp/halterio-base; sync' </dev/null
 jq -e --arg v "$VERSION" '.halterio == $v' "$WORK/summary.json" >/dev/null || die "provisioning didn't finish"
+# The last command on the builder: a later one could bring Boat's token back.
+log "taking Boat's token off the builder"
+boat ssh "$BUILDER" 'bash /tmp/halterio-base/scrub.sh /tmp/halterio-base/credentials.txt /tmp/halterio-base/boats-own.txt && rm -rf /tmp/halterio-base && sync' </dev/null \
+  || die "the builder still has a credential; nothing was saved"
 
 log "stopping the builder"
 boat stop "$BUILDER" >/dev/null
@@ -141,6 +153,27 @@ for _ in $(seq 1 120); do
   sleep 5
 done
 [[ "$state" == stopped ]] || die "the builder didn't stop (state $state)"
+
+# What was saved when it stopped is what the image will hold, so that is
+# looked at too: Boat may write its token again on the way down.
+log "looking at the stopped disk"
+boat snapshot tree "$BUILDER" >"$WORK/tree.json" || die "couldn't list the stopped disk; nothing was saved"
+jq -e '.treeAvailable and (.truncated | not) and (.entries | length > 0)' "$WORK/tree.json" >/dev/null \
+  || die "no whole list of the stopped disk; nothing was saved"
+# /opt/ascii-agent: Boat's service has the token there too, and no snapshot has had it.
+left="$(jq -r --rawfile list "$WORK/upload/credentials.txt" --rawfile own "$WORK/upload/boats-own.txt" '
+  def names: split("\n") | map(select(. != ""));
+  ($list | names) as $names | ($own | names) as $own
+  | .entries[] | select(.kind != "dir") | .path as $p
+  | select(($own | index($p) | not) and
+      (any($names[]; . as $n | $p == $n or ($p | startswith($n + "/"))) or ($p | startswith(".bashrc.bak") or contains("opt/ascii-agent/"))))
+  | $p' "$WORK/tree.json")" || die "couldn't go through the list of the stopped disk; nothing was saved"
+[[ -z "$left" ]] || die "the stopped disk has credential files, so nothing was saved: $left"
+boat snapshot pull "$BUILDER" --path /home/user/.bashrc --out "$WORK/disk" >/dev/null \
+  || die "couldn't read ~/.bashrc on the stopped disk; nothing was saved"
+bashrc="$(find "$WORK/disk" -name .bashrc -type f)"
+[[ -s "$bashrc" ]] || die "no ~/.bashrc on the stopped disk; nothing was saved"
+! grep -qE 'ASCII_TOKEN=|eyJ0eXBlIjoiYm94LXNjb3Bl' "$bashrc" || die "Boat wrote its token into ~/.bashrc again; nothing was saved"
 
 log "saving it as $NAME"
 boat snapshot "$BUILDER" "$NAME" | tail -n 1 >"$WORK/saved.json"
