@@ -21,6 +21,9 @@ import type {
 } from "./types";
 import { CAP, CLOUD_SETUP_KEY } from "./types";
 import { sortBugs, type HiveBug, type HiveThread } from "./hive";
+import { cleanSnoozed } from "./hive-needs";
+import type { HiveOutcome } from "./hive-outcome";
+import { sortOwnTemplates, type OwnTemplate } from "./hive-own-templates";
 import { threadIds } from "./hive-threads";
 import { sandboxChip, sandboxIcon, sandboxToolOf, type SessionSandbox } from "./cloud-sandbox";
 
@@ -865,6 +868,10 @@ export interface WorkspaceSnapshot {
    * src/ui/hive/threads.ts to say (the bug's session known, theirs top level and not settled).
    */
   hiveThreads: HiveThread[];
+  /** The bugs' outcomes (H20) as their hosts publish them: only of listed bugs whose host keeps outcomes. */
+  hiveOutcomes: HiveOutcome[];
+  /** The person's own templates for new bugs (H18), the oldest first. */
+  hiveTemplates: OwnTemplate[];
 }
 
 export const EMPTY_WORKSPACE: WorkspaceSnapshot = {
@@ -880,6 +887,8 @@ export const EMPTY_WORKSPACE: WorkspaceSnapshot = {
   sections: [],
   hive: [],
   hiveThreads: [],
+  hiveOutcomes: [],
+  hiveTemplates: [],
 };
 
 export interface WorkspaceInput {
@@ -916,6 +925,10 @@ export interface WorkspaceInput {
   hive?: readonly HiveBug[];
   /** `hive-thread:<chatId>` rows (H13), any order. */
   hiveThreads?: readonly HiveThread[];
+  /** `hive-outcome:<chatId>` rows (H20), any order. */
+  hiveOutcomes?: readonly HiveOutcome[];
+  /** `hive-template:<id>` rows (H18), any order. */
+  hiveTemplates?: readonly OwnTemplate[];
   /** Sessions' sandbox records (`cloud-sandbox:<chatId>` rows), any order. */
   sandboxes?: readonly SessionSandbox[];
   now: number;
@@ -1031,7 +1044,9 @@ export function buildWorkspace(input: WorkspaceInput): WorkspaceSnapshot {
     return { total, needsYou, running, childIds: direct.map((c) => c.id) };
   };
 
-  const bugRows = new Map((input.hive ?? []).map((b) => [b.sessionId, b]));
+  // A line whose time is up asks again: dropping its snooze here is what makes it return by itself (H19).
+  const hiveInput = (input.hive ?? []).map((bug) => (bug.snoozed ? withSnoozed(bug, now) : bug));
+  const bugRows = new Map(hiveInput.map((b) => [b.sessionId, b]));
   const sandboxRows = new Map((input.sandboxes ?? []).map((r) => [r.sessionId, r]));
   const sessions: SessionView[] = [...input.chats].sort(byRecency).map((chat) => {
     const session = sessionRows.get(chat.id);
@@ -1123,10 +1138,25 @@ export function buildWorkspace(input: WorkspaceInput): WorkspaceSnapshot {
     pinnedIds: [...(input.pinnedIds ?? [])],
     sections: [...(input.sections ?? [])],
     // A view lists the bugs whose session it knows; a side chat can't be one.
-    hive: sortBugs((input.hive ?? []).filter((b) => byId.get(b.sessionId)?.topLevel === true)),
+    hive: sortBugs(hiveInput.filter((b) => byId.get(b.sessionId)?.topLevel === true)),
     hiveThreads: [...(input.hiveThreads ?? [])].sort((a, b) => a.createdAt - b.createdAt || (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0)),
+    hiveOutcomes: (input.hiveOutcomes ?? []).filter((o) => {
+      const s = bugRows.has(o.sessionId) ? byId.get(o.sessionId) : undefined;
+      return s?.topLevel === true && keepsOutcomes(deviceById.get(s.deviceId));
+    }),
+    hiveTemplates: sortOwnTemplates(input.hiveTemplates ?? []),
   };
 }
+
+/** `bug` without the snoozes that are over or whose line is gone. */
+function withSnoozed(bug: HiveBug, now: number): HiveBug {
+  const { snoozed = [], ...rest } = bug;
+  const kept = cleanSnoozed(snoozed, bug.needs ?? [], now);
+  return kept.length === snoozed.length ? bug : kept.length > 0 ? { ...rest, snoozed: kept } : rest;
+}
+
+/** Whether the host keeps a bug's outcome (H20). An older one shows none. */
+export const keepsOutcomes = (host: Pick<DeviceView, "device"> | undefined): boolean => host?.device.capabilities.includes(CAP.hiveOutcomes) ?? false;
 
 // ───────────────────────────── sidebar ─────────────────────────────
 

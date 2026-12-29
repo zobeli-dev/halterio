@@ -14,6 +14,7 @@ export interface BugMentionRow {
   chatId: string;
   name: string;
   species: Species;
+  hue?: number;
 }
 
 /** At most this many bugs in the "@" list. */
@@ -36,7 +37,7 @@ export function bugRows(ws: Pick<WorkspaceSnapshot, "hive" | "hiveThreads" | "by
     if (!s) continue;
     const name = bugName(s);
     if (!name.toLowerCase().includes(q)) continue;
-    rows.push({ chatId: bug.sessionId, name, species: bug.species });
+    rows.push({ chatId: bug.sessionId, name, species: bug.species, ...(bug.hue !== undefined ? { hue: bug.hue } : {}) });
     if (rows.length === BUG_ROWS_MAX) break;
   }
   return rows;

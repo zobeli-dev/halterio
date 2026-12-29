@@ -11,3 +11,6 @@ crates/harness/src/adapter_locks/** text eol=lf
 crates/customize/api/** text eol=lf
 crates/remote/tests/vectors/*.json text eol=lf
 crates/rpc/src/lib.rs text eol=lf
+
+# A test compares these with what it generates, byte for byte.
+crates/proto/src/hive/*.golden.json text eol=lf

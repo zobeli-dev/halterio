@@ -496,6 +496,7 @@ fn main() -> anyhow::Result<()> {
                             started_at: started,
                             updated_at: now,
                             running_subagents: 0,
+                            open_dialogs: Vec::new(),
                         })
                     })
                     .collect();

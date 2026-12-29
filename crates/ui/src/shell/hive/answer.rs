@@ -4,7 +4,8 @@
 //! A tap sends the bug an ordinary message from the person, quoting the line
 //! and giving the answer ([`halterio_proto::hive::answer_message`]), through
 //! the session's queue, so it waits for a turn that is running as a typed
-//! message would.
+//! message would. A line one of the bug's conversations listed (H13) is
+//! answered in that conversation, never in the bug's own session.
 //!
 //! The answers are the lead's words: each button is clipped to one line, and
 //! what a tap sends is that text and the line, nothing else.
@@ -24,6 +25,8 @@ pub(super) struct Answered(HashMap<(String, String), Sent>);
 
 struct Sent {
     choice: String,
+    /// The session it went to: the bug's, or the conversation's that asked.
+    to: String,
     /// The row's `needsAt` while the answer was still on its way (last seen
     /// before it reached the bug's transcript): a rewrite after it, once the
     /// bug's turn is over, means the lead had the answer and kept the line.
@@ -62,16 +65,32 @@ fn row_needs<'a>(state: &'a AppState, bug: &str) -> Option<&'a halterio_proto::h
         .find(|needs| needs.session_id == bug)
 }
 
+/// The session that listed `bug`'s line `text`, and so hears its answer: one
+/// of its conversations (H13), else the bug's own.
+pub(super) fn asked_by(state: &AppState, bug: &str, text: &str) -> String {
+    let wanted = key(text);
+    row_needs(state, bug)
+        .and_then(|needs| {
+            let ix = needs
+                .items
+                .iter()
+                .position(|item| key(&halterio_proto::hive::need_line(item).text) == wanted)?;
+            Some(halterio_proto::hive::need_from(needs, ix).to_owned())
+        })
+        .unwrap_or_else(|| bug.to_owned())
+}
+
 /// The bug's own state, as its row shows it.
 fn bug_indicator(state: &AppState, bug: &str) -> Option<ChatIndicator> {
     let chat = state.chats.iter().find(|chat| chat.id == bug)?;
     Some(state.display_status_for(chat, Utc::now()))
 }
 
-/// Whether the bug itself waits on the person's answer to its question: an
-/// answer from the list would wait behind it.
-fn asking(state: &AppState, bug: &str) -> bool {
-    bug_indicator(state, bug) == Some(ChatIndicator::AwaitingInput)
+/// Whether the session that would hear the answer waits on the person's
+/// answer to its own question: an answer from the list would wait behind it.
+/// An open dialog holds nothing up (its turn is over), so it doesn't count.
+fn asking(state: &AppState, session: &str) -> bool {
+    state.indicator_for(session, Utc::now()) == halterio_proto::view::Indicator::AwaitingInput
 }
 
 /// How a line's buttons are drawn.
@@ -105,11 +124,6 @@ impl Shell {
             })
             .unwrap_or_default();
         let needs_at = needs.map(|needs| needs.updated_at);
-        let working = bug_indicator(state, bug) == Some(ChatIndicator::Working);
-        // The open session's transcript is the bug's while its Overview
-        // shows; otherwise where an answer is can't be seen, and it is kept.
-        let transcript =
-            (state.selected_chat.as_deref() == Some(bug)).then_some(&state.transcript);
         self.hive.answered.0.retain(|(id, line), sent| {
             if id != bug {
                 return true;
@@ -117,6 +131,11 @@ impl Shell {
             if !lines.contains(line) {
                 return false;
             }
+            let working = bug_indicator(state, &sent.to) == Some(ChatIndicator::Working);
+            // The open session's transcript is the bug's while its Overview
+            // shows; otherwise where an answer is can't be seen, and it is kept.
+            let transcript = (state.selected_chat.as_deref() == Some(sent.to.as_str()))
+                .then_some(&state.transcript);
             if let Delivery::Queued(row) = &sent.at
                 && transcript.is_some_and(|messages| messages.iter().any(|m| &m.id == row))
             {
@@ -139,24 +158,30 @@ impl Shell {
         if let Some(sent) = self.hive.answered.0.get(&(bug.to_owned(), key(text))) {
             return Choices::Sent(sent.choice.clone());
         }
-        if asking(self.state.read(cx), bug) {
+        let state = self.state.read(cx);
+        if asking(state, &asked_by(state, bug, text)) {
             return Choices::Asking;
         }
         Choices::Open
     }
 
-    /// The buttons under a line of the Overview's Needs you (`ix` is its
-    /// place there), and what they wait on. `None` when it offers none.
+    /// The buttons under a "Needs you" line and what they wait on: its answers,
+    /// then `extras` (its pull request, "Later"). `slot` tells the line's
+    /// controls apart from the other lines' on screen. The `suggested` answer
+    /// comes first in weight, not in order. `None` with nothing to press.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_need_choices(
         &self,
-        ix: usize,
+        slot: &str,
         bug: &str,
         text: &SharedString,
         choices: &[SharedString],
+        suggested: Option<usize>,
+        extras: Vec<AnyElement>,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if choices.is_empty() {
+        if choices.is_empty() && extras.is_empty() {
             return None;
         }
         let state = self.need_choices(bug, text, cx);
@@ -168,7 +193,17 @@ impl Shell {
             .gap(px(6.0));
         for (n, choice) in choices.iter().enumerate() {
             let chosen = matches!(&state, Choices::Sent(sent) if sent.as_str() == &**choice);
+            let is_suggested = suggested == Some(n) && state == Choices::Open;
+            let label: SharedString = if is_suggested {
+                format!("{choice} · suggested").into()
+            } else {
+                choice.clone()
+            };
+            let id = format!("hive-need-{slot}-choice-{n}");
             let button = match &state {
+                Choices::Open if is_suggested => {
+                    widgets::action_button(theme, widgets::ActionTone::Solid)
+                }
                 Choices::Open => widgets::action_button(theme, widgets::ActionTone::Filled),
                 // Taking no tap: the same shape with no hover, the chosen
                 // one still filled, the rest muted.
@@ -188,13 +223,23 @@ impl Shell {
                         }
                     }),
             }
-            .id(SharedString::from(format!("hive-need-{ix}-choice-{n}")))
-            .debug_selector(move || format!("hive-need-{ix}-choice-{n}"))
+            .id(SharedString::from(id.clone()))
+            .debug_selector(move || id)
+            .aria_label(label)
             .min_h(px(26.0))
             .py(px(3.0))
             .max_w(px(280.0))
             .min_w_0()
-            .child(div().min_w_0().truncate().child(choice.clone()));
+            .child(div().min_w_0().truncate().child(choice.clone()))
+            .when(is_suggested, |el| {
+                el.gap(px(4.0)).child(
+                    div()
+                        .flex_none()
+                        .font_weight(gpui::FontWeight::NORMAL)
+                        .opacity(0.75)
+                        .child("· suggested"),
+                )
+            });
             row = row.child(match &state {
                 Choices::Open => {
                     let (bug, text, choice) = (bug.to_owned(), text.to_string(), choice.to_string());
@@ -212,7 +257,9 @@ impl Shell {
                     .into_any_element(),
             });
         }
+        let row = row.children(extras);
         let hint: Option<SharedString> = match &state {
+            _ if choices.is_empty() => None,
             Choices::Open => None,
             Choices::Asking => Some("Answer its question first".into()),
             Choices::Sent(choice) => Some(format!("Sent: {choice}").into()),
@@ -224,8 +271,11 @@ impl Shell {
                 .child(row)
                 .children(hint.map(|hint| {
                     div()
-                        .id(("hive-need-hint", ix))
-                        .debug_selector(move || format!("hive-need-{ix}-hint"))
+                        .id(SharedString::from(format!("hive-need-hint-{slot}")))
+                        .debug_selector({
+                            let slot = slot.to_owned();
+                            move || format!("hive-need-{slot}-hint")
+                        })
                         .mt(px(4.0))
                         .text_size(crate::typography::ui_rems(12.0))
                         .text_color(theme.text_muted)
@@ -237,7 +287,7 @@ impl Shell {
     }
 
     /// Send `choice` as the answer to `bug`'s line `text`: the person's own
-    /// message, through the session's queue.
+    /// message, through the queue of the session that asked.
     pub(super) fn answer_need(
         &mut self,
         bug: String,
@@ -255,11 +305,13 @@ impl Shell {
             return;
         };
         let entry = (bug.clone(), key(&text));
+        let to = asked_by(self.state.read(cx), &bug, &text);
         let needs_at = row_needs(self.state.read(cx), &bug).map(|needs| needs.updated_at);
         self.hive.answered.0.insert(
             entry.clone(),
             Sent {
                 choice: choice.clone(),
+                to: to.clone(),
                 needs_at,
                 at: Delivery::Sending,
             },
@@ -268,7 +320,7 @@ impl Shell {
         // As the composer queues a message for a session that exists: the
         // engine finds its host (a paired one fills in the device itself).
         let params = serde_json::json!({
-            "chatId": bug,
+            "chatId": to,
             "text": halterio_proto::hive::answer_message(&text, &choice),
             "holdForTurnEnd": true,
         });
@@ -305,6 +357,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let needs_at = row_needs(self.state.read(cx), &bug).map(|needs| needs.updated_at);
+        let to = asked_by(self.state.read(cx), &bug, &text);
         self.hive
             .answered
             .0
@@ -312,6 +365,7 @@ impl Shell {
                 (bug, key(&text)),
                 Sent {
                     choice,
+                    to,
                     needs_at,
                     at: Delivery::Delivered,
                 },
@@ -343,6 +397,7 @@ mod tests {
                 items: items.to_vec(),
                 updated_at: Utc::now(),
                 from: Vec::new(),
+                snoozed: Vec::new(),
             }];
             cx.notify();
         });

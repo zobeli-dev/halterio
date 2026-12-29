@@ -10,6 +10,9 @@ import { AccountLockBanner } from "../ui/account/AccountLockBanner";
 import { NewSession } from "../ui/new-session/NewSession";
 import { AgentMark, EmptyState, ErrorBoundary, IconButton, PanelGlyph, Resizer, Spinner, ToastHost } from "../ui/primitives";
 import { Sidebar } from "../ui/sidebar/Sidebar";
+import { FacePlate } from "../ui/hive/Face";
+import { HiveDialogs } from "../ui/hive/HiveDialogs";
+import { bugFace } from "../ui/hive/logic";
 import { contextKey } from "../ui/surfaces/context";
 import { closeComputerPane } from "../ui/surfaces/open";
 import { paneActions, requestPaneFocus, useActiveSurface, usePane, usePaneComputer, useWantsWidth } from "../ui/surfaces/store";
@@ -27,6 +30,7 @@ const NO_CLOUD_LIST = constantStore<{ data?: readonly { deviceId?: string }[] }>
 
 // Surfaces a person reaches after the first paint load on demand.
 const RightPane = lazy(() => import("../ui/right-pane/RightPane").then((m) => ({ default: m.RightPane })));
+const HivePage = lazy(() => import("../ui/hive/page/HivePage").then((m) => ({ default: m.HivePage })));
 const ComputersPage = lazy(() => import("../ui/computers/ComputersPage").then((m) => ({ default: m.ComputersPage })));
 const AccountSettings = lazy(() => import("../ui/settings/AccountSettings").then((m) => ({ default: m.AccountSettings })));
 const AppearanceSettings = lazy(() => import("../ui/settings/AppearanceSettings").then((m) => ({ default: m.AppearanceSettings })));
@@ -64,6 +68,8 @@ function AppShell() {
   const sidebarColumn = shape.sidebarWidth > 0;
   const chatId = route.name === "session" ? route.chatId : undefined;
   const session = useSessionView(chatId);
+  // H19: you talk to the bug, in its own session and in its other conversations.
+  const face = useWorkspace((ws) => (chatId !== undefined ? bugFace(ws, chatId) : undefined));
   // The right pane is about the open session, or, on the Computers page, a computer that
   // `openSurface(…, { computer })` opened it for.
   const paneComputer = usePaneComputer();
@@ -127,7 +133,7 @@ function AppShell() {
   useBrowserNotifications(backend);
   const needsYou = useNeedsYouCount();
   useEffect(() => {
-    const page = route.name === "session" ? session?.title : route.name === "computers" ? "Computers" : route.name === "settings" ? "Settings" : undefined;
+    const page = route.name === "session" ? session?.title : route.name === "hive" ? "Hive" : route.name === "computers" ? "Computers" : route.name === "settings" ? "Settings" : undefined;
     document.title = titleWithCount(page ? `${page} · Halterio` : "Halterio", needsYou);
   }, [route.name, session, needsYou]);
 
@@ -231,9 +237,11 @@ function AppShell() {
         <div className="titlebar-title" hidden={maximized || overlay || drawerOpen} style={{ left: sidebarColumn ? layout.sidebarWidth + 16 : undefined }}>
           {route.name === "session" ? (
             <>
-              <AgentMark agent={session?.harness} size={14} />
+              {face ? <FacePlate species={face.species} hue={face.hue} side={22} pitch={2} /> : <AgentMark agent={session?.harness} size={14} />}
               <span className="truncate">{session?.title ?? "New session"}</span>
             </>
+          ) : route.name === "hive" ? (
+            <span>Hive</span>
           ) : route.name === "computers" ? (
             <span>Computers</span>
           ) : route.name === "settings" ? (
@@ -254,6 +262,7 @@ function AppShell() {
         {anyWorking ? <div className="activity-hairline" aria-hidden="true" /> : null}
       </header>
 
+      <HiveDialogs />
       <ToastHost />
     </div>
   );
@@ -265,6 +274,14 @@ function RouteView({ route }: { route: Route }) {
       return <NewSession />;
     case "session":
       return <Conversation chatId={route.chatId} key={route.chatId} />;
+    case "hive":
+      return (
+        <Suspense fallback={<PageLoading />}>
+          <ErrorBoundary what="this page">
+            <HivePage />
+          </ErrorBoundary>
+        </Suspense>
+      );
     case "computers":
       return (
         <Suspense fallback={<PageLoading />}>

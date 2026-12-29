@@ -9,10 +9,15 @@
 //   hiveFiles   the bug's host can't list or read its files
 //   hiveEdit    saving RULES.md or CREW.md finds the file changed meanwhile
 //   hiveTimers  the bug’s host can’t list its automations, or turn a timer on or off
+//   hiveOutcome the bug's host can't change its outcome (goal, turns, measure, end)
+//   hiveApprove this browser may not approve a measurement on the bug's host (no `admin`)
 
-import { cleanGithubRepos, cleanSpaceIds, kickoffPromptFor, shownText, type HiveBug, type HomeFile, type HomeFiles } from "../../../model/hive";
+import { cleanGithubRepos, cleanHue, cleanSpaceIds, kickoffPromptFor, shownText, type HiveBug, type HomeFile, type HomeFiles } from "../../../model/hive";
 import { EDIT_CONFLICT, EDIT_MAX, EDIT_NOT_EDITABLE, EDIT_TOO_LARGE, editable, editedText } from "../../../model/hive-edit";
 import { cleanPurpose } from "../../../model/hive-purpose";
+import { withPutOff } from "../../../model/hive-needs";
+import { MAX_POINTS, cleanMeasureSecs, cleanWeeklyTurns, commandProblem, dayOf, latestValue, metBy, turnsUsed, weekOf, type HiveOutcome } from "../../../model/hive-outcome";
+import { MAX_OWN_TEMPLATES, OWN_TOO_MANY, checkOwnTemplate, ownKickoff } from "../../../model/hive-own-templates";
 import { browserTz, findTemplate, templateKickoff } from "../../../model/hive-templates";
 import { HIVE_ACTION, TIMERS_FRESH_MS, pollingFiles, pollingStore, type BugRowInput, type HiveApi } from "../../apis/hive";
 import { hasLookAround, lookAroundAutomation, parseTimersSnapshot, type TimersSnapshot } from "../../../model/hive-schedule";
@@ -142,26 +147,50 @@ export function hive(deps: DemoApiDeps): HiveApi {
     deps.check(action, "hive", "The demo was asked to fail this.");
     await deps.sleep(150);
     const was = rowNow(chatId);
-    const { purpose: _purpose, ...kept } = was ?? { purpose: undefined };
+    const { purpose: _purpose, hue: _hue, ...kept } = was ?? { purpose: undefined, hue: undefined };
+    const hue = row.hue !== undefined ? cleanHue(row.hue) : was?.hue;
     const purpose = row.purpose !== undefined ? cleanPurpose(row.purpose) : was?.purpose;
-    deps.hive.set(chatId, { ...kept, sessionId: chatId, ...rowOf(chatId, row), createdAt: was?.createdAt ?? deps.now(), ...(purpose !== undefined ? { purpose } : {}) });
+    deps.hive.set(chatId, { ...kept, sessionId: chatId, ...rowOf(chatId, row), createdAt: was?.createdAt ?? deps.now(), ...(purpose !== undefined ? { purpose } : {}), ...(hue !== undefined ? { hue } : {}) });
   };
+
+  /** The bug's outcome `id`, which its host must know. */
+  const outcomeNow = (chatId: string, id: string, action: string): HiveOutcome => {
+    const outcome = deps.hiveOutcomes.get(chatId);
+    if (!outcome || outcome.id !== id) throw new BackendError("rejected", action, { detail: "That outcome is gone." });
+    return outcome;
+  };
+  /** Its host measures it: a moment as "Measuring…", then one more point, near the last (the first is the baseline). */
+  const measure = async (chatId: string, id: string) => {
+    if (!(await deps.sleep(1_800))) return;
+    const o = deps.hiveOutcomes.get(chatId);
+    if (!o || o.id !== id) return;
+    const last = latestValue(o);
+    const step = o.better === "lower" ? -1 : 1;
+    const value = last === undefined ? 14 : Math.max(0, Math.round((last + step * Math.max(Math.abs(last) * 0.02, 0.1)) * 10) / 10);
+    const { failure: _failure, ...rest } = o;
+    const next: HiveOutcome = { ...rest, measuring: false, failures: 0, baseline: o.baseline ?? value, points: [...o.points, { at: deps.now(), value }].slice(-MAX_POINTS) };
+    deps.hiveOutcomes.set(chatId, next.status === "active" && metBy(next, value) ? { ...next, status: "reached" } : next);
+  };
+  const outcomeStores = new Map<string, ReturnType<HiveApi["outcome"]>>();
 
   return {
     async create(input) {
-      const { name, species, spaceIds, githubRepos, target, config } = input;
+      const { name, species, spaceIds, githubRepos, target, config, hue } = input;
       const purpose = cleanPurpose(input.purpose);
       // A template (H7) changes the kickoff; the demo keeps no RULES.md for it.
       const template = findTemplate(input.template);
+      const own = template ? undefined : deps.hiveTemplates.list().find((t) => t.id === input.template);
       return deps.createSession({
-        prompt: template ? templateKickoff(name, template, purpose) : kickoffPromptFor(name, purpose),
+        prompt: template ? templateKickoff(name, template, purpose) : own ? ownKickoff(name, own, purpose) : kickoffPromptFor(name, purpose),
         config,
         target,
         ...(input.chatId !== undefined ? { chatId: input.chatId } : {}),
         ...(input.onProgress ? { onProgress: input.onProgress } : {}),
         async beforeRun({ chatId, mutate }) {
           await mutate({ op: "renameChat", chatId, title: name });
-          await set(chatId, { species, spaceIds, githubRepos, ...(purpose !== undefined ? { purpose } : {}) }, HIVE_ACTION.add);
+          await set(chatId, { species, spaceIds, githubRepos, ...(purpose !== undefined ? { purpose } : {}), ...(hue !== undefined ? { hue } : {}) }, HIVE_ACTION.add);
+          const row = rowNow(chatId);
+          if (row && (template ?? own)) deps.hive.set(chatId, { ...row, template: (template ?? own)?.id ?? "" });
         },
       });
     },
@@ -283,6 +312,79 @@ export function hive(deps: DemoApiDeps): HiveApi {
       deps.addChat({ ...place, id: chatId, archived: false, createdAt: deps.now(), lastSeenAt: deps.now() });
       deps.hiveThreads.set(chatId, { sessionId: chatId, bugId: bugChatId, createdAt: deps.now() });
       return chatId;
+    },
+    putOff: (chatId, item, how) =>
+      patch(chatId, how === "restore" ? HIVE_ACTION.bringBack : HIVE_ACTION.putOff, (bug) => {
+        const { snoozed = [], ...rest } = bug;
+        const next = withPutOff(snoozed, bug.needs ?? [], item, how, deps.now());
+        return next.length > 0 ? { ...rest, snoozed: next } : rest;
+      }),
+    async saveTemplate(template) {
+      const action = HIVE_ACTION.saveTemplate;
+      deps.check(action, "hive", "The demo was asked to fail this.");
+      await deps.sleep(150);
+      const checked = checkOwnTemplate(template);
+      if ("problem" in checked) throw new BackendError("rejected", action, { detail: checked.problem });
+      const all = deps.hiveTemplates.list();
+      const was = all.find((t) => t.id === template.id);
+      if (!was && all.length >= MAX_OWN_TEMPLATES) throw new BackendError("rejected", action, { detail: OWN_TOO_MANY });
+      deps.hiveTemplates.set(template.id, { ...checked.template, createdAt: was?.createdAt ?? deps.now() });
+    },
+    async removeTemplate(id) {
+      deps.check(HIVE_ACTION.removeTemplate, "hive", "The demo was asked to fail this.");
+      await deps.sleep(120);
+      deps.hiveTemplates.set(id, null);
+    },
+    outcome(chatId) {
+      let store = outcomeStores.get(chatId);
+      if (!store) {
+        store = pollingStore(
+          async () => {
+            const chat = deps.chat(chatId);
+            return chat && deps.presence(chat.deviceId) === "online" ? { outcome: deps.hiveOutcomes.get(chatId) ?? null } : undefined;
+          },
+          (cause) => (cause instanceof BackendError ? cause : new BackendError("unknown", HIVE_ACTION.outcome)),
+        );
+        outcomeStores.set(chatId, store);
+      }
+      return store;
+    },
+    async changeOutcome(chatId, change) {
+      const action = { setGoal: HIVE_ACTION.setGoal, addTurns: HIVE_ACTION.addTurns, measureNow: HIVE_ACTION.measureNow, end: HIVE_ACTION.endOutcome }[change.kind];
+      deps.check(action, "hiveOutcome", "The demo was asked to fail this.");
+      deps.checkHost(chatId, action);
+      await deps.sleep(200);
+      const o = outcomeNow(chatId, change.id, action);
+      const today = dayOf(deps.now());
+      switch (change.kind) {
+        case "setGoal": {
+          const next: HiveOutcome = { ...o, target: change.target, weeklyTurns: cleanWeeklyTurns(change.weeklyTurns), week: weekOf(today), turnsUsed: turnsUsed(o, today), status: "active" };
+          const last = latestValue(o);
+          deps.hiveOutcomes.set(chatId, last !== undefined && metBy(next, last) ? { ...next, status: "reached" } : next);
+          return;
+        }
+        case "addTurns":
+          deps.hiveOutcomes.set(chatId, { ...o, extraTurns: o.extraTurns + change.turns });
+          return;
+        case "measureNow":
+          deps.hiveOutcomes.set(chatId, { ...o, measuring: true });
+          void measure(chatId, o.id);
+          return;
+        case "end":
+          deps.hiveOutcomes.set(chatId, null);
+      }
+    },
+    async approveOutcome(chatId, approval) {
+      const action = HIVE_ACTION.approveOutcome;
+      if (deps.failing("hiveApprove")) throw new BackendError("scope", action, { detail: "admin", deviceName: "Mara’s MacBook Pro" });
+      deps.check(action);
+      deps.checkHost(chatId, action);
+      await deps.sleep(200);
+      const o = outcomeNow(chatId, approval.id, action);
+      const problem = commandProblem(approval.command);
+      if (problem !== undefined) throw new BackendError("rejected", action, { detail: problem });
+      deps.hiveOutcomes.set(chatId, { ...o, command: approval.command.trim(), every: approval.every, timeoutSecs: cleanMeasureSecs(approval.timeoutSecs), status: "tracking", measuring: true });
+      void measure(chatId, o.id);
     },
     async writeFile(chatId, name, content, base) {
       // `?demoFail=hiveEdit`: the host refuses as an engine does when the file changed meanwhile.

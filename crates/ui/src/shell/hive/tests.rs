@@ -164,6 +164,8 @@ pub(super) fn bug_row(id: &str, species: Species, minutes_ago: i64) -> halterio_
         held: 0,
         purpose: None,
         tidy_notes: false,
+        hue: None,
+        template: None,
     }
 }
 
@@ -206,7 +208,7 @@ fn a_bug_leaves_the_sessions_list_for_the_hive(cx: &mut TestAppContext) {
             let rows = shell.hive_rows(cx);
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].chat_id, "b");
-            assert_eq!(rows[0].species, Species::Bee);
+            assert_eq!(rows[0].face.species, Species::Bee);
             let crew: Vec<_> = rows[0]
                 .crew
                 .iter()
@@ -994,7 +996,7 @@ fn the_hive_is_drawn_above_the_list_and_its_rows_open(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let toggle = cx.debug_bounds("hive-toggle").unwrap();
     cx.simulate_click(
-        toggle.origin + gpui::point(px(24.0), toggle.size.height / 2.0),
+        toggle.origin + gpui::point(px(80.0), toggle.size.height / 2.0),
         gpui::Modifiers::default(),
     );
     cx.run_until_parked();
@@ -1026,7 +1028,7 @@ fn a_new_cloud_bug_says_what_it_waits_on(cx: &mut TestAppContext) {
             });
             let mut pending = PendingBug {
                 name: "Scout".into(),
-                species: Species::Moth,
+                face: Face { species: Species::Moth, hue: Some(210) },
                 computer: Some("cc-1".into()),
                 boot: BootKind::Starting,
                 made: false,
@@ -1072,7 +1074,7 @@ fn a_new_cloud_bug_says_what_it_waits_on(cx: &mut TestAppContext) {
             let row = rows.last().unwrap();
             assert_eq!(row.chat_id, "new");
             assert_eq!(row.name.as_ref(), "Scout");
-            assert_eq!(row.species, Species::Moth);
+            assert_eq!(row.face, Face { species: Species::Moth, hue: Some(210) });
             assert_eq!(row.status, ChatIndicator::Working);
             assert_eq!(row.line, line(None, Some("Setting up project…")));
 

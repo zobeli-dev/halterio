@@ -225,6 +225,7 @@ fn main() -> anyhow::Result<()> {
                 last_turn_outcome: None,
                 terminal_activity: None,
                 running_subagents: 0,
+                open_dialogs: Vec::new(),
                 chat_id: "bench".into(),
                 device_id: "local".into(),
                 status: if working {

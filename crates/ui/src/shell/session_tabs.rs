@@ -405,7 +405,16 @@ impl Shell {
         for (ix, (id, title, harness, status)) in tabs.into_iter().enumerate() {
             let open = ix == active;
             let group = SharedString::from(format!("session-tab-{ix}"));
+            // H19: a bug's tab wears its face.
+            let face = hive_speaker(self.state.read(cx), &id).map(|bug| bug.face);
             let mark = match harness {
+                _ if face.is_some() => {
+                    let selector = format!("session-tab-face-{ix}");
+                    face.unwrap_or_default()
+                        .plate(16.0, 1.6, None)
+                        .debug_selector(move || selector)
+                        .into_any_element()
+                }
                 Some(harness) => {
                     let (path, tint) = crate::pickers::harness_brand_icon(harness);
                     icon(path)

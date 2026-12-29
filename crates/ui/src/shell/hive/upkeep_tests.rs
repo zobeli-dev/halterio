@@ -77,8 +77,8 @@ fn the_menu_turns_tidying_on_and_sends_nothing_before(cx: &mut TestAppContext) {
     // Opening the menu spends nothing.
     assert!(calls(&mut requests, halterio_rpc::methods::MUTATE).is_empty());
     // Overview, New conversation (H13: this engine keeps them), Edit…, news,
-    // Pause, Tidy, Look around, Take out.
-    assert_eq!(items(cx), 8);
+    // Pause, Tidy, Look around, Save as template… (H18), Take out.
+    assert_eq!(items(cx), 9);
     press(&shell, cx, "hive-menu-5");
     let ops = accept_mutates(&runtime, &mut requests, &replies, cx);
     assert_eq!(ops, [json!({ "op": "setHiveTidyNotes", "chatId": "b", "on": true })]);
@@ -126,7 +126,7 @@ fn look_around_saves_one_timer_on_the_bugs_computer(cx: &mut TestAppContext) {
     // already knows: no second look-around from a stale snapshot.
     change(&shell, cx, |shell, _, cx| shell.fixture_open_bug_menu("b".into(), cx));
     settled(&shell, cx);
-    assert_eq!(items(cx), 7, "hidden from the saved reply");
+    assert_eq!(items(cx), 8, "hidden from the saved reply");
     assert!(calls(&mut requests, halterio_rpc::methods::SAVE_AUTOMATION).is_empty());
 
     // Once the bug's timers have it, the item is gone.
@@ -158,7 +158,7 @@ fn look_around_saves_one_timer_on_the_bugs_computer(cx: &mut TestAppContext) {
         shell.fixture_open_bug_menu("b".into(), cx);
     });
     settled(&shell, cx);
-    assert_eq!(items(cx), 7, "no second look-around");
+    assert_eq!(items(cx), 8, "no second look-around");
 }
 
 #[gpui::test]

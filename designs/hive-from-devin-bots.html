@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hive: ideas from Devin Bots</title>
+<style>
+  /* App tokens from apps/web/src/styles/tokens.css (dark). Faces from crates/proto/src/hive.rs. */
+  .app {
+    --shell: #282a36; --pane: #21222c; --card: #2e303d; --input: #323442; --raised: #3b3e4f;
+    --line: rgb(255 255 255 / .10); --text: #f4f5fa; --muted: #c3c6d8; --faint: #a7aac1;
+    --accent: #ff9f23; --ink: #0d0f3a; --run: #a5b4fc; --need: #fdba0c; --done: #34d399;
+    background: var(--shell); color: var(--text); border-radius: 12px; overflow: hidden;
+    font-size: 13px; line-height: 1.4;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  section { margin: 0 0 36px; }
+  section > h2 { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
+  section > p { margin: 0 0 12px; font-size: 13.5px; line-height: 1.5; max-width: 66ch; opacity: .78; }
+  .app h3 { font-size: 12px; font-weight: 500; color: var(--faint); margin: 0 0 8px; }
+  .app h3 b { font-weight: 500; margin-left: 6px; }
+  .pad { padding: 20px; }
+  .row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .grow { flex: 1; min-width: 0; }
+  .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .m { color: var(--muted); } .f { color: var(--faint); }
+  .n { color: var(--need); } .r { color: var(--run); } .d { color: var(--done); }
+  .num { font-variant-numeric: tabular-nums; }
+  .face { display: grid; place-items: center; flex: none; border-radius: 25%; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+  .btn { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border-radius: 8px; font-size: 12.5px; font-weight: 500; white-space: nowrap; background: var(--raised); color: var(--text); }
+  .btn.p { background: var(--accent); color: var(--ink); }
+  .btn.g { background: none; color: var(--faint); padding: 0 6px; }
+  .btns { display: flex; flex-wrap: wrap; gap: 6px; }
+
+  /* 1. Outcome */
+  .out { background: var(--card); border-radius: 12px; padding: 16px; margin: 16px 0 20px; }
+  .out .big { font-size: 26px; font-weight: 600; letter-spacing: -.01em; line-height: 1.1; }
+  .out svg { display: block; width: 100%; height: 128px; margin: 12px 0 10px; }
+  .bar { height: 4px; border-radius: 2px; background: var(--raised); overflow: hidden; margin: 6px 0; }
+  .bar i { display: block; height: 100%; background: var(--run); }
+
+  /* 2. New bug */
+  .new { display: grid; grid-template-columns: 230px 1fr; }
+  .stagep { background: var(--pane); padding: 28px 20px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 12px; }
+  .hues { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+  .hues i { width: 14px; height: 14px; border-radius: 50%; }
+  .hues i.on { outline: 2px solid var(--text); outline-offset: 2px; }
+  .tpl { padding: 8px 10px; border-radius: 8px; }
+  .tpl.on { background: rgb(255 159 35 / .18); }
+  .says { background: var(--pane); border-radius: 10px; padding: 10px 12px; margin-top: 12px; color: var(--muted); }
+
+  /* 3. Hive page */
+  .need { display: flex; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); align-items: flex-start; }
+  .need:first-of-type { border-top: 0; }
+  .bugs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  .bug { background: var(--card); border-radius: 12px; padding: 14px; min-width: 0; }
+  .crew { margin-top: 10px; display: grid; gap: 6px; }
+
+  /* 4. Small fixes */
+  .ba { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .ba > div { background: var(--pane); border-radius: 10px; padding: 14px; min-width: 0; }
+  .comp { background: var(--input); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; color: var(--faint); margin-top: 10px; }
+
+  @media (max-width: 560px) { .new, .bugs, .ba { grid-template-columns: 1fr; } .need { flex-wrap: wrap; } }
+</style>
+</head>
+<body>
+
+<section>
+  <h2>1. Un resultado medible en el Overview</h2>
+  <p>El engine mide con un comando que tú apruebas, así que medir no gasta turnos de agente. El presupuesto se cuenta en turnos, como en los Goals, porque Halterio no muestra tokens.</p>
+  <div class="app"><div class="pad">
+    <div class="row" style="gap:14px">
+      <span data-face="beetle" data-size="52"></span>
+      <div class="grow"><div style="font-size:16px;font-weight:600">CI keeper</div>
+      <div class="m">Keeps kestrel’s test suite fast and trustworthy</div></div>
+    </div>
+    <div class="out">
+      <div class="row" style="align-items:flex-start">
+        <div class="grow"><div class="f">Flaky failures a week</div>
+          <div class="row num" style="margin-top:4px;align-items:baseline"><span class="big">8</span><span class="m">from 14 · target 5 or fewer</span></div></div>
+        <span class="btn">Edit goal</span>
+      </div>
+      <svg viewBox="0 0 640 128" preserveAspectRatio="none" role="img" aria-label="Fallos intermitentes por semana: 14, 14, 13, 11, 11, 9, 8. Objetivo: 5.">
+        <line x1="0" x2="640" y1="88" y2="88" stroke="#34d399" stroke-width="1.5" stroke-dasharray="5 5" vector-effect="non-scaling-stroke"/>
+        <polyline points="0,16 107,16 213,24 320,40 427,40 533,56 640,64" fill="none" stroke="#a5b4fc" stroke-width="2" vector-effect="non-scaling-stroke"/>
+      </svg>
+      <div class="row num f" style="justify-content:space-between"><span>Nov 17</span><span class="d">- - target 5</span><span>Dec 29</span></div>
+      <div style="margin-top:14px" class="row num"><span class="grow m">Budget this week</span><span>31 of 60 turns</span></div>
+      <div class="bar"><i style="width:52%"></i></div>
+      <div class="f">At 60 it stops starting work and asks you. Messages from you still go through.</div>
+    </div>
+    <h3>Needs you<b>1</b></h3>
+    <div class="row" style="align-items:flex-start"><span class="dot" style="background:var(--need);margin-top:6px"></span>
+      <div class="grow"><div>Quarantine the 3 relay tests, or fix them first?</div>
+      <div class="btns" style="margin-top:8px"><span class="btn p">Fix first · suggested</span><span class="btn">Quarantine</span><span class="btn g">Snooze</span></div></div></div>
+  </div></div>
+</section>
+
+<section>
+  <h2>2. Crear un bug empezando por el objetivo</h2>
+  <p>Hoy el diálogo pide primero cara y nombre, y las plantillas están en un desplegable. Aquí mandan las plantillas, y cada una enseña un ejemplo de lo que te diría.</p>
+  <div class="app new">
+    <div class="stagep">
+      <span data-face="mantis" data-size="104" data-hue="192"></span>
+      <div style="font-size:16px;font-weight:600">QA tester</div>
+      <div class="m">Tries each pull request the way a user would</div>
+      <div class="hues" id="hues"></div>
+    </div>
+    <div class="pad">
+      <div style="font-size:16px;font-weight:600;margin-bottom:10px">What should it take care of?</div>
+      <div class="comp" style="margin:0 0 10px;border-radius:10px;padding:9px 12px">Describe it, or pick one to start from</div>
+      <div class="tpl on"><b style="font-weight:600">QA tester</b> <span class="m">Uses the app and records what broke</span></div>
+      <div class="tpl"><b style="font-weight:600">Metric optimizer</b> <span class="m">Moves one number, keeps what helps</span></div>
+      <div class="tpl"><b style="font-weight:600">Pull request shepherd</b> <span class="m">Takes approved ones to merge</span></div>
+      <div class="tpl"><b style="font-weight:600">Code reaper</b> <span class="m">Removes code nothing uses</span></div>
+      <div class="tpl f">5 more</div>
+      <div class="says"><span class="f">It would tell you things like</span><br>#418: checkout works on a phone-size window. Paying twice in a row charges twice; the recording shows it at 0:41.</div>
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><span class="btn g">Cancel</span><span class="btn p">Create</span></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>3. Una página para toda la Hive</h2>
+  <p>Se abre al pulsar “Hive” en la barra lateral. Arriba, lo que espera tu respuesta en todos los bugs, contestable sin entrar en cada uno. Debajo, cada bug con su equipo.</p>
+  <div class="app"><div class="pad">
+    <div class="row" style="margin-bottom:16px"><div class="grow" style="font-size:16px;font-weight:600">Hive</div><span class="btn">Needs you first</span><span class="btn p">New bug</span></div>
+    <h3>Needs you<b>3</b></h3>
+    <div class="need"><span data-face="bee" data-size="28"></span><div class="grow"><div>VAT for EU orders: round per line or once per order?</div><div class="f">Checkout · 9m</div></div><div class="btns"><span class="btn p">Per line</span><span class="btn">Per order</span></div></div>
+    <div class="need"><span data-face="bee" data-size="28"></span><div class="grow"><div>Review #418, cart rounding</div><div class="f">Checkout · <span class="d">checks passed</span> · 25m</div></div><div class="btns"><span class="btn">Open pull request</span></div></div>
+    <div class="need"><span data-face="beetle" data-size="28"></span><div class="grow"><div>Quarantine the 3 relay tests, or fix them first?</div><div class="f">CI keeper · 1h</div></div><div class="btns"><span class="btn p">Fix first</span><span class="btn">Quarantine</span></div></div>
+    <h3 style="margin-top:20px">Bugs<b>4</b></h3>
+    <div class="bugs">
+      <div class="bug"><div class="row"><span data-face="bee" data-size="36"></span><div class="grow"><div style="font-weight:600">Checkout</div><div><span class="n">2 need you</span> <span class="r">· 2 running</span></div></div></div>
+        <div class="crew"><div class="row"><span class="dot" style="background:var(--need)"></span><span class="grow cut">VAT for EU orders</span></div><div class="row"><span class="dot" style="background:var(--run)"></span><span class="grow cut">Review the payment retries</span></div><div class="row"><span class="dot" style="background:var(--run)"></span><span class="grow cut">Price rounding in the cart</span><span class="f">#418</span></div></div></div>
+      <div class="bug"><div class="row"><span data-face="beetle" data-size="36"></span><div class="grow"><div style="font-weight:600">CI keeper</div><div><span class="n">1 needs you</span></div></div></div>
+        <div class="crew"><div class="row num"><span class="grow m">Flaky failures a week</span><span>8 → 5</span></div><div class="row num"><span class="grow m">Budget this week</span><span>31 of 60 turns</span></div></div></div>
+      <div class="bug"><div class="row"><span data-face="moth" data-size="36"></span><div class="grow"><div style="font-weight:600">Release train</div><div class="r">Running</div></div></div></div>
+      <div class="bug"><div class="row"><span data-face="ladybug" data-size="36"></span><div class="grow"><div style="font-weight:600">Docs keeper</div><div class="m">Paused · 3 waiting</div></div><span class="btn">Resume</span></div></div>
+    </div>
+  </div></div>
+</section>
+
+<section style="margin-bottom:0">
+  <h2>4. Que hables con el bug, no con Claude Code</h2>
+  <p>Dentro de un bug, la cabecera lleva el icono de Claude y el cuadro de texto dice “Reply to Claude Code…”.</p>
+  <div class="app"><div class="pad ba">
+    <div><h3>Hoy</h3><div class="row"><span style="color:#d97757;font-size:16px;line-height:1">✳</span><b style="font-weight:600">Checkout</b></div><div class="comp">Reply to Claude Code…</div></div>
+    <div><h3>Propuesta</h3><div class="row"><span data-face="bee" data-size="20"></span><b style="font-weight:600">Checkout</b></div><div class="comp">Message Checkout…</div></div>
+  </div></div>
+</section>
+
+<script>
+  const ROWS = {
+    bee: ["..o..","...XX","oo.XX","ooXXX","o.xxx","..XXX","..xxx","...XX","....x"],
+    ladybug: ["..o..","...XX","..XXx","oXxXx",".XXXx","oXXxx",".XxXx","o.XXx","...Xx"],
+    beetle: ["..XX.","..X..","...XX","o.XXX",".oXXx","..XXx",".oXXx","o.XXx","...Xx"],
+    moth: ["..o..","oo..X","ooo.X","ooooX",".oooX","..ooX",".oo.X",".o..X","....."],
+    mantis: ["..X..","...XX","o...X","o.o.X",".o.XX","...XX","..oXX",".o.XX","....X"],
+  };
+  const HUE = { bee: 44, ladybug: 356, beetle: 168, moth: 262, mantis: 132 };
+  const tone = (h) => ({ X: `hsl(${h} 78% 62%)`, x: `hsl(${h} 60% 40%)`, o: `hsl(${h} 70% 74% / .62)` });
+  for (const el of document.querySelectorAll("[data-face]")) {
+    const kind = el.dataset.face, size = +el.dataset.size, h = +(el.dataset.hue ?? HUE[kind]), t = tone(h);
+    let dots = "";
+    ROWS[kind].forEach((half, y) => [...half, ...[...half.slice(0, 4)].reverse()].forEach((c, x) => {
+      if (c !== ".") dots += `<circle cx="${x + .5}" cy="${y + .5}" r=".38" fill="${t[c]}"/>`;
+    }));
+    el.className = "face";
+    el.style.cssText = `width:${size}px;height:${size}px;background:hsl(${h} 60% 50% / .16)`;
+    el.innerHTML = `<svg viewBox="0 0 9 9" width="${size * .74}" height="${size * .74}" aria-hidden="true">${dots}</svg>`;
+  }
+  document.getElementById("hues").innerHTML = [18, 44, 96, 132, 168, 192, 228, 262, 356]
+    .map((h) => `<i class="${h === 192 ? "on" : ""}" style="background:hsl(${h} 78% 62%)"></i>`).join("");
+</script>
+</body>
+</html>

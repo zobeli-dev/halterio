@@ -259,98 +259,6 @@
   font-size: var(--text-12);
 }
 
-/* A digest line in Needs you (needs.rs `render_overview_need`), with its answers (H10). */
-.ov-need {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  padding: 7px 8px;
-  border-radius: var(--radius-row);
-}
-.ov-need-line {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  width: 100%;
-  color: inherit;
-  text-align: left;
-}
-button.ov-need-line {
-  margin: -7px -8px;
-  padding: 7px 8px;
-  width: calc(100% + 16px);
-  border-radius: var(--radius-row);
-}
-button.ov-need-line:hover {
-  background: var(--hover);
-}
-.ov-need .ov-dot {
-  margin-top: 6px;
-}
-.ov-need-body {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-}
-.ov-need-text {
-  color: var(--text);
-  font-size: var(--text-13);
-  line-height: 18px;
-  opacity: 0.9;
-  overflow-wrap: anywhere;
-}
-.ov-need-clamp {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-}
-.ov-need-answers {
-  display: flex;
-  flex-direction: column;
-  padding-left: 17px;
-}
-.ov-choices {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 6px;
-}
-.ov-choice {
-  display: inline-flex;
-  align-items: center;
-  min-width: 0;
-  max-width: 280px;
-  min-height: 26px;
-  padding: 3px 10px;
-  border-radius: var(--radius-row);
-  font-size: var(--text-12-5, 12.5px);
-}
-.ov-choice[data-state="open"] {
-  background: var(--plate);
-  color: var(--on-plate);
-  font-weight: 500;
-}
-.ov-choice[data-state="open"]:hover {
-  background: var(--plate-hover);
-}
-.ov-choice[data-state="chosen"] {
-  background: var(--ink-08);
-  color: var(--text);
-  cursor: default;
-}
-.ov-choice[data-state="quiet"] {
-  color: var(--text-muted);
-  opacity: 0.7;
-  cursor: default;
-}
-.ov-need-hint {
-  margin-top: 4px;
-  color: var(--text-muted);
-  font-size: var(--text-12);
-}
-
 /* Done (H9): a check, the title over its report's line, its pull request and age. */
 .ov-done {
   display: flex;
@@ -491,10 +399,12 @@ button.ov-need-line:hover {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
-.ov-timer-switch[aria-checked="true"] .bug-switch {
+.ov-timer-switch[aria-checked="true"] .bug-switch,
+.ov-setting[aria-checked="true"] .bug-switch {
   background: var(--accent);
 }
-.ov-timer-switch[aria-checked="true"] .bug-switch::after {
+.ov-timer-switch[aria-checked="true"] .bug-switch::after,
+.ov-setting[aria-checked="true"] .bug-switch::after {
   transform: translateX(12px);
 }
 .ov-ask {
@@ -561,4 +471,21 @@ button.ov-need-line:hover {
   color: var(--accent);
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+/* Settings (H18): a switch with what it does; the whole row takes the press. */
+.ov-setting {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--radius-row);
+  text-align: left;
+}
+.ov-setting:hover {
+  background: var(--hover);
+}
+.ov-setting[aria-busy] .bug-switch {
+  opacity: 0.6;
 }

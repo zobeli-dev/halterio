@@ -3,6 +3,7 @@ import { buildSidebar, cloudComputerCanUpdate, cloudComputerUse, splitAttachment
 import { doneOf, hiveRows } from "../../../ui/hive/logic";
 import { createDemoBackend, demoOptionsFromQuery } from "./index";
 import { S } from "./data";
+import { O } from "./fixtures/hive-outcomes";
 import { settle } from "./test-helpers";
 import { demoTranscripts } from "./transcripts";
 
@@ -11,8 +12,9 @@ describe("DemoBackend", () => {
     const b = createDemoBackend({ speed: 0 });
     const ws = b.workspace.get();
     const top = ws.sessions.filter((s) => s.topLevel);
-    // 15 sessions, four bugs (the Hive) and Checkout's second conversation (H13).
-    expect(top.length).toBe(20);
+    // 15 sessions, nine bugs (the Hive, five of them for the states of an outcome) and
+    // Checkout's second conversation (H13).
+    expect(top.length).toBe(25);
     expect(ws.projects.map((p) => p.name)).toEqual(["kestrel", "tidepool-app", "Docs site"]);
     expect(ws.devices.filter((d) => d.canHost).map((d) => d.presence).sort()).toEqual(["offline", "online", "online"]);
     const label = (id: string) => ws.byId.get(id)?.statusLabel;
@@ -33,13 +35,14 @@ describe("DemoBackend", () => {
     b.dispose();
   });
 
-  test("the Hive: four bugs, the oldest first, out of the session list", () => {
+  test("the Hive: nine bugs, the oldest first, out of the session list", () => {
     const b = createDemoBackend({ speed: 0 });
     const ws = b.workspace.get();
-    expect(ws.hive.map((h) => h.sessionId)).toEqual([S.keeper, S.nightly, S.lead, S.fresh]);
+    const outcomes = [O.flaky, O.pageLoad, O.bundle, O.queries, O.triage];
+    expect(ws.hive.map((h) => h.sessionId)).toEqual([S.keeper, S.nightly, S.lead, ...outcomes, S.fresh]);
     expect(ws.byId.get(S.lead)?.sideChats).toMatchObject({ total: 5, needsYou: 1, running: 2 });
     const listed = buildSidebar(ws).groups.flatMap((g) => g.sessions.map((s) => s.id));
-    for (const id of [S.keeper, S.nightly, S.lead, S.fresh]) expect(listed).not.toContain(id);
+    for (const id of [S.keeper, S.nightly, S.lead, S.fresh, ...outcomes]) expect(listed).not.toContain(id);
     expect(listed).toContain(S.relay);
     b.dispose();
   });

@@ -79,6 +79,10 @@ struct State {
     live: HashMap<String, Live>,
     /// Chats held from now on, and the held chat that started them.
     marked: BTreeMap<String, Mark>,
+    /// Held runs that may write, counted as each starts and ends, and the
+    /// last count of each chat ([`Enforcement::edited_since`]).
+    edits: u64,
+    edited: HashMap<String, u64>,
     /// Where the marks are kept ([`Enforcement::persist_at`]).
     file: Option<PathBuf>,
 }
@@ -121,6 +125,11 @@ impl State {
         true
     }
 
+    fn note_edit(&mut self, chat: &str) {
+        self.edits += 1;
+        self.edited.insert(chat.to_owned(), self.edits);
+    }
+
     fn save(&self) {
         let Some(file) = &self.file else {
             return;
@@ -149,6 +158,24 @@ impl Enforcement {
             (Some(a), Some(b)) => Some(at_most(a, b)),
             (a, b) => a.or(b),
         }
+    }
+
+    /// How far the count of held runs that may write is, for
+    /// [`Self::edited_since`]. It starts over with the engine.
+    pub fn edits(&self) -> u64 {
+        self.state().edits
+    }
+
+    /// Whether a run of `chat` held to Can edit is going, or was after
+    /// `edits` was read. A run held for itself alone (an automation's message
+    /// that brings outside text) leaves no mark, but what it wrote stays.
+    pub fn edited_since(&self, chat: &str, edits: u64) -> bool {
+        let state = self.state();
+        state.edited.get(chat).is_some_and(|at| *at > edits)
+            || state
+                .live
+                .get(chat)
+                .is_some_and(|live| live.level != SandboxLevel::ReadOnly)
     }
 
     /// Whether the host holds every run of `chat` to a level.
@@ -222,8 +249,12 @@ impl Enforcement {
                 .insert(SANDBOX_ENFORCED_ENV.to_owned(), "1".to_owned());
         }
         let held = request.enforced_sandbox();
+        let edits = held.is_some_and(|level| level != SandboxLevel::ReadOnly);
         if let Some(level) = held {
             let mut state = self.state();
+            if edits {
+                state.note_edit(chat);
+            }
             let live = state.live.entry(chat.to_owned()).or_insert(Live {
                 level,
                 cwd: String::new(),
@@ -237,6 +268,7 @@ impl Enforcement {
             enforcement: self.clone(),
             chat: chat.to_owned(),
             held: held.is_some(),
+            edits,
         }
     }
 }
@@ -246,6 +278,8 @@ pub struct HeldRun {
     enforcement: Enforcement,
     chat: String,
     held: bool,
+    /// It may write.
+    edits: bool,
 }
 
 impl Drop for HeldRun {
@@ -254,6 +288,9 @@ impl Drop for HeldRun {
             return;
         }
         let mut state = self.enforcement.state();
+        if self.edits {
+            state.note_edit(&self.chat);
+        }
         if let Some(live) = state.live.get_mut(&self.chat) {
             live.runs = live.runs.saturating_sub(1);
             if live.runs == 0 {
@@ -288,6 +325,29 @@ mod tests {
         assert_eq!(enforcement.folder_of("ro").as_deref(), Some("/work/repo"));
         drop(run);
         assert_eq!(enforcement.level_of("ro"), None);
+    }
+
+    #[test]
+    fn a_held_run_that_may_write_is_remembered_after_it_ends() {
+        let enforcement = Enforcement::default();
+        let mut held = request(SandboxLevel::WorkspaceWrite);
+        held.env.insert(SANDBOX_ENFORCED_ENV.to_owned(), "1".to_owned());
+        let before = enforcement.edits();
+        let run = enforcement.run_started("auto", &mut held);
+        let during = enforcement.edits();
+        assert!(enforcement.edited_since("auto", during), "it is still going");
+        drop(run);
+        assert!(enforcement.edited_since("auto", before));
+        assert!(enforcement.edited_since("auto", during), "it wrote until it ended");
+        assert!(!enforcement.edited_since("auto", enforcement.edits()));
+        assert!(!enforcement.edited_since("other", 0));
+
+        // Neither one that only reads, nor one nothing holds.
+        let mut reads = request(SandboxLevel::ReadOnly);
+        let _reads = enforcement.run_started("ro", &mut reads);
+        let mut free = request(SandboxLevel::DangerFullAccess);
+        let _free = enforcement.run_started("free", &mut free);
+        assert!(!enforcement.edited_since("ro", 0) && !enforcement.edited_since("free", 0));
     }
 
     #[test]

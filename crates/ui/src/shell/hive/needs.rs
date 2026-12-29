@@ -11,7 +11,10 @@
 //!
 //! A line may end with two or three answers in brackets (H10,
 //! `halterio_proto::hive::need_line`): only its words count here, and the
-//! Overview draws the answers as buttons (`answer.rs`).
+//! list draws the answers as buttons (`answer.rs`, `needs_list.rs`).
+//!
+//! A line the person put off or let go (H19) isn't counted anywhere until
+//! its time is up.
 
 use super::*;
 
@@ -90,81 +93,33 @@ pub(super) fn digest_only(digest: &[String], crew: &[ChildChatRow]) -> usize {
         .count()
 }
 
-/// Whether `chat_id` is a bug whose digest lists something for the person.
-pub(crate) fn digest_needs_you(state: &AppState, chat_id: &str) -> bool {
-    halterio_proto::hive::bug(&state.sidebar_preferences.hive, chat_id).is_some()
-        && !halterio_proto::hive::needs(&state.sidebar_preferences.hive_needs, chat_id).is_empty()
+/// How many things `bug_id` itself asks the person for now, over what its
+/// crew's own count says: its outcome's (H20, §10), then the digest lines
+/// that aren't put off or let go (H19).
+pub(super) fn own_needs(
+    state: &AppState,
+    bug_id: &str,
+    crew: &[ChildChatRow],
+    now: DateTime<Utc>,
+) -> usize {
+    digest_only(&open_lines(state, bug_id, now), crew)
+        + usize::from(outcome::synced_ask(state, bug_id).is_some())
 }
 
-impl Shell {
-    /// A line of the bug's digest in the Overview's Needs you. One that
-    /// names a crew session opens it beside the bug; one that offers
-    /// answers has them as buttons under it (`answer.rs`).
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn render_overview_need(
-        &self,
-        ix: usize,
-        bug: &str,
-        text: SharedString,
-        choices: Vec<SharedString>,
-        crew: Option<String>,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let answers = self.render_need_choices(ix, bug, &text, &choices, theme, cx);
-        let offers_answers = answers.is_some();
-        let hover = theme.glass_hover();
-        let color = status_dot_color(ChatIndicator::AwaitingInput, theme);
-        div()
-            .id(("hive-overview-need", ix))
-            .debug_selector(move || format!("hive-overview-need-{ix}"))
-            // Its answers make it taller: the scrolling column mustn't
-            // squeeze it onto the next line.
-            .flex_none()
-            .min_h(px(32.0))
-            .px(px(8.0))
-            .py(px(7.0))
-            .gap(px(10.0))
-            .flex()
-            .flex_row()
-            .items_start()
-            .rounded(px(8.0))
-            .child(
-                div()
-                    .flex_none()
-                    .mt(px(6.0))
-                    .size(px(7.0))
-                    .rounded_full()
-                    .bg(color.opacity(1.0)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .text_size(crate::typography::ui_rems(13.0))
-                            .line_height(px(18.0))
-                            .text_color(theme.text.opacity(0.9))
-                            // A tap sends the whole line as the person's
-                            // words, so one that offers answers is shown
-                            // whole (`clean_needs` keeps it to 200 chars).
-                            .when(!offers_answers, |el| el.line_clamp(3))
-                            .child(text),
-                    )
-                    .children(answers),
-            )
-            .when_some(crew, |el, crew| {
-                el.cursor_pointer()
-                    .hover(move |el| el.bg(hover))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_child_chat_tab(&crew, cx);
-                    }))
-            })
-            .into_any_element()
-    }
+fn open_lines(state: &AppState, bug_id: &str, now: DateTime<Utc>) -> Vec<String> {
+    halterio_proto::hive::open_needs(
+        &state.sidebar_preferences.hive_needs,
+        bug_id,
+        now.timestamp_millis(),
+    )
+}
+
+/// Whether `chat_id` is a bug that asks for the person: with a digest line
+/// that isn't put off, or its outcome.
+pub(crate) fn digest_needs_you(state: &AppState, chat_id: &str) -> bool {
+    halterio_proto::hive::bug(&state.sidebar_preferences.hive, chat_id).is_some()
+        && (!open_lines(state, chat_id, Utc::now()).is_empty()
+            || outcome::synced_ask(state, chat_id).is_some())
 }
 
 #[cfg(test)]

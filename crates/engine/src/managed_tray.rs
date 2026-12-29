@@ -247,7 +247,10 @@ fn activity(chats: &[Chat], sessions: &[Session], now: DateTime<Utc>) -> TrayAct
         match session.activity_status() {
             SessionStatus::Working => working.insert(root),
             SessionStatus::AwaitingInput => needs_you.insert(root),
-            SessionStatus::Idle | SessionStatus::Errored => false,
+            // An open dialog waits on the person after the turn too.
+            SessionStatus::Idle | SessionStatus::Errored => {
+                !session.open_dialogs.is_empty() && needs_you.insert(root)
+            }
         };
     }
     // A session waiting on you is not also counted as working.

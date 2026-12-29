@@ -165,6 +165,7 @@ fn it_shows_only_when_a_reply_is_waiting_for_one(cx: &mut TestAppContext) {
             started_at: Some(Utc::now()),
             updated_at: Utc::now(),
             running_subagents: 0,
+            open_dialogs: Vec::new(),
         }];
     });
     assert_eq!(rig.shows().1, RESTING, "the agent works");

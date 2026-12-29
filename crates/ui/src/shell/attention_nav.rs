@@ -81,6 +81,8 @@ impl Shell {
     /// Put the Needs you count on the app icon, when it changed. Runs on
     /// every state change; cheap next to the rest of that pass.
     pub(super) fn sync_dock_badge(&mut self, cx: &mut Context<Self>) {
+        // A bug's line that was put off counts again when its time is up.
+        self.schedule_need_wake(cx);
         let count = if self.settings.dock_badge_enabled {
             needs_you_order(self.state.read(cx)).len()
         } else {
@@ -167,6 +169,7 @@ mod tests {
             items: vec!["Pick a provider".into()],
             updated_at: Utc::now(),
             from: Vec::new(),
+            snoozed: Vec::new(),
         };
         // Listed, but not a bug (it left the Hive): nothing.
         state.sidebar_preferences.hive_needs = vec![needs("bug"), needs("plain")];

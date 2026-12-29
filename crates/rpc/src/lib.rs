@@ -196,6 +196,12 @@ pub mod methods {
     /// wait showed the parent the child's state, or `{op: "report", chatId, report}` for
     /// `create_chat { report }` → `{ok}`.
     pub const PARENT_WAKE: &str = "ParentWake";
+    /// A bug in the Hive asks another bug (H22, `ask_bug`): `{chatId, bug,
+    /// message, agentOrigin?}` → `{bug, chatId}` of the bug asked, `bug` in
+    /// the params being its name or its session's id. On the asker's engine,
+    /// never forwarded: it sends the message, and the answer comes back to
+    /// `chatId` as a report. An agent's token may only name its own session.
+    pub const ASK_HIVE_BUG: &str = "AskHiveBug";
     /// How the host resolved a queued command, read from this device's copy
     /// of the chat doc: `{chatId, commandId}` → `{status: pending | applied |
     /// rejected | expired | superseded | cancelled | null (not here yet),
@@ -218,6 +224,19 @@ pub mod methods {
     /// ended: true}` ends the one that is on → `{entryId, waiting}`. Appends
     /// a `waiting` part to the chat's doc; clients read it from there.
     pub const SET_CHAT_WAITING: &str = "SetChatWaiting";
+    /// An agent asks the person in a dialog (docs/design/agent-dialogs.md),
+    /// on its chat's host, from its own MCP server: `{chatId, dialog,
+    /// images?: [{name, data}]}` (base64), where each picture's `path` in
+    /// the dialog is an index into `images` → `{dialogId}`. Appends a
+    /// `dialog` part to the chat's doc and lists it on the session's row.
+    pub const OPEN_DIALOG: &str = "OpenDialog";
+    /// The agent takes back a dialog it opened, or all of them: `{chatId,
+    /// dialogId?}` → `{closed}`.
+    pub const CLOSE_DIALOG: &str = "CloseDialog";
+    /// The person answers or skips a dialog, on the chat's host: `{chatId,
+    /// dialogId, response | skip: true}`. The answer becomes their next
+    /// message. Refused once it ended, and from an agent.
+    pub const RESOLVE_DIALOG: &str = "ResolveDialog";
     /// A bug proposes another bug (docs/design/hive.md §7), on the bug's
     /// host, from its own MCP server: `{chatId, name, purpose?, species?,
     /// spaceIds?, githubRepos?}` → `{entryId}`. Appends a `hiveProposal`
@@ -239,6 +258,16 @@ pub mod methods {
     /// `{name, bytes, modifiedMs, preview}`. Refused when the file no longer
     /// reads `base` (the text the edit started from).
     pub const WRITE_HIVE_FILE: &str = "WriteHiveFile";
+    /// A bug's outcome (H20, docs/design/hive.md §10), on the bug's host:
+    /// `{chatId, action: {kind: get|propose|suggestGoal|setGoal|addTurns|
+    /// measureNow|end, …}}` (`halterio_proto::hive::OutcomeAction`) →
+    /// `{outcome}`, null for none. Outcomes ride `WatchSidebarPreferences`.
+    pub const HIVE_OUTCOME: &str = "HiveOutcome";
+    /// The person approves the command that measures a bug's outcome, on the
+    /// bug's host: `{chatId, id, command, every?, timeoutSecs?}`
+    /// (`halterio_proto::hive::ApproveOutcome`) → `{outcome}`. The host runs
+    /// exactly this `command` from then on. Never an agent's to call.
+    pub const APPROVE_HIVE_OUTCOME: &str = "ApproveHiveOutcome";
     /// Remove a chat's own worktree (O6), on the chat's host: `{chatId,
     /// force?}` → `{path, branch, branchDeleted, checkout}`. Refused for the
     /// project checkout, and without `force` while the worktree has
@@ -256,7 +285,7 @@ pub mod methods {
     /// Entity mutations against the workspace doc (feature-inventory §2 DataRpc).
     /// Params are tagged `{op: createChat|createSpace|renameSpace|deleteSpace|
     /// renameChat|setChatArchived|deleteChat|trashChat|restoreChat|purgeChat|renameDevice|removeDevice|markChatSeen|setChatSnooze|setChatNotifyLevel|
-    /// setHiveBug|removeHiveBug|setHivePullRequestNews|setHivePaused|setHivePurpose|adoptIntoCrew|releaseFromCrew|
+    /// setHiveBug|removeHiveBug|setHivePullRequestNews|setHivePaused|setHivePurpose|snoozeHiveNeed|saveHiveTemplate|removeHiveTemplate|adoptIntoCrew|releaseFromCrew|
     /// setSettleOnMerge|setChatSettleOnMerge|setSettleIdleDays|setAutoFixCi|
     /// setChatAutoFixCi|setLimitResume|
     /// setChatLimitResume|linkChatPullRequest|unlinkChatPullRequest|setMesh, …}`.

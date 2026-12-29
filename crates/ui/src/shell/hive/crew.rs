@@ -18,7 +18,7 @@ use super::*;
 pub(super) struct CrewChoice {
     pub chat_id: String,
     pub name: SharedString,
-    pub species: Species,
+    pub face: Face,
 }
 
 impl Shell {
@@ -49,7 +49,7 @@ impl Shell {
                 Some(CrewChoice {
                     chat_id: chat.id.clone(),
                     name: bug_name(chat).into(),
-                    species: bug.species,
+                    face: Face::of(bug),
                 })
             })
             .collect()
@@ -200,7 +200,7 @@ impl Shell {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.adopt_into_crew(chat.clone(), bug.clone(), cx);
                 }))
-                .child(face::face_plate(choice.species, 22.0, 2.2, None))
+                .child(choice.face.plate(22.0, 2.2, None))
                 .child(
                     div()
                         .flex_1()

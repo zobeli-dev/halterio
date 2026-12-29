@@ -402,7 +402,7 @@ impl Transcript {
                     .role(gpui::Role::MenuItem)
                     .aria_label(SharedString::from(bug.name.clone()))
                     .on_click(cx.listener(move |this, _, _, cx| this.hand_selection_to_bug(ix, cx)))
-                    .child(crate::shell::hive_face(bug.species, 18.0, 1.8, None))
+                    .child(bug.face.plate(18.0, 1.8, None))
                     .child(
                         div()
                             .flex_1()

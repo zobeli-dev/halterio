@@ -7938,6 +7938,7 @@ mod tests {
             started_at: Some(chrono::Utc::now()),
             updated_at: chrono::Utc::now(),
             running_subagents: 0,
+            open_dialogs: Vec::new(),
             last_turn_outcome: None,
             terminal_activity: None,
         }

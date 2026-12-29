@@ -11,7 +11,7 @@ import { FacePlate } from "../../hive/Face";
 export function Who({ name, bug, crewCount, host }: { name: string; bug: HiveBug; crewCount: number; host: string }) {
   return (
     <div className="ov-who">
-      <FacePlate species={bug.species} side={56} pitch={5} />
+      <FacePlate species={bug.species} hue={bug.hue} side={56} pitch={5} />
       <div className="ov-who-text">
         <div className="ov-name">{name}</div>
         {bug.purpose !== undefined ? (

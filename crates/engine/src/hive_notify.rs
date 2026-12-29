@@ -22,12 +22,17 @@
 //!   banner says more ([`HiveBanners::covers_done`]);
 //! - an item's answers (H10, `halterio_proto::hive::need_line`) aren't in
 //!   its banner, which can't carry buttons, and re-wording only them doesn't
-//!   ring again.
+//!   ring again;
+//! - a line the person put off or let go (H19) neither rings nor counts. One
+//!   whose time is up rings once; one they brought back themselves doesn't;
+//! - what the bug's outcome waits on the person for (H20) counts and rings
+//!   like a line, before the digest's, once for each thing it asks.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use halterio_proto::hive::{HiveBug, HiveNeeds};
+use chrono::{DateTime, NaiveDate, Utc};
+use halterio_proto::hive::{HiveBug, HiveNeeds, HiveOutcome, OutcomeAsk, need_key};
 
 /// How long a change waits for the lead to finish rewriting its digest.
 pub(crate) const SETTLE: Duration = Duration::from_secs(4);
@@ -73,8 +78,52 @@ impl DigestBanner {
     }
 }
 
+/// Something that needs the person: a line of the digest, or what the bug's
+/// outcome asks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Line {
+    /// What tells it from another ([`need_key`], [`ask_key`]).
+    key: String,
+    text: String,
+    /// The session that listed it, when a run did.
+    from: Option<String>,
+    /// It may ring: it isn't old news.
+    recent: bool,
+}
+
+/// One thing an outcome asks: the same words again (another value measured)
+/// aren't another one, and the same ask after an answer is.
+fn ask_key(outcome: &HiveOutcome, ask: OutcomeAsk) -> String {
+    let which = match ask {
+        OutcomeAsk::ApproveMeasure | OutcomeAsk::SetGoal => String::new(),
+        OutcomeAsk::BudgetSpent => format!("{:?}{:?}", outcome.week, outcome.budget()),
+        OutcomeAsk::Reached => format!("{:?}", outcome.target),
+        OutcomeAsk::MeasureFailing => format!("{:?}", outcome.points.last().map(|last| last.at)),
+    };
+    format!("{ASK}{}:{ask:?}:{which}", outcome.id)
+}
+
+/// How an [`ask_key`] starts: no [`need_key`] holds a line break.
+const ASK: &str = "\noutcome:";
+
+fn ask(outcome: &HiveOutcome, today: NaiveDate, wall: DateTime<Utc>) -> Option<Line> {
+    let ask = outcome.ask(today)?;
+    let since = match ask {
+        OutcomeAsk::ApproveMeasure => Some(outcome.proposed_at),
+        OutcomeAsk::SetGoal | OutcomeAsk::Reached => outcome.points.last().map(|last| last.at),
+        OutcomeAsk::BudgetSpent | OutcomeAsk::MeasureFailing => None,
+    };
+    Some(Line {
+        key: ask_key(outcome, ask),
+        text: outcome.ask_line(today)?,
+        // The bug's run proposed it; the rest its host found by itself.
+        from: (ask == OutcomeAsk::ApproveMeasure).then(|| outcome.session_id.clone()),
+        recent: since.is_none_or(|at| wall.signed_duration_since(at) < RECENT),
+    })
+}
+
 struct Pending {
-    /// The items as they were before this change.
+    /// The keys of the lines there were before this change.
     before: Vec<String>,
     due: Instant,
     /// A finished run stayed quiet for it.
@@ -86,41 +135,31 @@ struct Pending {
 #[derive(Default)]
 pub(crate) struct HiveBanners {
     seeded: bool,
-    /// Each bug's items as last seen.
-    seen: HashMap<String, Vec<String>>,
-    /// Which session listed each of a bug's items, beside `seen`.
-    froms: HashMap<String, Vec<String>>,
+    /// Each bug's lines as last seen.
+    seen: HashMap<String, Vec<Line>>,
+    /// The keys of each bug's lines that were put off when last seen.
+    hidden: HashMap<String, HashSet<String>>,
+    /// What outcomes asked already, though it may have left since.
+    asked: HashSet<String>,
+    /// When the next line that was put off comes back.
+    returns: Option<Instant>,
     pending: HashMap<String, Pending>,
     /// When a digest last rang, under each session whose run wrote it.
     rang: HashMap<String, Instant>,
 }
 
-/// Items compare by their words, not their case or spacing, nor the answers
-/// they offer (H10): offering other answers isn't a new need.
-fn key(item: &str) -> String {
-    halterio_proto::hive::need_line(item)
-        .text
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
-}
-
-fn new_items(now: &[String], before: &[String]) -> Vec<String> {
-    let before: Vec<String> = before.iter().map(|item| key(item)).collect();
+/// The lines of `now` that aren't in `before`.
+fn new_lines<'a>(now: &'a [Line], before: &[String]) -> Vec<&'a Line> {
     now.iter()
-        .filter(|item| !before.contains(&key(item)))
-        .cloned()
+        .filter(|line| !before.contains(&line.key))
         .collect()
 }
 
-/// The sessions that listed the items of `now` that aren't in `before`, each
-/// once, in the items' order. `from` is beside `now`.
-fn writers(now: &[String], from: &[String], before: &[String]) -> Vec<String> {
-    let before: Vec<String> = before.iter().map(|item| key(item)).collect();
+/// The sessions that listed `lines`, each once, in the lines' order.
+fn writers(lines: &[&Line]) -> Vec<String> {
     let mut writers: Vec<String> = Vec::new();
-    for (item, by) in now.iter().zip(from) {
-        if !before.contains(&key(item)) && !writers.contains(by) {
+    for by in lines.iter().filter_map(|line| line.from.as_ref()) {
+        if !writers.contains(by) {
             writers.push(by.clone());
         }
     }
@@ -128,43 +167,120 @@ fn writers(now: &[String], from: &[String], before: &[String]) -> Vec<String> {
 }
 
 impl HiveBanners {
-    /// Take in what the bugs' digests say now. Returns when the next banner
-    /// is due, if one may be.
-    pub fn observe(
+    /// The digest's lines that ask for the person now; the keys of the ones
+    /// put off go to `hidden`.
+    fn digest_lines(
+        &self,
+        needs: &HiveNeeds,
+        hidden: &mut HashSet<String>,
+        wall: DateTime<Utc>,
+    ) -> Vec<Line> {
+        let now_ms = wall.timestamp_millis();
+        let was_hidden = self.hidden.get(&needs.session_id);
+        let listed = wall.signed_duration_since(needs.updated_at) < RECENT;
+        let mut lines = Vec::new();
+        for (ix, item) in needs.items.iter().enumerate() {
+            let key = need_key(item);
+            if needs.is_hidden(item, now_ms) {
+                hidden.insert(key);
+                continue;
+            }
+            let hidden_before = was_hidden.is_some_and(|hidden| hidden.contains(&key));
+            let back_at = needs
+                .snoozed
+                .iter()
+                .find(|snooze| snooze.item == key)
+                .and_then(|snooze| snooze.until_ms);
+            let recent = match back_at {
+                // Its time is up: news however old the list is, and however
+                // late this computer woke, when it was seen waiting here.
+                Some(at) => hidden_before || now_ms - at < RECENT.num_milliseconds(),
+                // The person brought it back themselves.
+                None => listed && !hidden_before,
+            };
+            lines.push(Line {
+                key,
+                text: item.clone(),
+                from: Some(halterio_proto::hive::need_from(needs, ix).to_owned()),
+                recent,
+            });
+        }
+        lines
+    }
+
+    /// Take in what the bugs' digests and outcomes say now. Returns when to
+    /// look again: a banner is due, or a line that was put off comes back.
+    pub fn observe_all(
         &mut self,
         needs: &[HiveNeeds],
+        outcomes: &[HiveOutcome],
         bugs: &[HiveBug],
         now: Instant,
-        wall: chrono::DateTime<chrono::Utc>,
+        wall: DateTime<Utc>,
+        today: NaiveDate,
     ) -> Option<Instant> {
-        let current: HashMap<String, (Vec<String>, bool)> = needs
+        let mut hidden: HashMap<String, HashSet<String>> = HashMap::new();
+        let mut current: HashMap<String, Vec<Line>> = HashMap::new();
+        for bug in bugs {
+            let id = &bug.session_id;
+            let mut lines: Vec<Line> = outcomes
+                .iter()
+                .find(|outcome| outcome.session_id == *id)
+                .and_then(|outcome| ask(outcome, today, wall))
+                .into_iter()
+                .collect();
+            if let Some(needs) = needs.iter().find(|needs| needs.session_id == *id) {
+                let put_off = hidden.entry(id.clone()).or_default();
+                lines.extend(self.digest_lines(needs, put_off, wall));
+            }
+            if !lines.is_empty() {
+                current.insert(id.clone(), lines);
+            }
+        }
+        let now_ms = wall.timestamp_millis();
+        self.returns = needs
             .iter()
-            .filter(|needs| halterio_proto::hive::bug(bugs, &needs.session_id).is_some())
-            .map(|needs| {
-                let recent = wall.signed_duration_since(needs.updated_at) < RECENT;
-                (needs.session_id.clone(), (needs.items.clone(), recent))
-            })
-            .collect();
-        self.froms = needs
-            .iter()
-            .filter(|needs| current.contains_key(&needs.session_id))
-            .map(|needs| {
-                let from = (0..needs.items.len())
-                    .map(|ix| halterio_proto::hive::need_from(needs, ix).to_owned())
-                    .collect();
-                (needs.session_id.clone(), from)
-            })
-            .collect();
+            .filter(|needs| hidden.contains_key(&needs.session_id))
+            .filter_map(|needs| needs.next_return(now_ms))
+            .min()
+            .and_then(|at| now.checked_add(Duration::from_millis((at - now_ms).unsigned_abs())));
+        self.hidden = hidden;
         if !self.seeded {
             self.seeded = true;
+            self.asked = asks_of(current.values().flatten());
         } else {
-            for (chat_id, (items, recent)) in &current {
-                let before = self.seen.get(chat_id).cloned().unwrap_or_default();
-                if !*recent || new_items(items, &before).is_empty() {
+            for (chat_id, lines) in &current {
+                // What may not ring counts as there before.
+                let old: Vec<String> = lines
+                    .iter()
+                    .filter(|line| !line.recent || self.asked.contains(&line.key))
+                    .map(|line| line.key.clone())
+                    .collect();
+                if let Some(pending) = self.pending.get_mut(chat_id) {
+                    let seen = self.seen.get(chat_id).map_or(&[][..], Vec::as_slice);
+                    // Except what is waiting to ring already: a list that
+                    // grows old in those seconds is still this change.
+                    pending.before.extend(
+                        old.iter()
+                            .filter(|key| !seen.iter().any(|line| line.key == **key))
+                            .cloned(),
+                    );
+                }
+                self.asked
+                    .extend(old.iter().filter(|key| key.starts_with(ASK)).cloned());
+                let mut before = old;
+                before.extend(
+                    self.seen
+                        .get(chat_id)
+                        .into_iter()
+                        .flatten()
+                        .map(|line| line.key.clone()),
+                );
+                let new = new_lines(lines, &before);
+                if new.is_empty() {
                     continue;
                 }
-                let from = self.froms.get(chat_id).map_or(&[][..], Vec::as_slice);
-                let by = writers(items, from, &before);
+                let by = writers(&new);
                 let pending = self.pending.entry(chat_id.clone()).or_insert(Pending {
                     before,
                     due: now,
@@ -179,16 +295,17 @@ impl HiveBanners {
                 }
             }
         }
-        self.seen = current
-            .into_iter()
-            .map(|(chat_id, (items, _))| (chat_id, items))
-            .collect();
+        self.seen = current;
         self.next_due()
     }
 
-    /// When the next banner is due.
+    /// When the next banner is due, or a line that was put off comes back.
     pub fn next_due(&self) -> Option<Instant> {
-        self.pending.values().map(|pending| pending.due).min()
+        self.pending
+            .values()
+            .map(|pending| pending.due)
+            .chain(self.returns)
+            .min()
     }
 
     /// The banners due at `now`: each bug whose digest still lists something
@@ -205,19 +322,18 @@ impl HiveBanners {
             let Some(pending) = self.pending.remove(&chat_id) else {
                 continue;
             };
-            let items = self.seen.get(&chat_id).cloned().unwrap_or_default();
-            let new = new_items(&items, &pending.before);
+            let lines = self.seen.get(&chat_id).map_or(&[][..], Vec::as_slice);
+            let new = new_lines(lines, &pending.before);
             if new.is_empty() {
                 continue;
             }
-            let from = self.froms.get(&chat_id).map_or(&[][..], Vec::as_slice);
-            let from = writers(&items, from, &pending.before);
+            self.asked.extend(asks_of(new.iter().copied()));
             banners.push(DigestBanner {
                 chat_id,
-                count: items.len(),
-                new,
+                count: lines.len(),
+                from: writers(&new),
+                new: new.into_iter().map(|line| line.text.clone()).collect(),
                 run_done: pending.run_done,
-                from,
             });
         }
         banners.sort_by(|a, b| a.chat_id.cmp(&b.chat_id));
@@ -252,10 +368,114 @@ impl HiveBanners {
     }
 }
 
+/// The keys of `lines` that outcomes ask.
+fn asks_of<'a>(lines: impl Iterator<Item = &'a Line>) -> HashSet<String> {
+    lines
+        .filter(|line| line.key.starts_with(ASK))
+        .map(|line| line.key.clone())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use halterio_proto::hive::Species;
+    use halterio_proto::hive::{NeedSnooze, OutcomeProposal, OutcomeStatus, Species};
+
+    impl HiveBanners {
+        /// Bugs without outcomes.
+        fn observe(
+            &mut self,
+            needs: &[HiveNeeds],
+            bugs: &[HiveBug],
+            now: Instant,
+            wall: DateTime<Utc>,
+        ) -> Option<Instant> {
+            self.observe_all(needs, &[], bugs, now, wall, wall.date_naive())
+        }
+    }
+
+    #[test]
+    fn a_line_put_off_stays_quiet_and_rings_once_when_it_comes_back() {
+        let wall = Utc::now();
+        let t0 = Instant::now();
+        let bugs = [bug("b1")];
+        let mut banners = HiveBanners::default();
+        // The list is from this morning: only the return is news.
+        let mut listed = needs("b1", &["Merge #4", "Name it"], wall - chrono::Duration::hours(5));
+        banners.observe(&[listed.clone()], &bugs, t0, wall);
+        let hour = chrono::Duration::hours(1);
+        listed.snoozed = vec![
+            NeedSnooze { item: need_key("Merge #4"), until_ms: Some((wall + hour).timestamp_millis()) },
+            NeedSnooze { item: need_key("Name it"), until_ms: None },
+        ];
+        let back = banners.observe(&[listed.clone()], &bugs, t0, wall).unwrap();
+        assert!(back > t0 + Duration::from_secs(3500), "it looks again when the line is back");
+        assert!(banners.due(t0 + SETTLE).is_empty());
+
+        // The computer slept past it: late, and still once.
+        let later = wall + hour + chrono::Duration::minutes(40);
+        let t1 = t0 + Duration::from_secs(100 * 60);
+        let due = banners.observe(&[listed.clone()], &bugs, t1, later).unwrap();
+        let rung = banners.due(due);
+        assert_eq!(rung.len(), 1);
+        assert_eq!((rung[0].count, rung[0].body().as_str()), (1, "Merge #4"));
+        assert_eq!(banners.observe(&[listed.clone()], &bugs, due, later), None);
+        assert!(banners.due(due + SETTLE).is_empty(), "once");
+
+        // Brought back by the person: they know.
+        listed.snoozed.clear();
+        listed.updated_at = later;
+        assert_eq!(banners.observe(&[listed], &bugs, due, later), None);
+    }
+
+    #[test]
+    fn what_an_outcome_asks_rings_once_each() {
+        let wall = Utc::now();
+        let today = wall.date_naive();
+        let t0 = Instant::now();
+        let bugs = [bug("b1")];
+        let proposal: OutcomeProposal = serde_json::from_value(serde_json::json!({
+            "title": "Flaky failures", "better": "lower", "command": "echo 8",
+        }))
+        .unwrap();
+        let mut outcome = proposal.into_outcome("b1", "o1".into(), wall);
+        let mut banners = HiveBanners::default();
+        banners.observe(&[needs("b1", &["Old"], wall)], &bugs, t0, wall);
+        let mut look = |outcome: &HiveOutcome, at: Instant| {
+            let all = [outcome.clone()];
+            let list = [needs("b1", &["Old"], wall)];
+            banners
+                .observe_all(&list, &all, &bugs, at, wall, today)
+                .map(|due| banners.due(due))
+                .unwrap_or_default()
+        };
+        let rung = look(&outcome, t0);
+        assert_eq!(rung.len(), 1);
+        assert_eq!(rung[0].count, 2, "it counts with the digest's lines");
+        assert!(rung[0].body().starts_with("Track “Flaky failures”?"));
+        assert_eq!(rung[0].from, ["b1"]);
+        // Measured, twice: one ask, whatever the value.
+        outcome.status = OutcomeStatus::Tracking;
+        assert!(look(&outcome, t0).is_empty());
+        outcome.record(8.0, wall);
+        let rung = look(&outcome, t0);
+        assert_eq!(rung.len(), 1);
+        assert!(rung[0].from.is_empty(), "no run wrote it, so none is covered");
+        outcome.record(7.0, wall);
+        assert!(look(&outcome, t0).is_empty());
+        // Failing, then measured again: the goal was asked for already.
+        outcome.failures = 3;
+        assert_eq!(look(&outcome, t0).len(), 1);
+        outcome.failures = 0;
+        assert!(look(&outcome, t0).is_empty());
+
+        // There when the engine starts: quiet, and later too.
+        let mut fresh = HiveBanners::default();
+        let all = [outcome.clone()];
+        fresh.observe_all(&[], &all, &bugs, t0, wall, today);
+        assert_eq!(fresh.observe_all(&[], &[], &bugs, t0, wall, today), None);
+        assert_eq!(fresh.observe_all(&[], &all, &bugs, t0, wall, today), None);
+    }
 
     fn bug(id: &str) -> HiveBug {
         HiveBug {
@@ -269,6 +489,8 @@ mod tests {
             held: 0,
             purpose: None,
             tidy_notes: false,
+            hue: None,
+            template: None,
         }
     }
 
@@ -278,6 +500,7 @@ mod tests {
             items: items.iter().map(|item| (*item).to_owned()).collect(),
             updated_at: at,
             from: Vec::new(),
+            snoozed: Vec::new(),
         }
     }
 

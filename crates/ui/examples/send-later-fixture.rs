@@ -78,6 +78,7 @@ fn session(device: &str) -> Session {
         started_at: Some(now - TimeDelta::seconds(40)),
         updated_at: now,
         running_subagents: 0,
+        open_dialogs: Vec::new(),
     }
 }
 

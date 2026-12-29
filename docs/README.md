@@ -15,6 +15,7 @@
 | [design/mesh.md](design/mesh.md) | Mesh: one agent runs work on the user's other machines |
 | [design/hive.md](design/hive.md) | the Hive: long-lived lead sessions with a bug for a face, and their crews |
 | [design/hive-from-orca-bots.md](design/hive-from-orca-bots.md) | review of Orca's bots and what the Hive could take from them: proposed steps H6–H17 (nothing decided) |
+| [design/agent-dialogs.md](design/agent-dialogs.md) | dialogs an agent makes to ask the person: text, pictures, choices, fields, approvals |
 | [design/automations.md](design/automations.md) | Automations: triggers, missed runs, approval, the inbox, security |
 | [design/file-chips.md](design/file-chips.md) | file links and paths in chat as chips |
 | [design/design-canvas.md](design/design-canvas.md) | the Design surface: HTML designs written by agents, comments on elements, tweak sliders, design MCP tools |

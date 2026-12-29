@@ -1,0 +1,193 @@
+/* The Hive page: what needs you, then the bugs in one, two or three columns by the room the
+   page has (a docked sidebar takes some), not the window's. */
+
+.hp {
+  max-width: 1080px;
+  container-type: inline-size;
+}
+.hp-top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.hp-top .page-title {
+  flex: 1;
+}
+.hp-needs {
+  margin-top: 20px;
+}
+.hp-list {
+  padding: 6px;
+}
+.hp-list .ov-quiet {
+  padding: 8px;
+}
+.hp-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+@container (min-width: 560px) {
+  .hp-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* Room beside the words: the buttons stand at the line's end. */
+  .hp-list .ny-row {
+    align-items: center;
+  }
+}
+@container (min-width: 900px) {
+  .hp-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+/* The whole card opens the bug (its name's button covers it); what else can be pressed stands over that. */
+.hp-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  transition: background-color var(--dur-hover) var(--ease-tailwind);
+}
+.hp-card:hover {
+  background: var(--ink-05);
+}
+.hp-over {
+  z-index: 1;
+}
+.hp-head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.hp-who {
+  flex: 1;
+  min-width: 0;
+}
+.hp-name {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--text-13);
+  font-weight: 600;
+  line-height: 18px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hp-name::after {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-card);
+  content: "";
+}
+.hp-name:focus-visible {
+  outline: none;
+}
+.hp-name:focus-visible::after {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.hp-line {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  line-height: 17px;
+}
+.hp-more {
+  position: relative;
+  margin-right: 0;
+}
+.hp-crew {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hp-crew-row {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  min-height: 26px;
+  padding: 0 6px;
+  border-radius: var(--radius-chip);
+  font-size: var(--text-12);
+  text-align: left;
+}
+.hp-crew-row:hover {
+  background: var(--hover);
+}
+.hp-crew-row.sb-status-idle .hp-crew-word {
+  color: var(--text-subline);
+}
+.hp-crew-title {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+}
+.hp-crew-word {
+  flex: none;
+}
+.hp-rest {
+  padding: 0 6px;
+  color: var(--text-subline);
+  font-size: var(--text-12);
+}
+.hp-outcome {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 6px 0;
+  border-top: 1px solid var(--hairline-06);
+}
+.hp-outcome-title {
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.hp-outcome-line {
+  color: var(--text);
+  font-size: var(--text-13);
+  overflow-wrap: anywhere;
+}
+@media (pointer: coarse) {
+  .hp-crew-row {
+    min-height: 44px;
+  }
+  .hp-more {
+    width: 44px;
+    height: 44px;
+  }
+}
+/* With room, a line's buttons stand at its end, so the list stays short. */
+@container (min-width: 700px) {
+  .hp-list .ny-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 16px;
+    align-items: center;
+  }
+  .hp-list .ny-body > * {
+    grid-column: 1;
+    justify-self: start;
+  }
+  .hp-list .ny-body > .ny-buttons {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+    justify-content: flex-end;
+    justify-self: end;
+    max-width: 440px;
+    margin-top: 0;
+  }
+}

@@ -168,6 +168,15 @@ struct DocPartJson {
     /// prose.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hive_proposal: Option<serde_json::Value>,
+    /// An agent's dialog (`kind: "dialog"`, additive,
+    /// docs/design/agent-dialogs.md) as json. Its `text` says where to answer
+    /// it, for old readers' unknown-kind fallback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dialog: Option<serde_json::Value>,
+    /// How a dialog ended (`kind: "dialogDone"`): `{dialogId, outcome,
+    /// response?}` as json.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dialog_done: Option<serde_json::Value>,
     /// Tool output summary (additive — absent on old rows and old writers;
     /// pre-strip writers stored up to 4KB of capped output here).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -382,7 +391,38 @@ fn to_doc_part(part: &MessagePart) -> Result<DocPartJson, DocError> {
                 .transpose()?,
             ..Default::default()
         },
+        MessagePart::Dialog { id, dialog } => DocPartJson {
+            id: id.clone(),
+            kind: crate::dialog::KIND.into(),
+            text: Some(dialog.fallback_text()),
+            dialog: Some(serde_json::to_value(dialog)?),
+            ..Default::default()
+        },
+        MessagePart::DialogDone {
+            id,
+            dialog_id,
+            outcome,
+            response,
+        } => DocPartJson {
+            id: id.clone(),
+            kind: crate::dialog::DONE_KIND.into(),
+            dialog_done: Some(serde_json::to_value(DialogDoneJson {
+                dialog_id: dialog_id.clone(),
+                outcome: outcome.as_str().into(),
+                response: response.clone(),
+            })?),
+            ..Default::default()
+        },
     })
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DialogDoneJson {
+    dialog_id: String,
+    outcome: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    response: Option<Box<halterio_proto::dialogs::Response>>,
 }
 
 /// The `text` an old build's unknown-kind fallback would show for `part`.
@@ -527,6 +567,41 @@ fn from_doc_part(p: DocPartJson) -> MessagePart {
                 text: String::new(),
             },
         },
+        // One this build can't read degrades like an unknown kind.
+        crate::dialog::KIND => match p
+            .dialog
+            .and_then(|raw| serde_json::from_value::<halterio_proto::dialogs::Dialog>(raw).ok())
+            .and_then(halterio_proto::dialogs::Dialog::clipped)
+        {
+            Some(dialog) => MessagePart::Dialog {
+                id: p.id,
+                dialog: Box::new(dialog),
+            },
+            None => MessagePart::Text {
+                id: p.id,
+                text: p.text.unwrap_or_default(),
+            },
+        },
+        crate::dialog::DONE_KIND => {
+            let done = p
+                .dialog_done
+                .and_then(|raw| serde_json::from_value::<DialogDoneJson>(raw).ok());
+            let outcome = done.as_ref().and_then(|done| {
+                halterio_proto::dialogs::DialogOutcome::parse(&done.outcome)
+            });
+            match (done, outcome) {
+                (Some(done), Some(outcome)) => MessagePart::DialogDone {
+                    id: p.id,
+                    dialog_id: done.dialog_id,
+                    outcome,
+                    response: done.response,
+                },
+                _ => MessagePart::Text {
+                    id: p.id,
+                    text: String::new(),
+                },
+            }
+        }
         _ => MessagePart::Text {
             id: p.id,
             text: p.text.unwrap_or_default(),
@@ -1430,6 +1505,12 @@ fn push_part(parts: &LoroList, part: &MessagePart) -> Result<(), DocError> {
     }
     if let Some(proposal) = &doc_part.hive_proposal {
         map.insert("hiveProposal", loro_value_from_json(proposal))?;
+    }
+    if let Some(dialog) = &doc_part.dialog {
+        map.insert("dialog", loro_value_from_json(dialog))?;
+    }
+    if let Some(done) = &doc_part.dialog_done {
+        map.insert("dialogDone", loro_value_from_json(done))?;
     }
     if let Some(output) = &doc_part.output {
         map.insert("output", output.as_str())?;

@@ -410,6 +410,7 @@ mod tests {
             started_at: None,
             updated_at: Utc::now(),
             running_subagents: 0,
+            open_dialogs: Vec::new(),
             last_completed_turn: None,
             last_turn_outcome: None,
             terminal_activity: None,

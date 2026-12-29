@@ -2,13 +2,14 @@
 //! is for, lines for its `RULES.md` and `CREW.md`, and at most one timer,
 //! which its host proposes paused the first time it makes the bug's home.
 //!
-//! Data, so every client offers the same five: the web app mirrors this
+//! Data, so every client offers the same ones: the web app mirrors this
 //! table and checks itself against `templates.golden.json`, which a test here
 //! writes. A template never picks the face. Every template's first rule is
 //! [`REPORT_FIRST`].
 
 use serde::Serialize;
 
+use super::own_templates::OwnTemplate;
 use super::{KICKOFF_MARK, clean_purpose};
 use crate::HarnessId;
 use crate::automations::{
@@ -52,9 +53,15 @@ pub struct BugTemplate {
     pub crew: &'static [&'static str],
     /// At most one.
     pub timers: &'static [TemplateTimer],
+    /// What a bug like this would tell you, so a person choosing one sees
+    /// what they get (H18). An example, never a claim about their projects.
+    pub example: &'static str,
+    /// First jobs the new bug's first message offers as buttons (H18). A
+    /// tap sends the line as it is, as the person's own message.
+    pub starters: &'static [&'static str],
 }
 
-pub const TEMPLATES: [BugTemplate; 5] = [
+pub const TEMPLATES: [BugTemplate; 9] = [
     BugTemplate {
         id: "bug-investigation",
         name: "Bug investigation",
@@ -72,6 +79,11 @@ pub const TEMPLATES: [BugTemplate; 5] = [
             "Report the steps to reproduce, the cause and the fix you propose, in that order.",
         ],
         timers: &[],
+        example: "Found it: the cart total is read before the coupon is saved (cart.ts, line 88). I can reproduce it every time. The fix is two lines; shall I have it written?",
+        starters: &[
+            "Look through the open issues and pick the three worth investigating first.",
+            "Investigate the newest bug report and tell me the cause.",
+        ],
     },
     BugTemplate {
         id: "pull-request-review",
@@ -96,6 +108,11 @@ pub const TEMPLATES: [BugTemplate; 5] = [
             days: &[],
             prompt: "Look for open pull requests in your projects that wait on the person’s review (gh pr list --search \"review-requested:@me\") and that you haven’t reviewed since their last push. Start a crew session for each, at most three at once. If there are none, say so in one line.",
         }],
+        example: "#418 is safe to merge once one thing changes: a refund over the order total goes through. I drafted the comment with the line.",
+        starters: &[
+            "Review the pull requests waiting on me.",
+            "Propose an outcome: how long pull requests wait for their first review.",
+        ],
     },
     BugTemplate {
         id: "ci-failures",
@@ -120,6 +137,11 @@ pub const TEMPLATES: [BugTemplate; 5] = [
             days: &[],
             prompt: "Look at the latest runs on each project’s default branch and on the person’s open pull requests (gh run list, gh pr checks). For each failure that is new since your last look, start a crew session to find the cause. If everything passes, say so in one line.",
         }],
+        example: "The Safari job failed twice this week on the same test. It is flaky, not your change: it depends on the time zone. A fix is ready to look at.",
+        starters: &[
+            "Look at this week’s failed checks and tell me which are flaky.",
+            "Propose an outcome: fewer flaky failures a week, and how you’d measure it.",
+        ],
     },
     BugTemplate {
         id: "release-notes",
@@ -144,6 +166,10 @@ pub const TEMPLATES: [BugTemplate; 5] = [
             days: &[Weekday::Fri],
             prompt: "Draft the notes for everything merged since the last release tag, or bring your draft up to date. Save it as a report and put one line under New in your digest. If nothing merged, say so in one line.",
         }],
+        example: "Draft for 2.4 is ready: 6 new things, 9 fixes. I left out 14 changes nobody would notice, listed at the end.",
+        starters: &[
+            "Draft the notes for everything merged since the last release.",
+        ],
     },
     BugTemplate {
         id: "morning-summary",
@@ -167,6 +193,123 @@ pub const TEMPLATES: [BugTemplate; 5] = [
             days: &[],
             prompt: "Write this morning’s summary: what merged and what broke since your last one, open pull requests waiting on the person, and anything stuck in your crew. Put what needs the person in your digest.",
         }],
+        example: "Two pull requests merged, nothing broke. One thing waits on you: the VAT question on #418, since yesterday noon.",
+        starters: &[
+            "Write today’s summary now, so I can see what it looks like.",
+        ],
+    },
+    BugTemplate {
+        id: "qa-tester",
+        name: "QA tester",
+        description: "Uses the app the way a person would and says what broke.",
+        purpose: "I try the person’s app the way its users would, on each pull request I’m given, and report what breaks and how to see it.",
+        rules: &[
+            REPORT_FIRST,
+            "Test the change and what sits next to it, in a real run of the app, not only by reading the code.",
+            "Say what you tried, on which commit, and what you couldn’t try.",
+            "Never report a problem you didn’t see happen; say how to see it, step by step.",
+            "Use test accounts and test data only. Never a real customer’s, and never a real payment.",
+        ],
+        crew: &[
+            "Start the app from your own worktree and use it: click, type, resize, go back, submit twice.",
+            "Keep a screenshot of each problem in your worktree, and name the file in your report.",
+            "Report what broke first with its steps, then what works, then what you didn’t get to.",
+        ],
+        timers: &[TemplateTimer {
+            name: "Pull requests to try",
+            preset: SchedulePreset::Weekdays,
+            time: "11:00",
+            days: &[],
+            prompt: "Look for open pull requests in your projects that change what a user sees and that you haven’t tried since their last push. Start a crew session for each, at most two at once. If there are none, say so in one line.",
+        }],
+        example: "#418: checkout works in a phone-size window. Pressing Pay twice charges twice; the steps and a screenshot are in the report.",
+        starters: &[
+            "Try the newest open pull request and tell me what breaks.",
+            "Go through the app’s main flow as a new user and list what is confusing or broken.",
+        ],
+    },
+    BugTemplate {
+        id: "metric-optimizer",
+        name: "Metric optimizer",
+        description: "Moves one number, one small change at a time, and keeps what helps.",
+        purpose: "I move one number the person cares about: measure it, try one small change at a time and keep only what helps.",
+        rules: &[
+            REPORT_FIRST,
+            "Agree on one number first: propose an outcome, and start no work until the person set its goal.",
+            "One change at a time, measured before and after the same way. Say how much the number varies on its own.",
+            "Keep a change only when it helps by more than that. Write down what didn’t help, so nobody tries it twice.",
+            "Never change how the number is measured to make it look better.",
+        ],
+        crew: &[
+            "Make one change in your own worktree and measure before and after, more than once.",
+            "Never remove a test, a check or a feature to move the number.",
+            "Report the change, both measurements and what else it could affect.",
+        ],
+        timers: &[],
+        example: "The first page went from 310 KB to 268 KB by loading the editor only when it opens. Two other ideas made no difference; I noted them.",
+        starters: &[
+            "Suggest three numbers in this project worth improving, and how you’d measure each.",
+            "Propose an outcome: a shorter test run, and how you’d measure it.",
+        ],
+    },
+    BugTemplate {
+        id: "pull-request-shepherd",
+        name: "Pull request shepherd",
+        description: "Takes open pull requests the last steps to a merge.",
+        purpose: "I take the person’s open pull requests the last steps: conflicts, failing checks and answered comments, until each is ready to merge.",
+        rules: &[
+            REPORT_FIRST,
+            "Never merge, and never push to a pull request’s branch, until the person says so for that one.",
+            "Fix only what stands between it and a merge. Anything larger goes to the person as a question.",
+            "Never answer a reviewer in the person’s name: draft the reply and show it.",
+            "Leave another person’s pull request alone unless the person asks.",
+        ],
+        crew: &[
+            "Work on a copy of the pull request’s branch in your own worktree.",
+            "Say which side you kept in each conflict and why.",
+            "Report what still stands between the pull request and a merge, the smallest first.",
+        ],
+        timers: &[TemplateTimer {
+            name: "Pull requests to move along",
+            preset: SchedulePreset::Weekdays,
+            time: "09:30",
+            days: &[],
+            prompt: "Look at the person’s open pull requests (gh pr list --author \"@me\"). For each that is stuck, say on what: a conflict, a failing check, a comment without an answer, no review. Put what needs the person in your digest. If all are moving, say so in one line.",
+        }],
+        example: "#412 is approved and green, and conflicts with main in one file. I have the resolution ready. Push it?",
+        starters: &[
+            "Look at my open pull requests and tell me what each one is stuck on.",
+        ],
+    },
+    BugTemplate {
+        id: "code-reaper",
+        name: "Code reaper",
+        description: "Finds code nothing uses and removes it, a little at a time.",
+        purpose: "I find code, dependencies and flags nothing uses any more, prove it, and propose removing them a little at a time.",
+        rules: &[
+            REPORT_FIRST,
+            "Prove nothing uses it before proposing to remove it: callers, configuration, scripts, tests and names built at run time.",
+            "Small removals, each on its own, so one can be undone without the others.",
+            "Never touch a public API, stored data or a migration without asking.",
+            "When you aren’t sure, say what would settle it instead of removing it.",
+        ],
+        crew: &[
+            "Remove one thing in your own worktree, then build and run the whole test suite.",
+            "Change nothing else while you are there.",
+            "Report what went, how you know nothing uses it, and how many lines it was.",
+        ],
+        timers: &[TemplateTimer {
+            name: "Unused code",
+            preset: SchedulePreset::Weekly,
+            time: "14:00",
+            days: &[Weekday::Wed],
+            prompt: "Look for code, dependencies and flags nothing uses in your projects. Bring at most three, each with how you know. Start no removal until the person picks one. If you find none, say so in one line.",
+        }],
+        example: "The old export dialog has had no way in since March: 640 lines and one dependency. Everything builds and passes without it.",
+        starters: &[
+            "Find the three largest pieces of code nothing uses, and how you know.",
+            "Propose an outcome: fewer unused dependencies, and how you’d count them.",
+        ],
     },
 ];
 
@@ -190,11 +333,11 @@ fn shown_name(name: &str) -> &str {
     if name.is_empty() { "this bug" } else { name }
 }
 
-fn file(heading: String, lines: &[&str]) -> String {
+fn file(heading: String, lines: &[impl AsRef<str>]) -> String {
     let mut text = heading;
     for line in lines {
         text.push_str("- ");
-        text.push_str(line);
+        text.push_str(line.as_ref());
         text.push('\n');
     }
     text
@@ -208,6 +351,15 @@ pub fn rules_file(name: &str, t: &BugTemplate) -> String {
 /// A new bug's `CREW.md` from `t`: the plain file's heading, then the rules.
 pub fn crew_file(name: &str, t: &BugTemplate) -> String {
     file(format!("# Rules for {}’s crew\n", shown_name(name)), t.crew)
+}
+
+/// [`rules_file`] and [`crew_file`] from a template of the person's own.
+pub fn own_rules_file(name: &str, t: &OwnTemplate) -> String {
+    file(format!("# Rules for {}\n", shown_name(name)), &t.rules)
+}
+
+pub fn own_crew_file(name: &str, t: &OwnTemplate) -> String {
+    file(format!("# Rules for {}’s crew\n", shown_name(name)), &t.crew)
 }
 
 /// When `timer` runs, as the automations page says it: "Weekdays at 10:00",
@@ -320,6 +472,49 @@ thing: what to start on first. Start nothing yet, and don’t mention this messa
     )
 }
 
+/// [`kickoff_prompt`] for a template of the person's own: it says what the
+/// bug is for when the person or the template did, and asks otherwise. The
+/// rules are the person's, so nothing is said about them but where they are.
+pub fn own_kickoff_prompt(name: &str, t: &OwnTemplate, purpose: Option<&str>) -> String {
+    let purpose = purpose
+        .and_then(clean_purpose)
+        .or_else(|| t.purpose().map(str::to_owned));
+    let lines = |lines: &[String]| {
+        if lines.is_empty() {
+            return "- (none yet)\n".to_owned();
+        }
+        lines
+            .iter()
+            .map(|line| format!("- {line}\n"))
+            .collect::<String>()
+    };
+    let (what, ask) = match &purpose {
+        Some(purpose) => (
+            format!("You are for this: {purpose}\n\n"),
+            "who you are and what you are for, and that the person steers. Then ask one thing: \
+what to start on first",
+        ),
+        None => (
+            String::new(),
+            "who you are, and that the person steers. Then ask two things: what you are for (which \
+project or area of work), and what to start on first",
+        ),
+    };
+    format!(
+        "{KICKOFF_MARK}, {name}, a lead in the Hive, from the person’s “{template}” template. \
+Nobody typed this.]\n\n\
+{what}\
+Halterio put your rules in RULES.md and your crew’s in CREW.md (the Halterio `hive_file` tool \
+reads them). If either lacks any of these, save them there before anything else.\n\
+Your rules:\n{rules}\
+Your crew’s rules:\n{crew}\n\
+Say hello in two or three sentences: {ask}. Start nothing yet, and don’t mention this message.",
+        template = t.name,
+        rules = lines(&t.rules),
+        crew = lines(&t.crew),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{CREW_RULES_MAX, NEED_CHARS, crew_rules, is_kickoff};
@@ -327,7 +522,7 @@ mod tests {
     use crate::automations::ActionKind;
 
     #[test]
-    fn five_templates_each_report_first() {
+    fn every_template_reports_first() {
         let ids: Vec<&str> = TEMPLATES.iter().map(|t| t.id).collect();
         assert_eq!(
             ids,
@@ -336,7 +531,11 @@ mod tests {
                 "pull-request-review",
                 "ci-failures",
                 "release-notes",
-                "morning-summary"
+                "morning-summary",
+                "qa-tester",
+                "metric-optimizer",
+                "pull-request-shepherd",
+                "code-reaper",
             ]
         );
         for t in &TEMPLATES {
@@ -358,6 +557,14 @@ mod tests {
             assert!(!rules.contains("didn't fit"), "{}", t.id);
             for line in t.rules.iter().chain(t.crew) {
                 assert!(rules.contains(line), "{line}");
+            }
+            // An example is two or three sentences; a starter is sent as the
+            // person's own message, so it reads as one.
+            assert!((40..=200).contains(&t.example.chars().count()), "{}", t.id);
+            assert!((1..=3).contains(&t.starters.len()), "{}", t.id);
+            for starter in t.starters {
+                assert!(starter.chars().count() <= 100, "{starter}");
+                assert!(starter.ends_with('.') && !starter.contains('\n'), "{starter}");
             }
             for timer in t.timers {
                 assert!(matches!(

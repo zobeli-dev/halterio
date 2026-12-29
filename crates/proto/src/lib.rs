@@ -25,6 +25,8 @@ pub mod commit_checkout;
 pub mod connectors;
 pub mod debug_mode;
 pub mod device_paths;
+// Dialogs an agent makes to ask the person something.
+pub mod dialogs;
 pub mod entities;
 pub mod file_mentions;
 pub mod goals;
