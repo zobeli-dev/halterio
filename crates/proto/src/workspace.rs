@@ -265,7 +265,8 @@ mod tests {
                     "transcribe-audio-v1",
                     "voice-client-media-v1",
                     "signed-rows-v2",
-                    "chat-programs-v1"
+                    "chat-programs-v1",
+                    "host-previews-v1"
                 ],
                 "version": "0.7.1",
             })
