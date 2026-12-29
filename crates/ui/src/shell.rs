@@ -163,6 +163,7 @@ mod sidebar_model;
 mod hive;
 // A bug's face, for the composer's `@` list and the selection menu (H16).
 pub(crate) use hive::face::face_plate as hive_face;
+pub(crate) use hive::starters::{render_bug_starters, starters_for};
 mod search_warm;
 mod settings_search_ui;
 mod session_export;
@@ -5196,6 +5197,9 @@ impl Shell {
             } => self.quote_to_bug(chat_id.as_deref(), text, bug_id, cx),
             TranscriptEvent::ReviewProposedBug { proposal } => {
                 self.open_proposed_bug(proposal, cx)
+            }
+            TranscriptEvent::SendStarter { chat_id, text } => {
+                self.send_bug_starter(chat_id, text, cx)
             }
         }
     }

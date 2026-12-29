@@ -3754,6 +3754,12 @@ pub enum TranscriptEvent {
     ReviewProposedBug {
         proposal: halterio_doc::hive_proposal::Proposal,
     },
+    /// A new bug's starter (`shell/hive/starters.rs`): send it as the
+    /// person's message.
+    SendStarter {
+        chat_id: String,
+        text: &'static str,
+    },
 }
 
 impl gpui::EventEmitter<TranscriptEvent> for Transcript {}
@@ -7640,6 +7646,16 @@ impl Transcript {
         Some(format!("Setting up {name}"))
     }
 
+    /// The first jobs a new bug offers under its first reply.
+    fn render_bug_starters(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.doc_override.is_some() {
+            return None;
+        }
+        let chat_id = self.chat_id.as_deref()?;
+        let starters = crate::shell::starters_for(self.state.read(cx), chat_id);
+        crate::shell::render_bug_starters(starters, chat_id, theme, cx)
+    }
+
     fn render_row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(row) = self.rows.get(ix).cloned() else {
             return gpui::Empty.into_any_element();
@@ -7682,7 +7698,10 @@ impl Transcript {
         // Live-run loader rides under the LAST row's content (above its
         // clearance pad), so it sits right beneath the working reply.
         let trailer = (ix + 1 == self.rows.len())
-            .then(|| self.render_working_trailer(cx))
+            .then(|| {
+                self.render_working_trailer(cx)
+                    .or_else(|| self.render_bug_starters(&theme, cx))
+            })
             .flatten();
 
         let inner: AnyElement = match &row.kind {

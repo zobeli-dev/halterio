@@ -37,6 +37,10 @@ mod save_template_tests;
 mod schedule;
 #[cfg(test)]
 mod schedule_tests;
+// H18: a template's first asks, as buttons under a new bug's first reply.
+pub(crate) mod starters;
+#[cfg(test)]
+mod starters_tests;
 mod look_around;
 mod tidy;
 #[cfg(test)]
