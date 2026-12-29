@@ -357,7 +357,7 @@ export function browserTz(): string {
  * the template's purpose while the field is empty or still the last template's, else what
  * was typed. Blank clears a template's purpose.
  */
-export function purposeAfterPick(field: string, last: BugTemplate | undefined, next: BugTemplate | undefined): string {
+export function purposeAfterPick(field: string, last: Pick<BugTemplate, "purpose"> | undefined, next: Pick<BugTemplate, "purpose"> | undefined): string {
   const typed = cleanPurpose(field) ?? "";
   const ours = typed === "" || (last !== undefined && last.purpose === typed);
   return ours ? (next?.purpose ?? "") : field;

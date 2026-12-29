@@ -177,7 +177,10 @@ export function outcomeAsk(o: HiveOutcome, today: string): OutcomeAsk | undefine
 
 /** At most two decimals, none that say nothing, thousands apart, and the unit: "8", "4.2%", "310 ms". */
 export function formatValue(value: number, unit?: string): string {
-  const rounded = Math.round(Math.abs(value) * 100) / 100;
+  if (!Number.isFinite(value)) return "—";
+  // From 1e15 on, a number has no decimals to round, and times 100 it could pass the largest one.
+  const abs = Math.abs(value);
+  const rounded = abs < 1e15 ? Math.round(abs * 100) / 100 : abs;
   const fixed = rounded < 1e21 ? rounded.toFixed(2) : BigInt(rounded).toString();
   const [whole = "0", decimals = ""] = fixed.split(".");
   const kept = decimals.replace(/0+$/, "");
@@ -236,8 +239,12 @@ export const everyWords = (every: MeasureEvery): string => `every ${every}`;
 
 // ───────────────────────────── what the person sends ─────────────────────────────
 
-/** A character that hides or reorders text: a person approves what they see. */
-const UNSEEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u;
+/**
+ * A character that can't be seen, reorders text or passes for a space: a person approves what
+ * they see. By Unicode property, so stricter than outcome.rs `check_command`'s list of ranges
+ * (soft hyphens, line separators, no-break spaces and the like too); what passes here passes there.
+ */
+const UNSEEN = /(?![\n\t ])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}]/u;
 
 /** Why `command` can't be tracked, or undefined (outcome.rs `check_command`). */
 export function commandProblem(command: string): string | undefined {

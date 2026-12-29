@@ -5,7 +5,7 @@
 
 import { cleanGithubRepos, cleanHue, cleanSpaceIds, kickoffPromptFor, parseHomeFiles, type HiveBug } from "../../../model/hive";
 import { withPutOff } from "../../../model/hive-needs";
-import { parseOutcome, type HiveOutcome, type OutcomeAction } from "../../../model/hive-outcome";
+import { commandProblem, parseOutcome, type HiveOutcome, type OutcomeAction } from "../../../model/hive-outcome";
 import { checkOwnTemplate, ownKickoff } from "../../../model/hive-own-templates";
 import { keepsOutcomes } from "../../../model/view";
 import { EDIT_NOT_EDITABLE, editable } from "../../../model/hive-edit";
@@ -359,6 +359,9 @@ export function hive({ core, sessions, cloud }: LiveApiDeps): HiveApi {
     },
 
     async approveOutcome(chatId, { id, command, every, timeoutSecs }) {
+      // The dialog checks it too; nothing that can't be read on a screen leaves this tab.
+      const problem = commandProblem(command);
+      if (problem !== undefined) throw new BackendError("rejected", HIVE_ACTION.approveOutcome, { detail: problem });
       await askOutcome(chatId, HIVE_ACTION.approveOutcome, "ApproveHiveOutcome", { id, command, every, timeoutSecs });
     },
 

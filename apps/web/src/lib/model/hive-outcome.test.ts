@@ -104,3 +104,17 @@ describe("outcomes (outcome.rs)", () => {
     expect([cleanMeasureSecs(undefined), cleanMeasureSecs(0), cleanMeasureSecs(5000)]).toEqual([120, 1, 600]);
   });
 });
+
+describe("what an agent or another device can write", () => {
+  test("the largest numbers are formatted, never thrown on", () => {
+    for (const v of [1e21, 1e307, Number.MAX_VALUE, -Number.MAX_VALUE, 5e-324]) expect(typeof formatValue(v, "ms")).toBe("string");
+    expect(formatValue(1e15)).toBe("1,000,000,000,000,000");
+    expect(formatValue(Infinity)).toBe("—");
+  });
+  test("a command with a character that can't be seen, or that only looks like a space, isn't approved", () => {
+    for (const c of ["\u00ad", "\u00a0", "\u034f", "\u061c", "\u115f", "\u180e", "\u2028", "\u2029", "\u2003", "\u3000", "\u3164", "\ufe0f", "\u{e0041}", "\u202e", "\u200b", "\r", "\u001b"]) {
+      expect(commandProblem(`echo${c}1`)).toBe("The command has characters that can’t be seen.");
+    }
+    for (const fine of ["echo 1", "a \\\n\t| b", "grep 'año' | wc -l", "printf '日本'"]) expect(commandProblem(fine)).toBeUndefined();
+  });
+});
