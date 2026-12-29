@@ -241,10 +241,9 @@ export const everyWords = (every: MeasureEvery): string => `every ${every}`;
 
 /**
  * A character that can't be seen, reorders text or passes for a space: a person approves what
- * they see. By Unicode property, so stricter than outcome.rs `check_command`'s list of ranges
- * (soft hyphens, line separators, no-break spaces and the like too); what passes here passes there.
+ * they see. By Unicode property; outcome.rs `unseen` lists the same characters as ranges.
  */
-const UNSEEN = /(?![\n\t ])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}]/u;
+const UNSEEN = /(?![\n\t ])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}\u{2800}]/u;
 
 /** Why `command` can't be tracked, or undefined (outcome.rs `check_command`). */
 export function commandProblem(command: string): string | undefined {
@@ -256,6 +255,9 @@ export function commandProblem(command: string): string | undefined {
   return UNSEEN.test(trimmed) ? "The command has characters that can’t be seen." : undefined;
 }
 
+/** The largest number a target may be, either way (outcome.rs `MAX_VALUE`). */
+export const MAX_VALUE = 1e15;
+
 export const TARGET_NOT_A_NUMBER = "The target must be a number.";
 
 /** What a number field holds: commas between digits and a trailing "%" dropped; undefined when it isn't one. */
@@ -263,7 +265,7 @@ export function readNumber(typed: string): number | undefined {
   const digits = oneLine(typed).replace(/%$/, "").replace(/,(?=\d{3}(\D|$))/g, "").trim();
   if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(digits)) return undefined;
   const n = Number(digits);
-  return Number.isFinite(n) ? n : undefined;
+  return Math.abs(n) <= MAX_VALUE ? n : undefined;
 }
 
 /** A weekly budget as it is kept (outcome.rs `clean_weekly_turns`). */

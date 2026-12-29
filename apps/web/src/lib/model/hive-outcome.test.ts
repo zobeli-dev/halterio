@@ -99,7 +99,7 @@ describe("outcomes (outcome.rs)", () => {
     expect(readNumber(" 1,250.5 ")).toBe(1250.5);
     expect(readNumber("92%")).toBe(92);
     expect(readNumber("-3")).toBe(-3);
-    for (const no of ["", "five", "1e3", "5 6", "Infinity", "1,2"]) expect(readNumber(no)).toBeUndefined();
+    for (const no of ["", "five", "1e3", "5 6", "Infinity", "1,2", "10000000000000000"]) expect(readNumber(no)).toBeUndefined();
     expect([cleanWeeklyTurns(undefined), cleanWeeklyTurns(0), cleanWeeklyTurns(5000)]).toEqual([60, 1, 1000]);
     expect([cleanMeasureSecs(undefined), cleanMeasureSecs(0), cleanMeasureSecs(5000)]).toEqual([120, 1, 600]);
   });

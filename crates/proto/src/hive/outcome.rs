@@ -357,7 +357,7 @@ pub fn parse_measurement(stdout: &str) -> Result<f64, String> {
     digits
         .parse::<f64>()
         .ok()
-        .filter(|value| value.is_finite())
+        .filter(|value| value.abs() <= MAX_VALUE)
         .ok_or_else(|| {
             let mut shown: String = line.chars().take(80).collect();
             if shown.len() < line.len() {
@@ -393,6 +393,27 @@ pub struct OutcomeProposal {
     pub weekly_turns: Option<u32>,
 }
 
+/// The largest number, either way, a measurement or a target may be: what a
+/// view can still write out.
+pub const MAX_VALUE: f64 = 1e15;
+
+/// Whether `c` draws as nothing, as a space that isn't one, or changes the
+/// order of what is around it: controls, every space but the plain one, and
+/// Unicode's format and default-ignorable characters.
+fn unseen(c: char) -> bool {
+    if matches!(c, '\n' | '\t' | ' ') {
+        return false;
+    }
+    c.is_control()
+        || c.is_whitespace()
+        || matches!(u32::from(c),
+            0xad | 0x34f | 0x600..=0x605 | 0x61c | 0x6dd | 0x70f | 0x890..=0x891 | 0x8e2
+            | 0x115f..=0x1160 | 0x17b4..=0x17b5 | 0x180b..=0x180f | 0x200b..=0x200f
+            | 0x2028..=0x202e | 0x2060..=0x206f | 0x2800 | 0x3164 | 0xfe00..=0xfe0f | 0xfeff
+            | 0xffa0 | 0xfff0..=0xfffb | 0x110bd | 0x110cd | 0x13430..=0x1343f
+            | 0x1bca0..=0x1bca3 | 0x1d173..=0x1d17a | 0xe0000..=0xe0fff)
+}
+
 /// `command` as it may be stored and run, or why not. Kept as written but
 /// for its ends: what the person reads is what runs.
 pub fn check_command(command: &str) -> Result<String, String> {
@@ -407,10 +428,7 @@ script in the project and run that."
         ));
     }
     // A person approves what they see: nothing that hides or reorders text.
-    if command.chars().any(|c| {
-        (c.is_control() && c != '\n' && c != '\t')
-            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
-    }) {
+    if command.chars().any(unseen) {
         return Err("The command has characters that can’t be seen.".into());
     }
     Ok(command.to_owned())
@@ -425,10 +443,9 @@ pub fn clean_weekly_turns(turns: Option<u32>) -> u32 {
 
 /// A target must be a number.
 pub fn check_target(target: f64) -> Result<f64, String> {
-    target
-        .is_finite()
+    (target.abs() <= MAX_VALUE)
         .then_some(target)
-        .ok_or_else(|| "The target must be a number.".to_owned())
+        .ok_or_else(|| "The target must be a number, and not a huge one.".to_owned())
 }
 
 impl OutcomeProposal {
@@ -613,7 +630,11 @@ mod tests {
         // What can't be seen can't be approved.
         assert!(refused(|p| p.command = "echo 1\u{202e} ; rm -rf ~".into()));
         assert!(refused(|p| p.command = "echo 1\r\nrm x".into()));
-        assert!(refused(|p| p.command = "echo\u{200b} 1".into()));
+        for hidden in ['\u{200b}', '\u{a0}', '\u{ad}', '\u{2028}', '\u{3164}', '\u{fe0f}', '\u{e0041}'] {
+            assert!(check_command(&format!("echo{hidden} 1")).is_err(), "{hidden:?}");
+        }
+        assert!(check_command("echo “ñ 日本 é” | wc -l").is_ok());
+        assert!(refused(|p| p.target = Some(1e16)));
         assert!(!refused(|p| p.command = "a\n\tb".into()));
     }
 
@@ -670,7 +691,7 @@ mod tests {
         assert_eq!(parse_measurement("4.25%"), Ok(4.25));
         assert_eq!(parse_measurement("1,234"), Ok(1234.0));
         assert_eq!(parse_measurement("-3e2"), Ok(-300.0));
-        for bad in ["", "\n", "8 failures", "NaN", "inf", "8\ndone"] {
+        for bad in ["", "\n", "8 failures", "NaN", "inf", "1e300", "8\ndone"] {
             assert!(parse_measurement(bad).is_err(), "{bad:?}");
         }
     }
