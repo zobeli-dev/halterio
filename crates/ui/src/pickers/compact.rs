@@ -68,6 +68,16 @@ fn options_height(count: usize) -> f32 {
 /// Option ids Cursor uses for an effort ladder (its models carry none).
 const EFFORT_OPTION_IDS: [&str; 3] = ["effort", "reasoning", "reasoning_effort"];
 
+/// Codex's persistent effort, listed after the ladder ([`PERSISTENT_OPTION`]).
+pub(super) const PERSISTENT_LABEL: &str = "Persistent";
+
+fn offers_persistent(model: &Model) -> bool {
+    model
+        .options
+        .iter()
+        .any(|o| o.id == PERSISTENT_OPTION && o.choices.iter().any(|c| c.id == "on"))
+}
+
 pub(super) struct CompactEffort {
     pub labels: Vec<SharedString>,
     pub selected: usize,
@@ -90,6 +100,7 @@ impl CompactEffort {
 }
 
 enum EffortStops {
+    /// The ladder. A stop past its end is Persistent.
     Reasoning(Vec<ReasoningLevel>),
     Option {
         id: String,
@@ -603,9 +614,18 @@ impl Pickers {
         let levels = self.trait_ladder(cx);
         if !levels.is_empty() {
             let current = self.effective_reasoning(cx);
+            let persistent = self.selected_model(cx).is_some_and(offers_persistent);
             return Some(CompactEffort {
-                labels: levels.iter().map(|l| reasoning_label(*l).into()).collect(),
-                selected: levels.iter().position(|l| Some(*l) == current).unwrap_or(0),
+                labels: levels
+                    .iter()
+                    .map(|l| reasoning_label(*l).into())
+                    .chain(persistent.then(|| PERSISTENT_LABEL.into()))
+                    .collect(),
+                selected: if self.persistent_picked(cx) {
+                    levels.len()
+                } else {
+                    levels.iter().position(|l| Some(*l) == current).unwrap_or(0)
+                },
                 stops: EffortStops::Reasoning(levels),
             });
         }
@@ -638,11 +658,22 @@ impl Pickers {
         })
     }
 
+    /// Whether the session runs at Codex's persistent effort, which stands in
+    /// for the reasoning level.
+    pub(super) fn persistent_picked(&self, cx: &App) -> bool {
+        self.selected_model(cx).is_none_or(offers_persistent)
+            && self
+                .explicit_options(cx)
+                .get(PERSISTENT_OPTION)
+                .is_some_and(|choice| choice == "on")
+    }
+
     /// Option ids the compact card draws as its own controls, not rows.
     pub(super) fn compact_hidden_options(&self, cx: &App) -> Vec<String> {
         let effort = match self.compact_effort(cx).map(|e| e.stops) {
             Some(EffortStops::Option { id, .. }) => Some(id),
-            _ => None,
+            Some(EffortStops::Reasoning(_)) => Some(PERSISTENT_OPTION.to_owned()),
+            None => None,
         };
         self.fast_option_id(cx).into_iter().chain(effort).collect()
     }
@@ -688,10 +719,16 @@ impl Pickers {
         }
         match effort.stops {
             EffortStops::Reasoning(levels) => {
-                let Some(level) = levels.get(index).copied() else {
+                if index == levels.len() {
+                    self.pick_option(PERSISTENT_OPTION.into(), "on".into(), false, cx);
+                } else if let Some(level) = levels.get(index).copied() {
+                    if self.persistent_picked(cx) {
+                        self.pick_option(PERSISTENT_OPTION.into(), "off".into(), true, cx);
+                    }
+                    self.pick_reasoning(level, cx);
+                } else {
                     return;
-                };
-                self.pick_reasoning(level, cx);
+                }
             }
             EffortStops::Option {
                 id,

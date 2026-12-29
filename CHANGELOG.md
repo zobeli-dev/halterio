@@ -16,7 +16,11 @@
 
 - **A message that fails to send no longer replaces your draft.** Its text comes back together with what you’ve written since.
 
+- **A suggestion for your next message.** After a reply, the empty composer shows what you might want to say next. Tab or → puts it in the composer, where you can change it or send it; type to ignore it, or press Escape to put it away. It works with Claude Code, from the second reply on, and with Codex. Each suggestion is a small extra request on your plan, and Settings → General → Suggest the next prompt turns it off. Desktop only for now.
+
 - **Talk to your agent by holding the microphone.** On the phones, hold the microphone, speak and let go: your message is sent. Slide up to keep recording hands-free, or left to cancel. A tap records hands-free too, with Stop to put the words in your draft and Send to send them right away. It listens from the moment you touch it, so the first word isn’t lost, and the composer shows your voice while you speak. A hands-free recording goes on when you leave the app. As before, This phone turns speech into text on the phone, and nothing leaves it.
+
+- **Persistent is a reasoning level in the model picker.** For GPT-6.3-Astra it’s now the last choice under Reasoning, after Ultra, and no longer a separate switch, because Codex runs at Persistent instead of the level you picked. The button in the composer says Persistent too. Pick any other level to leave it. Desktop, web app and phones.
 
 ## 0.14.0
 

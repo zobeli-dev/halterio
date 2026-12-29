@@ -5459,6 +5459,7 @@ impl Shell {
                     let entries: Vec<halterio_doc::SessionMessageEntry> =
                         serde_json::from_str(value.get("text")?.as_str()?).ok()?;
                     let update = halterio_doc::TranscriptUpdate {
+                        prompt_suggestion: None,
                         replay_baseline: Some(halterio_doc::TranscriptBaseline::capture(&entries)),
                         frame: halterio_doc::TranscriptFrame::Reset { reset: entries },
                         context_usage: None,

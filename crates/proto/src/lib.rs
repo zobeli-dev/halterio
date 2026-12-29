@@ -47,6 +47,7 @@ pub mod preview;
 pub mod program_status;
 pub mod project_copy;
 pub mod projectless;
+pub mod prompt_suggestion;
 pub mod question_fork;
 pub mod providers;
 pub mod limit_resume;

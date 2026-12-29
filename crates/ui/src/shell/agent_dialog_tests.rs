@@ -70,6 +70,8 @@ fn asked<'a>(
     approval: bool,
 ) -> (tempfile::TempDir, Entity<Shell>, &'a mut VisualTestContext) {
     let (dir, shell, cx) = setup(cx);
+    // Or a dialog would still be sliding in while it is measured.
+    cx.update(|_, cx| crate::motion::set_reduced_motion(cx, true));
     change(&shell, cx, |shell, _, cx| {
         shell.state.update(cx, |state, cx| {
             state.set_test_engine(engine);
@@ -358,9 +360,7 @@ fn a_long_dialog_scrolls_and_send_goes_to_the_missed_question(cx: &mut TestAppCo
     });
     settled(&shell, cx);
     assert!(at(cx, "dialog-question-7").bottom() <= body.bottom() + gpui::px(1.0));
-    // Half a pixel of rounding aside.
-    let moved = (at(cx, "dialog-send").top() - send.top()).abs();
-    assert!(moved <= gpui::px(1.0), "{moved:?}");
+    assert_eq!(at(cx, "dialog-send").top(), send.top());
 
     // Everything but the third is answered, and Send pressed at the end.
     change(&shell, cx, |shell, _, cx| {
@@ -374,7 +374,11 @@ fn a_long_dialog_scrolls_and_send_goes_to_the_missed_question(cx: &mut TestAppCo
     assert!(missed.top() >= view.top() && missed.bottom() <= view.bottom());
 
     // The keyboard is there: Tab, then Space picks its first option.
+    // A button is pressed when Space comes up again.
     cx.simulate_keystrokes("tab space");
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("space").unwrap(),
+    });
     settled(&shell, cx);
     assert!(!shown(cx, "dialog-error"));
     press(&shell, cx, "dialog-send");

@@ -56,6 +56,7 @@ mod mesh;
 mod notify_level;
 mod pull_requests;
 mod limit_resume;
+mod prompt_suggestions;
 mod settle;
 mod sidebar_pins;
 mod sidebar_sections;

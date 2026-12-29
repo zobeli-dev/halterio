@@ -31,6 +31,8 @@ subagent-controls-fixture = ["gpui_platform/test-support"]
 idle-resume-fixture = ["gpui_platform/test-support"]
 # A session's goal strip at the composer (IM3).
 goal-strip-fixture = ["gpui_platform/test-support"]
+# The suggested next prompt in the empty composer.
+prompt-suggestion-fixture = ["gpui_platform/test-support"]
 # What the agent waits on: the "Waiting on" line.
 waiting-line-fixture = ["gpui_platform/test-support"]
 # A dialog an agent asks with: its card, the line and the dialog itself.
@@ -180,6 +182,10 @@ required-features = ["idle-resume-fixture"]
 [[example]]
 name = "goal-strip-fixture"
 required-features = ["goal-strip-fixture"]
+
+[[example]]
+name = "prompt-suggestion-fixture"
+required-features = ["prompt-suggestion-fixture"]
 
 [[example]]
 name = "waiting-line-fixture"

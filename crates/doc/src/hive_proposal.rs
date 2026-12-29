@@ -457,6 +457,7 @@ mod tests {
             diff_transcript(&[], std::slice::from_ref(&entry)),
         ] {
             let mut value = serde_json::to_value(TranscriptUpdate {
+                prompt_suggestion: None,
                 frame,
                 context_usage: None,
                 replay_baseline: None,

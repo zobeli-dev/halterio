@@ -24,6 +24,10 @@ pub struct TranscriptUpdate {
     pub frame: TranscriptFrame,
     #[serde(default)]
     pub context_usage: Option<halterio_proto::ContextUsage>,
+    /// The suggested next prompt; whether it still applies is
+    /// [`crate::offered_suggestion`]'s to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_suggestion: Option<halterio_proto::prompt_suggestion::PromptSuggestion>,
     /// Historical content included in this update, independent of reset/delta
     /// encoding. Omitted on ordinary live updates and by older engines.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -511,6 +515,7 @@ mod context_update_tests {
         assert_eq!(update.context_usage, None);
         assert!(update.replay_baseline.is_none());
         let value = serde_json::to_value(TranscriptUpdate {
+            prompt_suggestion: None,
             frame: TranscriptFrame::reset(&[]),
             replay_baseline: Some(TranscriptBaseline::default()),
             context_usage: Some(halterio_proto::ContextUsage {

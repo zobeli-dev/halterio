@@ -1003,6 +1003,9 @@ enum MutateParams {
     /// Retry turns that fail on provider errors: the account's switch (IM20).
     #[serde(rename_all = "camelCase")]
     SetTurnRetry { on: bool },
+    /// Suggest the next prompt after a turn: the account's switch.
+    #[serde(rename_all = "camelCase")]
+    SetPromptSuggestions { on: bool },
     /// Attach a pull request to a session (docs/design/inbox.md). `by_agent`
     /// marks the `link_pull_request` tool; otherwise a person linked it.
     #[serde(rename_all = "camelCase")]
@@ -3018,6 +3021,10 @@ impl EngineRpc {
                 self.workspace.set_turn_retry(on);
                 Ok(())
             }
+            MutateParams::SetPromptSuggestions { on } => {
+                self.workspace.set_prompt_suggestions(on);
+                Ok(())
+            }
             MutateParams::LinkChatPullRequest {
                 chat_id,
                 url,
@@ -3684,10 +3691,10 @@ fn doc_messages_stream(
             rx,
             None::<crate::doc_host::TranscriptSnapshot>,
             doc,
-            None,
+            (None, None),
             halterio_doc::TranscriptBaseline::default(),
         ),
-        |(mut rx, mut prev, doc, mut previous_usage, mut opening_baseline)| async move {
+        |(mut rx, mut prev, doc, mut previous_meta, mut opening_baseline)| async move {
             loop {
                 if prev.is_some() {
                     rx.changed().await.ok()?;
@@ -3731,17 +3738,20 @@ fn doc_messages_stream(
                 // No-op commits (a second watcher attaching, command-only
                 // changes) produce empty deltas — skip the frame entirely.
                 let usage = doc.context_usage();
-                if frame.is_empty_delta() && usage == previous_usage && replay_baseline.is_none() {
+                let suggestion = doc.prompt_suggestion();
+                let meta = (usage, suggestion.clone());
+                if frame.is_empty_delta() && meta == previous_meta && replay_baseline.is_none() {
                     continue;
                 }
-                previous_usage = usage;
+                previous_meta = meta;
                 let value = serde_json::to_value(halterio_doc::TranscriptUpdate {
                     frame,
                     context_usage: usage,
+                    prompt_suggestion: suggestion,
                     replay_baseline,
                 })
                 .ok()?;
-                return Some((value, (rx, prev, doc, previous_usage, opening_baseline)));
+                return Some((value, (rx, prev, doc, previous_meta, opening_baseline)));
             }
         },
     )
@@ -3760,6 +3770,7 @@ async fn opening_doc_messages_stream(
         let mut preview = serde_json::to_value(halterio_doc::TranscriptUpdate {
             frame: halterio_doc::TranscriptFrame::reset(&entries),
             context_usage: handle.doc().context_usage(),
+            prompt_suggestion: handle.doc().prompt_suggestion(),
             replay_baseline: Some(halterio_doc::TranscriptBaseline::capture(&entries)),
         })
         .map_err(|e| crate::EngineError::Other(e.to_string()))?;

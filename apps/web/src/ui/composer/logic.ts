@@ -735,20 +735,33 @@ export interface EffortLevel {
 }
 
 /**
+ * Codex's `persistent` effort. It travels as an on/off option, because apps up to 0.13.0 can't
+ * read a level they don't know, but it takes the level's place: the reasoning column lists it last.
+ */
+export const PERSISTENT_OPTION = "persistent";
+
+const offersPersistent = (model: Model | undefined): boolean => model?.options.some((o) => o.id === PERSISTENT_OPTION && o.choices.some((c) => c.id === "on")) ?? false;
+
+const persistentPicked = (model: Model | undefined, selected: Record<string, unknown>): boolean => offersPersistent(model) && selected[PERSISTENT_OPTION] === "on";
+
+/**
  * The reasoning column (compact.rs `compact_effort`): the model's ladder, else its agent's,
  * else a model option that is an effort ladder. Empty when the model has none.
  */
 export function effortLevels(model: Model | undefined, agentLadder: readonly ReasoningLevel[], config: ChatConfig): EffortLevel[] {
   const ladder = model && model.reasoningLevels.length > 0 ? model.reasoningLevels : model ? agentLadder : [];
   if (ladder.length > 0) {
-    const current = defaultReasoning(ladder, config.reasoning);
+    const persistent = persistentPicked(model, config.modelOptions);
+    const current = persistent ? undefined : defaultReasoning(ladder, config.reasoning);
     const fallback = defaultReasoning(ladder);
-    return ladder.map((level) => ({
+    const levels: EffortLevel[] = ladder.map((level) => ({
       label: REASONING_LABELS[level],
       selected: level === current,
       isDefault: level === fallback,
-      pick: (c) => withReasoning(c, model, level),
+      pick: (c) => withReasoning(persistentPicked(model, c.modelOptions) ? withOption(c, model, PERSISTENT_OPTION, "off") : c, model, level),
     }));
+    if (offersPersistent(model)) levels.push({ label: "Persistent", selected: persistent, isDefault: false, pick: (c) => withOption(c, model, PERSISTENT_OPTION, "on") });
+    return levels;
   }
   const option = model?.options.find((o) => EFFORT_OPTION_IDS.includes(o.id) && o.choices.length > 1);
   if (!option) return [];
@@ -795,7 +808,7 @@ export function settingOptions(model: Model | undefined, effortFromOption: boole
 
 /** The model's on/off options (Ultracode, Thinking): switches at the footer's right end, always in view. */
 export function switchOptions(model: Model | undefined): ModelOption[] {
-  return (model?.options ?? []).filter((o) => !fastModeValues(o) && switchValues(o) !== undefined);
+  return (model?.options ?? []).filter((o) => o.id !== PERSISTENT_OPTION && !fastModeValues(o) && switchValues(o) !== undefined);
 }
 
 export const isChatConfig = (v: unknown): v is ChatConfig => {

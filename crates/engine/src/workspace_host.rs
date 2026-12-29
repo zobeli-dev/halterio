@@ -413,6 +413,7 @@ impl WorkspaceHost {
             settle: doc.settle_preferences(),
             limit_resume: doc.limit_resume_preferences(),
             turn_retry: doc.turn_retry_preferences(),
+            prompt_suggestions: doc.prompt_suggestion_preferences(),
             auto_fix_ci: doc.auto_fix_ci_preferences(),
             goals: doc.goals(),
             cloud_sandboxes: doc.cloud_sandboxes(),
@@ -1266,6 +1267,15 @@ impl WorkspaceHost {
     /// "Retry turns that fail on provider errors" (any device may write it; IM20).
     pub fn set_turn_retry(&self, on: bool) {
         self.mutate(|doc| doc.set_turn_retry(on));
+    }
+
+    /// "Suggest the next prompt" (any device may write it).
+    pub fn set_prompt_suggestions(&self, on: bool) {
+        self.mutate(|doc| doc.set_prompt_suggestions(on));
+    }
+
+    pub fn prompt_suggestions_on(&self) -> bool {
+        lock(&self.inner.reg).prompt_suggestion_preferences().on
     }
 
     /// One session's answer to that switch, whatever the account's is.
@@ -2235,6 +2245,7 @@ impl WorkspaceHostInner {
         let settle = doc.settle_preferences();
         let limit_resume = doc.limit_resume_preferences();
         let turn_retry = doc.turn_retry_preferences();
+        let prompt_suggestions = doc.prompt_suggestion_preferences();
         let auto_fix_ci = doc.auto_fix_ci_preferences();
         let goals = doc.goals();
         let cloud_sandboxes = doc.cloud_sandboxes();
@@ -2258,6 +2269,7 @@ impl WorkspaceHostInner {
                 && current.settle == settle
                 && current.limit_resume == limit_resume
                 && current.turn_retry == turn_retry
+                && current.prompt_suggestions == prompt_suggestions
                 && current.auto_fix_ci == auto_fix_ci
                 && current.goals == goals
                 && current.cloud_sandboxes == cloud_sandboxes
@@ -2282,6 +2294,7 @@ impl WorkspaceHostInner {
                 settle,
                 limit_resume,
                 turn_retry,
+                prompt_suggestions,
                 auto_fix_ci,
                 goals,
                 cloud_sandboxes,

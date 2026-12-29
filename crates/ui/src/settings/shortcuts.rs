@@ -76,6 +76,7 @@ pub struct ShortcutsPage {
     session_settling: Entity<crate::settings::session_settling::SessionSettlingCard>,
     limit_resume: Entity<crate::settings::limit_resume::LimitResumeCard>,
     turn_retry: Entity<crate::settings::turn_retry::TurnRetryCard>,
+    prompt_suggestions: Entity<crate::settings::prompt_suggestions::PromptSuggestionsCard>,
     side_chats: Entity<crate::settings::side_chats::SideChatsCard>,
     /// IM21: Settings → General → Prompt library.
     prompt_library: Entity<crate::prompt_library::PromptLibraryCard>,
@@ -124,6 +125,12 @@ impl ShortcutsPage {
             limit_resume: {
                 let state = state.clone();
                 cx.new(|cx| crate::settings::limit_resume::LimitResumeCard::new(state, cx))
+            },
+            prompt_suggestions: {
+                let state = state.clone();
+                cx.new(|cx| {
+                    crate::settings::prompt_suggestions::PromptSuggestionsCard::new(state, cx)
+                })
             },
             turn_retry: {
                 let state = state.clone();
@@ -969,6 +976,7 @@ impl Render for ShortcutsPage {
                                             .child(crate::idle_resume::settings_row(&theme, cx))
                                             .child(escape_behavior_row),
                                     )
+                                    .child(self.prompt_suggestions.clone())
                                     .child(self.session_settling.clone())
                                     .child(self.limit_resume.clone())
                                     .child(self.turn_retry.clone())

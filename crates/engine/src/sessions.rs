@@ -36,6 +36,7 @@ use halterio_proto::{
 
 mod limit_wait;
 mod subagent_control;
+mod suggestion;
 mod turn_retry;
 mod unheld;
 
@@ -4260,6 +4261,12 @@ async fn drive_run(
         halterio_proto::STARTED_BY_CHAT_ENV.to_owned(),
         chat_id.clone(),
     );
+    if inner.suggests_prompts(&chat_id) {
+        request.env.insert(
+            halterio_proto::prompt_suggestion::PROMPT_SUGGESTIONS_ENV.to_owned(),
+            "1".to_owned(),
+        );
+    }
     // This run starts a lead's fresh session: its brief stands in for the
     // replayed history a provider switch would otherwise add.
     let mut hive_fresh = false;
@@ -4876,6 +4883,9 @@ async fn drive_run(
     // never timed out, however quiet.
     let mut start_watch = turn_retry::StartWatch::new(resume_state.idle);
     let mut start_timed_out = false;
+    // The reply of the turn that completed last, for the prompt suggested
+    // after it.
+    let mut completed_reply: Option<String> = None;
     let mut final_completed_turn = None;
     let mut final_outcome = None;
     let final_status = loop {
@@ -5393,6 +5403,16 @@ async fn drive_run(
             }
             continue;
         }
+        // The predicted next prompt follows its turn's Done, and is no
+        // activity either. One that lost to a new turn has nothing to offer.
+        if let AgentEvent::PromptSuggestion { text } = &event {
+            if idle_since.is_some()
+                && let Some(after) = &completed_reply
+            {
+                inner.keep_suggestion(&chat_id, doc_ref, after, text);
+            }
+            continue;
+        }
         // PARKED: a steer boundary, a terminal Done, or SELF-CONTINUED OUTPUT
         // re-opens the session; everything else stays gated. The ACP child
         // keeps forwarding `session/update` frames after a turn completes,
@@ -5829,6 +5849,10 @@ async fn drive_run(
                     tracing::warn!(chat = %chat_id, error = %err, "final segment finish failed");
                 }
                 inner.note_message(&chat_id, &folded_text(&folded));
+            }
+            if turn_was_active {
+                completed_reply = (*status == DoneStatus::Completed && !nothing_streamed)
+                    .then(|| entry_id.clone());
             }
             // The turn's session has now seen the transcript through its reply.
             if let Some((session_id, cwd)) = &run_session {

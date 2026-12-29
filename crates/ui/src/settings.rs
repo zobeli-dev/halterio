@@ -45,6 +45,7 @@ pub mod shortcuts;
 pub mod skills;
 pub(crate) mod shifted_keys;
 pub mod limit_resume;
+pub mod prompt_suggestions;
 pub mod turn_retry;
 pub mod side_chats;
 pub mod session_settling;

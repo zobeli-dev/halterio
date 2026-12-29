@@ -50,6 +50,8 @@ Halterio is a Rust (gpui) desktop app for running coding agents. Read
 - Dialogs an agent asks the person with (`ask_with_dialog`):
   [docs/design/agent-dialogs.md](docs/design/agent-dialogs.md). An agent sends blocks, never
   HTML, and never answers one.
+- Suggested next prompts (the empty composer's Tab text):
+  [docs/design/prompt-suggestions.md](docs/design/prompt-suggestions.md).
 - A session's programs (`terminal_run`: an agent's dev servers and watchers in terminal tabs of
   its session): [docs/design/agent-terminals.md](docs/design/agent-terminals.md),
   `crates/engine/src/terminals/programs.rs`, `crates/engine/src/rpc/chat_programs.rs`,

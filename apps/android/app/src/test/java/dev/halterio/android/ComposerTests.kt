@@ -143,6 +143,27 @@ class ModelPickerTests {
         assertSame(high, ModelPicker.upgradeUltracode(high, claude))
     }
 
+    @Test fun codexsPersistentEffortIsTheLastLevelNotASwitch() {
+        val astra = m("gpt-6.3-astra", ladder = listOf("high", "ultra"), options = listOf(opt("persistent", listOf("off", "on"), "off")))
+        assertEquals(emptyList<Any>(), ModelPicker.switchOptions(astra))
+        assertEquals(emptyList<Any>(), ModelPicker.settingOptions(astra, false))
+        fun levels(choice: ModelChoice) = ModelPicker.effortLevels(astra, emptyList(), choice)
+        fun picked(choice: ModelChoice) = levels(choice).filter { it.selected }.map { it.label }
+        fun pick(choice: ModelChoice, label: String) = levels(choice).first { it.label == label }.pick(choice)
+        val high = config.copy(reasoning = "high", modelOptions = emptyMap())
+        assertEquals(listOf("High", "Ultra", "Persistent"), levels(high).map { it.label })
+        assertEquals(listOf("High"), picked(high))
+        val on = pick(high, "Persistent")
+        assertEquals("high", on.reasoning)
+        assertEquals(mapOf("persistent" to "on"), on.modelOptions)
+        assertEquals(listOf("Persistent"), picked(on))
+        assertEquals("Persistent", ModelPicker.chip(on, AgentCatalog(models = mapOf(on.wireHarness to listOf(astra)))).effort)
+        assertEquals("Persistent", ModelPicker.chip(on, AgentCatalog.Empty).effort)
+        // Any level turns it off, the one kept underneath too.
+        assertEquals(mapOf("persistent" to "off"), pick(on, "High").modelOptions)
+        assertEquals(listOf("Ultra"), picked(pick(on, "Ultra")))
+    }
+
     @Test fun effortIsTheModelsLadderElseTheAgentsElseAnEffortOption() {
         val levels = ModelPicker.effortLevels(m("a", ladder = listOf("low", "medium", "high", "max")), emptyList(), config.copy(reasoning = "max"))
         assertEquals(

@@ -128,6 +128,32 @@ struct ModelPickingTests {
         #expect(ModelPicking.settingOptions(tiered, effortFromOption: false).map(\.id) == ["context"])
     }
 
+    @Test func codexsPersistentEffortIsTheLastLevelNotASwitch() throws {
+        let astra = model("gpt-6.3-astra", ladder: ["high", "ultra"], options: [option("persistent", ["off", "on"], "off")])
+        #expect(ModelPicking.switchOptions(astra).isEmpty)
+        #expect(ModelPicking.settingOptions(astra, effortFromOption: false).isEmpty)
+        func levels(_ choice: ModelChoice) -> [ModelPicking.EffortLevel] {
+            ModelPicking.effortLevels(astra, agentLadder: [], choice: choice)
+        }
+        func pick(_ choice: ModelChoice, _ label: String) throws -> ModelChoice {
+            let level = try #require(levels(choice).first { $0.label == label })
+            return ModelPicking.apply(level.pick, to: choice, model: astra)
+        }
+        var high = config
+        high.reasoning = "high"
+        high.modelOptions = [:]
+        #expect(levels(high).map(\.label) == ["High", "Ultra", "Persistent"])
+        #expect(levels(high).filter(\.selected).map(\.label) == ["High"])
+        let on = try pick(high, "Persistent")
+        #expect(on.reasoning == "high" && on.modelOptions == ["persistent": "on"])
+        #expect(levels(on).filter(\.selected).map(\.label) == ["Persistent"])
+        // The chip says so before the computer's catalog is here, too.
+        #expect(ModelPicking.summary(on, catalog: nil).effort == "Persistent")
+        // Any level turns it off, the one kept underneath too.
+        #expect(try pick(on, "High").modelOptions == ["persistent": "off"])
+        #expect(levels(try pick(on, "Ultra")).filter(\.selected).map(\.label) == ["Ultra"])
+    }
+
     @Test func onOffOptionsAreSwitchesAndUltracodeSavedAsALevelOpensAsXHighWithTheSwitchOn() {
         #expect(ModelPicking.switchValues(option("ultracode", ["off", "on"], "off"))?.on == "on")
         #expect(ModelPicking.switchValues(option("ultracode", ["off", "on"], "off"))?.off == "off")
