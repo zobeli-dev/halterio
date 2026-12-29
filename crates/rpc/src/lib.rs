@@ -239,6 +239,16 @@ pub mod methods {
     /// `{name, bytes, modifiedMs, preview}`. Refused when the file no longer
     /// reads `base` (the text the edit started from).
     pub const WRITE_HIVE_FILE: &str = "WriteHiveFile";
+    /// A bug's outcome (H20, docs/design/hive.md §10), on the bug's host:
+    /// `{chatId, action: {kind: get|propose|suggestGoal|setGoal|addTurns|
+    /// measureNow|end, …}}` (`halterio_proto::hive::OutcomeAction`) →
+    /// `{outcome}`, null for none. Outcomes ride `WatchSidebarPreferences`.
+    pub const HIVE_OUTCOME: &str = "HiveOutcome";
+    /// The person approves the command that measures a bug's outcome, on the
+    /// bug's host: `{chatId, id, command, every?, timeoutSecs?}`
+    /// (`halterio_proto::hive::ApproveOutcome`) → `{outcome}`. The host runs
+    /// exactly this `command` from then on. Never an agent's to call.
+    pub const APPROVE_HIVE_OUTCOME: &str = "ApproveHiveOutcome";
     /// Remove a chat's own worktree (O6), on the chat's host: `{chatId,
     /// force?}` → `{path, branch, branchDeleted, checkout}`. Refused for the
     /// project checkout, and without `force` while the worktree has
@@ -256,7 +266,7 @@ pub mod methods {
     /// Entity mutations against the workspace doc (feature-inventory §2 DataRpc).
     /// Params are tagged `{op: createChat|createSpace|renameSpace|deleteSpace|
     /// renameChat|setChatArchived|deleteChat|trashChat|restoreChat|purgeChat|renameDevice|removeDevice|markChatSeen|setChatSnooze|setChatNotifyLevel|
-    /// setHiveBug|removeHiveBug|setHivePullRequestNews|setHivePaused|setHivePurpose|adoptIntoCrew|releaseFromCrew|
+    /// setHiveBug|removeHiveBug|setHivePullRequestNews|setHivePaused|setHivePurpose|snoozeHiveNeed|saveHiveTemplate|removeHiveTemplate|adoptIntoCrew|releaseFromCrew|
     /// setSettleOnMerge|setChatSettleOnMerge|setSettleIdleDays|setAutoFixCi|
     /// setChatAutoFixCi|setLimitResume|
     /// setChatLimitResume|linkChatPullRequest|unlinkChatPullRequest|setMesh, …}`.

@@ -76,6 +76,7 @@ fn method_allowed(method: &str) -> bool {
             | methods::GOAL
             | methods::REQUEST_SECRET
             | methods::PROPOSE_HIVE_BUG
+            | methods::HIVE_OUTCOME
             // Automations: read, propose (the person approves), run, the
             // run's own memory, result and next time.
             | methods::LIST_AUTOMATIONS
@@ -144,6 +145,12 @@ pub fn allowed(method: &str, params: &Value) -> bool {
         methods::MUTATE => text("/op").is_some_and(|op| MUTATE_OPS.contains(&op)),
         // An agent reports on its goal; the person sets, pauses and clears it.
         methods::GOAL => text("/action/kind") == Some("report"),
+        // A bug proposes what to measure and where it could get to (H20).
+        // Approving the command, the goal and more turns are the person's.
+        methods::HIVE_OUTCOME => matches!(
+            text("/action/kind"),
+            Some("get" | "propose" | "suggestGoal")
+        ),
         _ => true,
     }
 }
@@ -175,6 +182,7 @@ mod tests {
     fn the_persons_approvals_and_switches_are_refused() {
         for method in [
             methods::SAVE_AUTOMATION,
+            methods::APPROVE_HIVE_OUTCOME,
             methods::RESOLVE_AUTOMATION_CHANGE,
             methods::DELETE_AUTOMATION,
             methods::SET_AUTOMATION_ENABLED,
@@ -274,6 +282,16 @@ mod tests {
         assert!(!allowed(methods::MUTATE, &json!({})));
         assert!(allowed(methods::GOAL, &json!({ "action": { "kind": "report" } })));
         assert!(!allowed(methods::GOAL, &json!({ "action": { "kind": "set", "text": "x" } })));
+        for kind in ["get", "propose", "suggestGoal"] {
+            assert!(allowed(methods::HIVE_OUTCOME, &json!({ "action": { "kind": kind } })), "{kind}");
+        }
+        for kind in ["setGoal", "addTurns", "measureNow", "end"] {
+            assert!(!allowed(methods::HIVE_OUTCOME, &json!({ "action": { "kind": kind } })), "{kind}");
+        }
+        assert!(!allowed(methods::HIVE_OUTCOME, &json!({})));
+        for op in ["snoozeHiveNeed", "saveHiveTemplate", "removeHiveTemplate", "setHiveBug"] {
+            assert!(!allowed(methods::MUTATE, &json!({ "op": op })), "{op}");
+        }
     }
 
     #[tokio::test]

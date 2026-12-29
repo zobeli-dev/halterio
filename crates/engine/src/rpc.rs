@@ -14,6 +14,7 @@
 //!   setChatArchived, deleteChat, renameDevice, removeDevice, markChatSeen, setChatSnooze,
 //!   setChatNotifyLevel, setHiveBug, removeHiveBug, setHiveNeeds, setHivePullRequestNews,
 //!   setHivePaused, setHivePurpose, setHiveThread, setHiveTidyNotes,
+//!   snoozeHiveNeed, saveHiveTemplate, removeHiveTemplate,
 //!   adoptIntoCrew, releaseFromCrew,
 //!   setSettleOnMerge, setChatSettleOnMerge, setSettleIdleDays, setAutoFixCi,
 //!   setChatAutoFixCi, setLimitResume,
@@ -882,6 +883,10 @@ enum MutateParams {
         /// doesn't know the field never wipes it; blank clears it.
         #[serde(default)]
         purpose: Option<String>,
+        /// The colour of its face (H18), in whole degrees; -1 is the
+        /// species' own. Missing leaves it as it is.
+        #[serde(default)]
+        hue: Option<i64>,
         /// The template a new bug was made from (H7), and the time zone of
         /// the computer that made it. Written once: a row that has one keeps
         /// it. Its host seeds the home and proposes its timer from them.
@@ -933,6 +938,34 @@ enum MutateParams {
     /// `crate::hive_threads`). For life: there is no op to undo it.
     #[serde(rename_all = "camelCase")]
     SetHiveThread { chat_id: String, bug_chat_id: String },
+    /// Put off one of a bug's "Needs you" lines (H19): until `untilMs`, with
+    /// none until its words change, or bring it back with `restore`. This
+    /// account's view of the line; the bug's digest keeps it.
+    #[serde(rename_all = "camelCase")]
+    SnoozeHiveNeed {
+        chat_id: String,
+        item: String,
+        #[serde(default)]
+        until_ms: Option<i64>,
+        #[serde(default)]
+        restore: bool,
+    },
+    /// Keep a template of the person's own (H18), or save it again.
+    #[serde(rename_all = "camelCase")]
+    SaveHiveTemplate {
+        id: String,
+        name: String,
+        #[serde(default)]
+        description: String,
+        #[serde(default)]
+        purpose: String,
+        #[serde(default)]
+        rules: Vec<String>,
+        #[serde(default)]
+        crew: Vec<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    RemoveHiveTemplate { id: String },
     /// What a bug's digest says needs the person, published by its host
     /// when the digest changes (`crate::hive`, docs/design/hive.md §5).
     #[serde(rename_all = "camelCase")]
@@ -1424,7 +1457,8 @@ impl EngineRpc {
             // here even when the bug's session is a paired computer's.
             "setHiveBug" | "removeHiveBug" | "setHiveNeeds" | "setHivePullRequestNews"
             | "setHivePaused" | "setHivePurpose" | "setHiveThread"
-            | "setHiveTidyNotes" => None,
+            | "setHiveTidyNotes" | "snoozeHiveNeed" | "saveHiveTemplate"
+            | "removeHiveTemplate" => None,
             // A crew is this account's too: its sessions are in this
             // registry, never sent on to a paired computer.
             "adoptIntoCrew" | "releaseFromCrew" => {
@@ -2822,6 +2856,7 @@ impl EngineRpc {
                 space_ids,
                 github_repos,
                 purpose,
+                hue,
                 template,
                 template_tz,
                 rejoin,
@@ -2834,6 +2869,10 @@ impl EngineRpc {
             })
             .and_then(|()| match purpose {
                 Some(purpose) => self.workspace.set_hive_purpose(&chat_id, &purpose),
+                None => Ok(()),
+            })
+            .and_then(|()| match hue {
+                Some(hue) => self.workspace.set_hive_hue(&chat_id, hue),
                 None => Ok(()),
             })
             .map(|()| {
@@ -2869,6 +2908,44 @@ impl EngineRpc {
                 .workspace
                 .set_hive_purpose(&chat_id, &purpose)
                 .map_err(failed),
+            MutateParams::SnoozeHiveNeed {
+                chat_id,
+                item,
+                until_ms,
+                restore,
+            } => {
+                use halterio_doc::NeedPutOff;
+                let put_off = match (restore, until_ms) {
+                    (true, _) => NeedPutOff::Restore,
+                    (false, Some(until)) => NeedPutOff::Until(until),
+                    (false, None) => NeedPutOff::LetGo,
+                };
+                self.workspace
+                    .snooze_hive_need(&chat_id, &item, put_off)
+                    .map_err(failed)
+            }
+            MutateParams::SaveHiveTemplate {
+                id,
+                name,
+                description,
+                purpose,
+                rules,
+                crew,
+            } => self
+                .workspace
+                .save_hive_template(&halterio_proto::hive::own_templates::OwnTemplate {
+                    id,
+                    name,
+                    description,
+                    purpose,
+                    rules,
+                    crew,
+                    created_at: chrono::Utc::now(),
+                })
+                .map_err(failed),
+            MutateParams::RemoveHiveTemplate { id } => {
+                self.workspace.remove_hive_template(&id).map_err(failed)
+            }
             MutateParams::AdoptIntoCrew {
                 chat_id,
                 bug_chat_id,
@@ -3398,6 +3475,9 @@ pub(crate) fn forwardable(method: &str) -> bool {
             // A bug's home is on the bug's host.
             | methods::HIVE_FILES
             | methods::WRITE_HIVE_FILE
+            // Its host measures a bug's outcome and counts its turns (H20).
+            | methods::HIVE_OUTCOME
+            | methods::APPROVE_HIVE_OUTCOME
             | methods::REMOVE_CHAT_WORKTREE
             // Settings → Storage measures and cleans the computer it names.
             | methods::GET_STORAGE_USAGE

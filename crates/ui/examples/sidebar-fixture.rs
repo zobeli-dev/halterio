@@ -330,7 +330,7 @@ fn main() -> anyhow::Result<()> {
                 }
                 // What the digests say needs the person (HALTERIO_SIDEBAR_HIVE_DIGEST).
                 if std::env::var_os("HALTERIO_SIDEBAR_HIVE_DIGEST").is_some() {
-                    let needs = |id: &str, items: &[&str]| halterio_proto::hive::HiveNeeds { session_id: id.into(), items: items.iter().map(|item| (*item).to_owned()).collect(), updated_at: now, from: Vec::new() };
+                    let needs = |id: &str, items: &[&str]| halterio_proto::hive::HiveNeeds { session_id: id.into(), items: items.iter().map(|item| (*item).to_owned()).collect(), updated_at: now, from: Vec::new(), snoozed: Vec::new() };
                     s.sidebar_preferences.hive_needs = vec![needs("hive-checkout", &["Stripe webhook retries: keep retrying three times, or page you after the first failure? [Retry three times | Page me]", "Approve the coupon codes pull request #412 so the cart drawer can build on it"]), needs("hive-green", &["Merge #281 once ui-tests are green again? [Merge it | Leave it to me]"])];
                     // H10: =long gives Checkout's first line three answers of 40 characters, to see them wrap.
                     if std::env::var("HALTERIO_SIDEBAR_HIVE_ANSWERED").as_deref() == Ok("long") { s.sidebar_preferences.hive_needs[0].items[0] = "Which retry policy should the webhook use? [Retry three times, then page the person | Retry forever with exponential backoff | Drop the event and log it as a warning]".into(); }

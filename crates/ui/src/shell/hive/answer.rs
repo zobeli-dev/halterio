@@ -343,6 +343,7 @@ mod tests {
                 items: items.to_vec(),
                 updated_at: Utc::now(),
                 from: Vec::new(),
+                snoozed: Vec::new(),
             }];
             cx.notify();
         });

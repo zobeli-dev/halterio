@@ -54,6 +54,10 @@ pub mod capabilities {
     /// It came in the same release as a bug's pause (H11) and upkeep (H14),
     /// so the engine also reads it as "knows `paused` and `tidyNotes`".
     pub const HIVE_THREADS_V1: &str = "hive-threads-v1";
+    /// The host keeps a bug's outcome (H20): `HiveOutcome` and
+    /// `ApproveHiveOutcome`. It came with own templates, a face's colour and
+    /// lines put off (H18, H19), so it also reads as "knows those".
+    pub const HIVE_OUTCOMES_V1: &str = "hive-outcomes-v1";
     /// The host starts a Hive lead's next turn in a fresh provider session,
     /// handed its home, once its context passes 100k tokens, instead of
     /// letting it grow to a compact. The composer doesn't offer to compact

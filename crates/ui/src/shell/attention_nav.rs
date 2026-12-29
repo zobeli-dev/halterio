@@ -167,6 +167,7 @@ mod tests {
             items: vec!["Pick a provider".into()],
             updated_at: Utc::now(),
             from: Vec::new(),
+            snoozed: Vec::new(),
         };
         // Listed, but not a bug (it left the Hive): nothing.
         state.sidebar_preferences.hive_needs = vec![needs("bug"), needs("plain")];

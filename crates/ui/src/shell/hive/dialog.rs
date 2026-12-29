@@ -1101,6 +1101,8 @@ impl Shell {
                                 held: 0,
                                 purpose: purpose.clone(),
                                 tidy_notes: false,
+                                hue: None,
+                                template: None,
                             });
                     }
                 });

@@ -960,6 +960,8 @@ mod tests {
                 held: 3,
                 purpose: Some("Keep  the checkout green".into()),
                 tidy_notes: false,
+                hue: None,
+                template: None,
             }],
             hive_needs: vec![hive::HiveNeeds {
                 session_id: "c1".into(),
@@ -969,6 +971,7 @@ mod tests {
                 ],
                 updated_at: chrono::DateTime::from_timestamp_millis(1_763_400_000_000).unwrap(),
                 from: vec!["c1".into(), "t1".into()],
+                snoozed: Vec::new(),
             }],
             hive_threads: vec![
                 hive::HiveThread {

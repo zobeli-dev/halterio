@@ -1009,6 +1009,8 @@ mod tests {
                     held: 0,
                     purpose: None,
                     tidy_notes: false,
+                    hue: None,
+                    template: None,
                 })
                 .into_iter()
                 .collect(),
@@ -1018,6 +1020,7 @@ mod tests {
                     items: items.iter().map(|item| (*item).to_owned()).collect(),
                     updated_at: now,
                     from: Vec::new(),
+                    snoozed: Vec::new(),
                 })
                 .into_iter()
                 .collect(),

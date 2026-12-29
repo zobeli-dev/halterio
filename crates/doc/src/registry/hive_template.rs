@@ -3,8 +3,9 @@
 //! fact, written once by the New bug dialog's `setHiveBug` and never
 //! overwritten: an Edit can't change it and joining the Hive again keeps it.
 //! The bug's host reads it the first time it makes the home
-//! (`halterio_engine::hive_template`). Not published to clients: no view
-//! shows it.
+//! (`halterio_engine::hive_template`). Clients get the id with the bug
+//! ([`halterio_proto::hive::HiveBug::template`]): they offer the template's
+//! first jobs with the bug's first message (H18).
 
 use super::*;
 use halterio_proto::hive::HIVE_PREFIX;
@@ -15,6 +16,15 @@ const TZ_CHARS: usize = 64;
 
 fn member(row: &RegistryRow) -> bool {
     row.fields.get("member").and_then(Value::as_bool) == Some(true)
+}
+
+/// The template a bug's row names, when it can be one's id.
+pub(super) fn read_id(row: &RegistryRow) -> Option<String> {
+    row.fields
+        .get("template")
+        .and_then(Value::as_str)
+        .filter(|id| valid_id(id))
+        .map(str::to_owned)
 }
 
 impl RegistryDoc {
@@ -69,12 +79,7 @@ impl RegistryDoc {
         if !member(&row) {
             return None;
         }
-        let template = row
-            .fields
-            .get("template")
-            .and_then(Value::as_str)
-            .filter(|id| valid_id(id))?
-            .to_owned();
+        let template = read_id(&row)?;
         let tz = row
             .fields
             .get("templateTz")

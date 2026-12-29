@@ -164,6 +164,8 @@ pub(super) fn bug_row(id: &str, species: Species, minutes_ago: i64) -> halterio_
         held: 0,
         purpose: None,
         tidy_notes: false,
+        hue: None,
+        template: None,
     }
 }
 

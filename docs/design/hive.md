@@ -51,6 +51,10 @@ The row is in the synced registry's `preferences` rows, like the notification le
 | | `held` | How many things wait for it while paused. Only its host writes it; absent means none |
 | | `needsFrom` | Beside `needs` (H13, §9): which conversation listed each line, the bug's own id for its own. Written with `needs`, always; `[]` when all are the bug's own; one of another length reads as all the bug's own |
 | | `tidyNotes` | Its host shortens `NOTES.md` some nights (H14, §5 "Upkeep"). Absent or `false` is off; joining again starts it off |
+| | `hue` | The colour of its face when the person picked one (H18, §3), whole degrees. Absent or `-1` is the species' own; joining again starts there |
+| | `needsSnoozed` | "Needs you" lines the person put off or let go (H19, §5), `[{item, untilMs?}]`, `item` the line's words without its answers, in lower case. Any device writes it |
+| `hive-outcome:<chatId>` | | The bug's outcome (H20, §10), as its host publishes it. Only the host writes it, and it never reads it back to act on |
+| `hive-template:<id>` | | A template of the person's own (H18, §4): `name`, `description`, `purpose`, `rules`, `crew`, `createdAt` |
 | `hive-thread:<chatId>` | `bugId`, `createdAt` | One of the bug's other conversations (H13, §9), for life. A build before H13 reads none of them |
 
 - Any device may write a row. Leaving the Hive writes `member: false`; the row isn't
@@ -985,6 +989,11 @@ The Overview opens with a new bug, the first time a bug is opened in a window, a
 | H15 (edge) | The edge intake (HB1, webhook slice): `POST /hooks/{hookId}` keeps a call (≤ 256 KiB) until the Cloud computer has it, starts a stopped one (at most 12 times a day), hands it over with `halterio automations deliver` and drops the body; the computer checks the signature. Registration routes for the app. Off unless `HOOKS_INTAKE=on`; written, not deployed; no app shows the URL yet |
 | H16 | Hand something to a bug from any session (§4): `@<bug>` in any composer sends that message to the bug's queue with a header naming the session it came from, then offers "Move this session to Scout’s crew"; "Hand to a bug…" in the selection menu puts a quote in the bug's composer. The lead's own line for it (§5). Engine and desktop; web app 2026-11-24 (`@` in a session's composer, the bubble, the previews; not the new-session canvas or the selection menu); the iPhone and Android show "From <title>" since 2026-11-24 (no `@` popup) |
 | H17 | A bug's own playbooks (§5): `playbooks/<name>/SKILL.md` written with `hive_file playbook`, put into a brief by a `Playbook: <name>` line, listed in the guide and the Overview's files. A skill file, never installed. Engine, MCP server and desktop; the web app shows the cards among the Overview's files (2026-11-24); the iPhone and Android show the playbook's label and body since 2026-11-24 |
+| H18 | Goal-first creation (§4), starters, templates of the person's own, a face's colour, the switches in the Overview ([hive-from-devin-bots.md](hive-from-devin-bots.md)) |
+| H19 | Better "Needs you" (§5, §6): the suggested answer, the pull request's button, put off and let go; the bug's face and name on its session and in the composer |
+| H20 | Outcomes (§10) |
+| H21 | The Hive page (§4) |
+| H22 | A bug asks another bug and hears back (§5) |
 
 Not planned: a species that changes behaviour (§1), sharing a bug with other people
 (Halterio has no organisations).
@@ -1260,3 +1269,70 @@ conversation" and "It keeps the same rules and notes as Checkout."
 **Cost.** Nothing new starts a turn: a conversation runs when the person writes to it, and
 its crew's reports and news wake it as they would wake the bug. It is cheaper to wake than a
 long home transcript.
+
+## 10. Outcomes (H20)
+
+An outcome is one number a bug tries to move: "Flaky failures a week, from 14 to 5 or less,
+for at most 60 turns a week". A goal ([goals.md](goals.md)) is a task that ends; an outcome is
+measured again and again, by the bug's host and not by the bug.
+
+**One a bug, and two approvals.**
+
+1. *The bug proposes what to measure* (`propose_outcome`, its Halterio server): a title, a
+   unit, which way is better, one shell command whose last line is the number, how often, and
+   one line on why this number. Nothing runs. The person sees the exact command and approves
+   it (`ApproveHiveOutcome`), changes it first, or says no.
+2. *The host measures.* The first measurement is the baseline. It costs no turn.
+3. *The person sets the goal*: a target and a weekly budget in turns. The bug may suggest both
+   (`suggest_goal`), and they fill the form. Only then does the bug work on it by itself.
+
+**Status** (`halterio_proto::hive::OutcomeStatus`): `proposed` → `tracking` → `active` →
+`reached`. "End outcome" drops it at any point. A new one can be proposed when there is none,
+or in place of one still `proposed`.
+
+**What asks for the person** (`HiveOutcome::ask`, the one rule for every view): approve the
+measurement, set the goal, the budget is spent, the target is reached, three measurements in a
+row failed. Each is a line in "Needs you", before the digest's, with its own buttons, counted
+and rung for like the digest's lines. They are Halterio's words, not the bug's.
+
+**The command.** It runs on the bug's host, in the project's folder, as the person, like an
+automation's script check ([automations.md](automations.md) §4.5) and a project Action: no
+sandbox. So:
+
+- The host runs only what came in `ApproveHiveOutcome`, exactly, and keeps it in a file of its
+  own (`{store}/hive-outcomes.json`). The synced row has a copy for the views to show; the host
+  never reads a command from it, whoever wrote the row.
+- An agent's token can't call `ApproveHiveOutcome` (`crates/rpc/src/agent_scope.rs`), and a
+  paired device needs `admin`, as for saving an automation.
+- A command with characters that can't be seen is refused.
+- Its last line that isn't blank must be a number and nothing else. 120 seconds unless the
+  person says otherwise, 600 at most.
+- The bug doesn't change how it is measured: it asks the person to end the outcome and
+  proposes another.
+
+**When it is measured.** Once an hour, a day or a week from the last one, and on "Measure
+now". A computer that was off measures once when it is back. The last 90 are kept. While the
+bug is paused, or its project's folder is gone, it isn't measured.
+
+**When the bug works on it.** While `active`, not paused, and with turns left, the host sends
+the bug one message a day: the number now, the baseline and the target, the last few
+measurements, the turns left, and to do the next small step, or to say it is stuck. The first
+one goes as soon as the goal is set. Never while the bug or its crew is working, while it waits
+on a question, or while the person's message is queued. A measurement that meets the target
+makes it `reached`: measured still, no more work.
+
+**The budget.** It counts turns nobody typed: the bug's (its conversations' too) and its
+crew's, whatever started them, as each one ends. A turn the person's message started is free. A
+week starts on Monday, on the host's calendar. When the week's turns are spent the host sends
+no more work, and refuses a crew session the bug starts by itself, saying why; what already
+runs goes on, reports still arrive, and a turn the person started may start a crew. "Add 20
+turns" adds to this week only.
+
+**Limits.**
+
+- The count is turns, not money: a long turn counts as one.
+- What a crew session on another computer does counts when this host hears that its turn ended.
+- A host with a registry of its own (paired over Direct Link) doesn't publish its row to this
+  account, as with the digest's lines: the Overview asks it (`HiveOutcome get`), the sidebar
+  doesn't know.
+- An older host doesn't have it: no `hive-outcomes-v1`, no outcome in its Overview.

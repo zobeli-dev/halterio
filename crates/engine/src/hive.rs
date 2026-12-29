@@ -802,6 +802,8 @@ mod tests {
             held: 0,
             purpose: None,
             tidy_notes: false,
+            hue: None,
+            template: None,
         }
     }
 

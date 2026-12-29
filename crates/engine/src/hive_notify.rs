@@ -269,6 +269,8 @@ mod tests {
             held: 0,
             purpose: None,
             tidy_notes: false,
+            hue: None,
+            template: None,
         }
     }
 
@@ -278,6 +280,7 @@ mod tests {
             items: items.iter().map(|item| (*item).to_owned()).collect(),
             updated_at: at,
             from: Vec::new(),
+            snoozed: Vec::new(),
         }
     }
 

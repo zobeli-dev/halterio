@@ -275,6 +275,11 @@ pub const RULES: &[(&str, Rule)] = &[
     // A bug's rules steer its agents, like setHiveBug: `drive`. Only
     // RULES.md and CREW.md, checked on the host.
     (methods::WRITE_HIVE_FILE, Remote(Drive)),
+    // A bug's goal and its budget start turns, or stop them, like a goal.
+    (methods::HIVE_OUTCOME, Remote(Drive)),
+    // Approving what measures it lets the host run a command, like saving an
+    // automation with a script.
+    (methods::APPROVE_HIVE_OUTCOME, Remote(Admin)),
     (methods::REMOVE_CHAT_WORKTREE, Remote(Workspace)),
     // Settings → Storage (IM25): paths and sizes on disk, and removing
     // worktrees through RemoveChatWorktree's guards.
@@ -684,6 +689,12 @@ pub const MUTATE_OPS: &[(&str, Rule)] = &[
     ("setHiveThread", Remote(Drive)),
     // Tidying a bug's notes at night (H14): a switch on its row, like pausing.
     ("setHiveTidyNotes", Remote(Drive)),
+    // Putting off a "Needs you" line (H19), like snoozing a session.
+    ("snoozeHiveNeed", Remote(Drive)),
+    // The person's own templates (H18): rules a new bug starts from, which
+    // `setHiveBug` and `WriteHiveFile` can give one already.
+    ("saveHiveTemplate", Remote(Drive)),
+    ("removeHiveTemplate", Remote(Drive)),
     // Moving a session into a bug's crew and out again (H4).
     ("adoptIntoCrew", Remote(Drive)),
     ("releaseFromCrew", Remote(Drive)),
@@ -1113,6 +1124,8 @@ mod tests {
             (methods::GET_BOT_TASK_SETTINGS, Observe),
             (methods::SET_BOT_TASK_SETTINGS, Admin),
             (methods::WRITE_HIVE_FILE, Drive),
+            (methods::HIVE_OUTCOME, Drive),
+            (methods::APPROVE_HIVE_OUTCOME, Admin),
             (methods::RESOLVE_AUTOMATION_CHANGE, Admin),
             (methods::SAVE_AUTOMATION, Admin),
             (methods::OPEN_TERMINAL, Terminal),
@@ -1162,6 +1175,9 @@ mod tests {
             "setHivePurpose",
             "setHiveThread",
             "setHiveTidyNotes",
+            "snoozeHiveNeed",
+            "saveHiveTemplate",
+            "removeHiveTemplate",
             "adoptIntoCrew",
             "releaseFromCrew",
             "setChatSettleOnMerge",

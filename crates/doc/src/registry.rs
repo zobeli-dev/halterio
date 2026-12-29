@@ -47,6 +47,7 @@ mod auto_fix_ci;
 mod cloud_sandbox;
 mod goals;
 mod hive;
+pub use hive::NeedPutOff;
 mod hive_template;
 mod hive_crew;
 pub use hive_crew::CrewError;
