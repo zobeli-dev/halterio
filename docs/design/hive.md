@@ -1359,6 +1359,11 @@ sandbox. So:
 - It runs in the folder the bug's project had when the person approved it, kept in the same file:
   the project's row is synced too, and a command is only as safe as where it runs. A project that
   moved isn't measured; end the outcome and approve it again.
+- That folder follows the rules every turn the host starts from a synced row does (RC-3 in the
+  security audit). A bug held to Read only or Can edit isn't measured: it could change a script
+  that then runs outside what holds it.
+- The person approves the command, not what is in the files it runs: a script in the project can
+  change after. The guide forbids it, and nothing checks.
 - A command with characters that can't be seen is refused, and on Windows one of more than one
   line: `cmd` would run only the first.
 - It ends with everything it started, at its timeout, when the outcome goes and when Halterio

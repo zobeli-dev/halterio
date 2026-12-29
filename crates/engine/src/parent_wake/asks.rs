@@ -546,20 +546,7 @@ your next turns: wait for one."
     }
 
     fn send_ask(&self, ask: &Ask, chat: &Chat) -> Result<(), String> {
-        let request = if chat.device_id == self.inner.device_id {
-            // Held to what this host allows, as a queued message is (RC-3).
-            let mut request = self
-                .inner
-                .doc_host
-                .request_from_chat_row(&chat.id, &ask.text)
-                .ok_or("the session has no settings to run with")?;
-            if request.cwd.is_empty() {
-                request.cwd = self.folder(chat).ok_or("the session has no folder")?;
-            }
-            request
-        } else {
-            self.run_request(chat, ask.text.clone())?
-        };
+        let request = self.run_request(chat, ask.text.clone())?;
         self.inner
             .doc_host
             .queue_command_with_transfers(

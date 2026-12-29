@@ -340,6 +340,12 @@ impl HiveOutcomes {
         let folder = self
             .project_folder(&bug)
             .ok_or("This bug’s project folder isn’t on its computer, so there is nowhere to measure.")?;
+        // The folder comes from a synced row: held to what this host lets
+        // such a row start (RC-3), as the bug's own turns are.
+        self.inner
+            .doc_host
+            .guard_row_folder(&bug.id, bug.space_id.as_deref(), &folder)?;
+        self.not_held(&bug.id)?;
         let mut all = lock(&self.inner.kept);
         let mut kept = all.get(&bug.id).cloned();
         decide::approve(&mut kept, approved, folder)?;
@@ -374,9 +380,21 @@ impl HiveOutcomes {
         Ok(())
     }
 
+    /// A bug held to Read only or Can edit could change a script in its
+    /// project that then runs outside what holds it, so it isn't measured.
+    fn not_held(&self, bug: &str) -> Result<(), String> {
+        if self.inner.sessions.enforcement().level_of(bug).is_some() {
+            return Err("This bug is held to Read only or Can edit, so Halterio runs no \
+measurement for it."
+                .into());
+        }
+        Ok(())
+    }
+
     /// Whether `kept` can be measured now, or why not.
     fn can_measure(&self, kept: &Kept) -> Result<(), String> {
         let bug = &kept.outcome.session_id;
+        self.not_held(bug)?;
         if crate::hive_pause::paused(&self.inner.workspace.hive_bugs(), bug) {
             return Err("The bug is paused. Resume it to measure.".into());
         }

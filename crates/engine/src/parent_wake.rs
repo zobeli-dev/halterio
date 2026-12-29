@@ -942,11 +942,13 @@ impl ParentWake {
         })
     }
 
-    /// A Run of `text` in `chat`, with its row's settings.
+    /// A Run of `text` in `chat`, with its row's settings. On this computer
+    /// held to what the host allows such a row (RC-3), as a queued message
+    /// is; another computer checks it when it arrives there.
     fn run_request(&self, chat: &Chat, text: String) -> Result<RunRequest, String> {
         let config = chat.config.clone();
         let cwd = self.folder(chat).ok_or("the chat has no folder")?;
-        Ok(RunRequest {
+        let mut request = RunRequest {
             account: None,
             prompt: text,
             harness: config.as_ref().map(|c| c.harness),
@@ -967,7 +969,15 @@ impl ParentWake {
             worktree: None,
             mcp: None,
             env: Default::default(),
-        })
+        };
+        if chat.device_id == self.inner.device_id {
+            self.inner.doc_host.guard_row_request(
+                &chat.id,
+                chat.space_id.as_deref(),
+                &mut request,
+            )?;
+        }
+        Ok(request)
     }
 
     /// Start a turn in `parent` with `text`.

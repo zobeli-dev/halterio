@@ -1031,3 +1031,40 @@ async fn a_bug_s_outcome_and_questions_are_its_own() {
     assert!(gate(&rpc, Caller::Agent, methods::ASK_HIVE_BUG, &mut ask).await.is_err());
     core.sessions.shutdown().await;
 }
+
+/// A held bug could change a script that is then run outside what holds it,
+/// so nothing it proposed is measured while it is held.
+#[tokio::test]
+async fn a_held_bug_is_not_measured() {
+    let temp = tempfile::tempdir().unwrap();
+    let core = core(temp.path());
+    let folder = temp.path().join("repo");
+    std::fs::create_dir(&folder).unwrap();
+    let folder = folder.to_str().unwrap().to_owned();
+    core.workspace
+        .create_chat("bug", None, Some(&core.device_id), None, Some(folder.clone()))
+        .unwrap();
+    core.workspace
+        .set_hive_bug("bug", halterio_proto::hive::Species::Ant, &[], &[])
+        .unwrap();
+    let action = |value: Value| serde_json::from_value(value).unwrap();
+    let proposed = core
+        .hive_outcomes
+        .act("bug", action(json!({"kind": "propose", "proposal": {
+            "title": "Flaky failures", "better": "lower", "command": "echo 8"}})))
+        .unwrap()
+        .unwrap();
+    let approval: halterio_proto::hive::ApproveOutcome =
+        serde_json::from_value(json!({"chatId": "bug", "id": proposed.id, "command": "echo 8"})).unwrap();
+    let mut request = run(SandboxLevel::WorkspaceWrite, &folder, true);
+    let held = core.sessions.enforcement().run_started("bug", &mut request);
+    let refused = core.hive_outcomes.approve(&approval).unwrap_err();
+    assert!(refused.contains("held to Read only or Can edit"), "{refused}");
+    drop(held);
+    core.hive_outcomes.approve(&approval).unwrap();
+    let _held = core.sessions.enforcement().run_started("bug", &mut request);
+    let again = core.hive_outcomes.act("bug", action(json!({"kind": "measureNow", "id": proposed.id})));
+    assert!(again.unwrap_err().contains("held to Read only or Can edit"));
+    core.hive_outcomes.shutdown().await;
+    core.sessions.shutdown().await;
+}
