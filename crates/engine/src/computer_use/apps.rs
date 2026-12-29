@@ -12,9 +12,9 @@
 //! The rules of the whole-screen mode apply unchanged: the user's switch,
 //! one call at a time, one agent holding Computer Use, no protected apps, no
 //! typing into password fields. A step the app cannot take in the background
-//! (a canvas with no accessibility element, a drag) fails with
-//! [`ComputerUseError::NeedsForeground`], which points the agent at the
-//! whole-screen tools.
+//! (neither through accessibility nor, on Windows, as pointer input sent to its
+//! window) fails with [`ComputerUseError::NeedsForeground`], which points the
+//! agent at the whole-screen tools.
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -23,7 +23,7 @@ use std::sync::Arc;
 use base64::Engine as _;
 use serde::Deserialize;
 
-use super::action::{Chord, MouseButton, ScrollDirection};
+use super::action::{Chord, Modifier, MouseButton, ScrollDirection};
 use super::geometry::fit;
 use super::pixels::{self, Fingerprint};
 use super::protected::{self, TargetApp};
@@ -112,6 +112,36 @@ pub enum Step<'a> {
     },
 }
 
+/// Where pointer input lands in the latest state.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Place {
+    /// The middle of an element, by its number.
+    Element(usize),
+    /// Fractions of the window image.
+    Point { fx: f64, fy: f64 },
+}
+
+/// Pointer input for the app's window itself, for what no accessibility
+/// action covers.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pointer<'a> {
+    Click {
+        at: Place,
+        button: MouseButton,
+        clicks: u8,
+        modifiers: &'a [Modifier],
+    },
+    Drag {
+        from: Place,
+        to: Place,
+    },
+    Scroll {
+        at: Place,
+        direction: ScrollDirection,
+        amount: u32,
+    },
+}
+
 /// What the platform did, for the note the agent reads.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Performed {
@@ -144,6 +174,16 @@ pub trait AppDesktop: Send + Sync + 'static {
     /// The element under (`fx`, `fy`), fractions of the window image.
     fn hit(&self, app: &AppRef, snapshot: &Snapshot, fx: f64, fy: f64) -> anyhow::Result<Handle>;
     fn perform(&self, app: &AppRef, step: Step<'_>) -> anyhow::Result<Performed>;
+    /// Send pointer input to the app's window without the user's pointer.
+    /// `None` where the platform has no way to.
+    fn pointer(
+        &self,
+        _app: &AppRef,
+        _snapshot: &Snapshot,
+        _input: &Pointer<'_>,
+    ) -> Option<anyhow::Result<Performed>> {
+        None
+    }
 }
 
 /// The latest state of one app, which element numbers refer to.
@@ -179,6 +219,13 @@ pub enum AppAction {
         target: Target,
         button: MouseButton,
         clicks: u8,
+        modifiers: Vec<Modifier>,
+        /// Skip the accessibility action and send the window a pointer click.
+        pointer: bool,
+    },
+    Drag {
+        from: Target,
+        to: Target,
     },
     Secondary {
         element: usize,
@@ -212,7 +259,13 @@ impl AppAction {
                 target,
                 button,
                 clicks,
+                modifiers,
+                ..
             } => {
+                let held: String = modifiers
+                    .iter()
+                    .map(|m| format!("{m:?}+").to_lowercase())
+                    .collect();
                 let button = match button {
                     MouseButton::Left => "",
                     MouseButton::Right => "right-",
@@ -223,7 +276,10 @@ impl AppAction {
                 } else {
                     "click"
                 };
-                format!("{button}{kind} {} in {app}", at(target))
+                format!("{held}{button}{kind} {} in {app}", at(target))
+            }
+            AppAction::Drag { from, to } => {
+                format!("drag {} to {} in {app}", at(from), at(to))
             }
             AppAction::Secondary { element, action } => {
                 format!("{action} on element {element} in {app}")
@@ -252,6 +308,13 @@ pub struct AppActionRequest {
     pub y: Option<f64>,
     pub button: Option<String>,
     pub clicks: Option<u8>,
+    /// Keys held during a click: ctrl, shift, alt.
+    pub modifiers: Option<Vec<String>>,
+    pub pointer: Option<bool>,
+    /// Where a drag ends.
+    pub to_element_index: Option<serde_json::Value>,
+    pub to_x: Option<f64>,
+    pub to_y: Option<f64>,
     pub secondary_action: Option<String>,
     pub value: Option<serde_json::Value>,
     pub text: Option<String>,
@@ -276,7 +339,16 @@ fn element(value: &Option<serde_json::Value>) -> Result<Option<usize>, String> {
 }
 
 fn target(request: &AppActionRequest, kind: &str) -> Result<Target, String> {
-    match (element(&request.element_index)?, request.x, request.y) {
+    place(&request.element_index, request.x, request.y, kind)
+}
+
+fn place(
+    index: &Option<serde_json::Value>,
+    x: Option<f64>,
+    y: Option<f64>,
+    kind: &str,
+) -> Result<Target, String> {
+    match (element(index)?, x, y) {
         (Some(index), None, None) => Ok(Target::Element(index)),
         (None, Some(x), Some(y)) => Ok(Target::Point { x, y }),
         _ => Err(format!(
@@ -312,6 +384,27 @@ impl AppActionRequest {
                     n @ (1 | 2) => n,
                     _ => return Err("`clicks` is 1 (single) or 2 (double)".into()),
                 },
+                modifiers: self
+                    .modifiers
+                    .iter()
+                    .flatten()
+                    .map(|name| match name.trim().to_ascii_lowercase().as_str() {
+                        "ctrl" | "control" => Ok(Modifier::Ctrl),
+                        "shift" => Ok(Modifier::Shift),
+                        "alt" => Ok(Modifier::Alt),
+                        other => Err(format!(
+                            "`modifiers` are ctrl, shift and alt, not `{other}`"
+                        )),
+                    })
+                    .collect::<Result<_, _>>()?,
+                pointer: self.pointer.unwrap_or(false),
+            },
+            "drag" => AppAction::Drag {
+                from: target(&self, "drag")?,
+                to: place(&self.to_element_index, self.to_x, self.to_y, "drag").map_err(|_| {
+                    "a `drag` needs its end: `to_element_index`, or both `to_x` and `to_y`"
+                        .to_string()
+                })?,
             },
             "perform_secondary_action" => AppAction::Secondary {
                 element: need_element("perform_secondary_action")?,
@@ -373,8 +466,8 @@ impl AppActionRequest {
             },
             other => {
                 return Err(format!(
-                    "Unknown app action `{other}`. Use click, perform_secondary_action, \
-                     set_value, type_text, press_key or scroll."
+                    "Unknown app action `{other}`. Use click, drag, \
+                     perform_secondary_action, set_value, type_text, press_key or scroll."
                 ));
             }
         })
@@ -568,9 +661,11 @@ impl ComputerUse {
                 app.target.name
             ))
         })?;
-        let resolve = |target: &Target| -> Result<Handle, ComputerUseError> {
+        let locate = |target: &Target| -> Result<Place, ComputerUseError> {
             match *target {
-                Target::Element(index) => element_at(&session, index),
+                Target::Element(index) => {
+                    element_at(&session, index).map(|_| Place::Element(index))
+                }
                 Target::Point { x, y } => {
                     let (width, height) = session.image.ok_or_else(|| {
                         ComputerUseError::Invalid(
@@ -588,15 +683,26 @@ impl ComputerUse {
                              {width}x{height} pixels."
                         )));
                     }
-                    apps.hit(
-                        &app,
-                        &session.snapshot,
-                        (x + 0.5) / width as f64,
-                        (y + 0.5) / height as f64,
-                    )
-                    .map_err(app_errors)
+                    Ok(Place::Point {
+                        fx: (x + 0.5) / width as f64,
+                        fy: (y + 0.5) / height as f64,
+                    })
                 }
             }
+        };
+        let resolve = |place: Place| -> anyhow::Result<Handle> {
+            match place {
+                Place::Element(index) => Ok(session.snapshot.elements[index].clone()),
+                Place::Point { fx, fy } => apps.hit(&app, &session.snapshot, fx, fy),
+            }
+        };
+        // What accessibility cannot do, the window may still take as pointer
+        // input in the background. Only then is it the foreground's turn.
+        let or_pointer = |tried: anyhow::Result<Performed>, input: Pointer<'_>| match tried {
+            Err(error) if error.downcast_ref::<Foreground>().is_some() => apps
+                .pointer(&app, &session.snapshot, &input)
+                .unwrap_or(Err(error)),
+            tried => tried,
         };
         let check_secure = |index: usize| match session.snapshot.nodes.get(index) {
             Some(node) if node.secure => Err(ComputerUseError::SecureInput),
@@ -608,17 +714,49 @@ impl ComputerUse {
                     target,
                     button,
                     clicks,
+                    modifiers,
+                    pointer,
                 } => {
-                    let element = resolve(target)?;
-                    apps.perform(
-                        &app,
-                        Step::Click {
-                            element: &element,
+                    let at = locate(target)?;
+                    let tried = if *pointer || !modifiers.is_empty() {
+                        Err(Foreground(
+                            "clicks with keys held, or sent as pointer input, have no background \
+                             route on this platform"
+                                .into(),
+                        )
+                        .into())
+                    } else {
+                        resolve(at).and_then(|element| {
+                            apps.perform(
+                                &app,
+                                Step::Click {
+                                    element: &element,
+                                    button: *button,
+                                    clicks: *clicks,
+                                },
+                            )
+                        })
+                    };
+                    or_pointer(
+                        tried,
+                        Pointer::Click {
+                            at,
                             button: *button,
                             clicks: *clicks,
+                            modifiers,
                         },
                     )
                 }
+                AppAction::Drag { from, to } => or_pointer(
+                    Err(
+                        Foreground("dragging has no background route on this platform".into())
+                            .into(),
+                    ),
+                    Pointer::Drag {
+                        from: locate(from)?,
+                        to: locate(to)?,
+                    },
+                ),
                 AppAction::Secondary {
                     element,
                     action: name,
@@ -650,11 +788,21 @@ impl ComputerUse {
                     direction,
                     amount,
                 } => {
-                    let element = resolve(target)?;
-                    apps.perform(
-                        &app,
-                        Step::Scroll {
-                            element: &element,
+                    let at = locate(target)?;
+                    let tried = resolve(at).and_then(|element| {
+                        apps.perform(
+                            &app,
+                            Step::Scroll {
+                                element: &element,
+                                direction: *direction,
+                                amount: *amount,
+                            },
+                        )
+                    });
+                    or_pointer(
+                        tried,
+                        Pointer::Scroll {
+                            at,
                             direction: *direction,
                             amount: *amount,
                         },

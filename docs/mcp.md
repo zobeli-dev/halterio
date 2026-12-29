@@ -247,6 +247,7 @@ device).
 | `list_apps`        | `ComputerUseApps` (macOS, Windows)                        |
 | `get_app_state`    | `ComputerUseAppState` → text + image blocks (macOS, Windows) |
 | `click`, `type_text`, `press_key`, `set_value`, `scroll`, `perform_secondary_action` | `ComputerUseAppAction` (macOS, Windows) |
+| `drag`             | `ComputerUseAppAction` (Windows)                          |
 | `desktop`          | `ComputerUseDesktop`                                      |
 
 Watch streams are the engine's only read surface (there is no one-shot "get

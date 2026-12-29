@@ -712,7 +712,7 @@ fn a_missing_os_permission_is_named_and_shown() {
 mod app_mode {
     use super::super::apps::{
         AppActionRequest, AppDesktop, AppRef, AppSummary, Foreground, Handle, Node, Performed,
-        Snapshot, Step, render_tree,
+        Pointer, Snapshot, Step, render_tree,
     };
     use super::*;
 
@@ -723,6 +723,8 @@ mod app_mode {
         steps: Mutex<Vec<String>>,
         launched: Mutex<Vec<String>>,
         foreground: AtomicBool,
+        /// Whether its windows take pointer input in the background.
+        takes_pointer: AtomicBool,
     }
 
     fn nodes() -> Vec<Node> {
@@ -803,6 +805,22 @@ mod app_mode {
             Ok(Performed {
                 how: line,
                 expand_menu: None,
+            })
+        }
+
+        fn pointer(
+            &self,
+            _: &AppRef,
+            _: &Snapshot,
+            input: &Pointer<'_>,
+        ) -> Option<anyhow::Result<Performed>> {
+            self.takes_pointer.load(Ordering::SeqCst).then(|| {
+                let line = format!("pointer {input:?}");
+                self.steps.lock().unwrap().push(line.clone());
+                Ok(Performed {
+                    how: line,
+                    expand_menu: None,
+                })
             })
         }
     }
@@ -954,6 +972,60 @@ mod app_mode {
             .unwrap_err();
         assert!(matches!(error, ComputerUseError::NeedsForeground(_)));
         assert!(error.to_string().contains("computer_action"), "{error}");
+    }
+
+    #[test]
+    fn what_accessibility_cannot_do_goes_to_the_window_as_pointer_input() {
+        let (apps, cu) = rig();
+        cu.app_state("chat", "Notes").unwrap();
+        apps.takes_pointer.store(true, Ordering::SeqCst);
+        let run = |value| {
+            cu.app_act("chat", "Notes", act(value)).unwrap();
+            apps.steps.lock().unwrap().pop().unwrap()
+        };
+        // An element with an action keeps using it.
+        let plain = run(serde_json::json!({"action": "click", "element_index": 1}));
+        assert_eq!(plain, "click 1");
+        // Unless the agent says the action did nothing, or holds keys.
+        let sent = run(serde_json::json!({"action": "click", "element_index": 1, "pointer": true}));
+        assert!(sent.starts_with("pointer Click { at: Element(1)"), "{sent}");
+        let held =
+            run(serde_json::json!({"action": "click", "element_index": 1, "modifiers": ["ctrl"]}));
+        assert!(held.contains("modifiers: [Ctrl]"), "{held}");
+        let dragged = run(serde_json::json!({
+            "action": "drag", "element_index": 1, "to_x": 10, "to_y": 10,
+        }));
+        assert!(
+            dragged.starts_with("pointer Drag { from: Element(1), to: Point"),
+            "{dragged}"
+        );
+        // And what has no action at all.
+        apps.foreground.store(true, Ordering::SeqCst);
+        let canvas = run(serde_json::json!({"action": "click", "x": 30, "y": 5}));
+        assert!(canvas.starts_with("pointer Click { at: Point"), "{canvas}");
+        let wheel = run(serde_json::json!({
+            "action": "scroll", "element_index": 0, "direction": "down",
+        }));
+        assert!(wheel.starts_with("pointer Scroll"), "{wheel}");
+    }
+
+    #[test]
+    fn a_drag_with_no_background_route_says_so() {
+        let (apps, cu) = rig();
+        cu.app_state("chat", "Notes").unwrap();
+        let drag = serde_json::json!({
+            "action": "drag", "element_index": 1, "to_element_index": 3,
+        });
+        let error = cu.app_act("chat", "Notes", act(drag)).unwrap_err();
+        assert!(matches!(error, ComputerUseError::NeedsForeground(_)));
+        assert!(apps.steps.lock().unwrap().is_empty());
+        for bad in [
+            serde_json::json!({"action": "drag", "element_index": 1}),
+            serde_json::json!({"action": "drag", "element_index": 1, "to_x": 4}),
+            serde_json::json!({"action": "click", "element_index": 1, "modifiers": ["win"]}),
+        ] {
+            assert!(act(bad.clone()).parse().is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -63,6 +63,14 @@ mod tests;
 mod windows;
 #[cfg(windows)]
 mod windows_apps;
+#[cfg(windows)]
+mod windows_capture;
+#[cfg(windows)]
+mod windows_input;
+#[cfg(windows)]
+mod windows_lift;
+#[cfg(windows)]
+mod windows_popups;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};

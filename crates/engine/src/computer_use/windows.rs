@@ -313,6 +313,9 @@ pub(super) fn automation() -> anyhow::Result<&'static Automation> {
                 unsafe {
                     let _ = timeouts.SetConnectionTimeout(UIA_CONNECTION_TIMEOUT_MS);
                     let _ = timeouts.SetTransactionTimeout(UIA_TRANSACTION_TIMEOUT_MS);
+                    // By default a pattern call focuses its element first,
+                    // which can bring the app to the front.
+                    let _ = timeouts.SetAutoSetFocus(false);
                 }
             }
             Ok(Automation(client))

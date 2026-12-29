@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Computer Use on Windows works in the background like on a Mac.** Agents can now right-click and pick from the menu, drag, draw, double-click, select several items with Ctrl or Shift, use any of an app’s shortcuts and type into web pages, all in a window behind yours, even one that is fully covered, while your pointer and keyboard stay with you. The agent decides which way fits each step and takes your pointer only when an app leaves no other. Apps it opens go below the window you’re in, minimized windows open again behind your others, and if you’re busy in the same app it waits for a pause. Dragging files from one place to another still needs your pointer, and so do the custom-drawn parts of some apps, such as those built with WPF.
+
 - **A suggestion for your next message.** After a reply, the empty composer shows what you might want to say next. Tab or → puts it in the composer, where you can change it or send it; type to ignore it, or press Escape to put it away. It works with Claude Code, from the second reply on, and with Codex. Each suggestion is a small extra request on your plan, and Settings → General → Suggest the next prompt turns it off. Desktop only for now.
 
 - **Talk to your agent by holding the microphone.** On the phones, hold the microphone, speak and let go: your message is sent. Slide up to keep recording hands-free, or left to cancel. A tap records hands-free too, with Stop to put the words in your draft and Send to send them right away. It listens from the moment you touch it, so the first word isn’t lost, and the composer shows your voice while you speak. A hands-free recording goes on when you leave the app. As before, This phone turns speech into text on the phone, and nothing leaves it.

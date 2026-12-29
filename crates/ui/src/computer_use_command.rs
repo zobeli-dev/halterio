@@ -64,14 +64,15 @@ pub fn prompt(task: &str) -> String {
              for a step the background commands can't do."
         );
     }
-    // agent-desktop hasn't been run on Windows yet, so the app tools stay first.
+    // The app tools come first on Windows: they alone reach canvases, context
+    // menus and drags in the background.
     let computer = "PC";
     format!(
         "Use Computer Use to do this on my {computer}: {task}\n\nWork in the apps in the \
-         background with the app tools (`list_apps`, `get_app_state`, `click`, `type_text`, \
-         `press_key`, `set_value`, `scroll`), so I can keep using my {computer}. Use the \
-         whole-screen tools (`screenshot`, `computer_action`) only for a step the app tools say \
-         needs the app in front."
+         background with the app tools (`list_apps`, `get_app_state`, `click`, `drag`, \
+         `type_text`, `press_key`, `set_value`, `scroll`), so I can keep using my {computer}. \
+         Choose the way that fits each step yourself. Use the whole-screen tools (`screenshot`, \
+         `computer_action`) only for a step the app tools say needs the app in front."
     )
 }
 
