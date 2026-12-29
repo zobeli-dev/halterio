@@ -137,6 +137,13 @@ machine-specific: compare runs on the same Mac.
   What's left: the window itself (about 240 ms in `MacWindow::open`), and the watches
   subscribe from main-thread tasks, so the chats request goes out only once the window
   is up (about 300 ms more, the main thread mostly idle).
+- **A cold start waits on the login shell again; open since 0.13.0 or before.** Release
+  check of 0.14.0 (2026-12-29, one Mac, three runs, median of 8 each): 1,624, 1,613 and
+  1,554 ms to the chat painted, over the 1,500 ms budget. 0.13.0 on the same Mac: 1,597
+  and 1,601 ms, so 0.14.0 didn't add it. With `HALTERIO_NO_LOGIN_SHELL=1` it is 298 ms;
+  the shell itself takes about 1.25 s there. The two probes named below still run after
+  assembly, so another call waits; which one isn't known yet. 0.14.0 was released with
+  it and says so in its notes.
 - **A cold start waited on the user's login shell; fixed 2026-11-10.** At the
   baseline the engine listened and opened its docs store within 50 ms but logged
   "engine core assembled" 2.6 s later, and the transcript reached the UI right after;
