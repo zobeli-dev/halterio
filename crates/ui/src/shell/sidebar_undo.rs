@@ -37,6 +37,20 @@ pub(super) enum UndoAction {
     /// These sessions were deleted (moved to Recently deleted); undoing
     /// restores them.
     Deleted(Vec<String>),
+    /// A line of `bug`'s "Needs you" was put off until `until_ms`, or let go
+    /// (docs/design/hive.md §6, H19); undoing brings it back.
+    NeedPutOff {
+        bug: String,
+        item: String,
+        until_ms: Option<i64>,
+    },
+}
+
+/// The op that brings a line put off or let go back.
+pub(super) fn bring_back_op(bug: &str, item: &str) -> serde_json::Value {
+    serde_json::json!({
+        "op": "snoozeHiveNeed", "chatId": bug, "item": item, "restore": true,
+    })
 }
 
 impl UndoAction {
@@ -117,6 +131,17 @@ impl UndoAction {
                     .collect();
                 (!ids.is_empty()).then_some(Self::Deleted(ids))
             }
+            // Back already, or its bug dropped it: nothing to bring back.
+            Self::NeedPutOff { bug, item, .. } => state
+                .sidebar_preferences
+                .hive_needs
+                .iter()
+                .any(|needs| {
+                    needs.session_id == *bug
+                        && needs.items.contains(item)
+                        && needs.is_hidden(item, now_ms)
+                })
+                .then(|| self.clone()),
         }
     }
 
@@ -141,6 +166,16 @@ impl UndoAction {
             Self::Unpinned(chats) => format!("{} sessions unpinned", chats.len()),
             Self::Deleted(ids) if ids.len() == 1 => "Session deleted".into(),
             Self::Deleted(ids) => format!("{} sessions deleted", ids.len()),
+            Self::NeedPutOff { until_ms: None, .. } => "Let go".into(),
+            Self::NeedPutOff {
+                until_ms: Some(until_ms),
+                ..
+            } => {
+                let until = sidebar_snooze::local_ms(*until_ms)
+                    .map(|at| sidebar_snooze::wake_label(at, chrono::Local::now()))
+                    .unwrap_or_default();
+                format!("Put off until {until}")
+            }
         }
     }
 
@@ -159,6 +194,7 @@ impl UndoAction {
             Self::Unpinned(_) => format!("{count} sessions pinned"),
             Self::Deleted(_) if count == 1 => "Session restored".into(),
             Self::Deleted(_) => format!("{count} sessions restored"),
+            Self::NeedPutOff { .. } => "Line brought back".into(),
         }
     }
 
@@ -197,6 +233,7 @@ impl UndoAction {
                 .iter()
                 .map(|id| ((), serde_json::json!({ "op": "restoreChat", "chatId": id })))
                 .collect(),
+            Self::NeedPutOff { bug, item, .. } => vec![((), bring_back_op(bug, item))],
             Self::Pinned(_) | Self::Unpinned(_) => Vec::new(),
         }
     }

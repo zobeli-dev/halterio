@@ -23,16 +23,36 @@ mod handoff;
 mod host_line;
 pub(crate) mod face;
 pub(super) mod needs;
+// H19: "Needs you" as the Overview and the Hive page draw it.
+mod needs_list;
+#[cfg(test)]
+mod needs_list_tests;
+// H20: the number a bug tries to move.
+mod outcome;
+mod outcome_chart;
+mod outcome_forms;
+#[cfg(test)]
+mod outcome_tests;
 mod overview;
 #[cfg(test)]
 mod overview_tests;
 mod outside;
+// H21: the page behind the word "Hive".
+pub(super) mod page;
+#[cfg(test)]
+mod page_tests;
 mod paused;
 // A bug's proposal of another bug opens New bug, filled in.
 mod proposal;
 mod schedule;
 #[cfg(test)]
 mod schedule_tests;
+// H18: a bug's switches at the end of its Overview.
+mod switches;
+// H19: the bug a session wears the face and name of.
+pub(crate) mod speaker;
+#[cfg(test)]
+mod speaker_tests;
 mod look_around;
 mod tidy;
 #[cfg(test)]
@@ -54,6 +74,7 @@ use super::spaces::{
 };
 use super::*;
 use halterio_proto::ChatIndicator;
+use face::Face;
 use halterio_proto::hive::Species;
 use std::collections::{HashMap, HashSet};
 
@@ -96,6 +117,13 @@ pub(super) struct HiveState {
     pause_task: Option<gpui::Task<()>>,
     /// Answers sent from the Overview's Needs you buttons (H10, `answer.rs`).
     answered: answer::Answered,
+    /// The Later menu, the put-off lines shown and their timer (H19).
+    needs: needs_list::NeedsUi,
+    /// Bugs' outcomes read from their hosts, and the forms that approve a
+    /// measurement or set a goal (H20).
+    pub(super) outcomes: outcome::Outcomes,
+    /// The Hive page (H21).
+    page: page::HivePage,
     /// What "New conversation" asked the engine for, in order (tests, H13).
     #[cfg(test)]
     thread_requests: Vec<serde_json::Value>,
@@ -153,7 +181,11 @@ pub(super) fn pending_line(pending: &PendingBug, state: &AppState) -> String {
 impl HiveState {
     /// A menu or the dialog is up: shortcuts for the list wait.
     pub(super) fn overlay_open(&self) -> bool {
-        self.menu.is_some() || self.dialog.is_some() || self.crew_menu.is_some()
+        self.menu.is_some()
+            || self.dialog.is_some()
+            || self.crew_menu.is_some()
+            || self.needs.menu_open()
+            || self.outcomes.panel_open()
     }
 
     fn dialog_picks(&self) -> Option<&[dialog::Pick]> {
@@ -336,7 +368,7 @@ pub(super) fn bug_status_with(
 /// One bug as the section draws it.
 pub(super) struct BugRow {
     pub chat_id: String,
-    pub species: Species,
+    pub face: Face,
     pub name: SharedString,
     pub status: ChatIndicator,
     pub line: BugLine,
@@ -422,7 +454,7 @@ pub(super) fn bug_name(chat: &halterio_proto::Chat) -> String {
 
 /// A bug's face and name in the middle of its empty session, over a line:
 /// `working` beside the wings, else what to tell it.
-fn greeting(species: Species, name: &str, working: Option<String>, theme: &Theme) -> AnyElement {
+fn greeting(face: Face, name: &str, working: Option<String>, theme: &Theme) -> AnyElement {
     let line: AnyElement = match working {
         Some(text) => div()
             .flex()
@@ -456,7 +488,7 @@ fn greeting(species: Species, name: &str, working: Option<String>, theme: &Theme
         .items_center()
         .justify_center()
         .gap(px(16.0))
-        .child(face::face_plate(species, 112.0, 9.0, None))
+        .child(face.plate(112.0, 9.0, None))
         .child(
             div()
                 .text_size(crate::typography::ui_rems(20.0))
@@ -502,9 +534,13 @@ impl Shell {
 
     /// The Hive under the project filter, the oldest bug first.
     pub(super) fn hive_rows(&self, cx: &App) -> Vec<BugRow> {
+        self.hive_rows_in(self.settings.space_filter.as_deref(), cx)
+    }
+
+    /// The bugs that work in the project `filter`, or every one.
+    fn hive_rows_in(&self, filter: Option<&str>, cx: &App) -> Vec<BugRow> {
         let state = self.state.read(cx);
         let now = Utc::now();
-        let filter = self.settings.space_filter.as_deref();
         // Unfiltered: a bug shows under any of its projects (`bug_in_filter`).
         let listed = state.sidebar_chats(now, None);
         let open = state.selected_chat.as_deref();
@@ -525,18 +561,12 @@ impl Shell {
                 let mut thread_rows = threads::thread_rows(state, &chat.id, now);
                 let more_threads = thread_rows.len().saturating_sub(threads::THREADS_SHOWN);
                 thread_rows.truncate(threads::THREADS_SHOWN);
-                let digest = needs::digest_only(
-                    halterio_proto::hive::needs(
-                        &state.sidebar_preferences.hive_needs,
-                        &chat.id,
-                    ),
-                    &crew,
-                );
+                let digest = needs::own_needs(state, &chat.id, &crew, now);
                 let more = crew.len().saturating_sub(CREW_SHOWN) + more_threads;
                 crew.truncate(CREW_SHOWN);
                 Some(BugRow {
                     chat_id: chat.id.clone(),
-                    species: bug.species,
+                    face: Face::of(bug),
                     name: bug_name(chat).into(),
                     status: bug_status_with(*own, rollup, digest),
                     line: paused::with_paused(
@@ -565,7 +595,7 @@ impl Shell {
         pending.sort_by(|a, b| a.0.cmp(b.0));
         rows.extend(pending.into_iter().map(|(id, bug)| BugRow {
             chat_id: id.clone(),
-            species: bug.species,
+            face: bug.species.into(),
             name: bug.name.clone().into(),
             status: ChatIndicator::Working,
             line: BugLine {
@@ -672,8 +702,10 @@ impl Shell {
                     .text_color(sidebar_header_glyph(theme)),
             )
             .into_any_element();
+        // H21: the word opens the Hive page; the rest of the header folds.
+        let word = self.render_hive_word(theme, cx);
         let header =
-            sidebar_disclosure_header(theme, None, "Hive".into(), count, Some(add), chevron)
+            sidebar_disclosure_header(theme, Some(word), "".into(), count, Some(add), chevron)
                 .id("hive-toggle");
         let has_rows = !rows.is_empty();
         let header = super::sidebar_a11y::disclosure_a11y(theme, header, "Hive", open)
@@ -773,7 +805,9 @@ impl Shell {
         let (open_id, menu_id, selector) = (id.clone(), id.clone(), id.clone());
         let hover = theme.glass_hover();
         let subline = theme.text_faint;
-        let plate = face::face_plate(row.species, FACE_PLATE, FACE_PITCH, None)
+        let plate = row
+            .face
+            .plate(FACE_PLATE, FACE_PITCH, None)
             .relative()
             .when(row.status != ChatIndicator::Idle, |plate| {
                 plate.child(
@@ -1058,7 +1092,11 @@ impl Shell {
     /// Escape: close the Hive's menu, else the dialog's projects menu, else
     /// the dialog. False when none was up.
     pub(super) fn close_hive_overlay(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.hive.menu.take().is_some() || self.hive.crew_menu.take().is_some() {
+        if self.hive.menu.take().is_some()
+            || self.hive.crew_menu.take().is_some()
+            || self.hive.needs.close_menu()
+            || self.close_outcome_panel(cx)
+        {
             cx.notify();
             return true;
         }
@@ -1169,6 +1207,8 @@ impl Shell {
             ));
         }
         overlays.extend(self.render_crew_menu(cx));
+        overlays.extend(self.render_later_menu(cx));
+        overlays.extend(self.render_outcome_panel(viewport, cx));
         overlays.extend(self.render_bug_dialog(viewport, window, cx));
         overlays
     }
@@ -1189,7 +1229,7 @@ impl Shell {
             })
         {
             return Some(greeting(
-                pending.species,
+                pending.species.into(),
                 &pending.name,
                 Some(pending_line(pending, state)),
                 theme,
@@ -1218,7 +1258,7 @@ impl Shell {
         }
         let name = bug_name(chat);
         let working = setting_up.then(|| format!("Setting up {name}…"));
-        Some(greeting(bug.species, &name, working, theme))
+        Some(greeting(Face::of(bug), &name, working, theme))
     }
 
     /// Fixture hook: a new Cloud bug, `name`, opened while its Cloud
