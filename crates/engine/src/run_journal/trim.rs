@@ -246,8 +246,10 @@ impl RunJournal {
                 }
                 _ => continue,
             }
-            let (Some(id), Ok(meta)) = (path.file_stem().and_then(|id| id.to_str()), entry.metadata())
-            else {
+            let (Some(id), Ok(meta)) = (
+                path.file_stem().and_then(|id| id.to_str()),
+                entry.metadata(),
+            ) else {
                 continue;
             };
             let Ok(modified) = meta.modified() else {
@@ -403,7 +405,15 @@ mod tests {
         write(
             &journal,
             "c",
-            &[started("s"), long(), long(), asked.clone(), long(), text("end"), done()],
+            &[
+                started("s"),
+                long(),
+                long(),
+                asked.clone(),
+                long(),
+                text("end"),
+                done(),
+            ],
         );
         assert!(journal.trim("c", Keep::Outline).unwrap() > 0);
         assert_eq!(
@@ -447,7 +457,11 @@ mod tests {
         assert!(!dir.path().join("fresh.trim").exists());
         // It still counts as quiet.
         let modified = std::fs::metadata(&quiet).unwrap().modified().unwrap();
-        assert!(modified.duration_since(old).is_ok_and(|d| d < Duration::from_secs(5)));
+        assert!(
+            modified
+                .duration_since(old)
+                .is_ok_and(|d| d < Duration::from_secs(5))
+        );
         assert_eq!(pass(&mut seen), 0);
     }
 
@@ -461,7 +475,11 @@ mod tests {
             "commands": [{ "name": "review", "description": "" }],
         }))
         .unwrap();
-        write(&journal, "c", &[some.clone(), some.clone(), text("a"), some.clone()]);
+        write(
+            &journal,
+            "c",
+            &[some.clone(), some.clone(), text("a"), some.clone()],
+        );
         write(&journal, "c", &[none.clone(), some.clone()]);
         assert_eq!(events(&journal, "c"), [some.clone(), text("a"), none, some]);
     }

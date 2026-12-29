@@ -177,7 +177,10 @@ mod tests {
         let other = [format!("node {}9/shim.mjs", old.display())];
         assert!(remove_idle(dir.path(), &old, &other));
         assert!(!old.exists());
-        let left: Vec<_> = folders(dir.path()).into_iter().map(|(name, _)| name).collect();
+        let left: Vec<_> = folders(dir.path())
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
         assert_eq!(left, ["cursor__sdk"]);
     }
 }

@@ -17,7 +17,11 @@ fn main() -> anyhow::Result<()> {
         if path.extension().is_none_or(|ext| ext != "jsonl") {
             continue;
         }
-        let id = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let id = path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
         let before = std::fs::metadata(&path)?.len();
         let freed = journal.trim(&id, keep)?;
         println!("{id} {before} {}", before - freed);
