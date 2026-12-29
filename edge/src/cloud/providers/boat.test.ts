@@ -79,6 +79,17 @@ describe("Boat provider wire format", () => {
     expect(bodyOf(calls[0]!)).toMatchObject({ visibility: "private" });
   });
 
+  it("starts a machine with the person's sign-ins from the plain image", async () => {
+    // The base image is built noEnv, and what is made from it stays so.
+    const { boat, calls } = fakeBoat(() => jsonReply(202, { ok: true, sandbox: { id: "bx_1", state: "provisioning" } }), { baseShare: "bsh_1" });
+    await boat.create({ ...REQUEST, signIns: true });
+    await boat.create({ ...REQUEST, signIns: false });
+    expect(calls.map((c) => [bodyOf(c).noEnv, bodyOf(c).from])).toEqual([
+      [false, undefined],
+      [true, "bsh_1"]
+    ]);
+  });
+
   it("starts from the base image's share code, and from the plain image when Boat refuses it", async () => {
     const made = () => jsonReply(202, { ok: true, sandbox: { id: "bx_1", state: "provisioning" } });
     const shared = fakeBoat(made, { baseShare: "bsh_1" });
