@@ -836,6 +836,8 @@ impl Tools {
             tools.push(hive::file_def());
             // A card for the person; nothing is made without their Create.
             tools.push(hive_propose::def());
+            // H20, H22: what it could move, and asking another bug.
+            tools.extend(hive::outcome::defs());
             // H13: adopting and releasing stay with the bug's own session.
             if self.hive_thread().is_none() {
                 tools.extend(hive_crew::defs());
@@ -1035,6 +1037,9 @@ impl Tools {
         }
         if name == hive_propose::PROPOSE_TOOL && self.hive_home.is_some() {
             return self.propose_bug(args).await;
+        }
+        if hive::outcome::handles(name) && self.hive_home.is_some() {
+            return Box::pin(hive::outcome::call(&self.halterio, name, args)).await;
         }
         if hive_crew::handles(name) && self.hive_home.is_some() && self.hive_thread().is_none() {
             return self.crew_tool(name, args).await;
@@ -2386,6 +2391,25 @@ mod tests {
                         .unwrap()
                         .push((method.to_owned(), params));
                     RpcReply::Value(json!({ "entryId": "hive-proposal:1" }))
+                }
+                methods::HIVE_OUTCOME => {
+                    self.writes
+                        .lock()
+                        .unwrap()
+                        .push((method.to_owned(), params));
+                    RpcReply::Value(json!({ "outcome": { "id": "o1", "status": "proposed" } }))
+                }
+                methods::ASK_HIVE_BUG => {
+                    if params["bug"] == "Nobody" {
+                        return Err(RpcError::Failed(
+                            "No bug in the Hive is called “Nobody”.".into(),
+                        ));
+                    }
+                    self.writes
+                        .lock()
+                        .unwrap()
+                        .push((method.to_owned(), params));
+                    RpcReply::Value(json!({ "bug": "API", "chatId": "chat-api" }))
                 }
                 methods::DESIGN_OPEN | methods::DESIGN_SCREENSHOT => {
                     self.writes
@@ -4698,6 +4722,64 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    /// H20, H22: only a bug proposes what to measure or asks another bug,
+    /// each in its own session's name; the engine's refusal comes back as it
+    /// is.
+    #[tokio::test]
+    async fn a_bug_proposes_an_outcome_and_asks_another_bug() {
+        let home = tempfile::tempdir().unwrap();
+        let world = Arc::new(World::default());
+        let lead = tools(world.clone(), origin("chat-alpha-1")).with_hive_home(home.path());
+        let other = tools(world.clone(), origin("chat-alpha-1"));
+        for tool in ["propose_outcome", "suggest_goal", "ask_bug"] {
+            assert!(lead.has(tool), "{tool}");
+            assert!(!other.has(tool), "{tool}");
+            assert!(other.call(tool, json!({})).await.is_err(), "{tool}");
+        }
+        lead.call(
+            "propose_outcome",
+            json!({ "title": "Flaky failures", "better": "lower", "command": "echo 8" }),
+        )
+        .await
+        .unwrap();
+        lead.call("suggest_goal", json!({ "target": 5, "weeklyTurns": 40 }))
+            .await
+            .unwrap();
+        let asked = lead
+            .call("ask_bug", json!({ "bug": "API", "message": "Is it frozen?" }))
+            .await
+            .unwrap();
+        assert_eq!(asked["asked"], "API");
+        let writes = world.writes.lock().unwrap().clone();
+        assert_eq!(writes.len(), 3);
+        for (_, params) in &writes {
+            assert_eq!(params["chatId"], "chat-alpha-1");
+            assert_eq!(params["agentOrigin"]["chatId"], "chat-alpha-1");
+        }
+        for (method, params) in &writes {
+            assert!(halterio_rpc::agent_scope::allowed(method, params), "{method} {params}");
+        }
+        assert_eq!(writes[0].1["action"]["kind"], "propose");
+        assert_eq!(writes[0].1["action"]["proposal"]["command"], "echo 8");
+        assert_eq!(
+            writes[1].1["action"],
+            json!({ "kind": "suggestGoal", "target": 5.0, "weeklyTurns": 40 })
+        );
+        assert_eq!(writes[2].0, methods::ASK_HIVE_BUG);
+
+        // Refused before it is sent, and by the engine.
+        let error = lead
+            .call("propose_outcome", json!({ "title": "X", "better": "lower", "command": " " }))
+            .await
+            .unwrap_err();
+        assert_eq!(error, "Say which command measures it.");
+        let error = lead
+            .call("ask_bug", json!({ "bug": "Nobody", "message": "?" }))
+            .await
+            .unwrap_err();
+        assert!(error.contains("No bug in the Hive is called “Nobody”."), "{error}");
     }
 
     /// H17: a lead's brief that names a playbook on a line of its own carries
