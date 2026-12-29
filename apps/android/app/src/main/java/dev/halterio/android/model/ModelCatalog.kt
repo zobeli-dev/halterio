@@ -119,6 +119,20 @@ object ModelPicker {
     const val FAVORITES_KEY = "halterio.model.favorites"
     const val ULTRACODE_OPTION = "ultracode"
 
+    /**
+     * Codex's `persistent` effort. It travels as an on/off option, because apps up to 0.13.0
+     * can't read a level they don't know, but it takes the level's place: the Reasoning list
+     * shows it last.
+     */
+    const val PERSISTENT_OPTION = "persistent"
+    private const val PERSISTENT_LABEL = "Persistent"
+
+    private fun offersPersistent(model: CatalogModel?): Boolean =
+        model?.options.orEmpty().any { it.id == PERSISTENT_OPTION && it.has("on") }
+
+    private fun persistentPicked(model: CatalogModel?, selected: Map<String, String>): Boolean =
+        offersPersistent(model) && selected[PERSISTENT_OPTION] == "on"
+
     private val REASONING_LABELS = mapOf(
         "minimal" to "Minimal", "low" to "Low", "medium" to "Medium", "high" to "High", "xhigh" to "X-High",
         "max" to "Max", "ultra" to "Ultra", "ultracode" to "Ultracode", "ultrathink" to "Ultrathink",
@@ -306,11 +320,17 @@ object ModelPicker {
             else -> agentLadder
         }
         if (ladder.isNotEmpty()) {
-            val current = defaultReasoning(ladder, choice.reasoning)
+            val persistent = persistentPicked(model, choice.modelOptions)
+            val current = if (persistent) null else defaultReasoning(ladder, choice.reasoning)
             val fallback = defaultReasoning(ladder)
-            return ladder.map { level ->
-                EffortLevel(reasoningLabel(level), level == current, level == fallback) { withReasoning(it, model, level) }
+            val levels = ladder.map { level ->
+                EffortLevel(reasoningLabel(level), level == current, level == fallback) {
+                    val off = if (persistentPicked(model, it.modelOptions)) withOption(it, model, PERSISTENT_OPTION, "off") else it
+                    withReasoning(off, model, level)
+                }
             }
+            if (!offersPersistent(model)) return levels
+            return levels + EffortLevel(PERSISTENT_LABEL, persistent, false) { withOption(it, model, PERSISTENT_OPTION, "on") }
         }
         val option = model?.options?.firstOrNull { it.id in EFFORT_OPTION_IDS && it.choices.size > 1 } ?: return emptyList()
         val current = optionChoice(option, choice.modelOptions)
@@ -339,7 +359,7 @@ object ModelPicker {
 
     /** The on/off options: tags at the footer's right end. */
     fun switchOptions(model: CatalogModel?): List<ModelOption> =
-        model?.options.orEmpty().filter { fastModeValues(it) == null && switchValues(it) != null }
+        model?.options.orEmpty().filter { it.id != PERSISTENT_OPTION && fastModeValues(it) == null && switchValues(it) != null }
 
     /**
      * A config saved at the old `ultracode` level, as the picker shows and edits it: X-High
@@ -361,7 +381,9 @@ object ModelPicker {
         val model = selectedModel(catalog.models(choice.wireHarness), choice)
         val shown = upgradeUltracode(choice, model)
         val label = model?.label ?: choice.model
-        val effort = shown.reasoning?.let(::reasoningLabel)
+        val persistent = (model == null || offersPersistent(model)) && shown.modelOptions[PERSISTENT_OPTION] == "on"
+        val effort = PERSISTENT_LABEL.takeIf { persistent }
+            ?: shown.reasoning?.let(::reasoningLabel)
             ?: if (model != null) effortLevels(model, catalog.agent(choice.wireHarness)?.reasoningLevels.orEmpty(), shown).firstOrNull { it.selected }?.label else null
         // Without the model's options (a computer not loaded yet): the usual fast values.
         val fast = model?.let { fastMode(it, shown.modelOptions)?.fast } ?: shown.modelOptions.any { (k, v) ->

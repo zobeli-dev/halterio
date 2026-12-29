@@ -41,7 +41,8 @@ pub(crate) fn to_effort(reasoning: Option<ReasoningLevel>) -> Option<&'static st
 /// only some models list. It is a switch beside the ladder and not a
 /// [`ReasoningLevel`]: apps up to 0.13.0 read a model list and a session's
 /// config strictly, so one level they don't know would cost them the whole
-/// list. They draw any switch.
+/// list. They draw any switch. Newer apps list it as the last reasoning level,
+/// since it takes the level's place.
 pub(crate) const PERSISTENT: &str = "persistent";
 
 pub(crate) fn persistent() -> ModelOption {
