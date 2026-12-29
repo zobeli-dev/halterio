@@ -36,6 +36,9 @@
 //! turns still report to its parent when they end, including a turn a
 //! report started ([`driver`] skips reports).
 //!
+//! A bug's question to another bug (H22) comes back through here too: its
+//! answer is one more report, [`asks`] says when the asked turn has ended.
+//!
 //! A turn is identified by its completed outcome's `finishedAt`
 //! ([`completion`]), not `lastCompletedTurn`: a turn the engine closes after
 //! parking (a fast Claude turn) can finish without a `lastCompletedTurn`,
@@ -57,6 +60,11 @@ use tokio_util::sync::CancellationToken;
 
 use crate::DocHost;
 use crate::workspace_host::WorkspaceHost;
+
+mod asks;
+
+pub use asks::AskParams;
+use asks::{Ask, AskEnd};
 
 pub const STORE_FILE: &str = "parent-wake.json";
 /// `ui-settings.json` key; absent means on.
@@ -125,6 +133,9 @@ struct Report {
     turn: Option<String>,
     /// Why the host rejected the child's Run, for a report about one.
     rejected: Option<String>,
+    /// How the bug `child` answered `parent`'s question (H22), whose
+    /// [`Ask::key`] `turn` is then.
+    answer: Option<AskEnd>,
     at: Instant,
 }
 
@@ -137,6 +148,25 @@ struct Stored {
     /// Children created with `report: false`.
     #[serde(default)]
     opted_out: HashSet<String>,
+    /// Bugs' questions to other bugs, until the answer went (H22).
+    #[serde(default)]
+    asks: Vec<Ask>,
+}
+
+impl Stored {
+    /// `report` went out or was let go: it isn't told again. Whether there
+    /// was something to note.
+    fn handle(&mut self, report: &Report) -> bool {
+        let Some(turn) = &report.turn else {
+            return false;
+        };
+        if report.answer.is_some() {
+            self.asks.retain(|ask| ask.key() != *turn);
+        } else {
+            self.handled.insert(report.child.clone(), turn.clone());
+        }
+        true
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -274,6 +304,7 @@ impl Tracker {
                 kind,
                 turn: report_turn,
                 rejected: None,
+                answer: None,
                 at,
             });
         }
@@ -302,6 +333,22 @@ impl Tracker {
                 kind: ReportKind::Failed,
                 turn: Some(start.key),
                 rejected: Some(start.reason),
+                answer: None,
+                at,
+            });
+        }
+    }
+
+    /// Queue the answer to each question that has one.
+    fn observe_answers(&mut self, answers: Vec<(Ask, AskEnd)>, at: Instant) {
+        for (ask, end) in answers {
+            self.pending.push(Report {
+                turn: Some(ask.key()),
+                child: ask.bug,
+                parent: ask.asker,
+                kind: ReportKind::Finished,
+                rejected: None,
+                answer: Some(end),
                 at,
             });
         }
@@ -355,7 +402,7 @@ impl Tracker {
     /// A wait showed the parent this child's state: nothing pending for it
     /// is news any more.
     fn seen(&mut self, child: &str, turn: Option<String>) -> bool {
-        self.pending.retain(|r| r.child != child);
+        self.pending.retain(|r| r.child != child || r.answer.is_some());
         match turn {
             Some(turn) if self.stored.handled.get(child) != Some(&turn) => {
                 self.stored.handled.insert(child.to_owned(), turn);
@@ -369,7 +416,7 @@ impl Tracker {
         if report {
             self.stored.opted_out.remove(child)
         } else {
-            self.pending.retain(|r| r.child != child);
+            self.pending.retain(|r| r.child != child || r.answer.is_some());
             self.stored.opted_out.insert(child.to_owned())
         }
     }
@@ -377,25 +424,32 @@ impl Tracker {
     /// Take the reports to send now, grouped by parent, each saying whether
     /// its parent is a paused bug (held, not sent; they don't count against
     /// [`RATE_MAX`], as holding wakes nobody). Dropped reports (parent gone,
-    /// setting off, too many) count as handled. Returns the deliveries and
-    /// whether the stored state changed.
+    /// setting off, too many) count as handled. The setting is about side
+    /// chats: an answer to a bug's own question goes with it off. Returns
+    /// the deliveries and whether the stored state changed.
     fn due(
         &mut self,
         at: Instant,
         enabled: bool,
         parent: &dyn Fn(&str) -> ParentState,
     ) -> (Vec<(String, Vec<Report>, bool)>, bool) {
+        let mut deliveries = Vec::new();
+        let mut changed = false;
+        if !enabled {
+            let (keep, dropped): (Vec<_>, Vec<_>) = self
+                .pending
+                .drain(..)
+                .partition(|report| report.answer.is_some());
+            self.pending = keep;
+            for report in &dropped {
+                changed |= self.stored.handle(report);
+            }
+        }
         let mut parents: Vec<String> = self.pending.iter().map(|r| r.parent.clone()).collect();
         parents.sort();
         parents.dedup();
-        let mut deliveries = Vec::new();
-        let mut changed = false;
         for id in parents {
-            let state = if enabled {
-                parent(&id)
-            } else {
-                ParentState::Gone
-            };
+            let state = parent(&id);
             let newest = self
                 .pending
                 .iter()
@@ -416,12 +470,7 @@ impl Tracker {
                 self.pending.drain(..).partition(|r| r.parent == id);
             self.pending = rest;
             for report in &group {
-                if let Some(turn) = &report.turn {
-                    self.stored
-                        .handled
-                        .insert(report.child.clone(), turn.clone());
-                    changed = true;
-                }
+                changed |= self.stored.handle(report);
             }
             if state == ParentState::Gone {
                 continue;
@@ -457,6 +506,7 @@ struct Inner {
     workspace: WorkspaceHost,
     doc_host: DocHost,
     device_id: String,
+    sessions: watch::Receiver<Vec<Session>>,
     store_path: PathBuf,
     settings_path: PathBuf,
     /// [`SETTING`] as last read, keyed by the file's modification time and
@@ -464,6 +514,8 @@ struct Inner {
     setting: Mutex<Option<(Option<SystemTime>, u64, bool)>>,
     tracker: Mutex<Tracker>,
     shutdown: CancellationToken,
+    /// A bug asked another one: look at once (H22).
+    asked: tokio::sync::Notify,
     /// What waits for paused bugs (H11).
     held: Arc<crate::hive_pause::HeldStore>,
 }
@@ -494,11 +546,13 @@ impl ParentWake {
                 workspace,
                 doc_host,
                 device_id: device_id.to_owned(),
+                sessions: sessions.clone(),
                 store_path,
                 settings_path: data_dir.join("ui-settings.json"),
                 setting: Mutex::new(None),
                 tracker: Mutex::new(Tracker::new(stored, Utc::now())),
                 shutdown: CancellationToken::new(),
+                asked: tokio::sync::Notify::new(),
                 held: crate::hive_pause::HeldStore::at(store_root),
             }),
         };
@@ -586,6 +640,7 @@ impl ParentWake {
                 () = self.inner.shutdown.cancelled() => return,
                 changed = sessions.changed() => if changed.is_err() { return },
                 changed = chats.changed() => if changed.is_err() { return },
+                () = self.inner.asked.notified() => {}
                 () = tokio::time::sleep_until(wake) => {}
             }
             let sessions = sessions.borrow_and_update().clone();
@@ -640,15 +695,20 @@ impl ParentWake {
             .into_iter()
             .filter_map(|child| self.rejected_start(child))
             .collect();
+        let (answers, asks_changed, asks_open) = self.look_at_asks(sessions, &by_id, now);
         let (deliveries, changed, wake) = {
             let mut tracker = lock(&self.inner.tracker);
+            tracker.observe_answers(answers, at);
             let observed = tracker.observe(sessions, chats, &self.inner.device_id, now, at, &drove);
             tracker.observe_rejected(rejected, at);
             // The setting only matters to reports that are due.
             let enabled = tracker.pending.is_empty() || self.enabled();
             let (deliveries, due_changed) = tracker.due(at, enabled, &parent);
-            let wake = tracker.next_wake(sessions, &by_id, watching_starts, now, at);
-            (deliveries, observed || due_changed, wake)
+            let mut wake = tracker.next_wake(sessions, &by_id, watching_starts, now, at);
+            if asks_open {
+                wake = wake.min(at + asks::ASK_POLL);
+            }
+            (deliveries, observed || due_changed || asks_changed, wake)
         };
         // A paused bug's reports are held before their turns are saved as
         // handled: a restart in between finds them again, and the held
@@ -802,7 +862,11 @@ impl ParentWake {
             return Ok(());
         }
         let blocks = self.blocks(parent_id, &reports, chats);
-        let mut text = report_message(&blocks);
+        let mut text = if reports.iter().all(|report| report.answer.is_some()) {
+            asks::answer_message(&blocks)
+        } else {
+            report_message(&blocks)
+        };
         // O7: a parent that is itself a side chat still owes its own parent a
         // result. Claude defers MCP tools, so say it here, as the routing
         // header on its parent's messages does (O5).
@@ -823,6 +887,9 @@ impl ParentWake {
             .map(|report| {
                 let child = chats.iter().find(|c| c.id == report.child);
                 let title = child.and_then(|c| c.title.clone());
+                if let Some(end) = &report.answer {
+                    return asks::answer_block(&report.child, title.as_deref(), end);
+                }
                 if let Some(reason) = &report.rejected {
                     return rejected_block(&report.child, title.as_deref(), reason);
                 }
@@ -865,21 +932,21 @@ impl ParentWake {
             .collect()
     }
 
-    /// Start a turn in `parent` with `text`.
-    fn queue_report(&self, parent: &Chat, parent_id: &str, text: String) -> Result<(), String> {
-        let config = parent.config.clone();
-        let cwd = parent
-            .cwd
-            .clone()
-            .or_else(|| {
-                parent
-                    .space_id
-                    .as_deref()
-                    .and_then(|s| self.inner.workspace.space(s).ok().flatten())
-                    .map(|s| s.path)
-            })
-            .ok_or("the parent has no folder")?;
-        let request = RunRequest {
+    /// The folder `chat` works in: its own, else its project's.
+    fn folder(&self, chat: &Chat) -> Option<String> {
+        chat.cwd.clone().or_else(|| {
+            chat.space_id
+                .as_deref()
+                .and_then(|s| self.inner.workspace.space(s).ok().flatten())
+                .map(|s| s.path)
+        })
+    }
+
+    /// A Run of `text` in `chat`, with its row's settings.
+    fn run_request(&self, chat: &Chat, text: String) -> Result<RunRequest, String> {
+        let config = chat.config.clone();
+        let cwd = self.folder(chat).ok_or("the chat has no folder")?;
+        Ok(RunRequest {
             account: None,
             prompt: text,
             harness: config.as_ref().map(|c| c.harness),
@@ -900,7 +967,12 @@ impl ParentWake {
             worktree: None,
             mcp: None,
             env: Default::default(),
-        };
+        })
+    }
+
+    /// Start a turn in `parent` with `text`.
+    fn queue_report(&self, parent: &Chat, parent_id: &str, text: String) -> Result<(), String> {
+        let request = self.run_request(parent, text)?;
         self.inner
             .doc_host
             .queue_command(
@@ -968,10 +1040,12 @@ const SIDE_PARENT_TAIL: &str = "\n\nYou are a side chat too: when the task your 
 const REPORT_HEADER: &str = "[Report from a Halterio side chat you started. Nobody typed this.]";
 const REPORTS_HEADER_TAIL: &str = " Halterio side chats you started. Nobody typed this.]";
 
-/// Whether `prompt` is a report this watcher sent ([`report_message`]).
+/// Whether `prompt` is a report this watcher sent ([`report_message`]), or
+/// another bug's answer to a question ([`asks::answer_message`]).
 pub fn is_report(prompt: &str) -> bool {
     let first = prompt.lines().next().unwrap_or_default();
     first == REPORT_HEADER
+        || halterio_proto::hive::is_answer(prompt)
         || first
             .strip_prefix("[Reports from ")
             .and_then(|rest| rest.strip_suffix(REPORTS_HEADER_TAIL))

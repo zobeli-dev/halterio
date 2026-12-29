@@ -8,6 +8,9 @@
 //!   needs Mesh on (AG-8, AG-6), as starting work there already did.
 //! - Only the automation whose run is the calling chat gets its memory
 //!   written (AG-6).
+//! - A bug sees and proposes only its own outcome, asks another bug only in
+//!   its own name, and starts no crew once its week's turns are spent
+//!   (H20, H22; `rpc/hive_outcome.rs`).
 //! - A chat whose run is held to Read only or Can edit (`crate::agent_gate`)
 //!   stays held through Halterio's tools (AG-1 / LO-1): a chat it starts
 //!   gets at most its level, in its own folder, and runs held; it messages,
@@ -126,6 +129,12 @@ impl EngineRpc {
                 map.insert("chatId".into(), serde_json::json!(origin));
             }
             return Ok(());
+        }
+        if super::hive_outcome::is_bug_tool(method) {
+            return self.own_bug_only(method, params, origin.as_deref());
+        }
+        if creates {
+            self.crew_over_budget(params)?;
         }
         if method == methods::SET_AUTOMATION_MEMORY {
             self.own_automation_memory(params, &here, origin.as_deref())?;

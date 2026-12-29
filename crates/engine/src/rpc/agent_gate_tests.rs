@@ -971,3 +971,63 @@ mod unheld {
         rig.core.sessions.shutdown().await;
     }
 }
+
+/// H20, H22: a bug's own tools speak for the calling session's bug, whatever
+/// chat the call names, and a held session gets none that reach past it.
+#[tokio::test]
+async fn a_bug_s_outcome_and_questions_are_its_own() {
+    let temp = tempfile::tempdir().unwrap();
+    let core = core(temp.path());
+    let rpc = core.rpc_service();
+    let here = core.device_id.clone();
+    for id in ["bug", "other", "plain"] {
+        core.workspace.create_chat(id, None, Some(&here), None, Some("/w".into())).unwrap();
+    }
+    for id in ["bug", "other"] {
+        core.workspace
+            .set_hive_bug(id, halterio_proto::hive::Species::Ant, &[], &[])
+            .unwrap();
+    }
+    let outcome = |chat: &str, kind: &str, origin: &str| {
+        json!({"chatId": chat, "action": {"kind": kind}, "agentOrigin": {"chatId": origin}})
+    };
+    for kind in ["get", "propose", "suggestGoal"] {
+        let mut own = outcome("bug", kind, "bug");
+        gate(&rpc, Caller::Agent, methods::HIVE_OUTCOME, &mut own).await.unwrap();
+        assert_eq!(own["chatId"], "bug");
+        for (chat, origin) in [("other", "bug"), ("plain", "plain"), ("bug", "plain")] {
+            let mut theirs = outcome(chat, kind, origin);
+            assert!(
+                gate(&rpc, Caller::Agent, methods::HIVE_OUTCOME, &mut theirs).await.is_err(),
+                "{kind} {origin} → {chat}"
+            );
+        }
+        let mut elsewhere = outcome("bug", kind, "bug");
+        elsewhere["targetDeviceId"] = json!("dev-other");
+        assert!(gate(&rpc, Caller::Agent, methods::HIVE_OUTCOME, &mut elsewhere).await.is_err());
+    }
+    for kind in ["setGoal", "addTurns", "measureNow", "end"] {
+        let mut params = outcome("bug", kind, "bug");
+        let refused = gate(&rpc, Caller::Agent, methods::HIVE_OUTCOME, &mut params).await;
+        assert!(refused.unwrap_err().contains("Only the person"), "{kind}");
+        // The person's own call passes.
+        gate(&rpc, Caller::Local, methods::HIVE_OUTCOME, &mut params).await.unwrap();
+    }
+    let mut approve = json!({"chatId": "bug", "agentOrigin": {"chatId": "bug"}});
+    let refused = gate(&rpc, Caller::Agent, methods::APPROVE_HIVE_OUTCOME, &mut approve).await;
+    assert!(refused.unwrap_err().contains("Only the person"));
+    let mut ask = json!({"chatId": "other", "bug": "x", "message": "?", "agentOrigin": {"chatId": "bug"}});
+    gate(&rpc, Caller::Agent, methods::ASK_HIVE_BUG, &mut ask).await.unwrap();
+    assert_eq!(ask["chatId"], "bug", "asked in its own name");
+
+    // Held to Can edit: it looks, and proposes and asks nothing.
+    let mut request = run(SandboxLevel::WorkspaceWrite, "/w", true);
+    let _held = core.sessions.enforcement().run_started("bug", &mut request);
+    gate(&rpc, Caller::Agent, methods::HIVE_OUTCOME, &mut outcome("bug", "get", "bug")).await.unwrap();
+    for kind in ["propose", "suggestGoal"] {
+        let refused = gate(&rpc, Caller::Agent, methods::HIVE_OUTCOME, &mut outcome("bug", kind, "bug")).await;
+        assert!(refused.unwrap_err().contains("Read only or Can edit"), "{kind}");
+    }
+    assert!(gate(&rpc, Caller::Agent, methods::ASK_HIVE_BUG, &mut ask).await.is_err());
+    core.sessions.shutdown().await;
+}

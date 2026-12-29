@@ -85,6 +85,7 @@ mod session_import;
 mod session_trash;
 mod storage;
 mod hive_crew;
+mod hive_outcome;
 mod hive_thread;
 mod hive_settle;
 mod simulators;
@@ -1051,6 +1052,7 @@ pub struct EngineRpc {
     /// IM9: MCP servers every new session here gets (`rpc/connectors.rs`).
     connectors: Option<crate::connectors::Connectors>,
     parent_wake: Option<crate::parent_wake::ParentWake>,
+    hive_outcomes: Option<crate::hive_outcome::HiveOutcomes>,
     /// This device's `ui-settings.json`, for the delegation limits (O7).
     ui_settings: Option<std::path::PathBuf>,
     previews: Option<halterio_preview::PreviewService>,
@@ -1155,6 +1157,7 @@ impl EngineRpc {
             transcriber: None,
             connectors: None,
             parent_wake: None,
+            hive_outcomes: None,
             ui_settings: None,
             previews: None,
             change_requests,
@@ -1238,6 +1241,11 @@ impl EngineRpc {
 
     pub fn with_parent_wake(mut self, parent_wake: crate::parent_wake::ParentWake) -> Self {
         self.parent_wake = Some(parent_wake);
+        self
+    }
+
+    pub fn with_hive_outcomes(mut self, outcomes: crate::hive_outcome::HiveOutcomes) -> Self {
+        self.hive_outcomes = Some(outcomes);
         self
     }
 
@@ -4441,6 +4449,10 @@ impl RpcService for EngineRpc {
                         .map_err(RpcError::Failed)?,
                 )
             }
+            methods::HIVE_OUTCOME | methods::APPROVE_HIVE_OUTCOME => {
+                self.hive_outcome(method, params)
+            }
+            methods::ASK_HIVE_BUG => self.ask_hive_bug(params),
             methods::GET_CHAT_CHECKOUT | methods::REMOVE_CHAT_WORKTREE => {
                 Box::pin(self.chat_checkout(method, params)).await
             }

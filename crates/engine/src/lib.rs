@@ -93,6 +93,7 @@ pub mod hive;
 mod hive_edit;
 mod hive_notify;
 pub mod hive_wake;
+pub mod hive_outcome;
 pub mod hive_pause;
 pub mod hive_threads;
 pub mod hive_fresh;
@@ -276,6 +277,9 @@ pub struct EngineCore {
     /// Tidying bugs' notes at night, for the bugs that have it on (H14).
     /// Started with automations ([`Engine::run`]).
     pub hive_upkeep: hive_upkeep::HiveUpkeep,
+    /// What each bug tries to move, measured here (H20). Answers from the
+    /// start; measures and sends work where automations run.
+    pub hive_outcomes: hive_outcome::HiveOutcomes,
     pub diff_sync: CheckoutDiffSync,
     pub spaces_sync: SpacesSync,
     pub uploads: Uploads,
@@ -691,6 +695,13 @@ impl EngineCore {
             )),
             data_dir.to_path_buf(),
         );
+        let hive_outcomes = hive_outcome::HiveOutcomes::new(
+            workspace.clone(),
+            doc_host.clone(),
+            sessions.clone(),
+            profile.store_root(),
+            data_dir,
+        );
         let viewport_focus = desktop_notify::ViewportFocus::default();
         // Held chats (AG-1, AG-9) are kept beside the profile's other state,
         // before automations record theirs.
@@ -775,6 +786,7 @@ impl EngineCore {
             goals,
             hive_pause,
             hive_upkeep,
+            hive_outcomes,
             diff_sync,
             spaces_sync,
             uploads,
@@ -1163,6 +1175,7 @@ impl EngineCore {
         .with_transcriber(self.transcriber.clone())
         .with_connectors(self.connectors.clone())
         .with_parent_wake(self.parent_wake.clone())
+        .with_hive_outcomes(self.hive_outcomes.clone())
         .with_ui_settings(self.parent_wake.settings_path().to_path_buf());
         if let Some(links) = self.links() {
             rpc = rpc.with_links(links);
@@ -1267,6 +1280,7 @@ impl EngineCore {
         // Before the sessions go down: a turn the shutdown interrupts is the
         // next boot's to call cut off, not this loop's to call timed out.
         self.goals.shutdown();
+        self.hive_outcomes.shutdown().await;
         if let Some(index) = self.doc_host.message_index() {
             index.shutdown();
         }
@@ -1929,6 +1943,8 @@ impl Engine {
             core.start_bot_tasks();
             // H14: a bug's notes are tidied on its host, like its timers.
             core.hive_upkeep.start();
+            // H20: and so is its outcome measured.
+            core.hive_outcomes.start();
         }
         // Cloud sandboxes: the person's sign-in for the edge, runs a restart
         // left live, and deletes with archived sessions.
