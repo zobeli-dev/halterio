@@ -85,9 +85,16 @@ impl FaceTones {
     }
 }
 
+/// The species' own colours.
+#[cfg(test)]
 pub(crate) fn face_tones(species: Species, dark: bool) -> FaceTones {
+    face_tones_in(species, None, dark)
+}
+
+/// [`face_tones`] in the hue the person picked (H18), else the species' own.
+pub(crate) fn face_tones_in(species: Species, hue: Option<u16>, dark: bool) -> FaceTones {
     let tone = |c: halterio_proto::hive::Hsla| hsla(c.h / 360.0, c.s, c.l, c.a);
-    let palette = halterio_proto::hive::face_palette(species, dark);
+    let palette = halterio_proto::hive::face_palette_in(species, hue, dark);
     FaceTones {
         body: tone(palette.body),
         deep: tone(palette.deep),
@@ -133,10 +140,11 @@ fn paint_face(window: &mut Window, bounds: Bounds<Pixels>, species: Species, ton
     }
 }
 
-/// `species`' face at `pitch` px a cell: a square of nine cells.
-pub(crate) fn face(species: Species, pitch: f32) -> impl IntoElement {
+/// `species`' face at `pitch` px a cell, a square of nine cells, in the hue
+/// the person picked (`None`: the species' own).
+pub(crate) fn face_in(species: Species, hue: Option<u16>, pitch: f32) -> impl IntoElement {
     let side = px(pitch * FACE_CELLS as f32);
-    let tones = face_tones(species, crate::theme::current_appearance().is_dark());
+    let tones = face_tones_in(species, hue, crate::theme::current_appearance().is_dark());
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| paint_face(window, bounds, species, tones),
@@ -149,7 +157,18 @@ pub(crate) fn face(species: Species, pitch: f32) -> impl IntoElement {
 /// The face on its tile: a `side` px square in the species' colour, with
 /// `ring` drawn around it when it is the picked one.
 pub(crate) fn face_plate(species: Species, side: f32, pitch: f32, ring: Option<Hsla>) -> gpui::Div {
-    let tones = face_tones(species, crate::theme::current_appearance().is_dark());
+    face_plate_in(species, None, side, pitch, ring)
+}
+
+/// [`face_plate`] in the hue the person picked.
+pub(crate) fn face_plate_in(
+    species: Species,
+    hue: Option<u16>,
+    side: f32,
+    pitch: f32,
+    ring: Option<Hsla>,
+) -> gpui::Div {
+    let tones = face_tones_in(species, hue, crate::theme::current_appearance().is_dark());
     div()
         .flex_none()
         .size(px(side))
@@ -159,7 +178,7 @@ pub(crate) fn face_plate(species: Species, side: f32, pitch: f32, ring: Option<H
         .items_center()
         .justify_center()
         .when_some(ring, |plate, ring| plate.border_2().border_color(ring))
-        .child(face(species, pitch))
+        .child(face_in(species, hue, pitch))
 }
 
 #[cfg(test)]

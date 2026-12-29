@@ -148,8 +148,18 @@ on dark and on light, and sits on a tile in that hue.
 A face is still. It paints straight from its row, dots snapped to device pixels the way
 the wings are, so it costs nothing between renders.
 
+**A colour of its own** (H18). A bug can wear one of the nine hues (`FACE_HUES`) in place of
+its species' own: `hue` on its row, apart from the species, so changing one never changes the
+other. New bug, "Add this session" and Edit… show nine swatches: "Its own color" first, then
+the eight others, each with a name for a screen reader. `setHiveBug {hue}` is sent only when
+the colour changed in the dialog, -1 for the species' own, so a Save never takes off a colour
+picked meanwhile on another device. The swatches are hidden while this app's engine doesn't
+say `HIVE_OUTCOMES_V1`. Colour is paint only: nothing is laid out by it. While a new Cloud
+bug's session is being made its row and greeting wear the species' colour (`PendingBug` has
+no hue).
+
 Code: the matrices, hues and tones are `halterio_proto::hive::face_rows` and `face_palette`;
-the desktop paints them in `crates/ui/src/shell/hive/face.rs`, the phones through
+the swatches and tiles are `shell/hive/dialog/look.rs`; the desktop paints them in `crates/ui/src/shell/hive/face.rs`, the phones through
 `halterio_mobile_link::hive_face`.
 
 ## 4. In the app
@@ -205,14 +215,33 @@ projects it lists is the filter's. The GitHub repositories it lists don't count:
 is a project.
 
 **Making one.** The header's `+`, or "New bug in the Hive" in the command palette. The
-dialog asks for a face, a name, what it is for ("What is it for? (optional)", one line) and
-the projects. Nobody picks a computer, an agent or a model.
+dialog starts from the job (H18) and has two panes. At the right, "What should it take care
+of?": a field that has the keyboard ("Describe it, or pick one to start from"), which is the
+bug's purpose; the templates as a list; "Where it works"; the line that says where it will
+live; Create. At the left, the bug as it will be: its face, its name, the colours and the
+nine species. Nobody picks a computer, an agent or a model.
+
+The name follows the job until the person edits it: the picked template's name, else the first
+words typed up to a pause (`dialog/naming.rs`), with a number when a bug has that name
+already ("CI failures 2"). Once the field holds anything the dialog didn't put there, emptied
+included, it is the person's. The face opens as the first species no bug wears.
+
+The template list takes the height the rest leaves and scrolls, so Create is in the window
+down to the smallest one (640 × 480). Tab goes round the dialog and stays in it; the list, the
+colours and the faces are one stop each, and the arrows move the pick there. Create with no
+name or no project puts the keyboard on what is missing.
+
+The ✕ and Escape keep a New bug that holds something typed, picked or named: the next New bug
+opens as it was, until Halterio quits. Cancel starts over. So does a proposal's dialog (§7),
+which its card opens again.
 
 Projects are picked from a menu like the composer's project picker: a search field, the
 projects (one row for every checkout of a repository, with the computer it is on when that
 isn't this one), then, with Cloud on and GitHub connected, the repositories Cloud reaches
 that no project covers yet. "Select multiple" turns the rows into check boxes, with what is
-ticked listed first. With Cloud on and GitHub not connected, the GitHub group has one row,
+ticked listed first. The search holds the keyboard: up and down walk the rows, Enter picks or
+ticks (the best match as soon as something is typed), Escape closes the menu alone and goes
+back to its trigger. With Cloud on and GitHub not connected, the GitHub group has one row,
 "Connect GitHub", which closes the dialog for Settings → Cloud, as the composer's picker
 does. The menu reads Cloud's repositories again each time it opens.
 
@@ -233,16 +262,17 @@ will be.
 When the open session could join (a top-level session that isn't a bug), `+` offers
 "Add this session" too.
 
-**Starting from a template** (H7). Under the name, "Start from" opens a menu: "Blank" (you
-tell it what it’s for) and five templates, each with one line: Bug investigation, Pull
-request review, CI failures, Release notes, Morning summary
-(`halterio_proto::hive::templates`, data, so the web app offers the same five and checks
-itself against `templates.golden.json`). A template is a purpose, lines for `RULES.md` and
-`CREW.md`, and at most one timer; its first rule is always "Report first: change nothing
-outside a crew session’s worktree until the person says so." Picking one fills "What is it
-for?" while that holds nothing the person typed, and shows a line under the menu: what it
-does, that it reports first, and its timer ("weekdays at 10:00"), which waits for approval
-and starts paused. It never picks the face or the name, and only a new bug has it, not Add
+**Starting from a template** (H7, H18). The list in New bug has one row a template, its name
+and then what it does: the person's own under "Your templates" when there are any, then
+Halterio's nine (`halterio_proto::hive::templates`, data, so the web app offers the same ones
+and checks itself against `templates.golden.json`). Picking none is "Blank"; a click on the
+picked one, or Up from the first, lets it go. The picked row opens in place: "It would tell
+you things like" with an example, its rules (all of up to three, else two "and 2 more"), and
+its timer, "Proposes a timer, weekdays at 10:00, for you to approve". A template is a purpose,
+lines for `RULES.md` and `CREW.md`, and at most one timer; its first rule is always "Report
+first: change nothing outside a crew session’s worktree until the person says so." Picking one
+fills the purpose while that is empty or still the last template's, and the name until the
+person edits it. It never picks the face or the projects, and only a new bug has it, not Add
 or Edit. `setHiveBug` carries `template` and `templateTz` (this computer's time zone); the
 row keeps them once and never changes them, and no view shows them. On the bug's host, the
 first time the engine makes or reads the home (`halterio_engine::hive_template`), it writes
@@ -254,8 +284,36 @@ read tries again. A host with its own registry gets the template with the New bu
 `setHiveBug`, and again with every later Edit sent on to it, so one that missed the first
 send is seeded late. When this computer's zone can't be read (`UTC`), the dialog's line
 names UTC. A bug deleted for good takes its template timer, still waiting for approval,
-with it. A template a newer app knows and this host doesn't makes a plain bug. Fixture: `HALTERIO_SIDEBAR_HIVE=templates` (menu open) and
-`=template` (one picked).
+with it. A template a newer app knows and this host doesn't makes a plain bug. Fixture: `HALTERIO_SIDEBAR_HIVE=templates` (with two of
+the person's own), `=template` and `=own-template` (one picked).
+
+**Templates of the person's own** (H18). "Save as template…" in a bug's menu opens a small
+dialog with a name (the bug's), a line about it, what it is for (the bug's purpose), and the
+bug's rules and its crew's, read from its own computer (`HiveFiles`: `RULES.md`, `CREW.md`).
+Every rule is a ticked row and a click leaves it out, because the dialog also says that the
+template is on all the person's devices and that rules can hold private things. The face, the
+projects, the timers and the memory stay the bug's. Save sends `saveHiveTemplate` with the id
+`my-<uuid>`, made when the dialog opens, so saving again after a lost reply writes the same
+one. A bug with no rule files yet is saved with none. What stops it says what to do: rules too
+long (at most 40, 400 characters each and 10 KB together: leave some out), 30 templates
+already (remove one in New bug), a computer that can't be reached (why, and "Try again"), one
+with an older Halterio ("Build server has an older Halterio that can’t read a bug’s rules.
+Update it, then try again."). Rules are never cut to fit.
+
+In New bug an own template is used like the others: `template` is its id, and the kickoff
+(`own_kickoff_prompt`) carries its rules. Its opened row lists its rules, then its crew's, and
+has "Remove template" (`removeHiveTemplate`), with an Undo that saves the same one again; bugs
+made from it stay as they are. Code: `shell/hive/save_template.rs`,
+`dialog/templates.rs`. Fixture: `HALTERIO_SIDEBAR_HIVE=save-template`.
+
+**Starters** (H18). When a bug made from one of Halterio's templates has said its first words,
+the template's starters are buttons under that reply ("You could start with"). A click sends
+the line as the person's own message, through the composer's send; what was in the composer
+stays there. They show only in the bug's own session, not in its other conversations (§9),
+while it is idle and nothing but its kickoff was ever sent to it, and are gone for good with
+the next message, whoever sends it. They are the end of the transcript's last row, so they
+scroll with the reply and never cover it. Code: `shell/hive/starters.rs`
+(`starters_for`), `composer/starter.rs`. Fixture: `HALTERIO_SIDEBAR_HIVE=starters`.
 
 **Changing one.** Right-click a bug for its menu, in this order:
 
@@ -263,11 +321,12 @@ with it. A template a newer app knows and this host doesn't makes a plain bug. F
 | --- | --- |
 | Overview | Always (§6) |
 | New conversation | When the bug's host and this app's engine keep conversations (H13, §9), not while one is being made |
-| Edit… | Always: face, name, what it is for, other projects |
+| Edit… | Always: face, color, name, what it is for, other projects, in one column |
 | Turn off / Turn on pull request news | Always (H4) |
 | Pause / Resume | Always (H11, §5 "Pausing") |
 | Tidy its notes at night / Stop tidying its notes | Always (H14, §5 "Upkeep") |
 | Look around on weekday mornings… | When this view has read the bug's timers, none of them looks around, its session has a project and its computer is this one or a Cloud computer; not while its save is on its way (H14) |
+| Save as template… | When this app's engine keeps templates (`HIVE_OUTCOMES_V1`, H18) |
 | Take out of the Hive | Always |
 
 The header's right-click has one item, "Pause the Hive" / "Resume the Hive". The three
@@ -280,8 +339,9 @@ a Save never wipes one this device hasn't heard of (a lead's, on a host with its
 registry) or one a lead saved while the dialog was open. "Add this session" sends one only
 when it is typed.
 
-Code: `crates/ui/src/shell/hive.rs` (section, menus), `shell/hive/dialog.rs`. Fixture:
-`HALTERIO_SIDEBAR_HIVE` on `sidebar-fixture`.
+Code: `crates/ui/src/shell/hive.rs` (section, menus), `shell/hive/dialog.rs` (what the dialog
+holds and sends) and its modules: `panes.rs` draws it, `projects.rs` is the projects menu.
+Fixture: `HALTERIO_SIDEBAR_HIVE` on `sidebar-fixture` (`=dialog`, `=edit`, `=edit-color`…).
 
 **Handing it something from any session (H16).** In any session's composer (and on the
 new-session canvas), `@` lists the bugs under a "Hive" heading above attachments and files:

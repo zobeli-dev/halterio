@@ -30,9 +30,17 @@ mod outside;
 mod paused;
 // A bug's proposal of another bug opens New bug, filled in.
 mod proposal;
+// H18: a bug saved as a template of the person's own.
+mod save_template;
+#[cfg(test)]
+mod save_template_tests;
 mod schedule;
 #[cfg(test)]
 mod schedule_tests;
+// H18: a template's first asks, as buttons under a new bug's first reply.
+pub(crate) mod starters;
+#[cfg(test)]
+mod starters_tests;
 mod look_around;
 mod tidy;
 #[cfg(test)]
@@ -82,6 +90,10 @@ pub(super) struct HiveState {
     /// The dialog of the last bug made on Cloud, by its session: back again
     /// when the engine asks about the first Cloud computer before making it.
     pub(super) sent_dialog: Option<(String, BugDialog)>,
+    /// New bug closed unmade with something in it: it opens as it was.
+    new_draft: Option<BugDialog>,
+    /// "Save as template…" (H18, `save_template.rs`).
+    save_template: Option<save_template::SaveTemplate>,
     overview: overview::HiveOverview,
     /// What `crew.rs` asked the engine for, in order (tests).
     #[cfg(test)]
@@ -153,7 +165,10 @@ pub(super) fn pending_line(pending: &PendingBug, state: &AppState) -> String {
 impl HiveState {
     /// A menu or the dialog is up: shortcuts for the list wait.
     pub(super) fn overlay_open(&self) -> bool {
-        self.menu.is_some() || self.dialog.is_some() || self.crew_menu.is_some()
+        self.menu.is_some()
+            || self.dialog.is_some()
+            || self.crew_menu.is_some()
+            || self.save_template.is_some()
     }
 
     fn dialog_picks(&self) -> Option<&[dialog::Pick]> {
@@ -197,6 +212,8 @@ enum HiveAction {
     TidyNotes(String, bool),
     /// Add a bug's look-around timer (H14).
     LookAround(String),
+    /// Save a bug as a template of the person's own (H18).
+    SaveTemplate(String),
 }
 
 /// The bug menu's switch for pull request news (H4): what clicking it does.
@@ -1025,6 +1042,7 @@ impl Shell {
                 );
             }
             HiveAction::LookAround(chat_id) => self.add_look_around(chat_id, cx),
+            HiveAction::SaveTemplate(chat_id) => self.open_save_template(chat_id, cx),
         }
         cx.notify();
     }
@@ -1062,7 +1080,7 @@ impl Shell {
             cx.notify();
             return true;
         }
-        self.close_bug_dialog_layer(cx)
+        self.close_save_template(cx) || self.close_bug_dialog_layer(cx)
     }
 
     pub(super) fn render_hive_overlays(
@@ -1129,6 +1147,12 @@ impl Shell {
                             HiveAction::LookAround(chat_id.clone()),
                         ));
                     }
+                    if save_template::offered(self.state.read(cx)) {
+                        items.push((
+                            save_template::SAVE_LABEL,
+                            HiveAction::SaveTemplate(chat_id.clone()),
+                        ));
+                    }
                     items.push(("Take out of the Hive", HiveAction::Remove(chat_id.clone())));
                     items
                 }
@@ -1170,6 +1194,7 @@ impl Shell {
         }
         overlays.extend(self.render_crew_menu(cx));
         overlays.extend(self.render_bug_dialog(viewport, window, cx));
+        overlays.extend(self.render_save_template(viewport, window, cx));
         overlays
     }
 

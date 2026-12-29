@@ -86,6 +86,8 @@ mod send_plate;
 mod send_later_time;
 mod unsent_drafts;
 mod send_menu;
+// H18: a new bug's starters send through here.
+mod starter;
 pub(crate) use chip::{
     CHIP_PAD_FAMILY, ChipIcon, chip_icon, chip_pad_ranges, chip_text, paint_chip,
     text_chip_label_offset,
@@ -10749,11 +10751,8 @@ impl Composer {
                         // re-keyed to the canvas before this handler ran —
                         // no further swap will fire). Set the input directly.
                         composer.input.update(cx, |input, cx| {
-                            let text = if is_new || predecessor_failed.is_some() {
-                                merge(&restore_text, input.text())
-                            } else {
-                                restore_text
-                            };
+                            // A starter's send leaves the draft there.
+                            let text = merge(&restore_text, input.text());
                             input.set_text(text, cx);
                         });
                     }
