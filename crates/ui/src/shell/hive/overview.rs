@@ -110,14 +110,14 @@ pub(super) fn file_label(name: &str) -> (SharedString, HomeFileKind) {
 
 impl Shell {
     /// The open session's bug, when it is one.
-    fn overview_bug(&self, cx: &App) -> Option<(String, Species, String)> {
+    fn overview_bug(&self, cx: &App) -> Option<(String, Face, String)> {
         let state = self.state.read(cx);
         let chat = state
             .chats
             .iter()
             .find(|chat| chat.id == self.active_chat)?;
         let bug = halterio_proto::hive::bug(&state.sidebar_preferences.hive, &chat.id)?;
-        Some((chat.id.clone(), bug.species, bug_name(chat)))
+        Some((chat.id.clone(), Face::of(bug), bug_name(chat)))
     }
 
     /// Show the Overview beside the open session, when it is a bug.
@@ -196,8 +196,19 @@ impl Shell {
         let open_params = open
             .as_ref()
             .map(|name| self.hive_files_params(chat_id, Some(name), cx));
+        // H20: a host with a registry of its own doesn't publish its bug's
+        // outcome here.
+        let outcome_params = self.outcome_get_params(chat_id, cx);
         let chat_id = chat_id.to_owned();
         cx.spawn(async move |this, cx| {
+            let outcome = match outcome_params {
+                Some(params) => engine
+                    .client()
+                    .call_as::<outcome::Reply>(methods::HIVE_OUTCOME, params)
+                    .await
+                    .ok(),
+                None => None,
+            };
             let listing = engine
                 .client()
                 .call_as::<HomeFiles>(methods::HIVE_FILES, params)
@@ -211,6 +222,10 @@ impl Shell {
                 None => None,
             };
             this.update(cx, |shell, cx| {
+                // A failed read keeps what was known.
+                if let Some(reply) = outcome {
+                    shell.keep_outcome(&chat_id, reply.outcome, cx);
+                }
                 let files = shell.hive.overview.files.entry(chat_id).or_default();
                 if files.saved != saved {
                     return;
@@ -303,7 +318,7 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some((chat_id, species, name)) = self.overview_bug(cx) else {
+        let Some((chat_id, face, name)) = self.overview_bug(cx) else {
             return self.render_surface_picker(cx);
         };
         self.refresh_hive_files(&chat_id, false, cx);
@@ -356,15 +371,11 @@ impl Shell {
         };
 
         // What the bug's digest says, then the crew that waits or failed.
-        let needs = needs::merged_needs(
-            halterio_proto::hive::needs(
-                &self.state.read(cx).sidebar_preferences.hive_needs,
-                &chat_id,
-            ),
-            &crew,
-        );
-        // H13: which conversation listed each line.
-        let from = threads::needs_from(self.state.read(cx), &chat_id);
+        let needs = needs_list::bug_needs(self.state.read(cx), &chat_id, &crew, now);
+        // H20: and first, what its outcome asks.
+        let outcome = self
+            .bug_outcome(&chat_id, cx)
+            .filter(|outcome| outcome.ask(outcome::today()).is_some());
         let mut column = div()
             .id("hive-overview")
             .debug_selector(|| "hive-overview".into())
@@ -380,7 +391,7 @@ impl Shell {
                     .flex_row()
                     .items_center()
                     .gap(px(14.0))
-                    .child(face::face_plate(species, 56.0, 5.0, None))
+                    .child(face.plate(56.0, 5.0, None))
                     .child(
                         div()
                             .flex_1()
@@ -411,7 +422,7 @@ impl Shell {
                                     .text_color(theme.text_muted)
                                     .child(SharedString::from(format!(
                                         "{} · leads {} in its crew",
-                                        species.label(),
+                                        face.species.label(),
                                         crew.len()
                                     ))),
                             )
@@ -420,29 +431,34 @@ impl Shell {
             )
             .children(self.render_overview_paused(&chat_id, &theme, cx));
 
-        column = column.child(heading("Needs you", needs.len()));
-        if needs.is_empty() {
+        column = column.children(self.render_overview_outcome(&chat_id, &theme, cx));
+        let count = needs.len() + usize::from(outcome.is_some());
+        column = column.child(heading("Needs you", count));
+        if count == 0 {
             column = column.child(quiet("Nothing needs you".into()));
-        } else {
-            for (ix, need) in needs.into_iter().enumerate() {
-                column = column.child(match need {
-                    needs::Need::Crew(row) => self.render_overview_crew(&row, &theme, cx),
-                    needs::Need::Digest { text, choices, crew } => match from.get(ix).cloned().flatten() {
-                        Some(thread) => {
-                            // Its answers stay in its words (`render_thread_need`).
-                            let text = if choices.is_empty() {
-                                text
-                            } else {
-                                let choices: Vec<&str> = choices.iter().map(|c| c.as_ref()).collect();
-                                format!("{text} [{}]", choices.join(" | ")).into()
-                            };
-                            self.render_thread_need(ix, text, thread, &theme, cx)
-                        }
-                        None => self.render_overview_need(ix, &chat_id, text, choices, crew, &theme, cx),
-                    },
-                });
-            }
         }
+        let frame = needs_list::NeedFrame {
+            place: needs_list::Place::Overview,
+            face,
+            name: name.clone().into(),
+            age: None,
+        };
+        if let Some(outcome) = &outcome {
+            column =
+                column.children(self.render_outcome_ask(&chat_id, outcome, &frame, &theme, cx));
+        }
+        for (ix, line) in needs.lines.iter().enumerate() {
+            column = column.child(self.render_need_line(ix, &chat_id, line, &frame, &theme, cx));
+        }
+        for row in &needs.crew {
+            column = column.child(self.render_overview_crew(row, &theme, cx));
+        }
+        column = column.children(self.render_put_off(
+            needs_list::Fold::Bug(chat_id.clone()),
+            &needs.put_off,
+            &theme,
+            cx,
+        ));
 
         column = column.children(self.render_overview_conversations(&chat_id, &theme, cx));
         column = column.child(heading("Crew", crew.len()));
@@ -561,6 +577,8 @@ impl Shell {
             }
             (None, None) => column = column.child(quiet("Reading the hive’s mind…".into())),
         }
+        // H18: its switches, which its menu has too.
+        column = column.children(self.render_overview_settings(&chat_id, &theme, cx));
         column.into_any_element()
     }
 
@@ -669,7 +687,7 @@ impl Shell {
     }
 
     /// Whether `chat_id` runs on this computer, so its home is a folder here.
-    fn bug_is_here(&self, chat_id: &str, cx: &App) -> bool {
+    pub(super) fn bug_is_here(&self, chat_id: &str, cx: &App) -> bool {
         let state = self.state.read(cx);
         state.chats.iter().any(|chat| {
             chat.id == chat_id

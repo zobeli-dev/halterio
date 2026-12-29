@@ -1002,7 +1002,7 @@ impl Shell {
                     chat_id.clone(),
                     PendingBug {
                         name: name.clone(),
-                        species,
+                        face: face::Face { species, hue },
                         computer,
                         boot,
                         made: false,

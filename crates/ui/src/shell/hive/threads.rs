@@ -198,6 +198,15 @@ pub(super) fn needs_from(state: &AppState, bug_id: &str) -> Vec<Option<String>> 
         .collect()
 }
 
+/// What the conversation `chat_id` is called, known to this view or not.
+pub(super) fn conversation_title(state: &AppState, chat_id: &str) -> String {
+    state
+        .chats
+        .iter()
+        .find(|chat| chat.id == chat_id)
+        .map_or_else(|| UNTITLED.to_owned(), thread_title)
+}
+
 /// The quiet "· in “Morning check”" after a line or a crew row from one of
 /// the bug's other conversations.
 fn suffix(title: &str, theme: &Theme) -> AnyElement {
@@ -496,72 +505,6 @@ impl Shell {
         })
     }
 
-    /// A "Needs you" line one of the bug's other conversations listed: its
-    /// words, which conversation, and a click opens that one, where it is
-    /// answered. Its answers (H10) stay in its words: a tap would send them
-    /// to the bug's own session, not the conversation that asked.
-    pub(super) fn render_thread_need(
-        &self,
-        ix: usize,
-        text: SharedString,
-        thread_id: String,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let title = self
-            .state
-            .read(cx)
-            .chats
-            .iter()
-            .find(|chat| chat.id == thread_id)
-            .map_or_else(|| UNTITLED.to_owned(), thread_title);
-        let hover = theme.glass_hover();
-        let color = status_dot_color(ChatIndicator::AwaitingInput, theme);
-        div()
-            .id(("hive-overview-need", ix))
-            .debug_selector(move || format!("hive-overview-need-{ix}"))
-            .flex_none()
-            .min_h(px(32.0))
-            .px(px(8.0))
-            .py(px(7.0))
-            .gap(px(10.0))
-            .flex()
-            .flex_row()
-            .items_start()
-            .rounded(px(8.0))
-            .cursor_pointer()
-            .hover(move |el| el.bg(hover))
-            .child(
-                div()
-                    .flex_none()
-                    .mt(px(6.0))
-                    .size(px(7.0))
-                    .rounded_full()
-                    .bg(color.opacity(1.0)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .text_size(crate::typography::ui_rems(13.0))
-                            .line_height(px(18.0))
-                            .text_color(theme.text.opacity(0.9))
-                            .line_clamp(3)
-                            .child(text),
-                    )
-                    .child(suffix(&title, theme)),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.open_chat(thread_id.clone(), cx);
-            }))
-            .into_any_element()
-    }
-
     /// One of a bug's other conversations, empty: the bug's face, and that
     /// it keeps the bug's rules and notes. `None` for anything else.
     pub(super) fn render_thread_greeting(
@@ -595,7 +538,7 @@ impl Shell {
                 .justify_center()
                 .gap(px(16.0))
                 .debug_selector(|| "hive-thread-greeting".into())
-                .child(face::face_plate(bug.species, 112.0, 9.0, None))
+                .child(Face::of(bug).plate(112.0, 9.0, None))
                 .child(
                     div()
                         .text_size(crate::typography::ui_rems(20.0))

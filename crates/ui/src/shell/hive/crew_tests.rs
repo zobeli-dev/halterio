@@ -32,7 +32,7 @@ fn a_session_menu_offers_the_bugs_it_could_join(cx: &mut TestAppContext) {
             // The oldest bug first, with its name and face.
             assert_eq!(choices(shell, "a", cx), ["c", "b"]);
             let first = &shell.crew_choices("a", cx)[0];
-            assert_eq!((first.name.as_ref(), first.species), ("c", Species::Ant));
+            assert_eq!((first.name.as_ref(), first.face.species), ("c", Species::Ant));
             // Only a top-level session that isn’t a bug can join.
             assert!(choices(shell, "b", cx).is_empty(), "a bug");
             assert!(choices(shell, "b-1", cx).is_empty(), "a side chat");

@@ -145,7 +145,8 @@ impl Shell {
             }))
             .children(Species::ALL.into_iter().map(|option| {
                 let picked = option == species;
-                face::face_plate_in(option, hue, tile, pitch, picked.then_some(theme.accent))
+                face::Face { species: option, hue }
+                    .plate(tile, pitch, picked.then_some(theme.accent))
                     .id(SharedString::from(format!("bug-face-{}", option.as_str())))
                     .debug_selector(move || format!("bug-face-{}", option.as_str()))
                     .role(gpui::Role::RadioButton)

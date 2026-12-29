@@ -2183,6 +2183,8 @@ pub struct ComposerInput {
     mentions_enabled: bool,
     /// Secret entry (API keys): shown as bullets and never copied or cut.
     masked: bool,
+    /// Commands and code: drawn in the monospaced font.
+    monospace: bool,
     /// Bumped once per `layout_text` pass — the flip logic uses it to apply at
     /// most one compact↔expanded flip per layout (a flip is only re-evaluated
     /// after the input has been measured in the new mode).
@@ -2305,6 +2307,7 @@ impl ComposerInput {
             ghost: None,
             mentions_enabled: false,
             masked: false,
+            monospace: false,
             layout_epoch: 0,
             display_is_placeholder: true,
             blink_anchor: Instant::now(),
@@ -2356,6 +2359,23 @@ impl ComposerInput {
     pub fn with_single_line(mut self) -> Self {
         self.single_line = true;
         self
+    }
+
+    /// Draw the text in the monospaced font.
+    pub(crate) fn with_monospace(mut self) -> Self {
+        self.monospace = true;
+        self
+    }
+
+    /// Put the caret, and with it the view, at the start: for text to read
+    /// from its first line.
+    pub(crate) fn caret_to_start(&mut self, cx: &mut Context<Self>) {
+        self.selected_range = 0..0;
+        self.selection_reversed = false;
+        self.scroll_top = 0.0;
+        self.scroll_left = 0.0;
+        self.needs_measure = true;
+        cx.notify();
     }
 
     /// Join the window's Tab order, for a field the keyboard must reach.
@@ -5717,7 +5737,11 @@ impl Render for ComposerInput {
             .text_size(crate::typography::ui_rems(self.text_size))
             .line_height(crate::typography::ui_rems(self.configured_line_height))
             .text_color(text_color)
-            .font_family(theme.font_sans.clone())
+            .font_family(if self.monospace {
+                theme.font_mono.clone()
+            } else {
+                theme.font_sans.clone()
+            })
             .child({
                 let input = cx.entity();
                 let ascent = self.max_ascent;

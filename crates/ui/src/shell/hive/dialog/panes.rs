@@ -318,13 +318,10 @@ impl Shell {
             .flex_col()
             .items_center()
             .gap(px(6.0))
-            .child(face::face_plate_in(
-                dialog.species,
-                dialog.hue,
-                FACE_LARGE,
-                FACE_LARGE_PITCH,
-                None,
-            ))
+            .child(
+                face::Face { species: dialog.species, hue: dialog.hue }
+                    .plate(FACE_LARGE, FACE_LARGE_PITCH, None),
+            )
             .child(
                 div()
                     .text_size(crate::typography::ui_rems(12.0))
