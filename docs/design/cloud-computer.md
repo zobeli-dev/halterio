@@ -408,6 +408,49 @@ Not done:
   from the web view; not tested.
 - Recording (`ascii-record-desktop`) and Chrome profiles (`--profile`) aren't offered.
 
+### Pages the session runs
+
+A dev server a session starts (`http://localhost:5173/`) listens on the session's
+computer, so its address means nothing on the person's own. Two ways reach it. Neither
+asks for another sign-in: pairing is what lets a device in.
+
+**The preview address (desktop app).** The page opens in the browser pane at
+`http://<device>.<project>.localhost:7331`, like the previews of the account's other
+computers ([preview-networking.md](../preview-networking.md)). A Cloud computer signs in to
+no account, so the preview mesh between account devices never reaches it; its Direct Link
+carries the same frames instead:
+
+| Step | Where | What |
+| --- | --- | --- |
+| List | `WatchHostPreviews`, engine `preview_links.rs` | The viewer's engine follows every paired host that has `host-previews-v1` and adds its servers to its own previews |
+| Carry | `OpenPreviewTunnel`, `SendPreviewTunnel`, `crates/preview/src/link.rs` | The preview multiplexer's frames, in batches, over the encrypted link. One tunnel per host, opened by the first page; four at most per device |
+| Open | `crates/ui/src/shell/remote_page.rs` | A localhost link in the session's transcript or terminal opens at the preview address of the server on that port, with its path and query. So does one typed in the browser pane |
+
+The three methods need the `terminal` scope, which already reaches those servers from a
+shell, and are served over Direct Link only: page bytes never cross Halterio's servers
+through the account relay. Both ends need this version or later.
+
+**The Cloud browser (desktop and web app).** The computer's own browser opens the page,
+and Cloud browser shows it. Its stream takes no paste (Boat: the browser view "has no
+clipboard routes"), so the address goes another way: `POST
+/cloud/{org}/computers/{id}/open {url}` runs a short script on the machine
+(`edge/src/cloud/providers/boat-open-link.ts`) that hands it to the streamed Chrome. It works
+whatever version the computer runs.
+
+- Cloud browser has a field for it: type or paste an address, press Enter. `localhost`
+  there is the Cloud computer's.
+- The desktop falls back to it when a link has no preview address: an older Halterio on the
+  computer, a server outside the session's project, `https`, a name under `.localhost`.
+- In the web app, which has no local proxy, localhost links in replies, terminals and
+  Servers open there.
+- A link given before the browser shows waits for it. It never starts a computer.
+- The edge takes `http` and `https` addresses up to 4096 characters with no sign-in in
+  them, for the account's owner only, and neither stores nor logs them. The address and the
+  script reach the machine base64-encoded, so nothing in an address is run.
+
+For any other paired computer, a link with no preview address opens as written, on this
+computer, and the browser pane says so.
+
 ## 3. Running it
 
 ```bash

@@ -132,6 +132,7 @@ mod notify_level_menu;
 mod session_git;
 mod session_info;
 mod session_servers;
+mod remote_page;
 // DAN-113: following a session's programs.
 mod chat_programs;
 mod regenerate_title;
@@ -4706,6 +4707,11 @@ impl Shell {
             } else {
                 LinkAction::External
             };
+        }
+        if let Ok(url) = &activation.target.navigation
+            && self.open_remote_page(&source, url, resolved.action, window, cx)
+        {
+            return LinkOutcome::Internal;
         }
         let outcome = resolved.web_outcome(cfg!(any(target_os = "macos", target_os = "linux", windows)));
         if outcome == LinkOutcome::Internal {

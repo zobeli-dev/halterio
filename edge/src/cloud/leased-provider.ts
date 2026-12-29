@@ -208,6 +208,12 @@ export class LeasedProvider implements SandboxProvider {
       return p.screen(sandboxId, options);
     });
   }
+  openLink(sandboxId: string, url: string): Promise<void> {
+    return this.call((p) => {
+      if (!p.openLink) throw new SandboxError("refused", `${providerName(p.name)} can’t open a link for you.`, "no_screen", p.name);
+      return p.openLink(sandboxId, url);
+    });
+  }
 }
 
 /**

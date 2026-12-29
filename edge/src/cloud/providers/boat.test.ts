@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { SandboxError, classifyFailure, sandboxUserMessage, type CreateSandbox } from "../sandbox-provider";
 import { BOAT_CAPABILITIES, BOAT_SCREEN_TTL_MS, BoatProvider, boatCapabilities, boatErrorKind, boatScreenUrl, boatState, type BoatConfig } from "./boat";
 import { BOAT_BROWSER_STREAM_REPAIR_SCRIPT, BOAT_BROWSER_STREAM_REPAIR_TIMEOUT_S } from "./boat-browser-stream";
+import { BOAT_OPEN_LINK_NOT_RUNNING, BOAT_OPEN_LINK_SCRIPT } from "./boat-open-link";
 
 type Call = { url: string; init: RequestInit };
 
@@ -186,6 +187,25 @@ describe("Boat provider wire format", () => {
     // The view's own failure still surfaces as before.
     const { boat: failing } = fakeBoat((call) => (call.url.endsWith("/commands") ? jsonReply(200, { ok: true, exitCode: 0 }) : boatErr(503, "browser_not_ready")));
     expect(((await failing.screen("bx_1", { view: "browser", theme: "dark" }).catch((e: unknown) => e)) as SandboxError).kind).toBe("retryable");
+  });
+
+  it("opens a link in the Cloud browser without letting a shell read it", async () => {
+    let exitCode = 0;
+    const { boat, calls } = fakeBoat(() => jsonReply(200, { ok: true, exitCode, stdout: "", stderr: "" }));
+    const link = "http://localhost:5173/a?b='$(id)'&c=é";
+    await boat.openLink("bx_1", link);
+    expect(calls.map((c) => c.url)).toEqual(["https://boat.test/api/v1/sandboxes/bx_1/commands"]);
+    const { command } = JSON.parse(calls[0]!.init.body as string) as { command: string };
+    const [script, address] = [...command.matchAll(/'([A-Za-z0-9+/=]+)'/g)].map((m) => m[1]!);
+    expect(atob(script!)).toBe(BOAT_OPEN_LINK_SCRIPT);
+    expect(new TextDecoder().decode(Uint8Array.from(atob(address!), (c) => c.charCodeAt(0)))).toBe(link);
+    expect(command).not.toContain("localhost");
+
+    exitCode = BOAT_OPEN_LINK_NOT_RUNNING;
+    const early = (await boat.openLink("bx_1", link).catch((e: unknown) => e)) as SandboxError;
+    expect(early).toMatchObject({ kind: "retryable", providerCode: "screen_not_ready" });
+    exitCode = 124;
+    expect(((await boat.openLink("bx_1", link).catch((e: unknown) => e)) as SandboxError).providerCode).toBe("open_link_failed");
   });
 
   it("a stream that isn't up yet is retryable, and a key without `desktop` names it", async () => {

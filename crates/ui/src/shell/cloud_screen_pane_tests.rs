@@ -393,3 +393,132 @@ fn a_hidden_surface_asks_for_nothing(cx: &mut TestAppContext) {
         assert_eq!(sent(&mut requests, methods::CLOUD_COMPUTERS).0.len(), 1);
     }
 }
+
+/// A localhost link of session `chat`, clicked, opening outside Halterio (a
+/// test can't host the embedded browser).
+fn click_link(shell: &Entity<Shell>, cx: &mut VisualTestContext, chat: &str, url: &str) {
+    use crate::markdown::render::{LinkAction, LinkActivation, LinkOutcome, LinkTarget};
+    let link = LinkActivation {
+        target: LinkTarget::new(url, url),
+        action: LinkAction::External,
+        source_session: Some(chat.into()),
+    };
+    change(shell, cx, move |shell, window, cx| {
+        // As the transcript does with the answer.
+        if let LinkOutcome::External(url) = shell.activate_session_link(&link, window, cx) {
+            cx.open_url(&url);
+        }
+    });
+    settled(shell, cx);
+}
+
+#[gpui::test]
+fn a_localhost_link_opens_the_page_on_the_computer_it_names(cx: &mut TestAppContext) {
+    let runtime = runtime();
+    let _guard = runtime.enter();
+    let (_dir, shell, cx) = setup(cx);
+    let (engine, mut requests, replies) = fake_engine();
+    seed(&shell, cx, Some(engine));
+    shell.update(cx, |shell, cx| {
+        shell.state.update(cx, |state, _| state.local_device_id = Some("local".into()))
+    });
+
+    // A session on this computer: its localhost is this one's.
+    open_session(&shell, cx, "a");
+    sent(&mut requests, "");
+    click_link(&shell, cx, "a", "http://localhost:5173/a");
+    assert_eq!(cx.opened_url().as_deref(), Some("http://localhost:5173/a"));
+    assert!(sent(&mut requests, methods::WATCH_PREVIEWS).0.is_empty());
+
+    // One on another: the address that reaches that computer's page.
+    open_session(&shell, cx, "b");
+    sent(&mut requests, "");
+    click_link(&shell, cx, "b", "http://localhost:5173/a?b=1");
+    let (watches, all) = sent(&mut requests, methods::WATCH_PREVIEWS);
+    assert_eq!(watches.len(), 1, "{all:?}");
+    assert_eq!(watches[0]["params"]["chatId"], "b");
+    reply(
+        &runtime,
+        &replies,
+        cx,
+        json!({ "id": watches[0]["id"], "item": {
+            "proxyPort": 7331, "error": null, "remote": true,
+            "services": [{
+                "id": "web", "projectId": "p", "projectName": "site", "projectCwd": "/site",
+                "deviceId": "cloud", "deviceName": "Cloud computer",
+                "hostname": "cloud.site.localhost", "name": "Vite", "port": 5173, "pid": 1,
+                "cwd": "/site", "startedAt": 0, "halterioOwned": true,
+            }],
+        } }),
+    );
+    settled(&shell, cx);
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("http://cloud.site.localhost:7331/a?b=1")
+    );
+    assert!(tabs(&shell, cx).is_empty(), "no Cloud browser was needed");
+}
+
+#[gpui::test]
+fn a_page_with_no_preview_opens_in_the_cloud_browser(cx: &mut TestAppContext) {
+    let runtime = runtime();
+    let _guard = runtime.enter();
+    let (_dir, shell, cx) = setup(cx);
+    let (engine, mut requests, replies) = fake_engine();
+    seed(&shell, cx, Some(engine));
+    shell.update(cx, |shell, cx| {
+        shell.state.update(cx, |state, _| state.local_device_id = Some("local".into()))
+    });
+    open_session(&shell, cx, "b");
+    sent(&mut requests, "");
+    click_link(&shell, cx, "b", "http://localhost:5173/a");
+    let (watches, _) = sent(&mut requests, methods::WATCH_PREVIEWS);
+    reply(
+        &runtime,
+        &replies,
+        cx,
+        json!({ "id": watches[0]["id"], "err": "Preview discovery unavailable" }),
+    );
+    settled(&shell, cx);
+    assert_eq!(cx.opened_url(), None);
+    assert_eq!(tabs(&shell, cx), ["Cloud browser"]);
+    let screen = shell.read_with(cx, |shell, _| {
+        shell.cloud_screen_of("cloud", ScreenView::Browser).unwrap()
+    });
+    // It waits for the browser, and starts nothing by itself.
+    let (lists, all) = sent(&mut requests, methods::CLOUD_COMPUTERS);
+    assert_eq!(lists.len(), 1, "{all:?}");
+    assert!(!all.iter().any(|m| m == methods::CLOUD_COMPUTER_OPEN_LINK
+        || m == methods::CLOUD_COMPUTER_START));
+    screen.read_with(cx, |screen, _| {
+        assert_eq!(screen.queued_link(), Some("http://localhost:5173/a"))
+    });
+    reply(
+        &runtime,
+        &replies,
+        cx,
+        json!({ "id": lists[0]["id"], "ok": computers("ready") }),
+    );
+    screen.update(cx, |screen, cx| screen.fixture_set_phase(Phase::Live, cx));
+    settled(&shell, cx);
+    let (opens, all) = sent(&mut requests, methods::CLOUD_COMPUTER_OPEN_LINK);
+    assert_eq!(opens.len(), 1, "{all:?}");
+    assert_eq!(
+        opens[0]["params"],
+        json!({ "id": "cc-1", "url": "http://localhost:5173/a" })
+    );
+    reply(&runtime, &replies, cx, json!({ "id": opens[0]["id"], "ok": { "ok": true } }));
+
+    // On screen, the next one goes at once; words that are no address don't.
+    change(&shell, cx, |shell, window, cx| {
+        let screen = shell.cloud_screen_of("cloud", ScreenView::Browser).unwrap();
+        screen.update(cx, |screen, cx| {
+            screen.open_link("mailto:a@b.c", window, cx);
+            screen.open_link("localhost:3000/b", window, cx);
+        });
+    });
+    settled(&shell, cx);
+    let (opens, _) = sent(&mut requests, methods::CLOUD_COMPUTER_OPEN_LINK);
+    assert_eq!(opens.len(), 1);
+    assert_eq!(opens[0]["params"]["url"], "http://localhost:3000/b");
+}

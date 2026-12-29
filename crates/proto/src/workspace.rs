@@ -106,6 +106,11 @@ pub mod capabilities {
     /// `RunChatProgram`, `WatchChatPrograms`, `ReadChatProgramOutput` and
     /// `StopChatProgram` (DAN-113, docs/design/agent-terminals.md).
     pub const CHAT_PROGRAMS_V1: &str = "chat-programs-v1";
+    /// The engine lists its dev servers to computers paired with it over
+    /// Direct Link and tunnels their pages (`WatchHostPreviews`,
+    /// `OpenPreviewTunnel`, `SendPreviewTunnel`;
+    /// docs/design/cloud-computer.md, "Pages the session runs").
+    pub const HOST_PREVIEWS_V1: &str = "host-previews-v1";
 
     pub const CURRENT: &[&str] = &[
         COMPOSER_REFERENCES_V1,
@@ -129,6 +134,7 @@ pub mod capabilities {
         crate::voice::remote::CAPABILITY,
         SIGNED_ROWS_V2,
         CHAT_PROGRAMS_V1,
+        HOST_PREVIEWS_V1,
     ];
 
     pub fn current() -> Vec<String> {
@@ -259,7 +265,8 @@ mod tests {
                     "transcribe-audio-v1",
                     "voice-client-media-v1",
                     "signed-rows-v2",
-                    "chat-programs-v1"
+                    "chat-programs-v1",
+                    "host-previews-v1"
                 ],
                 "version": "0.7.1",
             })

@@ -188,6 +188,7 @@ async fn streaming_headers_websocket_cancellation_and_restart() {
                 catalog: catalog.clone(),
                 local,
                 peers,
+                links: Default::default(),
             },
             0,
             stop.clone(),

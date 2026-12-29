@@ -53,6 +53,16 @@ pub mod methods {
     pub const STOP_VOICE_V2: &str = "StopVoiceV2";
     pub const CANCEL_VOICE_ATTEMPT_V2: &str = "CancelVoiceAttemptV2";
     pub const WATCH_PREVIEWS: &str = "WatchPreviews";
+    // Pages a paired computer runs, opened on this one (engine
+    // `preview_links`). Only over Direct Link.
+    /// `{}` → stream of `{services: PreviewService[]}`: the dev servers the
+    /// answering computer discovered in its own projects.
+    pub const WATCH_HOST_PREVIEWS: &str = "WatchHostPreviews";
+    /// `{tunnelId}` → stream of `{data}` (base64 preview frames; the first is
+    /// empty and says the tunnel is open). Closing the stream closes it.
+    pub const OPEN_PREVIEW_TUNNEL: &str = "OpenPreviewTunnel";
+    /// `{tunnelId, data}` → `{ok}`: frames the other way.
+    pub const SEND_PREVIEW_TUNNEL: &str = "SendPreviewTunnel";
     pub const LIST_HARNESSES: &str = "ListHarnesses";
     pub const CANCEL_INSTALL: &str = "CancelInstall";
     pub const INSTALL_HARNESS: &str = "InstallHarness";
@@ -865,6 +875,11 @@ pub mod methods {
     /// `CloudComputerScreen`. Never starts a machine. The URL in the reply
     /// carries a short-lived secret.
     pub const CLOUD_COMPUTER_SCREEN: &str = "CloudComputerScreen";
+    /// Open an address in the browser that `view: "browser"` streams:
+    /// `{id, url}` → `{ok}`. The stream takes no paste, so this is how a link
+    /// gets there. The address is opened on the computer, so `localhost` is
+    /// the computer's own.
+    pub const CLOUD_COMPUTER_OPEN_LINK: &str = "CloudComputerOpenLink";
     /// Where a "Cloud" chat runs (HC11, docs/design/cloud-computer.md §2):
     /// one of the user's Cloud computers, never a new machine. `{deviceId?,
     /// harness?, wake?}` → `CloudComputerTarget`: the named computer (device

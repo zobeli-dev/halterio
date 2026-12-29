@@ -74,6 +74,7 @@ pub mod account_devices;
 // A Cloud computer on the one connection model: the directory, read only, and
 // Direct Link through the relay.
 pub mod cloud_computer_link;
+pub mod preview_links;
 pub mod remote_peers;
 // Signed command and queue rows: sealed here, checked before the host acts
 // (docs/design/one-connection-model.md §5.2, P4).
@@ -1081,6 +1082,7 @@ impl EngineCore {
             .attach_relaying(service, Some(cloud_service), Some(relay))
             .await;
         self.peers.start();
+        self.follow_host_previews();
         self.start_account_devices();
     }
 
@@ -1157,6 +1159,17 @@ impl EngineCore {
                     links.reset_all_cooldowns();
                 }
             }
+        });
+    }
+
+    /// Open the pages paired computers run (`preview_links`), until this
+    /// engine's previews stop.
+    fn follow_host_previews(&self) {
+        let follow = preview_links::spawn(self.peers.clone(), self.previews.clone());
+        let previews = self.previews.clone();
+        tokio::spawn(async move {
+            previews.stopped().await;
+            follow.abort();
         });
     }
 

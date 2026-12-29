@@ -3,7 +3,8 @@
 //!
 //! HALTERIO_CLOUD_SCREEN picks what shows: `stopped` (the default),
 //! `starting`, `connecting`, `failed`, `elsewhere`, `window` (playing in a
-//! window of its own), `picker` (the surface
+//! window of its own), `link` (the browser's link field with a link that
+//! didn't open), `picker` (the surface
 //! picker, with the two Cloud rows) or `live`, which plays the page in
 //! HALTERIO_CLOUD_SCREEN_URL (a stream page from `boat desktop <id> --json`,
 //! with `&overlay=0` before the `#`) in the pane's native web view.
@@ -120,6 +121,13 @@ fn main() -> anyhow::Result<()> {
                                     if state_name == "window" {
                                         screen.fixture_set_elsewhere(
                                             halterio_ui::cloud_screen::Elsewhere::Window,
+                                            cx,
+                                        );
+                                    }
+                                    if state_name == "link" {
+                                        screen.fixture_link(
+                                            "http://localhost:5173/pricing",
+                                            Some("Couldn’t open the link in the Cloud browser. The Cloud browser isn’t running yet. Open it, then try again."),
                                             cx,
                                         );
                                     }

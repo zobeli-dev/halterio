@@ -2,6 +2,7 @@
 use crate::{
     catalog::Catalog,
     discovery,
+    link::{Dialer, HostTunnel, HostTunnels, Links},
     login::{self, CallbackForwarder, CallbackRoutes, CallbackTunnels},
     mux::{self, BoxIo, Connector},
     peer::Peers,
@@ -103,6 +104,10 @@ struct Inner {
     /// Sign-in callbacks this device forwards to the device running them.
     callback_tunnels: CallbackTunnels,
     peers: std::sync::OnceLock<Peers>,
+    /// Computers whose pages this device reaches over Direct Link.
+    links: Links,
+    /// The tunnels paired devices opened to this one's pages.
+    host_tunnels: HostTunnels,
 }
 pub type Projects = Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync>;
 impl PreviewService {
@@ -116,6 +121,8 @@ impl PreviewService {
             callback_routes: CallbackRoutes::default(),
             callback_tunnels: CallbackTunnels::default(),
             peers: std::sync::OnceLock::new(),
+            links: Links::default(),
+            host_tunnels: HostTunnels::default(),
         })))
     }
     pub fn catalog(&self) -> &Catalog {
@@ -164,6 +171,41 @@ impl PreviewService {
     pub fn close_login_tunnel(&self, login_id: &str) {
         self.0.callback_tunnels.close(login_id);
     }
+    /// Reach `device`'s pages through `dialer`, a live Direct Link to it,
+    /// until [`Self::unlink`]. [`Catalog::set_linked`] says what it serves.
+    pub fn link(&self, device: &str, dialer: Arc<dyn Dialer>) {
+        self.0.links.insert(device, dialer, self.0.stop.child_token());
+    }
+    /// The computers linked now, for a proxy's [`proxy::Router`].
+    pub fn links(&self) -> Links {
+        self.0.links.clone()
+    }
+    pub fn unlink(&self, device: &str) {
+        self.0.links.remove(device);
+        self.0.catalog.remove_linked(device);
+    }
+    /// Open paired device `device`'s tunnel `id` to this computer's dev
+    /// servers. It carries no sign-in callbacks: those are for the account
+    /// device that started the sign-in.
+    pub fn open_host_tunnel(&self, device: &str, id: &str) -> anyhow::Result<HostTunnel> {
+        self.0.host_tunnels.open(
+            device,
+            id,
+            Arc::new(LocalConnector(
+                self.0.catalog.clone(),
+                CallbackRoutes::default(),
+            )),
+            self.0.stop.child_token(),
+        )
+    }
+    pub async fn deliver_to_host_tunnel(
+        &self,
+        device: &str,
+        id: &str,
+        batch: &[u8],
+    ) -> anyhow::Result<()> {
+        self.0.host_tunnels.deliver(device, id, batch).await
+    }
     pub async fn start(&self, projects: Projects, signaling: Option<signaling::Config>) {
         if self.0.started.swap(true, Ordering::SeqCst) {
             return;
@@ -183,6 +225,7 @@ impl PreviewService {
             catalog: self.0.catalog.clone(),
             local,
             peers: peers.clone(),
+            links: self.0.links.clone(),
         };
         let proxy_catalog = self.0.catalog.clone();
         let proxy_stop = self.0.stop.clone();
@@ -286,6 +329,10 @@ impl PreviewService {
                 self.0.stop.child_token(),
             )));
         }
+    }
+    /// Resolves once [`Self::stop`] was called.
+    pub async fn stopped(&self) {
+        self.0.stop.cancelled().await;
     }
     pub fn stop(&self) {
         self.0.stop.cancel();

@@ -26,6 +26,21 @@
   min-width: 0;
   color: var(--text-muted);
 }
+/* The browser's "open a link" field takes the room there is; the name gives way. */
+.cs-heading:has(+ .cs-link) {
+  flex: 0 1 auto;
+}
+.cs-link {
+  display: flex;
+  flex: 1 1 140px;
+  gap: 4px;
+  align-items: center;
+  min-width: 90px;
+}
+.cs-link-field {
+  flex: 1;
+  min-width: 0;
+}
 .cs-toolbar .pill {
   flex: none;
 }

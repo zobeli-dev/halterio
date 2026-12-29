@@ -83,6 +83,10 @@ X-Forwarded-Host, and rewrites absolute localhost redirects. Set-Cookie and othe
 end-to-end headers remain intact. WebSocket upgrades retain their byte stream,
 subprotocol and close handshake, allowing Vite HMR through the same URL.
 
+A computer paired over Direct Link without an account (a Cloud computer) is reached over
+that link instead of the mesh below: see "Pages the session runs" in
+[cloud-computer.md](design/cloud-computer.md).
+
 ## Presence and P2P
 
 The Worker authenticates the existing access token, verifies the organization

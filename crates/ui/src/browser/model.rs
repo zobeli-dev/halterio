@@ -66,6 +66,42 @@ pub fn loopback(url: &url::Url) -> bool {
     }
 }
 
+/// The port of a page on whichever computer runs the browser: `localhost`, a
+/// loopback address, or the `0.0.0.0` dev servers print. Not one of
+/// Halterio's own preview addresses, which already reach another computer.
+pub fn own_localhost(url: &str) -> Option<u16> {
+    let url = url::Url::parse(url).ok()?;
+    let unspecified = matches!(url.host(), Some(url::Host::Ipv4(ip)) if ip.is_unspecified());
+    if !loopback(&url) && !unspecified {
+        return None;
+    }
+    let preview = url.port() == Some(halterio_proto::PREVIEW_PROXY_PORT)
+        && url
+            .host_str()
+            .is_some_and(|host| host.ends_with(".localhost"));
+    (!preview).then(|| url.port_or_known_default()).flatten()
+}
+
+/// Where `url`, a `localhost` address as the computer in `previews` means
+/// it, opens on this one: the preview address of the server on that port,
+/// with the same path, query and fragment. None when no such server is
+/// listed, for `https` (previews are plain HTTP) and for a name under
+/// `.localhost`, which its server tells apart.
+pub fn preview_address(url: &str, previews: &halterio_proto::PreviewSnapshot) -> Option<String> {
+    let port = own_localhost(url)?;
+    let from = url::Url::parse(url).ok()?;
+    let named = matches!(from.host(), Some(url::Host::Domain(host)) if host != "localhost");
+    if from.scheme() != "http" || named {
+        return None;
+    }
+    let service = previews.services.iter().find(|s| s.port == port)?;
+    let mut to = url::Url::parse(&service.url(previews.proxy_port)).ok()?;
+    to.set_path(from.path());
+    to.set_query(from.query());
+    to.set_fragment(from.fragment());
+    Some(to.into())
+}
+
 pub fn normalize_address(input: &str) -> Result<String, &'static str> {
     let text = input.trim();
     if text.is_empty() {
@@ -167,6 +203,45 @@ pub fn presentation(active: bool, dragging: bool) -> Presentation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn another_computers_localhost_becomes_its_preview_address() {
+        let previews = halterio_proto::PreviewSnapshot {
+            services: vec![
+                serde_json::from_value(serde_json::json!({
+                    "id": "web", "projectId": "p", "projectName": "site", "projectCwd": "/site",
+                    "deviceId": "cloud", "deviceName": "Cloud computer",
+                    "hostname": "cloud.site.localhost", "name": "Vite", "port": 5173, "pid": 1,
+                    "cwd": "/site", "startedAt": 0, "halterioOwned": true,
+                }))
+                .unwrap(),
+            ],
+            proxy_port: 7331,
+            ..Default::default()
+        };
+        let to = |url: &str| preview_address(url, &previews);
+        for host in ["localhost", "127.0.0.1", "0.0.0.0", "[::1]"] {
+            assert_eq!(
+                to(&format!("http://{host}:5173/a/b?c=1#d")).as_deref(),
+                Some("http://cloud.site.localhost:7331/a/b?c=1#d"),
+                "{host}"
+            );
+        }
+        // Not listed, not plain HTTP, a name its server tells apart, and
+        // addresses that are no computer's own.
+        for url in [
+            "http://localhost:3000/",
+            "https://localhost:5173/",
+            "http://admin.localhost:5173/",
+            "http://example.com:5173/",
+            "http://cloud.site.localhost:7331/a",
+        ] {
+            assert_eq!(to(url), None, "{url}");
+        }
+        assert_eq!(own_localhost("http://localhost/"), Some(80));
+        assert_eq!(own_localhost("http://cloud.site.localhost:7331/a"), None);
+        assert_eq!(own_localhost("https://example.com/"), None);
+    }
+
     #[test]
     fn normalizes_web_addresses_and_loopback_ports() {
         for (input, expected) in [

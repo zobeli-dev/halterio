@@ -19,6 +19,7 @@
  *   POST   /cloud/{orgId}/computers/{id}/start|stop|update (user only; start and update install the latest release)
  *   POST   /cloud/{orgId}/computers/{id}/pair      {name?}: a one-time pairing offer for the caller's app (user only)
  *   POST   /cloud/{orgId}/computers/{id}/repos     {repo}: let it reach that GitHub repository; {id} may be its engine's device id (user only)
+ *   POST   /cloud/{orgId}/computers/{id}/open      {url}: opens it in the browser that `view: "browser"` plays (user only)
  *   POST   /cloud/{orgId}/computers/{id}/screen    {view: "desktop" | "browser", theme?}: a page that plays its screen, or {pending} (user only)
  *   DELETE /cloud/{orgId}/computers/{id}           delete it and its machine (user only)
  *   *      /cloud/{orgId}/sandboxes[/{id}[/…]]     Cloud sandboxes (sandbox-routes.ts): user, or a Cloud computer's sandbox token
@@ -39,7 +40,7 @@ import type { CloudResult, RepoInput } from "./cloud-account";
 import { parseUseChange } from "./cloud-use";
 import { isEdgeOrigin } from "./install-script";
 import { isControllerName } from "./computer-script";
-import { COMPUTER_ID_RE, REPO_RE, SCREEN_THEMES, SCREEN_VIEWS } from "./computers";
+import { COMPUTER_ID_RE, MAX_LINK_LENGTH, openableLink, REPO_RE, SCREEN_THEMES, SCREEN_VIEWS } from "./computers";
 import { latestRelease, releasesUrlFor } from "./releases";
 import { CLOUD_MODELS } from "./models";
 import type { SandboxMachine, ScreenTheme, ScreenView } from "./sandbox-provider";
@@ -361,6 +362,12 @@ const computerRoute = async (
       return jsonError(400, "bad_request", `theme must be one of ${SCREEN_THEMES.join(", ")}.`);
     }
     return rpc(() => stub.screenComputer(caller, id, view as ScreenView, theme as ScreenTheme));
+  }
+  if (rest.length === 3 && request.method === "POST" && rest[2] === "open") {
+    const body = await readJsonBody(request, 3 * MAX_LINK_LENGTH);
+    const url = openableLink(isObject(body) ? body.url : undefined);
+    if (url === undefined) return jsonError(400, "bad_request", "url: an http or https address without a sign-in in it.");
+    return rpc(() => stub.openComputerLink(caller, id, url));
   }
   if (rest.length === 3 && request.method === "POST" && (rest[2] === "start" || rest[2] === "stop" || rest[2] === "update")) {
     const action = rest[2];

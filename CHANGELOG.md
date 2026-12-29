@@ -24,6 +24,8 @@
 
 - **New Cloud computers really start signed in.** A new Cloud computer at Boat now gets the Claude, ChatGPT and GitHub sign-ins you have there. Until now it came up without them and asked you to sign in again. A computer you already have can’t get them later: sign in on it once, or add a new one.
 
+- **Open the page your agent runs on another computer.** Click a localhost link in a session on a Cloud computer, in the reply or in the terminal, and the page opens. On the desktop it opens in Halterio’s browser or yours, over the pairing you already have, with no other sign-in. That needs this version on both computers; until then, and in the web app, it opens in the Cloud browser. The Cloud browser also has a field now: paste a link there and the computer opens it.
+
 - **Halterio takes less disk space.** It kept a second, much longer record of every turn an agent ever ran, and nothing read it again. It now keeps only each session’s last turn, and less of that after a quiet week. Your messages and the agents’ work in a session stay as they are. This happens by itself, a few minutes after the update. Logs stay smaller too.
 
 - **Settings → Storage counts the agents Halterio installed.** They were missing from the list, and can be the largest thing on it. Clean up now also removes their old versions and leftover install files.
