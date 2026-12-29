@@ -1,6 +1,7 @@
 // A tiny History-API router. Routes:
 //   /                      the new-session canvas
 //   /s/:chatId             a session
+//   /hive                  every bug and what needs you (docs/design/hive.md §4)
 //   /computers             computers and Cloud
 //   /computers/:id/desktop   a Cloud computer's desktop, filling the window (id: `cc-…`)
 //   /computers/:id/browser   its browser, the same way: where the desktop app's
@@ -17,6 +18,7 @@ import { createStore, useStore } from "../lib/store";
 export type Route =
   | { name: "new" }
   | { name: "session"; chatId: string }
+  | { name: "hive" }
   | { name: "computers" }
   /** A Cloud computer's screen, full-window: `computerId` is its own id (`cc-…`), not a device's. */
   | { name: "screen"; computerId: string; view: "desktop" | "browser" }
@@ -28,6 +30,7 @@ export function parseRoute(pathname: string): Route {
   if (path === "/") return { name: "new" };
   const session = /^\/s\/([^/]+)$/.exec(path);
   if (session?.[1]) return { name: "session", chatId: decodeURIComponent(session[1]) };
+  if (path === "/hive") return { name: "hive" };
   if (path === "/computers") return { name: "computers" };
   const screen = /^\/computers\/([^/]+)\/(desktop|browser)$/.exec(path);
   if (screen?.[1] && (screen[2] === "desktop" || screen[2] === "browser")) return { name: "screen", computerId: decodeURIComponent(screen[1]), view: screen[2] };
@@ -44,6 +47,8 @@ export function routePath(route: Route): string {
       return "/";
     case "session":
       return `/s/${encodeURIComponent(route.chatId)}`;
+    case "hive":
+      return "/hive";
     case "computers":
       return "/computers";
     case "screen":

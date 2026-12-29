@@ -33,8 +33,9 @@ import { stressCount, stressEntries } from "./stress";
 import { openFile } from "../surfaces/open";
 import { linkPath } from "../surfaces/files/paths";
 import { entryIcon } from "../surfaces/files/icons";
-import { isKickoff, parseSpecies } from "../../lib/model/hive";
+import { cleanHue, isKickoff, parseSpecies } from "../../lib/model/hive";
 import { HiveGreeting } from "../hive/Greeting";
+import { Starters } from "../hive/FirstJobs";
 import { bugName } from "../hive/logic";
 import { threadBug } from "../../lib/model/hive-threads";
 import "./transcript.css";
@@ -168,17 +169,18 @@ export function Transcript({ chatId, subagentRef, label = "Session transcript" }
     const id = threadBug(ws, chatId);
     const b = id !== undefined ? ws.hive.find((x) => x.sessionId === id) : undefined;
     const s = id !== undefined ? ws.byId.get(id) : undefined;
-    return b && s ? `${b.species}\n${bugName(s)}` : undefined;
+    return b && s ? `${b.species} ${b.hue ?? ""}\n${bugName(s)}` : undefined;
   });
   const greeting =
     bug && view && state.phase === "ready"
       ? {
           species: bug.species,
+          hue: bug.hue,
           name: bugName(view),
           settingUp: entries.some((e) => e.role === "user" && e.parts.some((p) => p.kind === "text" && isKickoff(p.text))),
         }
       : threadOf !== undefined && state.phase === "ready"
-        ? { species: parseSpecies(threadOf.split("\n")[0]), name: threadOf.split("\n").slice(1).join("\n"), settingUp: false, conversation: true }
+        ? { species: parseSpecies(threadOf.split(/[ \n]/)[0]), hue: cleanHue(Number(threadOf.split("\n")[0]?.split(" ")[1] || NaN)), name: threadOf.split("\n").slice(1).join("\n"), settingUp: false, conversation: true }
         : undefined;
   return (
     <TrContext.Provider value={context}>
@@ -216,11 +218,13 @@ export function Transcript({ chatId, subagentRef, label = "Session transcript" }
                   </div>
                   {rows.length === 0 && !state.historyPending ? (
                     greeting ? (
-                      <HiveGreeting species={greeting.species} name={greeting.name} settingUp={greeting.settingUp} conversation={"conversation" in greeting} />
+                      <HiveGreeting species={greeting.species} hue={greeting.hue} name={greeting.name} settingUp={greeting.settingUp} conversation={"conversation" in greeting} />
                     ) : (
                       <div className="tr-note">{nested ? "Nothing yet." : "Send a message to start."}</div>
                     )
                   ) : null}
+                  {/* H18: its template's first jobs, under its first reply. */}
+                  {bug && view && state.phase === "ready" ? <Starters handle={handle} view={view} template={bug.template} state={state} /> : null}
                 </>
               )}
               {greeting && rows.length === 0 ? null : subagentRef !== undefined ? (

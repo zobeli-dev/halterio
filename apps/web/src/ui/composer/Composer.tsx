@@ -25,6 +25,7 @@ import { QueueTray } from "./QueueTray";
 import { TodoTray } from "./TodoTray";
 import { SandboxTray } from "./SandboxTray";
 import { NothingToHand, handOff } from "../hive/handoff";
+import { talksTo } from "../hive/logic";
 import "./composer.css";
 
 export const DEFAULT_CONFIG: ChatConfig = { harness: "claude-code", model: null, reasoning: null, modelOptions: {}, sandbox: "workspace-write" };
@@ -135,6 +136,7 @@ export function Composer({ chatId, autoFocus }: { chatId: string; /** Focus the 
   };
 
   const scope: CatalogScope = { chatId };
+  const bugTold = useWorkspace((ws) => talksTo(ws, chatId)?.name);
   const limit = view?.session?.lastTurnOutcome?.limit;
   const hostLine = host.waking
     ? "Waking the Cloud computer…"
@@ -187,7 +189,7 @@ export function Composer({ chatId, autoFocus }: { chatId: string; /** Focus the 
         restore={restore}
         autoFocus={autoFocus}
         bugMentions={{ own: chatId }}
-        placeholder={replyPlaceholder(view?.harness ?? rowConfig?.harness)}
+        placeholder={replyPlaceholder(view?.harness ?? rowConfig?.harness, bugTold)}
       />
       <Footer usage={host.usage} diffStat={diffStat} view={view} note={failure ?? hostLine} noteTone={failure ? "danger" : "muted"} onDismiss={failure ? () => setFailure(undefined) : undefined} />
     </div>

@@ -12,6 +12,8 @@ import { EMPTY_WORKSPACE, buildWorkspace, type DevicePresence, type DeviceView, 
 import { CAP, type Chat, type Space } from "../../model/types";
 import type { AgentUseNow } from "../../model/cloud-use";
 import type { HiveBug } from "../../model/hive";
+import { dayOf, weekOf } from "../../model/hive-outcome";
+import { HiveLocal } from "./hive-local";
 import { systemClock, type Clock } from "../../protocol/clock";
 import { browserDeviceKeys, type DeviceKeyProvider } from "../../protocol/device-key";
 import { DlPins } from "../../protocol/dl-pins";
@@ -149,6 +151,8 @@ export class Core {
    * drops the purpose, and a lead or another device may have changed it since.
    */
   readonly localHiveReturned = new WeakSet<HiveBug>();
+  /** Lines this tab put off and outcomes its hosts answered, until the rows say so. */
+  readonly hiveLocal = new HiveLocal();
   /** Device ids of Cloud computers that are running, from the Cloud API. */
   cloudReady: ReadonlySet<string> = new Set();
   /** Device ids of all the account's Cloud computers, from the Cloud API: they register as plain Linux devices. */
@@ -530,6 +534,7 @@ export class Core {
     rt.tokens.invalidate();
     this.localChats.clear();
     this.localHive.clear();
+    this.hiveLocal.clear();
     this.workspace.set(EMPTY_WORKSPACE);
     this.updateConnection();
     this.routingSignature = "";
@@ -642,8 +647,10 @@ export class Core {
       preferences: reg.preferences,
       pinnedIds: reg.pinnedIds,
       sections: reg.sections,
-      hive: overlayHive(reg.hive, this.localHive, this.localHiveReturned),
+      hive: this.hiveLocal.overSnoozes(overlayHive(reg.hive, this.localHive, this.localHiveReturned), now),
       hiveThreads: reg.hiveThreads,
+      hiveOutcomes: this.hiveLocal.overOutcomes(reg.hiveOutcomes, now),
+      hiveTemplates: reg.hiveTemplates,
       sandboxes: reg.sandboxes,
       now,
       loaded: rt.replica.cursor !== null || engine.loaded,
@@ -1072,6 +1079,7 @@ export function overlayHive(rows: readonly HiveBug[], local: Map<string, HiveBug
         ? have === undefined
         : have !== undefined &&
           have.species === want.species &&
+          have.hue === want.hue &&
           (have.purpose === want.purpose || returned?.has(want) === true) &&
           JSON.stringify([have.spaceIds, have.githubRepos]) === JSON.stringify([want.spaceIds, want.githubRepos]);
     if (landed) {
@@ -1080,12 +1088,19 @@ export function overlayHive(rows: readonly HiveBug[], local: Map<string, HiveBug
     }
     out = out.filter((b) => b.sessionId !== id);
     // An edit keeps the day the bug joined, and what only its host or other ops write
-    // (needs, pause, pull request news): this tab's write is the face, projects and purpose.
+    // (needs, pause, pull request news): this tab's write is the face, its colour, projects and purpose.
     if (want !== null) {
       if (!have) out.push(want);
       else {
-        const { purpose: _purpose, ...rest } = have;
-        out.push({ ...rest, species: want.species, spaceIds: want.spaceIds, githubRepos: want.githubRepos, ...(want.purpose !== undefined ? { purpose: want.purpose } : {}) });
+        const { purpose: _purpose, hue: _hue, ...rest } = have;
+        out.push({
+          ...rest,
+          species: want.species,
+          spaceIds: want.spaceIds,
+          githubRepos: want.githubRepos,
+          ...(want.hue !== undefined ? { hue: want.hue } : {}),
+          ...(want.purpose !== undefined ? { purpose: want.purpose } : {}),
+        });
       }
     }
   }
@@ -1106,7 +1121,11 @@ export function stabilise(prev: WorkspaceSnapshot, next: WorkspaceSnapshot): Wor
     JSON.stringify(prev.pinnedIds) === JSON.stringify(next.pinnedIds) &&
     JSON.stringify(prev.sections) === JSON.stringify(next.sections) &&
     JSON.stringify(prev.hive) === JSON.stringify(next.hive) &&
-    JSON.stringify(prev.hiveThreads) === JSON.stringify(next.hiveThreads);
+    JSON.stringify(prev.hiveThreads) === JSON.stringify(next.hiveThreads) &&
+    JSON.stringify(prev.hiveOutcomes) === JSON.stringify(next.hiveOutcomes) &&
+    JSON.stringify(prev.hiveTemplates) === JSON.stringify(next.hiveTemplates) &&
+    // A new week clears an outcome's count of turns: what it asks for changes with the day alone.
+    (next.hiveOutcomes.length === 0 || weekOf(dayOf(prev.now)) === weekOf(dayOf(next.now)));
   if (sessions.same && allDevices.same && projects.same && rest) return prev;
   const deviceById = new Map(allDevices.list.map((d) => [d.id, d]));
   return {
@@ -1121,5 +1140,7 @@ export function stabilise(prev: WorkspaceSnapshot, next: WorkspaceSnapshot): Wor
     sections: rest ? prev.sections : next.sections,
     hive: rest ? prev.hive : next.hive,
     hiveThreads: rest ? prev.hiveThreads : next.hiveThreads,
+    hiveOutcomes: rest ? prev.hiveOutcomes : next.hiveOutcomes,
+    hiveTemplates: rest ? prev.hiveTemplates : next.hiveTemplates,
   };
 }

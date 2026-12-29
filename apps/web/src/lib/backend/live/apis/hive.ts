@@ -3,7 +3,11 @@
 // then the kickoff as its first run, so that run already leads (the host adds the lead's
 // line to a bug's runs, crates/engine/src/hive.rs).
 
-import { cleanGithubRepos, cleanSpaceIds, kickoffPromptFor, parseHomeFiles, type HiveBug } from "../../../model/hive";
+import { cleanGithubRepos, cleanHue, cleanSpaceIds, kickoffPromptFor, parseHomeFiles, type HiveBug } from "../../../model/hive";
+import { withPutOff } from "../../../model/hive-needs";
+import { commandProblem, parseOutcome, type HiveOutcome, type OutcomeAction } from "../../../model/hive-outcome";
+import { checkOwnTemplate, ownKickoff } from "../../../model/hive-own-templates";
+import { keepsOutcomes } from "../../../model/view";
 import { EDIT_NOT_EDITABLE, editable } from "../../../model/hive-edit";
 import { cleanPurpose } from "../../../model/hive-purpose";
 import { browserTz, findTemplate, templateKickoff } from "../../../model/hive-templates";
@@ -17,6 +21,15 @@ import { uuid } from "../../../protocol/ids";
 import type { LiveApiDeps } from "./deps";
 
 const WAKE_TIMEOUT_MS = 120_000;
+/** How old an outcome read from its host may get while the Overview shows it. */
+const OUTCOME_FRESH_MS = 30_000;
+
+const OUTCOME_ACTION: Record<OutcomeAction["kind"], string> = {
+  setGoal: HIVE_ACTION.setGoal,
+  addTurns: HIVE_ACTION.addTurns,
+  measureNow: HIVE_ACTION.measureNow,
+  end: HIVE_ACTION.endOutcome,
+};
 
 export function hive({ core, sessions, cloud }: LiveApiDeps): HiveApi {
   const stores = new Map<string, ReturnType<HiveApi["files"]>>();
@@ -27,6 +40,7 @@ export function hive({ core, sessions, cloud }: LiveApiDeps): HiveApi {
     return d?.isCloud === true && d.presence !== "online" ? { timeoutMs: WAKE_TIMEOUT_MS } : {};
   };
   const timerStores = new Map<string, Store<Loadable<TimersSnapshot>>>();
+  const outcomeStores = new Map<string, Store<Loadable<{ outcome: HiveOutcome | null }>>>();
 
   /** The row's fields, cleaned as the registry keeps them. `purpose` only when the caller sends one ("" clears it). */
   const rowOf = (chatId: string, row: BugRowInput) => {
@@ -36,6 +50,7 @@ export function hive({ core, sessions, cloud }: LiveApiDeps): HiveApi {
       spaceIds: cleanSpaceIds(row.spaceIds, own),
       githubRepos: cleanGithubRepos(row.githubRepos),
       ...(row.purpose !== undefined ? { purpose: cleanPurpose(row.purpose) ?? "" } : {}),
+      ...(row.hue !== undefined ? { hue: row.hue } : {}),
     };
   };
 
@@ -60,8 +75,9 @@ export function hive({ core, sessions, cloud }: LiveApiDeps): HiveApi {
     const fields = rowOf(chatId, row);
     const was = core.workspace.get().hive.find((b) => b.sessionId === chatId);
     // What the row will say: its other fields (needs, pause, news) as they are.
-    const { purpose: _purpose, ...kept } = was ?? { purpose: undefined };
+    const { purpose: _purpose, hue: _hue, ...kept } = was ?? { purpose: undefined, hue: undefined };
     const purpose = fields.purpose !== undefined ? fields.purpose || undefined : was?.purpose;
+    const hue = fields.hue !== undefined ? cleanHue(fields.hue) : was?.hue;
     const want: HiveBug = {
       ...kept,
       sessionId: chatId,
@@ -70,6 +86,7 @@ export function hive({ core, sessions, cloud }: LiveApiDeps): HiveApi {
       githubRepos: fields.githubRepos,
       createdAt: was?.createdAt ?? core.clock.now(),
       ...(purpose !== undefined ? { purpose } : {}),
+      ...(hue !== undefined ? { hue } : {}),
     };
     return optimistic(chatId, want, () => core.mutate(action, { op: "setHiveBug", chatId, ...fields, ...extra }));
   };
@@ -77,21 +94,35 @@ export function hive({ core, sessions, cloud }: LiveApiDeps): HiveApi {
   /** The bug's host: `HiveFiles` is answered there (forwarded by the home engine when it is not this link's). */
   const hostOf = (chatId: string) => core.workspace.get().byId.get(chatId)?.deviceId;
 
+  /** One call about the bug's outcome, to its host, which answers with the outcome as it is then: shown at once. */
+  const askOutcome = async (chatId: string, action: string, method: string, params: Record<string, unknown>) => {
+    const host = hostOf(chatId);
+    if (host === undefined) throw new BackendError("notFound", action);
+    const reply = await core.hostCall<{ outcome?: unknown } | null>(host, action, method, { chatId, ...params }, wakeOpts(host));
+    const outcome = parseOutcome(chatId, reply?.outcome) ?? null;
+    core.hiveLocal.outcome(chatId, outcome, core.clock.now());
+    core.recomputeLocal();
+    outcomeStores.get(chatId)?.set({ status: "ready", data: { outcome } });
+  };
+
   return {
     async create(input) {
-      const { name, species, spaceIds, githubRepos, target, config } = input;
+      const { name, species, spaceIds, githubRepos, target, config, hue } = input;
       if (target.kind === "none") throw new BackendError("rejected", HIVE_ACTION.create, { detail: "A bug starts in a project." });
       // A new bug sends its purpose only when it has one.
       const purpose = cleanPurpose(input.purpose);
       // H7: a template this build knows; its id and this browser's zone ride on the create's row only.
       const template = findTemplate(input.template);
-      const extra = template ? { template: template.id, templateTz: browserTz() } : {};
+      // H18: one of the person's own. A host that never sees its row gets the rules in the first message.
+      const own = template ? undefined : core.workspace.get().hiveTemplates.find((t) => t.id === input.template);
+      const picked = template ?? own;
+      const extra = picked ? { template: picked.id, templateTz: browserTz() } : {};
       try {
         return await createSession(
           core,
           sessions,
           {
-            prompt: template ? templateKickoff(name, template, purpose) : kickoffPromptFor(name, purpose),
+            prompt: template ? templateKickoff(name, template, purpose) : own ? ownKickoff(name, own, purpose) : kickoffPromptFor(name, purpose),
             config,
             target,
             ...(input.chatId !== undefined ? { chatId: input.chatId } : {}),
@@ -103,7 +134,7 @@ export function hive({ core, sessions, cloud }: LiveApiDeps): HiveApi {
                 throw userError(HIVE_ACTION.name, error);
               }
               try {
-                await set(chatId, { species, spaceIds, githubRepos, ...(purpose !== undefined ? { purpose } : {}) }, HIVE_ACTION.add, extra);
+                await set(chatId, { species, spaceIds, githubRepos, ...(purpose !== undefined ? { purpose } : {}), ...(hue !== undefined ? { hue } : {}) }, HIVE_ACTION.add, extra);
               } catch (error) {
                 core.localHive.delete(chatId);
                 throw userError(HIVE_ACTION.add, error);
@@ -273,6 +304,65 @@ export function hive({ core, sessions, cloud }: LiveApiDeps): HiveApi {
         throw error;
       }
       return chatId;
+    },
+
+    async putOff(chatId, item, how) {
+      const action = how === "restore" ? HIVE_ACTION.bringBack : HIVE_ACTION.putOff;
+      const bug = core.workspace.get().hive.find((b) => b.sessionId === chatId);
+      if (!bug) throw new BackendError("notFound", action);
+      const shown = core.hiveLocal.snooze(chatId, withPutOff(bug.snoozed ?? [], bug.needs ?? [], item, how, core.clock.now()));
+      core.recomputeLocal();
+      try {
+        await core.mutate(action, { op: "snoozeHiveNeed", chatId, item, ...(how === "restore" ? { restore: true } : how === "letGo" ? {} : { untilMs: how.until }) });
+        shown.returned(core.clock.now());
+      } catch (error) {
+        shown.failed();
+        core.recomputeLocal();
+        throw error;
+      }
+    },
+
+    async saveTemplate(template) {
+      const checked = checkOwnTemplate(template);
+      if ("problem" in checked) throw new BackendError("rejected", HIVE_ACTION.saveTemplate, { detail: checked.problem });
+      const { id, name, description, purpose, rules, crew } = checked.template;
+      await core.mutate(HIVE_ACTION.saveTemplate, { op: "saveHiveTemplate", id, name, description, purpose, rules, crew });
+    },
+
+    async removeTemplate(id) {
+      await core.mutate(HIVE_ACTION.removeTemplate, { op: "removeHiveTemplate", id });
+    },
+
+    outcome(chatId) {
+      let store = outcomeStores.get(chatId);
+      if (!store) {
+        store = pollingStore(
+          async () => {
+            const host = hostOf(chatId);
+            const device = host !== undefined ? core.deviceView(host) : undefined;
+            // Looking never wakes a stopped Cloud computer; an older host has none to give.
+            if (host === undefined || device?.presence !== "online" || !keepsOutcomes(device) || !core.routeTo(host, "host")) return undefined;
+            const reply = await core.hostCall<{ outcome?: unknown } | null>(host, HIVE_ACTION.outcome, "HiveOutcome", { chatId, action: { kind: "get" } });
+            return { outcome: parseOutcome(chatId, reply?.outcome) ?? null };
+          },
+          (cause) => userError(HIVE_ACTION.outcome, cause),
+          core.clock,
+          OUTCOME_FRESH_MS,
+        );
+        outcomeStores.set(chatId, store);
+      }
+      return store;
+    },
+
+    async changeOutcome(chatId, action) {
+      await askOutcome(chatId, OUTCOME_ACTION[action.kind], "HiveOutcome", { action });
+    },
+
+    async approveOutcome(chatId, { id, command, every, timeoutSecs }) {
+      // The dialog checks it too; nothing that can't be read on a screen leaves this tab.
+      const problem = commandProblem(command);
+      if (problem !== undefined) throw new BackendError("rejected", HIVE_ACTION.approveOutcome, { detail: problem });
+      await askOutcome(chatId, HIVE_ACTION.approveOutcome, "ApproveHiveOutcome", { id, command, every, timeoutSecs });
     },
 
     async writeFile(chatId, name, content, base) {

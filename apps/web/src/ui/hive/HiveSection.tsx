@@ -3,6 +3,7 @@
 // there, so the first bug has a place to be made from. A port of crates/ui/src/shell/hive.rs
 // (`render_hive_section`, `render_bug_row`, `render_crew_row`, `render_crew_more`).
 //
+// "Hive" opens the page with all of them (H21, page/HivePage.tsx); the chevron folds the section.
 // The header's `+` makes a bug ("New bug…", or "Add this session" while the open session
 // could join). Right-click a bug, or its ⋯, for Overview, Edit…, pull request news, Pause and
 // Take out of the Hive; right-click the header, or its ⋯, for "Pause the Hive" (H11). A crew
@@ -13,7 +14,7 @@ import { NEW_CONVERSATION, crewWord, pullRequestNewsOn, type HiveBug } from "../
 import type { Backend } from "../../lib/backend/backend";
 import { useBackend, useWorkspace } from "../../app/hooks";
 import { usePaneDocks, setDrawerOpen } from "../../app/layout";
-import { navigate, useOpenChatId } from "../../app/router";
+import { navigate, useOpenChatId, useRoute } from "../../app/router";
 import { Icon, Menu, toast, toastError, type MenuItem } from "../primitives";
 import { tidyLabel } from "../../lib/model/hive-tidy";
 import { LOOK_AROUND_LABEL, hasLookAround } from "../../lib/model/hive-schedule";
@@ -22,7 +23,7 @@ import { FacePlate } from "./Face";
 import { crewMenuItems, threadMenuItems } from "./crewMenu";
 import { CAP } from "../../lib/model/types";
 import { bugName, hiveCandidate, hiveRows, type BugRow, type CrewRow, type ThreadRow } from "./logic";
-import { firstOpen, openBugDialog } from "./store";
+import { firstOpen, openBugDialog, openTemplateDialog } from "./store";
 import "./hive.css";
 
 /** The Overview's surface id (src/ui/surfaces/overview). */
@@ -113,6 +114,7 @@ export function bugMenuItems(chatId: string, backend: Backend, bug?: Pick<HiveBu
           },
         ]
       : []),
+    { id: "bug-template", label: "Save as template…", icon: "document", onSelect: () => openTemplateDialog(chatId) },
     { type: "separator" },
     {
       id: "bug-remove",
@@ -140,6 +142,7 @@ export function HiveSection({ projectKey, tokens, collapsed, onToggle, onOpenCre
   const backend = useBackend();
   const ws = useWorkspace();
   const openChatId = useOpenChatId();
+  const onPage = useRoute().name === "hive";
   const paneDocks = usePaneDocks();
   const [menu, setMenu] = useState<MenuAt | undefined>(undefined);
   const anchor = useRef<HTMLSpanElement>(null);
@@ -202,7 +205,16 @@ export function HiveSection({ projectKey, tokens, collapsed, onToggle, onOpenCre
           sectionMenu(e.clientX, e.clientY);
         }}
       >
-        <button type="button" className="hive-toggle" aria-expanded={rows.length > 0 ? open : undefined} disabled={rows.length === 0} onClick={onToggle}>
+        <button
+          type="button"
+          className="hive-toggle"
+          aria-current={onPage ? "page" : undefined}
+          title="Open the Hive page"
+          onClick={() => {
+            setDrawerOpen(false);
+            navigate({ name: "hive" });
+          }}
+        >
           <span>Hive</span>
           {!open && rows.length > 0 ? <span className="sb-shelf-count">{rows.length}</span> : null}
         </button>
@@ -227,7 +239,7 @@ export function HiveSection({ projectKey, tokens, collapsed, onToggle, onOpenCre
           <Icon name="plus" size={14} />
         </button>
         {rows.length > 0 ? (
-          <button type="button" className="hive-chevron" aria-label={open ? "Fold the Hive" : "Open the Hive"} aria-expanded={open} onClick={onToggle}>
+          <button type="button" className="hive-chevron" aria-label={open ? "Fold the Hive" : "Unfold the Hive"} aria-expanded={open} onClick={onToggle}>
             <Icon name="alt-arrow-down" size={12} className="sb-chevron" />
           </button>
         ) : null}
@@ -295,7 +307,7 @@ function BugRowView({ row, selected, onOpen, onMenu }: { row: BugRow; selected: 
         onMenu(row.chatId, e.clientX, e.clientY);
       }}
     >
-      <FacePlate species={row.species} side={36} pitch={3} status={row.status} />
+      <FacePlate species={row.species} hue={row.hue} side={36} pitch={3} status={row.status} />
       <span className="hive-bug-text">
         <span className="hive-bug-top">
           <span className="hive-bug-name truncate">{row.name}</span>

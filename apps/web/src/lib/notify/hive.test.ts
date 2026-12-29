@@ -73,7 +73,7 @@ describe("the tab rings for a digest", () => {
   const view = (id: string, indicator: SessionView["indicator"] = "idle"): SessionView =>
     ({ id, chat: { id }, title: "Checkout", untitled: false, indicator, topLevel: true, active: true, settled: false }) as unknown as SessionView;
   const ws = (needs: string[], indicator: SessionView["indicator"] = "idle"): WorkspaceSnapshot =>
-    ({ loaded: true, now: WALL, sessions: [view("c", indicator)], byId: new Map([["c", view("c", indicator)]]), hive: [{ sessionId: "c", species: "bee", spaceIds: [], githubRepos: [], createdAt: 1, needs, needsAt: WALL }] }) as unknown as WorkspaceSnapshot;
+    ({ loaded: true, now: WALL, sessions: [view("c", indicator)], byId: new Map([["c", view("c", indicator)]]), hive: [{ sessionId: "c", species: "bee", spaceIds: [], githubRepos: [], createdAt: 1, needs, needsAt: WALL }], hiveOutcomes: [] }) as unknown as WorkspaceSnapshot;
 
   function rig() {
     let now = 0;
@@ -150,5 +150,41 @@ describe("the tab rings for a digest", () => {
     advance(SETTLE_MS);
     expect(posted[0]?.title).toBe("A bug: 2 need you");
     stop();
+  });
+});
+
+describe("put off and outcomes (H19, H20)", () => {
+  const HOUR = 3_600_000;
+  test("a line put off doesn't ring or count; it rings when its time is up, however old the digest", () => {
+    const b = new HiveBanners();
+    const old = WALL - 2 * HOUR;
+    const row = { ...bug("c", ["Pick a provider", "Name it"], old), snoozed: [{ item: "name it", untilMs: WALL + HOUR }] };
+    expect(b.observe([row], 0, WALL)).toBeUndefined();
+    expect(b.observe([row], 1, WALL + 1)).toBeUndefined();
+    // The workspace drops a snooze that is over (view.ts).
+    expect(b.observe([bug("c", ["Pick a provider", "Name it"], old)], 2, WALL + HOUR)).toBe(2 + SETTLE_MS);
+    expect(b.due(2 + SETTLE_MS)).toEqual([{ chatId: "c", count: 2, new: ["Name it"], runDone: false }]);
+  });
+
+  test("one the person brings back doesn't ring, nor does one just put off or let go", () => {
+    const b = new HiveBanners();
+    const lines = ["Pick a provider", "Name it"];
+    b.observe([bug("c", lines)], 0, WALL);
+    expect(b.observe([{ ...bug("c", lines), snoozed: [{ item: "name it", untilMs: WALL + HOUR }, { item: "pick a provider" }] }], 1, WALL)).toBeUndefined();
+    expect(b.observe([bug("c", lines)], 2, WALL + 5)).toBeUndefined();
+    expect(b.due(99_000)).toEqual([]);
+  });
+
+  test("what an outcome asks rings once, whatever its words count up to, and again for another ask", () => {
+    const b = new HiveBanners();
+    b.observe([bug("c", [])], 0, WALL);
+    expect(b.observe([{ ...bug("c", []), ask: { key: "o:measureFailing", text: "3 failed" } }], 1, WALL)).toBe(1 + SETTLE_MS);
+    expect(b.due(1 + SETTLE_MS)).toEqual([{ chatId: "c", count: 1, new: ["3 failed"], runDone: false }]);
+    expect(b.observe([{ ...bug("c", []), ask: { key: "o:measureFailing", text: "4 failed" } }], 9_000, WALL)).toBeUndefined();
+    expect(b.observe([{ ...bug("c", []), ask: { key: "o:reached", text: "Reached 5", at: WALL } }], 9_001, WALL)).toBe(9_001 + SETTLE_MS);
+    // One that began long ago is old news.
+    const c = new HiveBanners();
+    c.observe([], 0, WALL);
+    expect(c.observe([{ ...bug("c", []), ask: { key: "o:approveMeasure", text: "Track it?", at: WALL - RECENT_MS } }], 1, WALL)).toBeUndefined();
   });
 });
