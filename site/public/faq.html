@@ -47,7 +47,7 @@
         "about": { "@id": "https://halterio.com/#app" },
         "inLanguage": "en",
         "datePublished": "2026-11-09",
-        "dateModified": "2026-12-24",
+        "dateModified": "2026-12-29",
         "breadcrumb": { "@id": "https://halterio.com/faq#breadcrumb" }
       },
       {
@@ -82,7 +82,7 @@
           { "@type": "Question", "name": "What is a sandbox?", "acceptedAnswer": { "@type": "Answer", "text": "A separate, short-lived machine for one session’s heavy work: a build, a test suite, a dev server. The agent keeps editing code on its own computer; Halterio copies its work to the sandbox, runs the command there and brings back what changed. Each session gets its own, and an agent can run several at once to split slow work. A sandbox stops after about 15 idle minutes, is deleted with its session or after 7 days stopped, and holds no agent sign-ins. You can change both times." } },
           { "@type": "Question", "name": "What happens to my provider’s key?", "acceptedAnswer": { "@type": "Answer", "text": "It’s stored encrypted on Halterio’s servers, which use it only to make, start, stop and delete the machines you use. It’s never put on a machine, shown to an agent or sent back to an app. Disconnect the provider in Settings → Cloud and it’s deleted; you can also revoke it at the provider at any time." } },
           { "@type": "Question", "name": "How do I stop using Cloud?", "acceptedAnswer": { "@type": "Answer", "text": "Delete your Cloud computers and sandboxes in Halterio, then disconnect the provider in Settings → Cloud. If any machines are left, Halterio says so first; you can also disconnect and keep them in your provider account, where they stay yours to run or delete." } },
-          { "@type": "Question", "name": "Where do I download it?", "acceptedAnswer": { "@type": "Answer", "text": "At halterio.com/download: version 0.13.0 is out for macOS on Apple silicon, Windows x64, and Linux on x86_64 and arm64. Intel Macs aren’t supported yet." } },
+          { "@type": "Question", "name": "Where do I download it?", "acceptedAnswer": { "@type": "Answer", "text": "At halterio.com/download: version 0.14.0 is out for macOS on Apple silicon, Windows x64, and Linux on x86_64 and arm64. Intel Macs aren’t supported yet." } },
           { "@type": "Question", "name": "Why does Windows warn me the first time?", "acceptedAnswer": { "@type": "Answer", "text": "Windows builds aren’t code-signed yet, so SmartScreen asks once: choose More info, then Run anyway. The macOS app is signed and notarized and opens like any app. A signed Windows installer is on the way." } },
           { "@type": "Question", "name": "How do updates work?", "acceptedAnswer": { "@type": "Answer", "text": "Halterio checks for new versions on its own and installs them in the background. Choose Restart to update, or it switches over the next time you quit." } },
           { "@type": "Question", "name": "Can I use it from my phone?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Pair a phone or another computer once by QR code. The connection is end-to-end encrypted, needs no account, and each device gets only the permissions you give it. The iPhone and Android apps are in testing now." } },
@@ -256,7 +256,7 @@
         <div class="faq">
           <details>
             <summary>Where do I download it?</summary>
-            <div class="answer"><a href="/download">Right here</a>: version 0.13.0 is out for macOS on Apple silicon, Windows x64, and Linux on x86_64 and arm64. Intel Macs aren’t supported yet.</div>
+            <div class="answer"><a href="/download">Right here</a>: version 0.14.0 is out for macOS on Apple silicon, Windows x64, and Linux on x86_64 and arm64. Intel Macs aren’t supported yet.</div>
           </details>
           <details>
             <summary>Why does Windows warn me the first time?</summary>

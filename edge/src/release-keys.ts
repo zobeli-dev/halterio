@@ -24,7 +24,7 @@ export const RELEASE_PUBLIC_KEYS: readonly string[] = [
  * that release and deploy the edge (docs/guides/releasing.md). A test fails
  * when it is more than one release behind.
  */
-export const RELEASE_MIN_VERSION = "0.13.0";
+export const RELEASE_MIN_VERSION = "0.14.0";
 
 const KEY_RE = /^[A-Za-z0-9+/]{43}=$/;
 
