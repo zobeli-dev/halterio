@@ -22,6 +22,8 @@
 
 - **Persistent is a reasoning level in the model picker.** For GPT-6.3-Astra it’s now the last choice under Reasoning, after Ultra, and no longer a separate switch, because Codex runs at Persistent instead of the level you picked. The button in the composer says Persistent too. Pick any other level to leave it. Desktop, web app and phones.
 
+- **New Cloud computers really start signed in.** A new Cloud computer at Boat now gets the Claude, ChatGPT and GitHub sign-ins you have there. Until now it came up without them and asked you to sign in again. A computer you already have can’t get them later: sign in on it once, or add a new one.
+
 ## 0.14.0
 
 - **Signing in is enough.** Sign in on a new computer, phone or browser and your other computers are there, with no approval on another device. Until now a new account turned on account lock by itself, so every new device had to be approved first. Your computers still tell you when a device joins, and Settings → Remote access lists it for a week with Remove. If you already have account lock on, turn it off there, or on the phone and in the web app under Settings → Account. If you’d like to approve each new device, leave it on or turn it on in the same place: without it, someone who gets into your sign-in can reach your computers.

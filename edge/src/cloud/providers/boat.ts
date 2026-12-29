@@ -19,6 +19,10 @@
  * - `from` takes another account's share code (`bsh_…`): Halterio's base
  *   image (`BOAT_BASE_SHARE`). A machine from a code Boat refuses is made
  *   from the plain image instead, and the installer does the rest;
+ * - a machine made from a `noEnv` one's snapshot is `noEnv` too, for good
+ *   and whatever the create asks; only `holdsCreatorLogins` says so (seen
+ *   live 2026-12-29). The base image is built `noEnv`, so a machine with
+ *   `signIns` starts from the plain image;
  * - DELETE requires `X-Ascii-Confirm-Delete: {id}`;
  * - commands are never retried by Boat and may still be running after a
  *   502, so only idempotent scripts go through `exec`;
@@ -360,7 +364,8 @@ export class BoatProvider implements SandboxProvider {
   }
 
   async create(request: CreateSandbox): Promise<CreatedSandbox> {
-    const share = request.base ? this.config.baseShare : undefined;
+    // Nothing made from the base image ever gets the person's sign-ins.
+    const share = request.base && request.signIns !== true ? this.config.baseShare : undefined;
     if (share) {
       try {
         return await this.make(request, request.idempotencyKey, share);

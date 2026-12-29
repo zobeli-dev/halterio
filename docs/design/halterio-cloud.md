@@ -101,7 +101,9 @@ other people's, so the edge starts them from the snapshot's **share code**, not 
 it. Saving the snapshot again under the same name keeps the code, so a release changes nothing
 at the edge. A machine takes nothing of ours with it, because the image holds no sign-in and no
 identity (the table below). Without `BOAT_BASE_SHARE`, or when Boat refuses the code, a machine
-starts from Boat's plain image and runs the installer, which takes about a minute more. The
+starts from Boat's plain image and runs the installer, which takes about a minute more. So does a
+Cloud computer that starts with the person's sign-ins at Boat, which no machine made from this image
+can get ([cloud-providers.md](cloud-providers.md) §3). The
 other providers have no shared image: their machines always run the installer.
 
 | In the image | Never in the image |
