@@ -295,7 +295,7 @@ function BugRowView({ row, selected, onOpen, onMenu }: { row: BugRow; selected: 
         onMenu(row.chatId, e.clientX, e.clientY);
       }}
     >
-      <FacePlate species={row.species} side={36} pitch={3} status={row.status} />
+      <FacePlate species={row.species} hue={row.hue} side={36} pitch={3} status={row.status} />
       <span className="hive-bug-text">
         <span className="hive-bug-top">
           <span className="hive-bug-name truncate">{row.name}</span>

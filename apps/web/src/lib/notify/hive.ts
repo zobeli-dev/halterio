@@ -11,13 +11,17 @@
 // - not while the bug itself waits on the person's answer (`dueDigests` callers drop those):
 //   that question rang already;
 // - the run that rang it doesn't also ring "Run finished" (`coversDone`);
-// - an item's answers (H10) aren't in its body, and re-wording only them doesn't ring again.
+// - an item's answers (H10) aren't in its body, and re-wording only them doesn't ring again;
+// - an item the person put off (H19) is as if it weren't there; it rings when its time is up,
+//   however old the digest is, and not when the person brings it back themselves;
+// - what the bug's outcome asks (H20) is one more item. It is told apart by what it asks, not
+//   by its words, which count and change by themselves.
 //
 // The desktop's per-session notification level has no web counterpart yet: the browser's one
 // switch (Settings → Notifications) is the level.
 
 import type { HiveBug } from "../model/hive";
-import { needKey, needLine } from "../model/hive-needs";
+import { hiddenBy, needKey, needLine, type NeedSnooze } from "../model/hive-needs";
 
 /** How long a change waits for the lead to finish rewriting its digest. */
 export const SETTLE_MS = 4_000;
@@ -46,16 +50,33 @@ export function digestBody(items: readonly string[]): string {
   return items.length <= 1 ? first : `${first} (and ${items.length - 1} more)`;
 }
 
-const newItems = (now: readonly string[], before: readonly string[]): string[] => {
-  const seen = new Set(before.map(needKey));
-  return now.filter((item) => !seen.has(needKey(item)));
-};
+/** What a bug's outcome asks: `key` stays while the ask is the same one. */
+export interface BannerAsk {
+  key: string;
+  text: string;
+  /** When it began to ask, epoch ms; undefined: now. */
+  at?: number | undefined;
+}
+
+/** What `observe` reads of a bug's row. */
+export type BannerBug = Pick<HiveBug, "sessionId" | "needs" | "needsAt" | "snoozed"> & { ask?: BannerAsk | undefined };
+
+interface Item {
+  key: string;
+  text: string;
+  recent: boolean;
+}
+
+const newItems = (now: readonly Item[], before: ReadonlySet<string>): Item[] => now.filter((item) => !before.has(item.key));
+const keysOf = (items: readonly Item[]): string[] => items.map((i) => i.key);
 
 export class HiveBanners {
   private seeded = false;
   /** Each bug's items as last seen. */
-  private seen = new Map<string, readonly string[]>();
-  private pending = new Map<string, { before: readonly string[]; due: number; runDone: boolean }>();
+  private seen = new Map<string, readonly Item[]>();
+  /** Each bug's lines the person had put off or let go when it was last seen. */
+  private hidden = new Map<string, readonly NeedSnooze[]>();
+  private pending = new Map<string, { before: ReadonlySet<string>; due: number; runDone: boolean }>();
   /** When each bug's digest last rang. */
   private rangAt = new Map<string, number>();
 
@@ -63,24 +84,38 @@ export class HiveBanners {
    * Take in what the bugs' rows say now (`now` a monotonic clock, `wall` epoch ms to compare
    * with `needsAt`). Returns when the next notification is due, if one may be.
    */
-  observe(bugs: readonly Pick<HiveBug, "sessionId" | "needs" | "needsAt">[], now: number, wall: number): number | undefined {
-    const current = new Map<string, { items: readonly string[]; recent: boolean }>();
+  observe(bugs: readonly BannerBug[], now: number, wall: number): number | undefined {
+    const current = new Map<string, readonly Item[]>();
+    const hidden = new Map<string, readonly NeedSnooze[]>();
     for (const bug of bugs) {
-      const items = bug.needs ?? [];
-      if (items.length === 0) continue;
-      current.set(bug.sessionId, { items, recent: wall - (bug.needsAt ?? 0) < RECENT_MS });
+      if (bug.snoozed) hidden.set(bug.sessionId, bug.snoozed);
+      const written = wall - (bug.needsAt ?? 0) < RECENT_MS;
+      const was = this.hidden.get(bug.sessionId) ?? [];
+      const items = (bug.needs ?? [])
+        .filter((item) => hiddenBy(item, bug.snoozed, wall) === undefined)
+        .map((text): Item => {
+          const key = needKey(text);
+          return { key, text, recent: written || was.some((s) => s.item === key && s.untilMs !== undefined && s.untilMs <= wall) };
+        });
+      if (bug.ask) items.unshift({ key: `outcome:${bug.ask.key}`, text: bug.ask.text, recent: wall - (bug.ask.at ?? wall) < RECENT_MS });
+      if (items.length > 0) current.set(bug.sessionId, items);
     }
     if (!this.seeded) this.seeded = true;
     else {
-      for (const [chatId, { items, recent }] of current) {
-        const before = this.seen.get(chatId) ?? [];
-        if (!recent || newItems(items, before).length === 0) continue;
-        const pending = this.pending.get(chatId) ?? { before, due: now, runDone: false };
+      for (const [chatId, items] of current) {
+        // A line the person brought back was seen: it was still put off when last looked at.
+        const broughtBack = (this.hidden.get(chatId) ?? []).filter((s) => s.untilMs === undefined || s.untilMs > wall).map((s) => s.item);
+        const before = new Set([...keysOf(this.seen.get(chatId) ?? []), ...broughtBack]);
+        const waiting = this.pending.get(chatId);
+        if (waiting && broughtBack.length > 0) waiting.before = new Set([...waiting.before, ...broughtBack]);
+        if (!newItems(items, before).some((item) => item.recent)) continue;
+        const pending = waiting ?? { before, due: now, runDone: false };
         pending.due = now + SETTLE_MS;
         this.pending.set(chatId, pending);
       }
     }
-    this.seen = new Map([...current].map(([id, { items }]) => [id, items]));
+    this.seen = current;
+    this.hidden = hidden;
     return this.nextDue();
   }
 
@@ -99,7 +134,7 @@ export class HiveBanners {
       const items = this.seen.get(chatId) ?? [];
       const added = newItems(items, pending.before);
       if (added.length === 0) continue;
-      banners.push({ chatId, count: items.length, new: added, runDone: pending.runDone });
+      banners.push({ chatId, count: items.length, new: added.map((i) => i.text), runDone: pending.runDone });
     }
     return banners.sort((a, b) => (a.chatId < b.chatId ? -1 : a.chatId > b.chatId ? 1 : 0));
   }

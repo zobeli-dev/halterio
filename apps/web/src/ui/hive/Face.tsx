@@ -8,7 +8,7 @@
 // and on light are in hive.css, from the species' hue.
 
 import { memo, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
-import { FACE_CELLS, SPECIES_HUE, faceDotMetrics, faceDots, speciesLabel, type Dot, type Species } from "../../lib/model/hive";
+import { FACE_CELLS, faceDotMetrics, faceDots, faceHue, speciesLabel, type Dot, type Species } from "../../lib/model/hive";
 
 const TONE: Record<Exclude<Dot, ".">, string> = { X: "body", x: "deep", o: "limb", G: "glow" };
 
@@ -63,6 +63,8 @@ export const Face = memo(function Face({ species, pitch }: FaceProps) {
 });
 
 export interface FacePlateProps extends FaceProps {
+  /** The colour the person picked for it (H18); without one it is the species' own. */
+  hue?: number | undefined;
   /** The tile's side, CSS px; its corners are a quarter of it. */
   side: number;
   /** A status dot on the corner, in the status colour (idle wears none). */
@@ -76,9 +78,9 @@ export interface FacePlateProps extends FaceProps {
 
 const STATUS_CLASS = { working: "running", awaitingInput: "needs-you", errored: "failed", completed: "done" } as const;
 
-/** The face on its tile, in the species' colour. */
-export function FacePlate({ species, pitch, side, status, ring, label, className }: FacePlateProps) {
-  const style = { "--bug-h": SPECIES_HUE[species], width: side, height: side, borderRadius: Math.round(side * 0.25) } as CSSProperties;
+/** The face on its tile, in its colour. */
+export function FacePlate({ species, hue, pitch, side, status, ring, label, className }: FacePlateProps) {
+  const style = { "--bug-h": faceHue(species, hue), width: side, height: side, borderRadius: Math.round(side * 0.25) } as CSSProperties;
   return (
     <span
       className={`bug-plate${ring ? " bug-plate-ring" : ""}${className ? ` ${className}` : ""}`}

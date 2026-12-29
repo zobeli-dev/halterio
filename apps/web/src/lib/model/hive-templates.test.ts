@@ -15,11 +15,24 @@ describe("templates (templates.rs)", () => {
     expect(JSON.parse(JSON.stringify(BUG_TEMPLATES))).toEqual(json as object);
   });
 
-  test("five, each reporting first", () => {
-    expect(BUG_TEMPLATES.map((t) => t.id)).toEqual(["bug-investigation", "pull-request-review", "ci-failures", "release-notes", "morning-summary"]);
+  test("nine, each reporting first, with an example and first jobs", () => {
+    expect(BUG_TEMPLATES.map((t) => t.id)).toEqual([
+      "bug-investigation",
+      "pull-request-review",
+      "ci-failures",
+      "release-notes",
+      "morning-summary",
+      "qa-tester",
+      "metric-optimizer",
+      "pull-request-shepherd",
+      "code-reaper",
+    ]);
     for (const t of BUG_TEMPLATES) {
       expect(t.rules[0]).toBe(REPORT_FIRST);
       expect(findTemplate(` ${t.id} `)).toBe(t);
+      expect(t.example).not.toBe("");
+      expect(t.starters.length).toBeGreaterThan(0);
+      for (const s of t.starters) expect(s).toBe(s.split(/\s+/).join(" "));
     }
     expect(findTemplate("nope")).toBeUndefined();
   });

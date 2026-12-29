@@ -2,7 +2,9 @@
 // digest, which its host publishes in the bug's row (`needs`, `needsAt`), and the answers
 // a line may offer in brackets (H10). Pure, and word for word with
 // crates/proto/src/hive.rs (`clean_needs`, `says_nothing`) and crates/proto/src/hive/answers.rs
-// (`need_line`, `answer_message`, `fit_need`); hive-needs.test.ts runs their test vectors.
+// (`need_line`, `answer_message`, `fit_need`), and crates/proto/src/hive/needs.rs for what the
+// person puts off and the pull request a line names (H19); hive-needs.test.ts runs their test
+// vectors.
 
 /** How many "Needs you" items a row keeps, and how long each may be. */
 export const MAX_NEEDS = 8;
@@ -37,26 +39,41 @@ export interface NeedLine {
   text: string;
   /** Two or three answers, or none. */
   choices: string[];
+  /** Which of them the bug suggests (H19). Absent: none. */
+  suggested?: number;
+}
+
+/** How a choice says it is the one the bug would pick; the first is how a row spells it. */
+const SUGGESTED_MARKS = ["(suggested)", "(recommended)"] as const;
+
+/** `choice` without the mark that says the bug suggests it. */
+function takeSuggested(choice: string): [text: string, suggested: boolean] {
+  const lower = asciiLower(choice);
+  const mark = SUGGESTED_MARKS.find((m) => lower.endsWith(m));
+  return mark === undefined ? [choice, false] : [trim(choice.slice(0, choice.length - mark.length)), true];
 }
 
 /**
  * `item` and the answers it offers, if it ends with two or three of them in brackets split
  * by `|`: the last `[` before the closing `]` opens them, none may be empty or longer than
- * `CHOICE_CHARS`, and words must come before them. Anything else is plain text.
+ * `CHOICE_CHARS`, and words must come before them. Anything else is plain text. One answer
+ * may end with "(suggested)": two that do suggest none.
  */
 export function needLine(item: string): NeedLine {
   const whole = trim(item);
-  const plain = { text: whole, choices: [] };
+  const plain: NeedLine = { text: whole, choices: [] };
   if (!whole.endsWith("]")) return plain;
   const body = whole.slice(0, -1);
   const open = body.lastIndexOf("[");
   if (open < 0) return plain;
   const inner = body.slice(open + 1);
   if (inner.includes("]")) return plain;
-  const choices = inner.split("|").map(oneLine);
+  const marked = inner.split("|").map((c) => takeSuggested(oneLine(c)));
+  const choices = marked.map(([c]) => c);
   const text = trim(body.slice(0, open));
   if (choices.length < 2 || choices.length > MAX_CHOICES || choices.some((c) => c === "" || charCount(c) > CHOICE_CHARS) || text === "") return plain;
-  return { text, choices };
+  const suggested = marked.flatMap(([, s], ix) => (s ? [ix] : []));
+  return { text, choices, ...(suggested.length === 1 ? { suggested: suggested[0] } : {}) };
 }
 
 /** What a tap on `choice` sends the bug: the line quoted, then the answer, each on one line. */
@@ -66,7 +83,7 @@ export const answerMessage = (text: string, choice: string): string => `> ${oneL
 export function fitNeed(line: string, max: number): string {
   const need = needLine(line);
   if (need.choices.length > 0) {
-    const suffix = ` [${need.choices.join(" | ")}]`;
+    const suffix = ` [${need.choices.map((c, ix) => (ix === need.suggested ? `${c} ${SUGGESTED_MARKS[0]}` : c)).join(" | ")}]`;
     const room = Math.max(0, max - charCount(suffix));
     if (room >= TEXT_MIN_CHARS) return `${cut(need.text, room)}${suffix}`;
   }
@@ -166,5 +183,105 @@ export function digestNeeds(digest: string): string[] {
   return cleanNeeds(lines);
 }
 
-/** A line's words as a key: case and spacing aside (answer.rs `key`, hive_notify.rs `key`). */
+/** What tells one line from another: its words without its answers, one spelling (needs.rs `need_key`). */
 export const needKey = (item: string): string => oneLine(needLine(item).text).toLowerCase();
+
+// ───────────────────────────── put off, let go (H19) ─────────────────────────────
+
+/** A line the person put off or let go, beside the bug's lines (needs.rs `NeedSnooze`). */
+export interface NeedSnooze {
+  /** The line's words as `needKey` gives them. */
+  item: string;
+  /** When it comes back, epoch ms. Absent: let go, until its words change. */
+  untilMs?: number;
+}
+
+/** A row's `needsSnoozed`; an entry it can't read costs that entry. */
+export function parseSnoozed(value: unknown): NeedSnooze[] {
+  const out: NeedSnooze[] = [];
+  for (const raw of Array.isArray(value) ? (value as unknown[]) : []) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const { item, untilMs } = raw as { item?: unknown; untilMs?: unknown };
+    if (typeof item !== "string") continue;
+    if (untilMs === undefined || untilMs === null) out.push({ item });
+    else if (typeof untilMs === "number" && Number.isFinite(untilMs)) out.push({ item, untilMs });
+  }
+  return out;
+}
+
+const holds = (snooze: NeedSnooze, now: number): boolean => snooze.untilMs === undefined || snooze.untilMs > now;
+
+/** What hides `item` at `now`, or undefined when it still asks. */
+export function hiddenBy(item: string, snoozed: readonly NeedSnooze[] | undefined, now: number): NeedSnooze | undefined {
+  if (snoozed === undefined || snoozed.length === 0) return undefined;
+  const key = needKey(item);
+  return snoozed.find((s) => s.item === key && holds(s, now));
+}
+
+/** The lines that still ask for the person at `now` (needs.rs `open_items`): what a view counts, lists and rings for. */
+export const openNeeds = (items: readonly string[] | undefined, snoozed: readonly NeedSnooze[] | undefined, now: number): string[] =>
+  (items ?? []).filter((item) => hiddenBy(item, snoozed, now) === undefined);
+
+/** When the next line that was put off comes back. */
+export function nextReturn(snoozed: readonly NeedSnooze[] | undefined, now: number): number | undefined {
+  const times = (snoozed ?? []).flatMap((s) => (s.untilMs !== undefined && s.untilMs > now ? [s.untilMs] : []));
+  return times.length > 0 ? Math.min(...times) : undefined;
+}
+
+/** `snoozed` as a row keeps it: only lines the bug still lists, one each, none whose time is up. */
+export function cleanSnoozed(snoozed: readonly NeedSnooze[], items: readonly string[], now: number): NeedSnooze[] {
+  const listed = new Set(items.map(needKey));
+  const clean: NeedSnooze[] = [];
+  for (const s of snoozed) if (listed.has(s.item) && holds(s, now) && !clean.some((kept) => kept.item === s.item)) clean.push(s);
+  return clean;
+}
+
+/** What the person does with a line besides answering it. */
+export type PutOff = { until: number } | "letGo" | "restore";
+
+/** `snoozed` once `item` is put off, let go or brought back (registry `snooze_hive_need`). */
+export function withPutOff(snoozed: readonly NeedSnooze[], items: readonly string[], item: string, how: PutOff, now: number): NeedSnooze[] {
+  const key = needKey(item);
+  const rest = snoozed.filter((s) => s.item !== key);
+  if (how !== "restore") rest.push(how === "letGo" ? { item: key } : { item: key, untilMs: how.until });
+  return cleanSnoozed(rest, items, now);
+}
+
+// ───────────────────────────── the pull request a line names (H19) ─────────────────────────────
+
+const pullNumber = (digits: string): number | undefined => (/^[0-9]{1,9}$/.test(digits) && Number(digits) > 0 ? Number(digits) : undefined);
+const REPO_NAME = /^[A-Za-z0-9._-]+$/;
+
+/** The pull request `text` names: its first GitHub address, else its first `#418` (needs.rs `need_pull`). */
+export function needPull(text: string): string | number | undefined {
+  const words = text.split(/[\p{White_Space}()[\]<>]/u).map((w) => w.replace(/^[.,;:!?"'“”’]+|[.,;:!?"'“”’]+$/gu, ""));
+  for (const word of words) {
+    if (!word.startsWith("https://github.com/")) continue;
+    const [owner = "", repo = "", kind, rest = ""] = word.slice("https://github.com/".length).split("/");
+    const n = pullNumber(rest.split(/[#?]/)[0] ?? "");
+    if (kind === "pull" && REPO_NAME.test(owner) && REPO_NAME.test(repo) && n !== undefined) return `https://github.com/${owner}/${repo}/pull/${n}`;
+  }
+  for (const word of words) {
+    const n = word.startsWith("#") ? pullNumber(word.slice(1)) : undefined;
+    if (n !== undefined) return n;
+  }
+  return undefined;
+}
+
+/**
+ * The address of the pull request `text` names. A bare number is looked up among `linked`,
+ * the pull requests of the bug's sessions and its crew's: none, or two repositories with that
+ * number, is no address, so a view never opens the wrong one (needs.rs `need_pull_url`).
+ */
+export function needPullUrl(text: string, linked: Iterable<string>): string | undefined {
+  const named = needPull(text);
+  if (typeof named !== "number") return named;
+  let found: string | undefined;
+  for (const raw of linked) {
+    const url = raw.replace(/\/+$/, "");
+    if (!url.endsWith(`/pull/${named}`)) continue;
+    if (found !== undefined && asciiLower(found) !== asciiLower(url)) return undefined;
+    found = url;
+  }
+  return found;
+}

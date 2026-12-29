@@ -95,6 +95,9 @@ import {
   demoHiveThreads,
 } from "./data";
 import type { HiveBug, HiveThread } from "../../model/hive";
+import type { HiveOutcome } from "../../model/hive-outcome";
+import type { OwnTemplate } from "../../model/hive-own-templates";
+import { demoOutcomes, demoTemplates, outcomeBugs, outcomeChats, outcomeEntries, outcomeSessions } from "./fixtures/hive-outcomes";
 import { buildApis } from "../apis/build";
 import { DEMO_LOCK_STATES, demoAccountLock, type DemoLockState } from "./account-lock";
 import { DEMO_SANDBOX_STATES, demoSandboxWorld, type DemoSandboxSeed, type DemoSandboxState } from "./fixtures/sandboxes";
@@ -280,8 +283,8 @@ export function createDemoBackend(options: DemoOptions = {}): Backend {
   /** Device ids of the account's Cloud computers, as the live backend learns them from the Cloud list. */
   const cloudDeviceIds = new Set<string>([...(unpaired ? [] : [CLOUD]), ...sandboxWorld.devices.filter((d) => d.platform === "cloud").map((d) => d.id)]);
   const spaces = new Map<string, Space>([...demoSpaces(t0).filter(here), ...sandboxWorld.spaces].map((s) => [s.id, s]));
-  const chats = new Map<string, Chat>([...demoChats(t0).filter(here), ...sandboxWorld.chats].map((c) => [c.id, c]));
-  const sessionRows = new Map<string, Session>([...demoSessions(t0).filter(here), ...sandboxWorld.sessions].map((s) => [s.chatId, s]));
+  const chats = new Map<string, Chat>([...demoChats(t0).filter(here), ...outcomeChats(t0), ...sandboxWorld.chats].map((c) => [c.id, c]));
+  const sessionRows = new Map<string, Session>([...demoSessions(t0).filter(here), ...outcomeSessions(t0), ...sandboxWorld.sessions].map((s) => [s.chatId, s]));
   for (const id of cantStart ? [S.bench] : sandboxWorld.idle) {
     const row = sessionRows.get(id);
     if (row) sessionRows.set(id, { ...row, status: "idle", lastTurnOutcome: { status: "completed", finishedAt: t0 - 2 * 60_000 } } as Session);
@@ -292,7 +295,10 @@ export function createDemoBackend(options: DemoOptions = {}): Backend {
   const snoozes = new Map<string, number>([[S.tokio, t0 + 20 * 3_600_000]]);
   let pinnedIds: string[] = [S.quickstart];
   /** The Hive's rows, by session. */
-  const hiveRows = new Map<string, HiveBug>(demoHive(t0).map((b) => [b.sessionId, b]));
+  const hiveRows = new Map<string, HiveBug>([...demoHive(t0), ...outcomeBugs(t0)].map((b) => [b.sessionId, b]));
+  /** The bugs' outcomes (H20), by session, and the person's own templates (H18), by id. */
+  const hiveOutcomes = new Map<string, HiveOutcome>(demoOutcomes(t0).map((o) => [o.sessionId, o]));
+  const hiveTemplates = new Map<string, OwnTemplate>(demoTemplates(t0).map((t) => [t.id, t]));
   /** A bug's other conversations (H13), by session. */
   const hiveThreads = new Map<string, HiveThread>(demoHiveThreads(t0).map((t) => [t.sessionId, t]));
   const sends = new Map<string, SendState>();
@@ -301,6 +307,7 @@ export function createDemoBackend(options: DemoOptions = {}): Backend {
   /** Cloud computers being started. */
   const waking = new Set<string>();
   const fixtures = demoTranscripts(t0);
+  Object.assign(fixtures.entries, outcomeEntries(t0));
   const queues = demoQueue(t0);
 
   /** Pending scripted delays: timer → settle. `dispose` settles them all as cancelled. */
@@ -377,6 +384,8 @@ export function createDemoBackend(options: DemoOptions = {}): Backend {
       sections: demoSections(),
       hive: [...hiveRows.values()],
       hiveThreads: [...hiveThreads.values()],
+      hiveOutcomes: [...hiveOutcomes.values()],
+      hiveTemplates: [...hiveTemplates.values()],
       sandboxes: [...sandboxRecords.values()],
       now: at,
     });
@@ -1283,6 +1292,22 @@ export function createDemoBackend(options: DemoOptions = {}): Backend {
       set(chatId, thread) {
         if (thread) hiveThreads.set(chatId, thread);
         else hiveThreads.delete(chatId);
+        rebuild();
+      },
+    },
+    hiveOutcomes: {
+      get: (chatId) => hiveOutcomes.get(chatId),
+      set(chatId, outcome) {
+        if (outcome) hiveOutcomes.set(chatId, outcome);
+        else hiveOutcomes.delete(chatId);
+        rebuild();
+      },
+    },
+    hiveTemplates: {
+      list: () => [...hiveTemplates.values()],
+      set(id, template) {
+        if (template) hiveTemplates.set(id, template);
+        else hiveTemplates.delete(id);
         rebuild();
       },
     },

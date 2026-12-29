@@ -11,6 +11,8 @@ import { chatTitle, formatTimeAgo, type DeviceView, type ProjectView, type Sessi
 import { bugThreads, isThread, threadBug, threadTitle } from "../../lib/model/hive-threads";
 import { preview as handoffPreview } from "../../lib/model/hive-handoff";
 import { digestOnly } from "./needs";
+import { openLines } from "./bugNeeds";
+import { outcomeNeed } from "../../lib/model/hive-outcome";
 import { safeUrl } from "../../lib/url";
 
 /** A bug's stored preview, a hand-off read as "From <title>: …" (H16; a newer host already stores it so). */
@@ -32,6 +34,8 @@ export interface CrewRow {
 export interface BugRow {
   chatId: string;
   species: Species;
+  /** Its face's colour, when the person picked one (H18). */
+  hue?: number;
   name: string;
   /** What the face's dot says: the crew's need comes first. */
   status: ChatIndicator;
@@ -105,7 +109,7 @@ export function crewRow(s: SessionView, now: number): CrewRow {
  * The bugs whose session this view knows, are listed (not settled, not snoozed, not
  * orphaned) and match the project filter, the oldest first (shell/hive.rs `hive_rows`).
  */
-export function hiveRows(ws: Pick<WorkspaceSnapshot, "hive" | "hiveThreads" | "byId" | "deviceById" | "now">, projectKey?: string): BugRow[] {
+export function hiveRows(ws: Pick<WorkspaceSnapshot, "hive" | "hiveThreads" | "hiveOutcomes" | "byId" | "deviceById" | "now">, projectKey?: string): BugRow[] {
   const rows: BugRow[] = [];
   for (const bug of sortBugs(ws.hive)) {
     const s = ws.byId.get(bug.sessionId);
@@ -125,15 +129,18 @@ export function hiveRows(ws: Pick<WorkspaceSnapshot, "hive" | "hiveThreads" | "b
       else if (t.indicator === "working") crew.running += 1;
     }
     const all = crewUnion(ws, s.id);
-    // Its digest's lines, less the ones that stand for a crew session already waiting (needs.rs `digest_only`).
-    const digest = digestOnly(
-      bug.needs ?? [],
-      all.map((c) => crewRow(c, ws.now)),
-    );
+    // Its digest's lines that still ask (H19), less the ones that stand for a crew session
+    // already waiting (needs.rs `digest_only`), and what its outcome asks (H20).
+    const digest =
+      digestOnly(
+        openLines(bug, ws.now).items,
+        all.map((c) => crewRow(c, ws.now)),
+      ) + (outcomeNeed(ws.hiveOutcomes.find((o) => o.sessionId === s.id), ws.now) ? 1 : 0);
     const { line, tooltip } = rowLine(ws, s, bugLine(s.indicator, crew, rowPreview(s.chat.lastMessagePreview), digest), bug.paused === true ? { held: bug.held ?? 0 } : undefined);
     rows.push({
       chatId: s.id,
       species: bug.species,
+      ...(bug.hue !== undefined ? { hue: bug.hue } : {}),
       name: bugName(s),
       status: bugStatus(s.indicator, crew, digest),
       line,
@@ -149,7 +156,7 @@ export function hiveRows(ws: Pick<WorkspaceSnapshot, "hive" | "hiveThreads" | "b
 }
 
 /** The bugs whose session this view knows, the oldest first, but `chatId`: where "Move to the Hive" can move `chatId` (crew.rs `crew_choices`). Empty for a session that can't join a crew: a side chat, a bug, a settled session. */
-export function crewChoices(ws: Pick<WorkspaceSnapshot, "byId" | "hive" | "hiveThreads">, chatId: string): { chatId: string; name: string; species: Species }[] {
+export function crewChoices(ws: Pick<WorkspaceSnapshot, "byId" | "hive" | "hiveThreads">, chatId: string): { chatId: string; name: string; species: Species; hue?: number }[] {
   const s = ws.byId.get(chatId);
   // A bug's conversation (H13) can't join a crew.
   if (!s || !s.topLevel || s.settled || ws.hive.some((b) => b.sessionId === chatId) || isThread(ws, chatId)) return [];
@@ -157,7 +164,7 @@ export function crewChoices(ws: Pick<WorkspaceSnapshot, "byId" | "hive" | "hiveT
     .filter((b) => b.sessionId !== chatId)
     .flatMap((b) => {
       const bug = ws.byId.get(b.sessionId);
-      return bug && bug.topLevel ? [{ chatId: bug.id, name: bugName(bug), species: b.species }] : [];
+      return bug && bug.topLevel ? [{ chatId: bug.id, name: bugName(bug), species: b.species, ...(b.hue !== undefined ? { hue: b.hue } : {}) }] : [];
     });
 }
 

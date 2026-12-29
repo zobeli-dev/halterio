@@ -6,7 +6,13 @@ import {
   KICKOFF_MARK,
   MAX_EXTRA_SPACES,
   SPECIES,
+  FACE_HUES,
+  HUE_LABEL,
+  OWN_HUE,
   SPECIES_HUE,
+  cleanHue,
+  faceHue,
+  parseHiveRow as parseRow,
   bugLine,
   bugStatus,
   cardLines,
@@ -309,5 +315,27 @@ describe("a row's needsFrom (H13)", () => {
     expect(parseHiveRow("b", { member: true, species: "bee", createdAt: at, needs: ["A"], needsFrom: ["b"] })?.needsFrom).toBeUndefined();
     expect(parseHiveRow("b", { member: true, species: "bee", createdAt: at, needs: ["A", "B"], needsFrom: ["t1"] })?.needsFrom).toBeUndefined();
     expect(parseHiveRow("b", { member: true, species: "bee", createdAt: at, needs: ["A"] })?.needsFrom).toBeUndefined();
+  });
+});
+
+describe("a face's colour (H18)", () => {
+  test("nine hues, each some species' own, each with a name", () => {
+    expect<number[]>([...FACE_HUES]).toEqual(SPECIES.map((s) => SPECIES_HUE[s]).sort((a, b) => a - b));
+    expect(new Set(FACE_HUES.map((h) => HUE_LABEL[h])).size).toBe(9);
+  });
+  test("the picked one, else the species' own; anything that is no whole degree is the species' own", () => {
+    expect(faceHue("bee", 262)).toBe(262);
+    expect(faceHue("bee")).toBe(SPECIES_HUE.bee);
+    for (const bad of [OWN_HUE, 360, 12.5, "18", null, NaN]) {
+      expect(cleanHue(bad)).toBeUndefined();
+      expect(faceHue("bee", bad as number)).toBe(SPECIES_HUE.bee);
+    }
+    expect(cleanHue(0)).toBe(0);
+  });
+  test("a row's hue, template and put-off lines are read; what can't be is left out", () => {
+    const base = { member: true, species: "bee", spaceIds: [], githubRepos: [], createdAt: "2027-01-15T08:00:00Z" };
+    expect(parseRow("c", { ...base, hue: 262, template: "metric-optimizer", needs: ["A"], needsSnoozed: [{ item: "a" }, 3] })).toMatchObject({ hue: 262, template: "metric-optimizer", snoozed: [{ item: "a" }] });
+    const plain = parseRow("c", { ...base, hue: -1, template: 4, needsSnoozed: "x" });
+    expect(plain && ("hue" in plain || "template" in plain || (plain.snoozed?.length ?? 0) > 0)).toBe(false);
   });
 });

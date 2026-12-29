@@ -9,6 +9,8 @@ import type { DemoGit } from "../git";
 import type { DemoUse } from "../use";
 import type { CloudApi, NewSessionInput, NewSessionResult } from "../../backend";
 import type { HiveBug, HiveThread } from "../../../model/hive";
+import type { HiveOutcome } from "../../../model/hive-outcome";
+import type { OwnTemplate } from "../../../model/hive-own-templates";
 import type { SessionSandbox } from "../../../model/cloud-sandbox";
 import type { DemoSandboxWorld } from "../fixtures/sandboxes";
 
@@ -57,6 +59,10 @@ export interface DemoApiDeps {
   hive: { list(): readonly HiveBug[]; set(chatId: string, bug: HiveBug | null): void };
   /** A bug's other conversations (H13); `set(chatId, null)` drops one. Rebuilds. */
   hiveThreads: { list(): readonly HiveThread[]; set(chatId: string, thread: HiveThread | null): void };
+  /** The bugs' outcomes (H20), one a bug; `set(chatId, null)` ends one. Rebuilds. */
+  hiveOutcomes: { get(chatId: string): HiveOutcome | undefined; set(chatId: string, outcome: HiveOutcome | null): void };
+  /** The person's own templates (H18). Rebuilds. */
+  hiveTemplates: { list(): readonly OwnTemplate[]; set(id: string, template: OwnTemplate | null): void };
   /** Sessions' sandbox records (fixtures/sandboxes.ts); `set(chatId, null)` drops one. Rebuilds. */
   sandboxes: { world: DemoSandboxWorld; get(chatId: string): SessionSandbox | undefined; list(): readonly SessionSandbox[]; set(chatId: string, record: SessionSandbox | null): void };
   /** `backend.createSession`, as the demo plays it. */

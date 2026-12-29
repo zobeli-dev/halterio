@@ -7,7 +7,7 @@
 // `bug_status`), shell/hive/face.rs (faces), shell/hive/dialog.rs (`plan_new_bug`) and
 // shell/hive/overview.rs (file cards).
 
-import { cleanNeedsFrom } from "./hive-needs";
+import { cleanNeedsFrom, parseSnoozed, type NeedSnooze } from "./hive-needs";
 import { cleanPurpose } from "./hive-purpose";
 import { parseTidy, type HomeTidy } from "./hive-tidy";
 import type { ChatIndicator } from "./types";
@@ -67,6 +67,12 @@ export interface HiveBug {
   held?: number;
   /** Its host tidies its NOTES.md at night (H14). Absent: off. */
   tidyNotes?: boolean;
+  /** The colour of its face when the person picked one (H18), whole degrees. Absent: the species' own. */
+  hue?: number;
+  /** The template it was made from (H7, H18). */
+  template?: string;
+  /** Which of `needs` the person put off or let go (H19): `openNeeds` is what still asks. */
+  snoozed?: NeedSnooze[];
 }
 
 /** Whether pull request news wakes `bug` (absent means on). */
@@ -93,10 +99,15 @@ export function parseHiveRow(chatId: string, fields: Readonly<Record<string, unk
     if (from.some((id) => id !== chatId)) bug.needsFrom = from;
     const at = typeof fields.needsAt === "string" ? Date.parse(fields.needsAt) : NaN;
     bug.needsAt = Number.isFinite(at) ? at : 0;
+    const snoozed = parseSnoozed(fields.needsSnoozed);
+    if (snoozed.length > 0) bug.snoozed = snoozed;
   }
   if (fields.pullRequestNews === false) bug.pullRequestNews = false;
   const purpose = typeof fields.purpose === "string" ? cleanPurpose(fields.purpose) : undefined;
   if (purpose !== undefined) bug.purpose = purpose;
+  const hue = cleanHue(fields.hue);
+  if (hue !== undefined) bug.hue = hue;
+  if (typeof fields.template === "string" && fields.template.trim() !== "") bug.template = fields.template.trim();
   if (fields.paused === true) bug.paused = true;
   if (fields.tidyNotes === true) bug.tidyNotes = true;
   if (typeof fields.held === "number" && Number.isFinite(fields.held) && fields.held > 0) bug.held = Math.floor(fields.held);
@@ -361,6 +372,31 @@ export const SPECIES_HUE: Readonly<Record<Species, number>> = {
   spider: 228,
   mantis: 132,
 };
+
+/** The hues the dialog offers for a face of any species: the species' own, round the wheel (hive.rs `FACE_HUES`). */
+export const FACE_HUES = [18, 44, 96, 132, 168, 192, 228, 262, 356] as const;
+
+/** What each is called, for a screen reader and a tooltip. */
+export const HUE_LABEL: Readonly<Record<(typeof FACE_HUES)[number], string>> = {
+  18: "Orange",
+  44: "Yellow",
+  96: "Lime",
+  132: "Green",
+  168: "Teal",
+  192: "Cyan",
+  228: "Blue",
+  262: "Purple",
+  356: "Red",
+};
+
+/** On the wire, the species' own colour (`setHiveBug {hue: -1}`). */
+export const OWN_HUE = -1;
+
+/** `hue` as a row keeps it: a whole degree, 0 to 359; undefined for anything else, which is the species' own (`clean_hue`). */
+export const cleanHue = (hue: unknown): number | undefined => (typeof hue === "number" && Number.isInteger(hue) && hue >= 0 && hue < 360 ? hue : undefined);
+
+/** The hue a face is drawn in: the picked one, else the species' own (`face_palette_in`; the tones are in hive.css). */
+export const faceHue = (species: Species, hue?: number): number => cleanHue(hue) ?? SPECIES_HUE[species];
 
 /**
  * The matrix in device pixels at `cellPx` CSS px a cell and `scale` device pixels each:
