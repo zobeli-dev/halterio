@@ -52,12 +52,23 @@ impl Composer {
     /// question panel's placeholder alone while the panel is open.
     pub(super) fn sync_placeholder(&mut self, cx: &mut Context<Self>) {
         if self.wizard.is_some() {
+            // Its answers are never a suggestion's to fill in.
+            if self.input.read(cx).suggestion.is_some() {
+                self.input.update(cx, |input, _| input.suggestion = None);
+            }
             return;
         }
-        let placeholder = self.resting_placeholder(cx);
-        if self.input.read(cx).placeholder != placeholder {
-            self.input
-                .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
+        // A suggested next prompt takes its place while there is one.
+        let suggestion = self.offered_suggestion(cx);
+        let placeholder = suggestion
+            .clone()
+            .unwrap_or_else(|| self.resting_placeholder(cx));
+        let input = self.input.read(cx);
+        if input.placeholder != placeholder || input.suggestion != suggestion {
+            self.input.update(cx, |input, cx| {
+                input.suggestion = suggestion;
+                input.set_placeholder(placeholder, cx);
+            });
         }
     }
 }

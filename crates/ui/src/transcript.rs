@@ -11402,6 +11402,7 @@ mod tests {
                     state
                         .receive_transcript_update(
                             halterio_doc::TranscriptUpdate {
+                                prompt_suggestion: None,
                                 frame,
                                 replay_baseline,
                                 context_usage: None,
@@ -11515,6 +11516,7 @@ mod tests {
         ];
         let first = worker
             .prepare(&halterio_doc::TranscriptUpdate {
+                prompt_suggestion: None,
                 frame: halterio_doc::TranscriptFrame::reset(&original),
                 context_usage: None,
                 replay_baseline: Some(halterio_doc::TranscriptBaseline::capture(&original)),
@@ -11527,6 +11529,7 @@ mod tests {
         }];
         let next = worker
             .prepare(&halterio_doc::TranscriptUpdate {
+                prompt_suggestion: None,
                 frame: halterio_doc::diff_transcript(&original, &changed),
                 context_usage: None,
                 replay_baseline: None,
@@ -11550,6 +11553,7 @@ mod tests {
                 }).collect())]
             };
             let update = halterio_doc::TranscriptUpdate {
+                prompt_suggestion: None,
                 replay_baseline: Some(halterio_doc::TranscriptBaseline::capture(&entries)),
                 frame: halterio_doc::TranscriptFrame::Reset { reset: entries },
                 context_usage: None,
@@ -11634,6 +11638,7 @@ mod tests {
                     state
                         .receive_opening_transcript_update(
                             halterio_doc::TranscriptUpdate {
+                                prompt_suggestion: None,
                                 frame: halterio_doc::TranscriptFrame::reset(entries),
                                 replay_baseline: Some(halterio_doc::TranscriptBaseline::capture(
                                     entries,
@@ -11690,6 +11695,7 @@ mod tests {
                 state
                     .receive_transcript_update(
                         halterio_doc::TranscriptUpdate {
+                            prompt_suggestion: None,
                             frame: halterio_doc::diff_transcript(&full, &live),
                             replay_baseline: None,
                             context_usage: None,
@@ -11730,6 +11736,7 @@ mod tests {
                 state
                     .receive_transcript_update(
                         halterio_doc::TranscriptUpdate {
+                            prompt_suggestion: None,
                             frame,
                             context_usage: None,
                             replay_baseline: Some(halterio_doc::TranscriptBaseline::capture(&history)),
@@ -11741,6 +11748,7 @@ mod tests {
                 state
                     .receive_transcript_update(
                         halterio_doc::TranscriptUpdate {
+                            prompt_suggestion: None,
                             frame: halterio_doc::diff_transcript(&history, &live),
                             context_usage: None,
                             replay_baseline: None,
@@ -11776,6 +11784,7 @@ mod tests {
                     state
                         .receive_transcript_update(
                             halterio_doc::TranscriptUpdate {
+                                prompt_suggestion: None,
                                 frame,
                                 replay_baseline: baseline,
                                 context_usage: None,
@@ -11833,6 +11842,7 @@ mod tests {
                 state
                     .receive_transcript_update(
                         halterio_doc::TranscriptUpdate {
+                            prompt_suggestion: None,
                             frame: halterio_doc::TranscriptFrame::reset(&[]),
                             context_usage: None,
                             replay_baseline: Some(Default::default()),
@@ -11851,6 +11861,7 @@ mod tests {
                 state
                     .receive_transcript_update(
                         halterio_doc::TranscriptUpdate {
+                            prompt_suggestion: None,
                             frame: halterio_doc::diff_transcript(&[], &live),
                             context_usage: None,
                             replay_baseline: None,
@@ -11885,6 +11896,7 @@ mod tests {
                 state
                     .receive_transcript_update(
                         halterio_doc::TranscriptUpdate {
+                            prompt_suggestion: None,
                             frame,
                             context_usage: None,
                             replay_baseline: None,
@@ -14250,6 +14262,7 @@ mod tests {
                         state
                             .receive_transcript_update(
                                 halterio_doc::TranscriptUpdate {
+                                    prompt_suggestion: None,
                                     frame: halterio_doc::TranscriptFrame::reset(&history),
                                     context_usage: None,
                                     replay_baseline: Some(halterio_doc::TranscriptBaseline::capture(
@@ -14278,6 +14291,7 @@ mod tests {
                         state
                             .receive_transcript_update(
                                 halterio_doc::TranscriptUpdate {
+                                    prompt_suggestion: None,
                                     frame: halterio_doc::diff_transcript(&history, &next),
                                     context_usage: None,
                                     // The RPC must retain its opening cutoff when
@@ -14333,6 +14347,7 @@ mod tests {
                         state
                             .receive_transcript_update(
                                 halterio_doc::TranscriptUpdate {
+                                    prompt_suggestion: None,
                                     frame: halterio_doc::TranscriptFrame::reset(&history),
                                     context_usage: None,
                                     replay_baseline: Some(halterio_doc::TranscriptBaseline::capture(
@@ -14345,6 +14360,7 @@ mod tests {
                         state
                             .receive_transcript_update(
                                 halterio_doc::TranscriptUpdate {
+                                    prompt_suggestion: None,
                                     frame: halterio_doc::diff_transcript(&history, &live),
                                     context_usage: None,
                                     replay_baseline: None,
@@ -14395,6 +14411,7 @@ mod tests {
                         state
                             .receive_transcript_update(
                                 halterio_doc::TranscriptUpdate {
+                                    prompt_suggestion: None,
                                     frame: halterio_doc::diff_transcript(&live, &next),
                                     context_usage: None,
                                     replay_baseline: Some(halterio_doc::TranscriptBaseline::capture(
@@ -14502,6 +14519,7 @@ mod tests {
                             state
                                 .receive_transcript_update(
                                     halterio_doc::TranscriptUpdate {
+                                        prompt_suggestion: None,
                                         frame,
                                         context_usage: None,
                                         replay_baseline: Some(

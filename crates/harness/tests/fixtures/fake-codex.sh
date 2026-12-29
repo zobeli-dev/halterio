@@ -545,6 +545,30 @@ case "$turnline" in
   cat >/dev/null
   ;;
 
+*scenario:suggest*)
+  # A finished turn, then the host samples the next prompt over it. A second
+  # turn's sample is never answered before a third turn starts.
+  emit "{\"id\":$tid,\"result\":{\"turn\":{\"id\":\"t-1\"}}}"
+  emit '{"method":"turn/started","params":{"turn":{"id":"t-1"}}}'
+  emit '{"method":"turn/completed","params":{"turn":{"id":"t-1","status":"completed"}}}'
+  read -r sample || exit 1
+  has "$sample" '"method":"thread/sample"' && has "$sample" '"expectedTurnId":"t-1"' || exit 8
+  emit "{\"id\":$(rid "$sample"),\"result\":{\"sourceTurnId\":\"t-1\",\"text\":\"yes, write it\"}}"
+  read -r nextline || exit 1
+  has "$nextline" '"method":"turn/start"' || exit 9
+  emit "{\"id\":$(rid "$nextline"),\"result\":{\"turn\":{\"id\":\"t-2\"}}}"
+  emit '{"method":"turn/started","params":{"turn":{"id":"t-2"}}}'
+  emit '{"method":"turn/completed","params":{"turn":{"id":"t-2","status":"completed"}}}'
+  read -r sample || exit 1
+  read -r nextline || exit 1
+  has "$nextline" '"method":"turn/start"' || exit 9
+  emit "{\"id\":$(rid "$sample"),\"result\":{\"sourceTurnId\":\"t-2\",\"text\":\"too late\"}}"
+  emit "{\"id\":$(rid "$nextline"),\"result\":{\"turn\":{\"id\":\"t-3\"}}}"
+  emit '{"method":"turn/started","params":{"turn":{"id":"t-3"}}}'
+  emit '{"method":"turn/completed","params":{"turn":{"id":"t-3","status":"interrupted"}}}'
+  cat >/dev/null
+  ;;
+
 *scenario:reconfigure*)
   # Model changes sent mid-turn (A -> B -> A, then a plain follow-up): none
   # may ride turn/steer, which carries no model. Each starts its own turn

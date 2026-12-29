@@ -47,6 +47,8 @@ Halterio is a Rust (gpui) desktop app for running coding agents. Read
   `crates/engine/src/cloud_sandbox/`. Its §10 is the contract the apps build from.
 - What an agent waits on (`waiting_on`, the "Waiting on …" line):
   [docs/design/waiting.md](docs/design/waiting.md).
+- Suggested next prompts (the empty composer's Tab text):
+  [docs/design/prompt-suggestions.md](docs/design/prompt-suggestions.md).
 - A session's programs (`terminal_run`: an agent's dev servers and watchers in terminal tabs of
   its session): [docs/design/agent-terminals.md](docs/design/agent-terminals.md),
   `crates/engine/src/terminals/programs.rs`, `crates/engine/src/rpc/chat_programs.rs`,
