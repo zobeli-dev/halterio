@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -54,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -166,10 +168,11 @@ object AttachmentReader {
 
 /**
  * The composer's "+": Photos (the system Photo Picker), Camera, Files, and Slash
- * command, which starts the draft with `/` and opens the "/" list.
+ * command, which starts the draft with `/` and opens the "/" list. While dictating,
+ * [cancel] makes it the × that drops the recording.
  */
 @Composable
-fun AttachButton(key: String, onSlash: () -> Unit) {
+fun AttachButton(key: String, cancel: (() -> Unit)? = null, onSlash: () -> Unit) {
     val context = LocalContext.current
     val workspace = LocalApp.current.workspace
     val scope = rememberCoroutineScope()
@@ -202,14 +205,15 @@ fun AttachButton(key: String, onSlash: () -> Unit) {
         if (granted) takePhoto() else workspace.notice(key, "Allow Halterio to use the camera in Android’s settings to take a photo.")
     }
 
+    val turn by animateFloatAsState(if (cancel != null) 45f else 0f, label = "attachTurn")
     Box {
         Box(
-            Modifier.size(Metrics.minTarget).clip(CircleShape).semantics { contentDescription = "Add" }
-                .clickable(role = Role.Button, onClickLabel = "Add files or a command") { open = true },
+            Modifier.size(Metrics.minTarget).clip(CircleShape).semantics { contentDescription = if (cancel != null) "Cancel dictation" else "Add" }
+                .clickable(role = Role.Button, onClickLabel = if (cancel != null) null else "Add files or a command") { if (cancel != null) cancel() else open = true },
             contentAlignment = Alignment.Center,
         ) {
             Box(Modifier.size(30.dp).background(Color.White.copy(alpha = 0.08f), CircleShape), contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.Add, null, tint = Palette.text, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Add, null, tint = Palette.text, modifier = Modifier.size(18.dp).rotate(turn))
             }
         }
         HalterioMenu(open, { open = false }) {

@@ -109,8 +109,13 @@ import dev.halterio.android.wallpaper.Hero
 import dev.halterio.android.wallpaper.HeroScrim
 import dev.halterio.android.wallpaper.WallpaperHero
 import dev.halterio.android.voice.DictationButton
+import dev.halterio.android.voice.DictationFold
+import dev.halterio.android.voice.DictationHoldLayer
 import dev.halterio.android.voice.DictationNotice
-import dev.halterio.android.voice.DictationToken
+import dev.halterio.android.voice.DictationRow
+import dev.halterio.android.voice.DictationText
+import dev.halterio.android.voice.hiddenWhileDictating
+import dev.halterio.android.voice.rememberDictation
 
 val Host?.kindIcon: ImageVector
     get() = when (this?.kind) {
@@ -138,7 +143,7 @@ fun NewThreadScreen(request: AppModel.NewThreadRequest) {
     /** The Cloud computer picked for a Cloud session (device id); null: the default, as on the desktop (HC11). */
     var computerId by rememberSaveable(request.id) { mutableStateOf<String?>(null) }
     var model by remember(request.id) { mutableStateOf(ModelChoice(Harness.ClaudeCode, "Opus 5.5", "high")) }
-    val key = DictationToken.NEW_SESSION
+    val key = DictationText.NEW_SESSION
     val files = workspace.attachments[key].orEmpty()
     val uploading = workspace.uploads[key] != null
     val scope = rememberCoroutineScope()
@@ -167,8 +172,8 @@ fun NewThreadScreen(request: AppModel.NewThreadRequest) {
     val githubRepo = GithubChoice.repo(projectId)?.takeIf { onCloud }?.let { name ->
         listedRepos.firstOrNull { it.fullName.equals(name, ignoreCase = true) }
     }
-    val canSend = host?.link?.isOnline == true && (projectId == null || project != null || githubRepo != null) &&
-        (prompt.isNotBlank() || files.isNotEmpty()) && !uploading && (runOn != RunOn.Cloud || cloudComputer != null)
+    fun canSend(text: String) = host?.link?.isOnline == true && (projectId == null || project != null || githubRepo != null) &&
+        (text.isNotBlank() || files.isNotEmpty()) && !uploading && (runOn != RunOn.Cloud || cloudComputer != null)
 
     /** Cloud is picked and nothing connected can make a computer for it. The prompt stays while the person connects one that can. */
     val providerNeed = if (runOn == RunOn.Cloud && cloudComputer == null) workspace.cloudComputerNeed else null
@@ -227,7 +232,7 @@ fun NewThreadScreen(request: AppModel.NewThreadRequest) {
 
     fun send() {
         val target = host ?: return
-        if (!canSend) return
+        if (!canSend(prompt)) return
         // Files: the chat is made, they go up to where it runs, then the first run.
         // New session stays (with the draft) until that worked.
         val staging = files.takeIf { it.isNotEmpty() }?.let { list -> Staging(list) { workspace.uploads = workspace.uploads + (key to it) } }
@@ -265,6 +270,16 @@ fun NewThreadScreen(request: AppModel.NewThreadRequest) {
                 workspace.uploads = workspace.uploads - key
             }
         }
+    }
+
+    // One message starts the session, so a second recording never overlaps the first.
+    val dictation = rememberDictation(key, prompt, { prompt = it }, takesAnother = false) { text, _ ->
+        val ready = canSend(text)
+        if (ready) {
+            prompt = text
+            send()
+        }
+        ready
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Palette.canvas).onGloballyPositioned { origin = it.positionInRoot() }) {
@@ -334,35 +349,45 @@ fun NewThreadScreen(request: AppModel.NewThreadRequest) {
 
                     val slashPlace = host?.takeIf { it.link.isOnline }?.let { SlashPlace(it.id, model.wireHarness, spaceId = project?.id) }
                     Box(Modifier.padding(bottom = 6.dp)) { SlashSuggestions(prompt, slashPlace) { prompt = it; focusWanted = true } }
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                            .onGloballyPositioned { composer = it.boundsInRoot() }
-                            .matteGlass(GlassTint.OverArt, RoundedCornerShape(Metrics.composerRadius))
-                            .padding(start = 16.dp, end = 10.dp, top = 14.dp, bottom = 8.dp),
-                    ) {
-                        AttachmentStrip(key, enabled = !uploading)
-                        ComposerField(
-                            prompt, { prompt = it }, "Describe a task for your agent…", minLines = 3, maxLines = 8,
-                            Modifier.onFocusChanged { focused = it.isFocused }, focusRequester = focus, onSubmit = ::send,
-                        )
-                        FocusOnRequest(focusWanted, focus) { focusWanted = false }
-                        DictationNotice(DictationToken.NEW_SESSION)
-                        ComposerStatus(key)
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            AttachButton(key) {
-                                if (!prompt.startsWith("/")) prompt = "/$prompt"
-                                focusWanted = true
+                    Box {
+                        Column(
+                            modifier = Modifier.fillMaxWidth()
+                                .onGloballyPositioned { composer = it.boundsInRoot() }
+                                .matteGlass(GlassTint.OverArt, RoundedCornerShape(Metrics.composerRadius))
+                                .padding(start = 16.dp, end = 10.dp, top = 14.dp, bottom = 8.dp),
+                        ) {
+                            DictationFold(dictation) {
+                                AttachmentStrip(key, enabled = !uploading)
+                                ComposerField(
+                                    prompt, { prompt = it }, "Describe a task for your agent…", minLines = 3, maxLines = 8,
+                                    Modifier.onFocusChanged { focused = it.isFocused }, focusRequester = focus,
+                                    onSubmit = { if (!dictation.isUp) send() },
+                                )
+                                FocusOnRequest(focusWanted, focus) { focusWanted = false }
+                                DictationNotice(key)
+                                ComposerStatus(key)
                             }
-                            if (host != null && !host.link.isOnline) {
-                                Icon(Icons.Rounded.WifiOff, null, tint = Palette.muted, modifier = Modifier.size(14.dp))
-                                Text("${host.name} is offline", style = ui(12.5f, FontWeight.Medium), color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            DictationRow(dictation) {
+                                AttachButton(key, cancel = dictation.cancel) {
+                                    if (!prompt.startsWith("/")) prompt = "/$prompt"
+                                    focusWanted = true
+                                }
+                                Row(
+                                    Modifier.weight(1f).hiddenWhileDictating(dictation),
+                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    if (host != null && !host.link.isOnline) {
+                                        Icon(Icons.Rounded.WifiOff, null, tint = Palette.muted, modifier = Modifier.size(14.dp))
+                                        Text("${host.name} is offline", style = ui(12.5f, FontWeight.Medium), color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                    ModelMenu(model, workspace.catalogFor(hostId), hostId, prominent = true, startOpen = app.pickerOpenFor == key) { model = it }
+                                }
+                                DictationButton(dictation)
+                                Box(Modifier.hiddenWhileDictating(dictation)) { SendButton(canSend(prompt), ::send) }
                             }
-                            Spacer(Modifier.weight(1f))
-                            ModelMenu(model, workspace.catalogFor(hostId), hostId, prominent = true, startOpen = app.pickerOpenFor == key) { model = it }
-                            DictationButton(DictationToken.NEW_SESSION, prompt) { prompt = it }
-                            SendButton(canSend, ::send)
                         }
+                        DictationHoldLayer(dictation)
                     }
 
                     // While typing the composer rides the keyboard; the rows under

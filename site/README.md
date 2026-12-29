@@ -25,7 +25,7 @@ bun run start        # production
 | `account.ts` | sign-in: `/auth/*` (WorkOS AuthKit through the edge's `/auth/exchange`), `/api/account`, `/api/workspace`. Tokens live only in an encrypted HttpOnly cookie |
 | `delete-account.ts` | `/api/delete-account`: deleting the account at the edge, with a sign-in made just for it (`docs/design/account-deletion.md`) |
 | `public/account.html`, `account.js` | the account page: sign in and pick the workspace. Signed out it is one sign-in card; signed in, who you are, sync, and where to connect a cloud provider (the app or the web app; this site never sees that credential) |
-| `public/delete-account.html`, `delete-account.js` | `/delete-account`, which every app links to: what goes and what stays, what happens to each Cloud machine, the last question, and how far it is. Where the edge can't delete accounts yet (`ACCOUNT_DELETION`), it asks people to write to support |
+| `public/delete-account.html`, `delete-account.js` | `/delete-account`, which every app links to: what goes and what stays, what happens to each Cloud machine, the last question, and how far it is. Where the edge doesn't delete accounts (`ACCOUNT_DELETION` isn't `on`), it asks people to write to support |
 | `test/` | `bun test`: signing in and deleting the account against `fake-edge.ts` (a fake edge and AuthKit), static serving, checksums, and `free.test.ts`: Halterio is free, so it fails when a price, a credit or a plan of Halterio's comes back on any page, in `llms.txt` or in the structured data |
 | `server.ts` | static files with gzip, ETags, long cache for immutable assets, security headers, canonical-host redirect, `/healthz`, and the `/download/*` and `/install.sh` redirects to the release edge |
 | `Dockerfile` | the Railway deployment |

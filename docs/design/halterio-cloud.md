@@ -109,6 +109,7 @@ other providers have no shared image: their machines always run the installer.
 | Halterio's Linux release binary and its systemd unit, enabled but never started | A device id, Direct Link keys, pairings or an edge key: the engine makes its identity on a machine's first boot, so every machine has its own |
 | Every supported harness at a pinned version: Claude Code, Codex, Cursor, Devin, Grok, Hermes, Pi, OpenCode, Antigravity (`HarnessId::ALL` minus the mock) | Any sign-in, AI or GitHub (above) |
 | git, gh, build tools | Anything of a user |
+| | Boat's own token for the builder: the build takes it off and saves nothing while it is there |
 
 Boat's own image has harnesses behind lazy installers that start on first use
 ([cloud-computer.md](cloud-computer.md) section 4); the base image installs them for real so

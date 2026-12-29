@@ -82,6 +82,8 @@ targets:
         NSCameraUsageDescription: Halterio uses the camera to scan the pairing code shown on your computer, and to take photos you attach to a message.
         # Phone voice mode: dictation into the composers.
         NSMicrophoneUsageDescription: Halterio records what you say when you dictate a message, and turns it into text.
+        # A dictation goes on when the app leaves the screen; only a press starts one.
+        UIBackgroundModes: [audio]
         NSSpeechRecognitionUsageDescription: Halterio turns what you dictate into text on this phone.
         # Settings → Security: the optional app lock.
         NSFaceIDUsageDescription: Halterio uses Face ID to unlock when you turn on its lock in Settings.
@@ -99,6 +101,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.halterio
         PRODUCT_NAME: Halterio
         TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_OBJC_BRIDGING_HEADER: Halterio/Voice/Live/Halterio-Bridging-Header.h
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_STYLE: Automatic
         # Simulator builds sign locally: the Keychain (Direct Link identity)
