@@ -401,18 +401,20 @@ impl Notifier {
         }
     }
 
-    /// What the bugs' digests say needs the person now. Returns when a
-    /// digest banner is next due.
+    /// What the bugs' digests and outcomes say needs the person now. Returns
+    /// when to look again: a digest banner is due, or a line is back.
     fn hive_needs(
         &mut self,
         preferences: &halterio_proto::SidebarPreferencesState,
         now: Instant,
     ) -> Option<Instant> {
-        self.hive.observe(
+        self.hive.observe_all(
             &preferences.hive_needs,
+            &preferences.hive_outcomes,
             &preferences.hive,
             now,
             chrono::Utc::now(),
+            chrono::Local::now().date_naive(),
         )
     }
 
@@ -550,8 +552,9 @@ pub(crate) fn spawn(core: &crate::EngineCore, data_dir: PathBuf) -> tokio::task:
             chrono::Utc::now(),
         );
         notifier.connectivity(connectivity.borrow_and_update().state, Instant::now());
-        notifier.hive_needs(&preferences.borrow_and_update(), Instant::now());
-        let mut hive_due: Option<tokio::time::Instant> = None;
+        let mut hive_due = notifier
+            .hive_needs(&preferences.borrow_and_update(), Instant::now())
+            .map(tokio::time::Instant::from_std);
         let mut updates_due: Option<tokio::time::Instant> =
             Some(tokio::time::Instant::now() + UPDATE_DEBOUNCE);
         loop {
@@ -585,6 +588,9 @@ pub(crate) fn spawn(core: &crate::EngineCore, data_dir: PathBuf) -> tokio::task:
                     }
                 } => {
                     let (sessions, chats) = (sessions.borrow().clone(), chats.borrow().clone());
+                    // A line that was put off may be back.
+                    let listed = preferences.borrow().clone();
+                    notifier.hive_needs(&listed, Instant::now());
                     hive_due = notifier
                         .hive_due(&sessions, &chats, Instant::now())
                         .map(tokio::time::Instant::from_std);
