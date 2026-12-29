@@ -10,6 +10,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Voice mode: dictating into a composer, asked for at the first recording. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- A hands-free recording goes on while the app is away. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <!-- Which browser can show the Halterio sign-in page as a Custom Tab. -->
@@ -76,5 +79,10 @@
         <receiver
             android:name=".notifications.NotificationActionReceiver"
             android:exported="false" />
+        <!-- Keeps the microphone alive for a recording under way. -->
+        <service
+            android:name=".voice.live.DictationRecordingService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
     </application>
 </manifest>

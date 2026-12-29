@@ -90,7 +90,13 @@ import dev.halterio.android.model.accountComputer
 import dev.halterio.android.model.capitalizedFirst
 import dev.halterio.android.model.cloudComputer
 import dev.halterio.android.voice.DictationButton
+import dev.halterio.android.voice.DictationFold
+import dev.halterio.android.voice.DictationHoldLayer
 import dev.halterio.android.voice.DictationNotice
+import dev.halterio.android.voice.DictationRow
+import dev.halterio.android.voice.hiddenWhileDictating
+import dev.halterio.android.voice.live.DictationDelivery
+import dev.halterio.android.voice.rememberDictation
 import kotlinx.coroutines.launch
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -283,15 +289,16 @@ fun ThreadComposer(thread: ThreadSummary, draft: String, onDraft: (String) -> Un
             runCatching { focus.requestFocus() }
         }
     }
-    fun send(steer: Boolean) {
-        val text = draft
+    fun send(steer: Boolean, text: String = draft) {
         if (files.isEmpty()) {
-            onDraft("")
+            // A dictated message goes out beside whatever the draft holds by now.
+            if (text == draft) onDraft("")
             haptics.success()
             workspace.send(text, thread.id, steer)
             return
         }
         // Files go up first; the draft and the files stay until the computer has them.
+        onDraft(text)
         workspace.notice(key, null)
         scope.launch {
             try {
@@ -306,61 +313,73 @@ fun ThreadComposer(thread: ThreadSummary, draft: String, onDraft: (String) -> Un
             }
         }
     }
+    val dictation = rememberDictation(key, draft, onDraft, steers = running && files.isEmpty(), takesAnother = files.isEmpty()) { text, delivery ->
+        val ready = (text.isNotBlank() || files.isNotEmpty()) && !uploading
+        // Files need a new request: no steering while they're attached.
+        if (ready) send(steer = delivery == DictationDelivery.Steer && files.isEmpty(), text)
+        ready
+    }
     val place = workspace.host(thread.hostId)?.takeIf { it.link.isOnline }?.let { SlashPlace(thread.hostId, thread.model.wireHarness, chatId = thread.id) }
     SlashSuggestions(draft, place) { onDraft(it); focusWanted = true }
-    Column(
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxWidth().matteGlass(GlassTint.Flat, RoundedCornerShape(Metrics.composerRadius))
-            .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
-    ) {
-        AttachmentStrip(key, enabled = !uploading)
-        ComposerField(
-            draft, onDraft, if (running) "Steer, or queue a follow-up…" else replyPlaceholder(thread.model.harness), minLines = 1, maxLines = 6,
-            focusRequester = focus,
-            onSubmit = { if ((draft.isNotBlank() || files.isNotEmpty()) && !uploading) send(steer = false) },
-        )
-        FocusOnRequest(focusWanted, focus) { focusWanted = false }
-        DictationNotice(thread.id)
-        ComposerStatus(key)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            AttachButton(key) {
-                if (!draft.startsWith("/")) onDraft("/$draft")
-                focusWanted = true
+    Box {
+        Column(
+            modifier = Modifier.fillMaxWidth().matteGlass(GlassTint.Flat, RoundedCornerShape(Metrics.composerRadius))
+                .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+        ) {
+            DictationFold(dictation) {
+                AttachmentStrip(key, enabled = !uploading)
+                ComposerField(
+                    draft, onDraft, if (running) "Steer, or queue a follow-up…" else replyPlaceholder(thread.model.harness), minLines = 1, maxLines = 6,
+                    focusRequester = focus,
+                    onSubmit = { if (!dictation.isUp && (draft.isNotBlank() || files.isNotEmpty()) && !uploading) send(steer = false) },
+                )
+                FocusOnRequest(focusWanted, focus) { focusWanted = false }
+                DictationNotice(thread.id)
+                ComposerStatus(key)
             }
-            // The chips scroll when large text leaves no room, so Stop, the mic and Send stay on screen.
-            Row(
-                Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                ModelMenu(thread.model, workspace.catalogFor(thread.hostId), thread.hostId, startOpen = app.pickerOpenFor == key) { workspace.setModel(it, thread.id) }
-                AccessMenu(
-                    thread.access,
-                    enforcesSandbox = workspace.catalogFor(thread.hostId).agent(thread.model.wireHarness)?.enforcesSandbox ?: false,
-                    compact = true,
-                ) { workspace.setAccess(it, thread.id) }
-            }
-            if (running) {
-                // Drawn at 34 dp beside Send, tapped within 48 dp.
-                Box(
-                    Modifier.hitArea(34.dp).clip(CircleShape)
-                        .clickable(role = Role.Button, onClickLabel = "Stop agent") { workspace.stop(thread.id) }
-                        // "Stop agent": the sandbox's line above has its own Stop run.
-                        .semantics { contentDescription = "Stop agent" },
-                    contentAlignment = Alignment.Center,
+            DictationRow(dictation) {
+                AttachButton(key, cancel = dictation.cancel) {
+                    if (!draft.startsWith("/")) onDraft("/$draft")
+                    focusWanted = true
+                }
+                // The chips scroll when large text leaves no room, so Stop, the mic and Send stay on screen.
+                Row(
+                    Modifier.weight(1f).hiddenWhileDictating(dictation).horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Box(Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
-                        Box(Modifier.size(11.dp).background(Palette.text, RoundedCornerShape(2.5.dp)))
+                    ModelMenu(thread.model, workspace.catalogFor(thread.hostId), thread.hostId, startOpen = app.pickerOpenFor == key) { workspace.setModel(it, thread.id) }
+                    AccessMenu(
+                        thread.access,
+                        enforcesSandbox = workspace.catalogFor(thread.hostId).agent(thread.model.wireHarness)?.enforcesSandbox ?: false,
+                        compact = true,
+                    ) { workspace.setAccess(it, thread.id) }
+                }
+                if (running) {
+                    // Drawn at 34 dp beside Send, tapped within 48 dp.
+                    Box(
+                        Modifier.hiddenWhileDictating(dictation).hitArea(34.dp).clip(CircleShape)
+                            .clickable(role = Role.Button, onClickLabel = "Stop agent") { workspace.stop(thread.id) }
+                            // "Stop agent": the sandbox's line above has its own Stop run.
+                            .semantics { contentDescription = "Stop agent" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(11.dp).background(Palette.text, RoundedCornerShape(2.5.dp)))
+                        }
                     }
                 }
+                DictationButton(dictation)
+                // Files need a new request: no steering while they're attached.
+                Box(Modifier.hiddenWhileDictating(dictation)) {
+                    SendButton(
+                        (draft.isNotBlank() || files.isNotEmpty()) && !uploading, { send(steer = false) },
+                        if (running && files.isEmpty()) ({ send(steer = true) }) else null,
+                        queues = running,
+                    )
+                }
             }
-            DictationButton(thread.id, draft, onDraft)
-            // Files need a new request: no steering while they're attached.
-            SendButton(
-                (draft.isNotBlank() || files.isNotEmpty()) && !uploading, { send(steer = false) },
-                if (running && files.isEmpty()) ({ send(steer = true) }) else null,
-                queues = running,
-            )
         }
+        DictationHoldLayer(dictation)
     }
 }
 

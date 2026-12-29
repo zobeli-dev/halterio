@@ -426,6 +426,10 @@ class Haptics(private val view: android.view.View) {
     fun success() = view.performHapticFeedback(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY)
     fun warning() = view.performHapticFeedback(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS)
     fun selection() = view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    fun tap() = view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+
+    /** A slide reached the point where letting go does something. */
+    fun threshold() = view.performHapticFeedback(if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE else HapticFeedbackConstants.VIRTUAL_KEY)
 }
 
 @Composable

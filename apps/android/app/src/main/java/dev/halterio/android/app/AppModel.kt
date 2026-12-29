@@ -186,6 +186,7 @@ class AppModel(
             held.clear()
             links.forEach { it() }
         }
+        voice.editDraft = { threadId, edit -> setDraft(threadId, edit(drafts[threadId].orEmpty())) }
     }
 
     enum class Tab(val title: String, val icon: ImageVector, val wire: String) {

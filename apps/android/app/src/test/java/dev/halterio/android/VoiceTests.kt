@@ -2,8 +2,7 @@ package dev.halterio.android
 
 import dev.halterio.android.model.DemoBackend
 import dev.halterio.android.model.LinkState
-import dev.halterio.android.voice.DictationOutcome
-import dev.halterio.android.voice.DictationToken
+import dev.halterio.android.voice.DictationText
 import dev.halterio.android.voice.Pcm
 import dev.halterio.android.voice.VoiceMode
 import dev.halterio.android.voice.VoiceModel
@@ -27,50 +26,20 @@ import java.time.Instant
 class VoiceTests {
     // Insertion rules (the same on iOS)
 
-    private val session = DictationToken("fix-auth", "")
+    @Test fun wordsFillAnEmptyDraft() = assertEquals("Check the logs.", DictationText.join("", "Check the logs."))
 
-    @Test fun wordsFillAnEmptyDraft() {
-        assertEquals(DictationOutcome.Inserted("Check the logs."), session.resolve("fix-auth", "", "Check the logs."))
-    }
-
-    @Test fun wordsJoinTheDraftWithOneSpace() {
-        val token = DictationToken("fix-auth", "Run the tests.")
-        assertEquals(DictationOutcome.Inserted("Run the tests. Then push."), token.resolve("fix-auth", "Run the tests.", "Then push."))
-    }
+    @Test fun wordsJoinTheDraftWithOneSpace() = assertEquals("Run the tests. Then push.", DictationText.join("Run the tests.", "Then push."))
 
     @Test fun aDraftEndingInWhitespaceGetsNoExtraSpace() {
-        val spaced = DictationToken("new", "Run the tests. ")
-        assertEquals(DictationOutcome.Inserted("Run the tests. Then push."), spaced.resolve("new", "Run the tests. ", "Then push."))
-        val newline = DictationToken("new", "Steps:\n")
-        assertEquals(DictationOutcome.Inserted("Steps:\nThen push."), newline.resolve("new", "Steps:\n", "Then push."))
+        assertEquals("Run the tests. Then push.", DictationText.join("Run the tests. ", "Then push."))
+        assertEquals("Steps:\nThen push.", DictationText.join("Steps:\n", "Then push."))
     }
 
-    @Test fun wordsAreTrimmed() {
-        assertEquals(DictationOutcome.Inserted("a b"), DictationToken("x", "a").resolve("x", "a", "  b \n"))
-    }
+    @Test fun wordsAreTrimmed() = assertEquals("a b", DictationText.join("a", "  b \n"))
 
     @Test fun nothingSaidKeepsTheDraft() {
-        val token = DictationToken("x", "draft")
-        assertEquals(DictationOutcome.Empty, token.resolve("x", "draft", ""))
-        assertEquals(DictationOutcome.Empty, token.resolve("x", "draft", "  \n\t"))
-        assertEquals(VoiceText.EMPTY, DictationOutcome.Empty.notice)
-    }
-
-    @Test fun anotherSessionDropsTheWords() {
-        assertEquals(DictationOutcome.Stale, session.resolve("other", "", "Words."))
-        assertEquals(DictationOutcome.Stale, DictationToken("new", "").resolve("fix-auth", "", "Words."))
-        // No composer on screen at all.
-        assertEquals(DictationOutcome.Stale, session.resolve(null, null, "Words."))
-        assertEquals(VoiceText.STALE, DictationOutcome.Stale.notice)
-    }
-
-    @Test fun aChangedDraftDropsTheWords() {
-        val token = DictationToken("fix-auth", "Run the tests")
-        assertEquals(DictationOutcome.Stale, token.resolve("fix-auth", "Run the tests now", "Then push."))
-        assertEquals(DictationOutcome.Stale, token.resolve("fix-auth", "", "Then push."))
-        // Stale wins over empty: the person changed something either way.
-        assertEquals(DictationOutcome.Stale, token.resolve("fix-auth", "x", ""))
-        assertNull(DictationOutcome.Inserted("x").notice)
+        assertEquals("draft", DictationText.join("draft", ""))
+        assertEquals("draft ", DictationText.join("draft ", "  \n\t"))
     }
 
     // Settings → Voice, kept on the phone

@@ -4,12 +4,15 @@ import UniformTypeIdentifiers
 
 /// The composer's "+": Photos, Camera, Files, and Slash command. Picked files
 /// go to the composer's attachments (`Workspace.draftAttachments[key]`).
+/// While dictating, `cancel` makes it the × that drops the recording.
 struct AddMenu: View {
     var key: String
     @Binding var problem: String?
+    var cancel: (() -> Void)?
     var startSlash: () -> Void
 
     @Environment(Workspace.self) private var workspace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showPhotos = false
     @State private var showFiles = false
     @State private var showCamera = false
@@ -38,6 +41,17 @@ struct AddMenu: View {
         .menuStyle(.button)
         .buttonStyle(.plain)
         .accessibilityLabel("Add")
+        .rotationEffect(.degrees(cancel == nil ? 0 : 45))
+        .animation(DictationMotion.micro(arriving: cancel != nil, reduced: reduceMotion), value: cancel != nil)
+        .allowsHitTesting(cancel == nil)
+        .accessibilityHidden(cancel != nil)
+        .overlay {
+            if let cancel {
+                Button(action: cancel) { Color.clear.contentShape(Rectangle()) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Cancel dictation")
+            }
+        }
         .photosPicker(
             isPresented: $showPhotos, selection: $photoItems,
             maxSelectionCount: max(1, Attachments.maxCount - count), matching: .images
