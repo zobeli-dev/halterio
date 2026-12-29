@@ -185,6 +185,30 @@ The face wears a dot in the status colour, and the crew's need comes first. Unde
 are up to four of its crew, the ones that need the person first, then "N more". A crew row
 opens that session beside its bug.
 
+**The Hive page** (H21, `shell/hive/page.rs`). The word "Hive" in the section's header opens
+it in the main area, in the app's back/forward history like Automations (`Route::Hive`); the
+rest of the header still folds the section. First "Needs you" over every bug, the Overview's
+own block (§6) with each line's face, its bug's name and how long ago it was said, answered
+in place; a bug or a conversation that waits on its own question is a line too ("Answer its
+question", "Answer…" opens it, as its panel is there). Then a card a bug: face, name, the
+row's status line, up to three of its crew, its outcome in a few words ("8 · target 5"),
+"31 of 60 turns", and Resume on a paused one. A card opens its bug. "Needs you first"
+(default) or "Sidebar order", kept in this device's settings (`hive_sort`). It lists every
+bug whatever project the sidebar is filtered to, in one, two or three columns by width
+(`columns`). New bug opens the dialog; with no bug the page says what one is. It asks no
+computer for anything: an outcome its host doesn't publish shows once the bug's Overview has
+read it. Fixture: `HALTERIO_SIDEBAR_HIVE=page`, `page-put-off`, `page-30` and `page-empty`
+on `sidebar-fixture`.
+
+**You talk to the bug** (H19, `shell/hive/speaker.rs`). A bug's session and its other
+conversations (§9) wear the bug's face in the titlebar and in the session tabs, where another
+session wears its agent's icon, and the composer says "Message Checkout…" (a name past 32
+characters is cut) where it says "Reply to Claude Code…". The agent and the model stay in the
+model picker. Its crew's sessions keep their agent's icon. A customization that hides
+`SessionHeaderAgent` hides the face too. Every face on the desktop is drawn in its bug's
+colour (`shell/hive/face.rs`, `Face`: a species and the hue the person picked). Fixture:
+`HALTERIO_SIDEBAR_HIVE=talk`.
+
 A bug leaves the Sessions list and the Working shelf: it has one place. **A bug never
 settles** (2026-12-21, the owner's rule: a bug is a long-lived teammate with a memory, not a
 task): no Settle in its menus on any device, no ⌘⇧A, no "Settle when merged"; the engine
@@ -269,6 +293,8 @@ with it. A template a newer app knows and this host doesn't makes a plain bug. F
 | Tidy its notes at night / Stop tidying its notes | Always (H14, §5 "Upkeep") |
 | Look around on weekday mornings… | When this view has read the bug's timers, none of them looks around, its session has a project and its computer is this one or a Cloud computer; not while its save is on its way (H14) |
 | Take out of the Hive | Always |
+
+The Overview ends with the three switches and "Edit…" as well (§6).
 
 The header's right-click has one item, "Pause the Hive" / "Resume the Hive". The three
 switches are each sent in a task of their own (`Shell::send_hive_switch`): they wait for the
@@ -842,8 +868,25 @@ A bug's session has a surface of its own in the pane beside it (`RightSurface::H
   where it does; the account's only Cloud computer is "the Cloud computer", more than two
   other places end in "and N more" (`shell/hive/host_line.rs`). A paused bug adds a card
   under that: "Paused · 3 waiting", what pausing means, and Resume (`shell/hive/paused.rs`).
+- **Its outcome** (H20, §10, `shell/hive/outcome.rs`): the title, the number now, "from 14 ·
+  target 5 or less", the trend with its target dashed (`outcome_chart.rs`, painted paths; its
+  accessible label says the numbers, and each measurement says its day and value on hover),
+  "Budget this week" with a bar, "Measured every day · 3h ago" and the last failure. "Edit
+  goal…", "Measure now" and "End outcome", which asks again in place. With no outcome, one
+  line, "Track a number…", fills the bug's composer with a request to propose one when
+  nothing is typed there. It comes from the synced row; for a bug on another computer that
+  publishes none here, its host is asked (`HiveOutcome` `get`) with the files' listing. A host
+  without `hive-outcomes-v1` shows nothing.
+  Two panels (`outcome_forms.rs`). **Review** shows the whole command in a plain monospaced
+  field that starts at its first line and says so when it is taller than the field, how
+  often, "Runs on Studio, in ~/code/kestrel, as you" and the time limit. The person may change
+  the command and how often; "Track it" sends exactly that text. It is the only control that
+  approves a measurement: a list's button is "Review…", and the keyboard's save key doesn't
+  press it. **Goal** is the target and the weekly turns, from the suggested ones, checked as
+  they are typed. A panel whose outcome the bug has replaced meanwhile sends nothing.
 - **Needs you**: the digest's "Needs you" lines first, then the crew sessions that wait on an
-  answer or failed. A line that names a crew session (its title, four letters or more) stands
+  answer or failed. What the outcome asks (`ask()`) leads the list, with its buttons. One
+  block draws all of it, here and on the Hive page (`shell/hive/needs_list.rs`). A line that names a crew session (its title, four letters or more) stands
   for it: it keeps the lead's words, opens that session, and the session isn't listed again
   (`shell/hive/needs.rs`). A line's answers (H10) never count as its words for that. They
   are buttons under the line, wrapping, each clipped to one line. A tap sends the answer
@@ -857,6 +900,19 @@ A bug's session has a surface of its own in the pane beside it (`RightSurface::H
   say "Answer its question first": an answer would wait behind the question. What was sent
   is kept in memory by this view (`shell/hive/answer.rs`); a failed send says "Couldn’t
   send your answer" and offers the buttons again. The bug's row only counts the line.
+  The answer the bug suggests is the filled button, "Fix first · suggested", in its place
+  among the others (H19); with none, all look the same. A line a conversation listed (H13)
+  has its buttons too, and a tap sends the answer to that conversation. "Open pull request"
+  opens the one a line names, when it is an address or the number of one linked to the bug,
+  its conversations or its crew (`need_pull_url`).
+  "Later" on a line opens a menu with the inbox's own snooze times and "Let it go"
+  (`snoozeHiveNeed`), then a toast with Undo. A line put off or let go is neither listed nor
+  counted anywhere: the row, Next needs you, the app icon, the Overview, the page. The block
+  ends with a quiet "2 put off" ("1 let go" when none of them comes back by itself) that
+  unfolds them, each with "Bring back". A line returns when its time is up: the shell sets
+  one timer for the soonest one (`schedule_need_wake`). "Later" shows when this app's engine
+  has `hive-outcomes-v1`; it is on the digest's lines, not on the outcome's or on crew
+  sessions. A crew session that waits is still listed when a line naming it was put off.
 - **Crew**: every crew session with what it is doing. A row opens that session beside the
   bug. Its "…" (shown on hover) and a right-click offer: open it beside, open it as its own
   session, message it (beside, with the keyboard in its composer), stop it while it runs or
@@ -929,6 +985,8 @@ A bug's session has a surface of its own in the pane beside it (`RightSurface::H
   replaces it with the file as it is now. A host older than this answers as outdated: "Update
   <computer> to edit rules here. Or ask <name> to change them." A draft is kept per bug and
   file while the app runs, so going back to the Overview loses nothing.
+- **Settings** (H18, `shell/hive/switches.rs`), last: pull request news, tidy its notes at
+  night, paused, and "Edit…". The bug's right-click menu has them too.
 
 The crew is read from the sessions the app already knows. The files are on the bug's host,
 so they come over `HiveFiles {chatId, file?}`, which the bug's host answers (it is sent on
@@ -955,7 +1013,8 @@ line comes once; it names only the two files, whatever the marker holds.
 
 **In the sidebar and the app's attention.** A bug's row counts what its digest lists with its
 crew's waiting sessions ("2 need you"), and when the bug itself waits on the person's answer
-it says "Answer its question" first. A bug whose digest lists something is in Next needs you
+it says "Answer its question" first. What its outcome asks counts as one more, when this app has its row; lines put off don't
+count. A bug whose digest lists something is in Next needs you
 and the app icon's count, like a session that waits on an answer, and opens with its
 Overview.
 
@@ -1156,9 +1215,13 @@ Not planned: a species that changes behaviour (§1), sharing a bug with other pe
   last turn" are the home's: "since" counts from the last turn of any of the bug's
   conversations. A paused bug's conversations wait with it, and what they would have heard
   goes to the bug's own session in its one resume message, not to the conversation.
-- **A conversation's answers aren't buttons** (H13): a "Needs you" line one listed shows its
-  answers in its words and opens that conversation, since a tap would send them to the bug's
-  own session. The web app and both phones show conversations too.
+- **On the phones, a conversation's answers aren't buttons** (H13): a "Needs you" line one
+  listed shows its answers in its words and opens that conversation, since a tap would send
+  them to the bug's own session. The desktop has the buttons and answers in that
+  conversation (§6).
+- **An answer sent for a line stays "Sent" until this view sees the turn that had it.** From
+  the Hive page, or for a conversation's line, that is when the line leaves the list or its
+  session is open here.
 - **"New conversation" needs both ends on H13.** It is offered when the bug's host and this
   app's engine advertise `hive-threads-v1`; a host away at that moment refuses, and the
   half-made session is deleted again. A Cloud computer that isn't paired here isn't offered.
