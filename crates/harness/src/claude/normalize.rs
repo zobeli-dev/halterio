@@ -1104,6 +1104,8 @@ impl Normalizer {
                 out
             }
 
+            Frame::PromptSuggestion(f) => vec![AgentEvent::PromptSuggestion { text: f.suggestion }],
+
             // Control frames are handled by the run loop, not normalized.
             Frame::ControlRequest(_)
             | Frame::ControlResponse(_)

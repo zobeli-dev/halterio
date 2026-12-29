@@ -79,6 +79,7 @@ pub(crate) use prompt_library::{
     ReadBack as LibraryReadBack, library_chips, read_back as library_read_back,
 };
 mod placeholder;
+mod prompt_suggestion;
 mod quote;
 mod recall_attachments;
 mod send_plate;
@@ -1949,6 +1950,8 @@ pub enum ComposerInputEvent {
         range: Range<usize>,
         revision: u64,
     },
+    /// Tab or → in an empty composer that shows a suggested next prompt.
+    SuggestionTaken,
     /// An image chip was clicked: open its picture full size.
     OpenAttachment(u32),
     /// A paste card was clicked (its link): show the text.
@@ -2121,6 +2124,8 @@ pub struct ComposerInput {
     edit_revision: u64,
     pub(crate) read_only: bool,
     placeholder: SharedString,
+    /// The placeholder is a suggested next prompt, which Tab takes.
+    suggestion: Option<SharedString>,
     selected_range: Range<usize>,
     selection_reversed: bool,
     caret_affinity: CaretAffinity,
@@ -2260,6 +2265,7 @@ impl ComposerInput {
             edit_revision: 0,
             read_only: false,
             placeholder: placeholder.into(),
+            suggestion: None,
             selected_range: 0..0,
             selection_reversed: false,
             caret_affinity: CaretAffinity::Downstream,
@@ -3455,6 +3461,9 @@ impl ComposerInput {
     }
 
     fn right(&mut self, _: &Right, _: &mut Window, cx: &mut Context<Self>) {
+        if self.take_suggestion(cx) {
+            return;
+        }
         if self.selected_range.is_empty() {
             let next = self.next_boundary(self.selected_range.end);
             self.move_to(next, cx);
@@ -3928,7 +3937,7 @@ impl ComposerInput {
     fn mention_tab(&mut self, _: &MentionTab, window: &mut Window, cx: &mut Context<Self>) {
         if self.mention_has_selection {
             cx.emit(ComposerInputEvent::MentionAccept);
-        } else if !self.indent_list(false, window, cx) {
+        } else if !self.take_suggestion(cx) && !self.indent_list(false, window, cx) {
             cx.propagate();
         }
     }
@@ -6718,6 +6727,8 @@ pub struct Composer {
     _dictation_events: Subscription,
     dictation_activation: Option<Subscription>,
     dictation_blur: Option<Subscription>,
+    /// The reply whose suggested next prompt Escape put away.
+    dismissed_suggestion: Option<String>,
     dictation_focus: FocusHandle,
     /// The last live frame of the voice pill, kept so it can settle away
     /// after the transcript lands instead of vanishing.
@@ -6893,6 +6904,7 @@ impl Composer {
                     this.dismiss_mention(cx)
                 }
             }
+            ComposerInputEvent::SuggestionTaken => this.take_suggestion(cx),
             ComposerInputEvent::OpenAttachment(index) => this.open_attachment(*index, cx),
             ComposerInputEvent::OpenPaste(link) => this.open_paste_preview(link.clone(), cx),
             ComposerInputEvent::Recall { older } => this.recall_prompt(*older, cx),
@@ -7056,6 +7068,7 @@ impl Composer {
             _dictation_events: dictation_events,
             dictation_activation: None,
             dictation_blur: None,
+            dismissed_suggestion: None,
             dictation_focus: cx.focus_handle(),
             voice_last: None,
             voice_tween: VoiceTween::default(),
@@ -8559,10 +8572,6 @@ impl Composer {
             card.into_any_element(),
             None,
         ))
-    }
-
-    fn render_input_with_completion(&self) -> gpui::Div {
-        div().relative().child(self.input.clone())
     }
 
     // ---- slash commands ---------------------------------------------------
@@ -12461,6 +12470,14 @@ impl Render for Composer {
                 }))
             },
         );
+        // Escape puts a suggested next prompt away (the popups outrank it).
+        let container = container.when(self.input.read(cx).takeable_suggestion(), |el| {
+            el.on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if this.suggestion_escape(event, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+        });
         // Escape backs out of a queue-row edit (the row keeps its old text).
         // Bound here rather than in the input: the input's own Escape belongs
         // to the mention/slash popups, which outrank this while they're open.
@@ -12961,7 +12978,7 @@ impl Render for Composer {
                         .px(px(16.0))
                         .pt(px(text_pt))
                         .pb(px(4.0))
-                        .child(self.render_input_with_completion()),
+                        .child(self.render_input_with_suggestion(cx)),
                 )
                 .child(
                     div()
@@ -13056,7 +13073,7 @@ impl Render for Composer {
                                 // The draft waits under the voice track and
                                 // fades back as the transcript lands in it.
                                 .opacity(beneath_voice)
-                                .child(self.render_input_with_completion()),
+                                .child(self.render_input_with_suggestion(cx)),
                         )
                         .child(
                             div()
@@ -13311,6 +13328,8 @@ mod goal_mode_tests;
 mod limit_strip_tests;
 #[cfg(test)]
 mod retry_strip_tests;
+#[cfg(test)]
+mod prompt_suggestion_tests;
 #[cfg(test)]
 mod idle_resume_tests;
 #[cfg(test)]
@@ -18524,7 +18543,10 @@ mod queue_edit_removal_tests {
     }
 }
 
-#[cfg(feature = "composer-flip-frames")]
+#[cfg(any(
+    feature = "composer-flip-frames",
+    feature = "prompt-suggestion-fixture"
+))]
 impl Composer {
     pub fn fixture_set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.input.update(cx, |input, cx| input.set_text(text, cx));

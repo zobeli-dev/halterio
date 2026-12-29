@@ -716,6 +716,7 @@ pub const MUTATE_OPS: &[(&str, Rule)] = &[
     ("setSettleIdleDays", LocalOnly),
     ("setLimitResume", LocalOnly),
     ("setTurnRetry", LocalOnly),
+    ("setPromptSuggestions", LocalOnly),
     // Auto-fix CI makes the host send its own messages, which push code:
     // the desktop's call for now (IM4).
     ("setAutoFixCi", LocalOnly),

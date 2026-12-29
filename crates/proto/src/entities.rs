@@ -82,6 +82,10 @@ pub struct SidebarPreferencesState {
     /// ([`crate::turn_retry`]).
     #[serde(default)]
     pub turn_retry: crate::turn_retry::TurnRetryPreferences,
+    /// Whether providers predict the next prompt
+    /// ([`crate::prompt_suggestion`]).
+    #[serde(default)]
+    pub prompt_suggestions: crate::prompt_suggestion::PromptSuggestionPreferences,
     /// Whether a session is asked to fix its pull request's failing checks
     /// ([`crate::auto_fix_ci`]), and how far it got.
     #[serde(default)]

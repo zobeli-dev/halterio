@@ -449,6 +449,13 @@ pub fn compose_child_path(cmd: &mut process::Command, exe: &std::path::Path) {
     apply_login_shell_env(cmd.as_std_mut());
 }
 
+/// Whether the host asked this run's harness for suggested next prompts.
+pub(crate) fn wants_prompt_suggestions(request: &halterio_proto::RunRequest) -> bool {
+    request
+        .env
+        .contains_key(halterio_proto::prompt_suggestion::PROMPT_SUGGESTIONS_ENV)
+}
+
 /// Apply the host-resolved run environment ([`RunRequest::env`] — credential
 /// broker output on a Cloud device) to an agent child. Call it after the
 /// driver's own env setup so the host's values win. Values are never logged.
@@ -458,6 +465,7 @@ pub fn apply_run_env(cmd: &mut process::Command, env: &std::collections::BTreeMa
         if [
             halterio_proto::SANDBOX_DENY_READ_ENV,
             halterio_proto::PROJECT_SETTINGS_OFF_ENV,
+            halterio_proto::prompt_suggestion::PROMPT_SUGGESTIONS_ENV,
         ]
         .contains(&key.as_str())
         {

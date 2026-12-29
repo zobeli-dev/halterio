@@ -653,6 +653,7 @@ impl FilesSurface {
             | ComposerInputEvent::OpenPaste(_)
             | ComposerInputEvent::Recall { .. }
             | ComposerInputEvent::CursorMoved
+            | ComposerInputEvent::SuggestionTaken
             | ComposerInputEvent::ViewportChanged => {}
         });
         let observe = cx.observe(&state, |this: &mut Self, _, cx| {
