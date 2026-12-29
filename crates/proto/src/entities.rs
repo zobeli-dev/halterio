@@ -392,6 +392,10 @@ pub(crate) fn chat_indicator_inner(
         {
             ChatIndicator::Errored
         }
+        // An open dialog waits on the person however long ago the turn ended.
+        _ if terminal_activity && live.is_some_and(|s| !s.open_dialogs.is_empty()) => {
+            ChatIndicator::AwaitingInput
+        }
         _ if terminal_unseen
             && terminal.is_some_and(|a| a.report.state == crate::ProgramState::Done) =>
         {
@@ -464,6 +468,12 @@ pub struct Session {
     /// has not opened; read it through `view::running_subagents`.
     #[serde(default)]
     pub running_subagents: u32,
+    /// Dialogs its agent asked the person with that nobody answered yet,
+    /// oldest first (docs/design/agent-dialogs.md). They outlive the turn, so
+    /// they never change `status`: the session is idle and can take a
+    /// message. Missing on older peers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open_dialogs: Vec<crate::dialogs::OpenDialog>,
 }
 
 impl Session {

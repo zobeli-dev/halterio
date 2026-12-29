@@ -126,6 +126,7 @@ fn session(name: &str) -> Session {
         started_at: working.then_some(now - TimeDelta::seconds(40)),
         updated_at: now,
         running_subagents: 0,
+        open_dialogs: Vec::new(),
     }
 }
 

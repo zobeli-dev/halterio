@@ -5311,8 +5311,7 @@ fn spawn_transcript_watch(
             let mut params = chat_watch_params(&chat_id, host.as_deref());
             params["openingTail"] = serde_json::json!(true);
             // The parts this build draws that older desktops can't decode.
-            params[halterio_doc::hive_proposal::KNOWN_PARTS_PARAM] =
-                serde_json::json!([halterio_doc::hive_proposal::KIND]);
+            halterio_doc::known_parts::ask_for_all(&mut params);
             let mut rx = match handle
                 .client()
                 .subscribe_checked(methods::WATCH_DOC_MESSAGES, params)
@@ -6193,6 +6192,7 @@ mod tests {
             last_turn_outcome: None,
             terminal_activity: None,
             running_subagents: 0,
+            open_dialogs: Vec::new(),
             chat_id: chat_id.into(),
             device_id: "dev".into(),
             status,
@@ -6463,6 +6463,7 @@ mod tests {
             last_turn_outcome: None,
             terminal_activity: None,
             running_subagents: 0,
+            open_dialogs: Vec::new(),
             chat_id: "chat".into(),
             device_id: "host".into(),
             status: SessionStatus::Working,
@@ -6497,6 +6498,7 @@ mod tests {
             last_turn_outcome: None,
             terminal_activity: None,
             running_subagents: 0,
+            open_dialogs: Vec::new(),
             chat_id: "chat".into(),
             device_id: "host".into(),
             status: SessionStatus::Working,

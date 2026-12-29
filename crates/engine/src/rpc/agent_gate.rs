@@ -11,6 +11,8 @@
 //! - A bug sees and proposes only its own outcome, asks another bug only in
 //!   its own name, and starts no crew once its week's turns are spent
 //!   (H20, H22; `rpc/hive_outcome.rs`).
+//! - An agent asks the person with a dialog only in its own chat, and never
+//!   answers one (`rpc/agent_dialogs.rs`).
 //! - A chat whose run is held to Read only or Can edit (`crate::agent_gate`)
 //!   stays held through Halterio's tools (AG-1 / LO-1): a chat it starts
 //!   gets at most its level, in its own folder, and runs held; it messages,
@@ -127,6 +129,17 @@ impl EngineRpc {
             }
             if let Some(map) = params.as_object_mut() {
                 map.insert("chatId".into(), serde_json::json!(origin));
+            }
+            return Ok(());
+        }
+        // It asks the person in the session it runs in, whatever the call
+        // names, held or not: asking changes nothing.
+        if super::agent_dialogs::is_agent_tool(method) {
+            let Some(origin) = &origin else {
+                return Err(RpcError::Failed(UNKNOWN_SESSION.into()));
+            };
+            if str_at(params, "/chatId").is_some_and(|chat| chat != origin) {
+                return Err(RpcError::Failed(super::agent_dialogs::OWN_CHAT.into()));
             }
             return Ok(());
         }

@@ -26,7 +26,7 @@ struct PublishImageParams {
 }
 
 /// The name a reader sees: the file's name, trimmed and bounded.
-fn display_name(name: &str) -> String {
+pub(super) fn display_name(name: &str) -> String {
     let name = name.trim();
     let name = name.rsplit(['/', '\\']).next().unwrap_or(name).trim();
     let name: String = name
@@ -43,7 +43,7 @@ fn display_name(name: &str) -> String {
 
 /// Decode and check an image: a PNG, JPEG, GIF or WebP no larger than a
 /// reader can show. Returns its bytes and pixel size. `Err` is for the agent.
-fn check_image(data: &str) -> Result<(Vec<u8>, (u32, u32)), RpcError> {
+pub(super) fn check_image(data: &str) -> Result<(Vec<u8>, (u32, u32)), RpcError> {
     if data.len() > SHOWN_IMAGE_MAX_BYTES.div_ceil(3) * 4 + 4 {
         return Err(too_large());
     }

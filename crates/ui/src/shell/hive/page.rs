@@ -52,6 +52,8 @@ struct Question {
     chat_id: String,
     /// The conversation's title, when it is one.
     thread: Option<String>,
+    /// The dialog it asks with, when that is all it waits on.
+    dialog: Option<halterio_proto::dialogs::OpenDialog>,
 }
 
 /// One bug as the page draws it.
@@ -93,21 +95,25 @@ impl Shell {
                 let asks = |chat: &halterio_proto::Chat| {
                     state.display_status_for(chat, now) == ChatIndicator::AwaitingInput
                 };
+                let ask = |chat: &halterio_proto::Chat, thread: Option<String>| Question {
+                    chat_id: chat.id.clone(),
+                    thread,
+                    dialog: state
+                        .session_for(&chat.id)
+                        .filter(|session| {
+                            session.status != halterio_proto::SessionStatus::AwaitingInput
+                        })
+                        .and_then(|session| session.open_dialogs.first().cloned()),
+                };
                 let own = state
                     .chats
                     .iter()
                     .filter(|chat| chat.id == row.chat_id && asks(chat))
-                    .map(|chat| Question {
-                        chat_id: chat.id.clone(),
-                        thread: None,
-                    });
+                    .map(|chat| ask(chat, None));
                 let threads = threads::bug_threads(state, &row.chat_id)
                     .into_iter()
                     .filter(|chat| asks(chat))
-                    .map(|chat| Question {
-                        chat_id: chat.id.clone(),
-                        thread: Some(threads::conversation_title(state, &chat.id)),
-                    });
+                    .map(|chat| ask(chat, Some(threads::conversation_title(state, &chat.id))));
                 Card {
                     questions: own.chain(threads).collect(),
                     needs: bug_needs(state, &row.chat_id, &crew, now),
@@ -305,20 +311,25 @@ impl Shell {
     ) -> AnyElement {
         let id = question.chat_id.clone();
         let hover = theme.glass_hover();
+        let dialog = question.dialog.as_ref().map(|dialog| dialog.id.clone());
+        let title = question.dialog.as_ref().map_or_else(
+            || "Answer its question".to_owned(),
+            |dialog| dialog.title.clone(),
+        );
         let open = {
-            let id = id.clone();
+            let (id, dialog) = (id.clone(), dialog.clone());
             outcome::small(widgets::ActionTone::Filled, "Answer…", theme)
                 .id(SharedString::from(format!("hive-page-answer-{id}")))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.open_chat(id.clone(), cx);
+                    this.open_question(&id, dialog.as_deref(), cx);
                 }))
                 .into_any_element()
         };
         frame
             .row(
                 format!("hive-page-question-{id}"),
-                "Answer its question".into(),
+                title.into(),
                 false,
                 question.thread.as_deref(),
                 None,
@@ -328,8 +339,18 @@ impl Shell {
             )
             .cursor_pointer()
             .hover(move |el| el.bg(hover))
-            .on_click(cx.listener(move |this, _, _, cx| this.open_chat(id.clone(), cx)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.open_question(&id, dialog.as_deref(), cx)
+            }))
             .into_any_element()
+    }
+
+    /// The session that asks, with its dialog when it asks with one.
+    fn open_question(&mut self, chat_id: &str, dialog: Option<&str>, cx: &mut Context<Self>) {
+        match dialog {
+            Some(dialog) => self.open_chat_dialog(chat_id.to_owned(), dialog.to_owned(), cx),
+            None => self.open_chat(chat_id.to_owned(), cx),
+        }
     }
 
     /// A crew session that waits or failed, which no line names.

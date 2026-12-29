@@ -69,6 +69,8 @@ mod design;
 mod html;
 // Images an agent shows in its chat (`show_image`).
 mod shown_images;
+// An agent asks the person in a dialog (docs/design/agent-dialogs.md).
+mod agent_dialogs;
 mod secret_requests;
 mod project_env;
 mod project_copy;
@@ -1053,6 +1055,7 @@ pub struct EngineRpc {
     connectors: Option<crate::connectors::Connectors>,
     parent_wake: Option<crate::parent_wake::ParentWake>,
     hive_outcomes: Option<crate::hive_outcome::HiveOutcomes>,
+    agent_dialogs: Option<crate::agent_dialogs::AgentDialogs>,
     /// This device's `ui-settings.json`, for the delegation limits (O7).
     ui_settings: Option<std::path::PathBuf>,
     previews: Option<halterio_preview::PreviewService>,
@@ -1158,6 +1161,7 @@ impl EngineRpc {
             connectors: None,
             parent_wake: None,
             hive_outcomes: None,
+            agent_dialogs: None,
             ui_settings: None,
             previews: None,
             change_requests,
@@ -1246,6 +1250,11 @@ impl EngineRpc {
 
     pub fn with_hive_outcomes(mut self, outcomes: crate::hive_outcome::HiveOutcomes) -> Self {
         self.hive_outcomes = Some(outcomes);
+        self
+    }
+
+    pub fn with_agent_dialogs(mut self, dialogs: crate::agent_dialogs::AgentDialogs) -> Self {
+        self.agent_dialogs = Some(dialogs);
         self
     }
 
@@ -3423,6 +3432,7 @@ pub(crate) fn forwardable(method: &str) -> bool {
             | methods::GOAL
             // Only the host writes the chat's messages.
             | methods::SET_CHAT_WAITING
+            | methods::RESOLVE_DIALOG
             | methods::TAKE_PROJECT_ACTION_SETUP
             | methods::WATCH_DOC_MESSAGES
             // The queue lives on the chat doc, and only its host may send from
@@ -4031,6 +4041,9 @@ impl RpcService for EngineRpc {
         }
         if shown_images::handles(method) {
             return self.shown_images(method, params).await;
+        }
+        if agent_dialogs::handles(method) {
+            return Box::pin(self.agent_dialogs(method, params)).await;
         }
         if pull_request_tool::handles(method) {
             return Box::pin(self.pull_request_tool(params)).await;
@@ -4688,9 +4701,9 @@ impl RpcService for EngineRpc {
                     .get("openingTail")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
-                // A watcher that didn't name `hiveProposal` gets empty text
-                // in its place: v0.8.0 desktops can't decode the kind.
-                let older_watcher = !halterio_doc::hive_proposal::watcher_knows(&params);
+                // Kinds this watcher didn't name go as text: v0.8.0 desktops
+                // can't decode them.
+                let unknown = halterio_doc::known_parts::unknown_to(&params);
                 let p: ChatParams = parse_params(params)?;
                 // An open transcript keeps its chat's checkout diff live (and
                 // discardable) even when the chat is archived; the guard lives
@@ -4709,8 +4722,8 @@ impl RpcService for EngineRpc {
                     stream
                         .map(move |mut frame| {
                             let _held = &interest;
-                            if older_watcher {
-                                halterio_doc::hive_proposal::fold_for_older_watcher(&mut frame);
+                            if !unknown.is_empty() {
+                                halterio_doc::known_parts::fold(&mut frame, &unknown);
                             }
                             frame
                         })

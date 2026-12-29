@@ -302,6 +302,7 @@ fn session(chat_id: &str, device_id: &str, status: SessionStatus) -> Session {
         last_turn_outcome: None,
         terminal_activity: None,
         running_subagents: 0,
+        open_dialogs: Vec::new(),
         chat_id: chat_id.into(),
         device_id: device_id.into(),
         status,

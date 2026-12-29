@@ -68,7 +68,7 @@ pub(super) fn row(group_id: &str, entry_id: &str, tools: &[ToolItem]) -> Option<
 /// Read an image in full from the first device that has it. SVG is markup an
 /// agent may have written: it comes back parsed and re-serialized (no
 /// scripts or external resources), as previews render it.
-async fn read_full_image(
+pub(crate) async fn read_full_image(
     engine: &crate::state::EngineHandle,
     executor: &gpui::BackgroundExecutor,
     local: Option<&str>,

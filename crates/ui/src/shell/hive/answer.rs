@@ -88,8 +88,9 @@ fn bug_indicator(state: &AppState, bug: &str) -> Option<ChatIndicator> {
 
 /// Whether the session that would hear the answer waits on the person's
 /// answer to its own question: an answer from the list would wait behind it.
+/// An open dialog holds nothing up (its turn is over), so it doesn't count.
 fn asking(state: &AppState, session: &str) -> bool {
-    bug_indicator(state, session) == Some(ChatIndicator::AwaitingInput)
+    state.indicator_for(session, Utc::now()) == halterio_proto::view::Indicator::AwaitingInput
 }
 
 /// How a line's buttons are drawn.

@@ -498,6 +498,14 @@ impl WorkspaceDoc {
         set_opt_ms(&row, "startedAt", session.started_at)?;
         row.insert("updatedAt", session.updated_at.timestamp_millis())?;
         row.insert("runningSubagents", i64::from(session.running_subagents))?;
+        if session.open_dialogs.is_empty() {
+            row.delete("openDialogs")?;
+        } else {
+            row.insert(
+                "openDialogs",
+                LoroValue::from(serde_json::to_value(&session.open_dialogs)?),
+            )?;
+        }
         match session.last_turn_outcome {
             Some(outcome) => row.insert(
                 "lastTurnOutcome",
@@ -815,6 +823,9 @@ pub(crate) struct RawSession {
     updated_at: i64,
     #[serde(default)]
     running_subagents: u32,
+    /// Lenient: a shape this build can't read must not lose the row.
+    #[serde(default)]
+    open_dialogs: serde_json::Value,
 }
 
 impl From<RawSession> for Session {
@@ -829,6 +840,7 @@ impl From<RawSession> for Session {
             last_turn_outcome: raw.last_turn_outcome,
             terminal_activity: raw.terminal_activity,
             running_subagents: raw.running_subagents,
+            open_dialogs: serde_json::from_value(raw.open_dialogs).unwrap_or_default(),
         }
     }
 }
@@ -942,6 +954,7 @@ mod tests {
             last_turn_outcome: None,
             terminal_activity: None,
             running_subagents: 0,
+            open_dialogs: Vec::new(),
         }
     }
 

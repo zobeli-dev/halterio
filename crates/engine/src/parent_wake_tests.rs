@@ -40,6 +40,7 @@ fn session(chat_id: &str, status: halterio_proto::SessionStatus, turn: Option<&s
         }),
         terminal_activity: None,
         running_subagents: 0,
+        open_dialogs: Vec::new(),
     }
 }
 

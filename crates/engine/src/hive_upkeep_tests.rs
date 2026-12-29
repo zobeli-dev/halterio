@@ -302,6 +302,7 @@ async fn it_waits_for_the_night_the_size_a_change_and_a_free_bug() {
         started_at: None,
         updated_at: Utc::now(),
         running_subagents: 0,
+        open_dialogs: Vec::new(),
     }]);
     assert_eq!(upkeep.tick().await, Outcome::Nothing);
     rig.sessions.send_replace(Vec::new());

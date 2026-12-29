@@ -286,6 +286,7 @@ fn catalog() -> Vec<ToolDef> {
     tools.extend(crate::design::catalog());
     tools.extend(crate::html::catalog());
     tools.extend(crate::images::catalog());
+    tools.extend(crate::dialogs::catalog());
     tools.extend(crate::simulators::catalog());
     tools.extend(crate::automations::catalog());
     tools.extend(crate::mesh::catalog());
@@ -691,6 +692,12 @@ fn summarize_chat(chat: &Chat, spaces: &[Space], sessions: &[Session]) -> Value 
     let (_, status_age) = status_of(session.as_ref());
     let now = chrono::Utc::now();
     let status = halterio_proto::view::display_status(chat, session.as_ref(), now);
+    // What its agent asks the person in dialogs, not answered yet.
+    let dialogs: Vec<&str> = session
+        .iter()
+        .flat_map(|s| &s.open_dialogs)
+        .map(|dialog| dialog.title.as_str())
+        .collect();
     json!({
         "id": chat.id,
         "title": chat.title,
@@ -712,6 +719,7 @@ fn summarize_chat(chat: &Chat, spaces: &[Space], sessions: &[Session]) -> Value 
         "statusStale": session.as_ref().is_some_and(|s| halterio_proto::view::session_stale(s, now)),
         "lastTurnOutcome": session.as_ref().and_then(|s| s.last_turn_outcome),
         "terminalActivity": session.as_ref().and_then(|s| s.terminal_activity.as_ref()),
+        "openDialogs": dialogs,
         "statusAgeSecs": status_age,
         "lastMessageAt": chat.last_message_at,
         "lastMessagePreview": chat.last_message_preview,
@@ -815,6 +823,7 @@ impl Tools {
             .filter(|tool| in_chat || !crate::run_pull_requests::handles(tool.name))
             .filter(|tool| in_chat || !crate::secrets::handles(tool.name))
             .filter(|tool| in_chat || !crate::images::handles(tool.name))
+            .filter(|tool| in_chat || !crate::dialogs::handles(tool.name))
             .filter(|tool| in_chat || !crate::waiting::handles(tool.name))
             .filter(|tool| (in_chat && crate::html::show_html_live()) || !crate::html::handles(tool.name))
             .filter(|tool| in_run || !crate::automations::run_only(tool.name))
@@ -946,6 +955,11 @@ impl Tools {
         }
         if crate::images::handles(name) {
             return crate::images::call(&self.halterio, args)
+                .await
+                .map_err(|e| format!("{e:#}"));
+        }
+        if crate::dialogs::handles(name) {
+            return Box::pin(crate::dialogs::call(&self.halterio, name, args))
                 .await
                 .map_err(|e| format!("{e:#}"));
         }
@@ -2813,6 +2827,7 @@ mod tests {
             last_turn_outcome: None,
             terminal_activity: None,
             running_subagents: 0,
+            open_dialogs: Vec::new(),
         };
         // No mid-turn capability is required for a live mailbox delivery.
         let sent = tools

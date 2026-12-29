@@ -75,6 +75,9 @@ fn method_allowed(method: &str) -> bool {
             | methods::START_WATCHER
             | methods::GOAL
             | methods::REQUEST_SECRET
+            // Ask the person, or stop asking; never answer.
+            | methods::OPEN_DIALOG
+            | methods::CLOSE_DIALOG
             | methods::PROPOSE_HIVE_BUG
             | methods::HIVE_OUTCOME
             | methods::ASK_HIVE_BUG
@@ -184,6 +187,7 @@ mod tests {
         for method in [
             methods::SAVE_AUTOMATION,
             methods::APPROVE_HIVE_OUTCOME,
+            methods::RESOLVE_DIALOG,
             methods::RESOLVE_AUTOMATION_CHANGE,
             methods::DELETE_AUTOMATION,
             methods::SET_AUTOMATION_ENABLED,

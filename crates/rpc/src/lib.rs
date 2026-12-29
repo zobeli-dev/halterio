@@ -224,6 +224,19 @@ pub mod methods {
     /// ended: true}` ends the one that is on → `{entryId, waiting}`. Appends
     /// a `waiting` part to the chat's doc; clients read it from there.
     pub const SET_CHAT_WAITING: &str = "SetChatWaiting";
+    /// An agent asks the person in a dialog (docs/design/agent-dialogs.md),
+    /// on its chat's host, from its own MCP server: `{chatId, dialog,
+    /// images?: [{name, data}]}` (base64), where each picture's `path` in
+    /// the dialog is an index into `images` → `{dialogId}`. Appends a
+    /// `dialog` part to the chat's doc and lists it on the session's row.
+    pub const OPEN_DIALOG: &str = "OpenDialog";
+    /// The agent takes back a dialog it opened, or all of them: `{chatId,
+    /// dialogId?}` → `{closed}`.
+    pub const CLOSE_DIALOG: &str = "CloseDialog";
+    /// The person answers or skips a dialog, on the chat's host: `{chatId,
+    /// dialogId, response | skip: true}`. The answer becomes their next
+    /// message. Refused once it ended, and from an agent.
+    pub const RESOLVE_DIALOG: &str = "ResolveDialog";
     /// A bug proposes another bug (docs/design/hive.md §7), on the bug's
     /// host, from its own MCP server: `{chatId, name, purpose?, species?,
     /// spaceIds?, githubRepos?}` → `{entryId}`. Appends a `hiveProposal`

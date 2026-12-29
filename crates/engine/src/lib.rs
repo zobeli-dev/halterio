@@ -87,6 +87,8 @@ pub mod run_journal;
 pub mod runner;
 pub(crate) mod run_trust;
 pub mod secret_requests;
+/// Dialogs agents ask the person with (docs/design/agent-dialogs.md).
+pub mod agent_dialogs;
 pub mod goals;
 pub mod hive;
 /// A bug's rules edited by hand in its Overview (`WriteHiveFile`).
@@ -280,6 +282,8 @@ pub struct EngineCore {
     /// What each bug tries to move, measured here (H20). Answers from the
     /// start; measures and sends work where automations run.
     pub hive_outcomes: hive_outcome::HiveOutcomes,
+    /// What agents ask the person in dialogs.
+    pub agent_dialogs: agent_dialogs::AgentDialogs,
     pub diff_sync: CheckoutDiffSync,
     pub spaces_sync: SpacesSync,
     pub uploads: Uploads,
@@ -461,6 +465,12 @@ impl EngineCore {
         terminals.set_shell_preferences(Arc::new(terminal_shell::TerminalShellPreferences::open(
             data_dir,
         )));
+        let agent_dialogs = agent_dialogs::AgentDialogs::open(
+            profile.store_root(),
+            workspace.clone(),
+            doc_host.clone(),
+        );
+        sessions.set_open_dialogs(agent_dialogs.watch());
         sessions.track_terminal_activity(terminals.clone(), workspace.clone());
         let project_actions = ProjectActionsStore::open(profile.store_root())?;
         doc_host.set_project_action_runtime(project_actions.clone(), terminals.clone());
@@ -787,6 +797,7 @@ impl EngineCore {
             hive_pause,
             hive_upkeep,
             hive_outcomes,
+            agent_dialogs,
             diff_sync,
             spaces_sync,
             uploads,
@@ -1176,6 +1187,7 @@ impl EngineCore {
         .with_connectors(self.connectors.clone())
         .with_parent_wake(self.parent_wake.clone())
         .with_hive_outcomes(self.hive_outcomes.clone())
+        .with_agent_dialogs(self.agent_dialogs.clone())
         .with_ui_settings(self.parent_wake.settings_path().to_path_buf());
         if let Some(links) = self.links() {
             rpc = rpc.with_links(links);

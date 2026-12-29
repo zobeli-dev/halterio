@@ -5817,6 +5817,11 @@ pub enum ComposerEvent {
     },
     /// `/design-canvas` was sent: show the chat's Design surface.
     DesignRequested,
+    /// The "Needs you" line of an open dialog: show it
+    /// (`agent_dialog/line.rs`).
+    OpenDialog {
+        asked: crate::agent_dialog::AskedDialog,
+    },
     /// The sandbox line was clicked: show the session's Sandbox surface, at
     /// `run_id` when one is named (`cloud_sandbox/line.rs`).
     OpenSandbox { run_id: Option<String> },
@@ -12409,6 +12414,10 @@ impl Render for Composer {
         let container = container.when_some(self.render_waiting_line(window, cx), |el, line| {
             el.child(motion::fade_quick("composer-waiting-line", div().child(line)))
         });
+        // The dialog it asks with (docs/design/agent-dialogs.md).
+        let container = container.when_some(self.render_dialog_line(cx), |el, line| {
+            el.child(motion::fade_quick("composer-dialog-line", div().child(line)))
+        });
         // The session's Cloud sandbox (docs/design/cloud-sandboxes.md), under
         // the wait it may be part of.
         let container = container.when_some(self.render_sandbox_line(window, cx), |el, line| {
@@ -14611,6 +14620,7 @@ mod tests {
                 last_turn_outcome: None,
                 terminal_activity: None,
                 running_subagents: 0,
+                open_dialogs: Vec::new(),
             }];
             state.selected_chat = Some("c".into());
             state.watch_clock_transitions(cx);

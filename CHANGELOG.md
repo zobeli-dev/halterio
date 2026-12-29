@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Agents can ask with a dialog.** When a question is easier to answer by looking, your agent puts together a dialog: what you need to know, pictures of the options, choices, fields, or something to approve. It never pops up: the session says it needs you, and you open it when you like. Close it and what you filled in stays, and your answer is the agent’s next message. On the desktop for now.
+
 - **New bug starts from the job.** Say what the bug should take care of, or pick one of nine templates: each shows its rules and an example of what it would tell you before you create anything. “Save as template…” keeps one of your own bugs as a template on all your devices, without the rules you untick. A bug made from a template offers its first jobs as buttons, and its face can wear any of nine colors.
 
 - **Outcomes: a number your bug works on.** A bug can propose one number and the command that measures it, such as flaky failures a week. Nothing runs until you approve that exact command; after that the computer the bug lives on measures it, not the bug. Set a target and how many turns a week it may use, and it works toward it a step a day. When the week’s turns are used it stops and asks you. Your own messages always go through.

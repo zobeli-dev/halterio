@@ -266,6 +266,12 @@ pub const RULES: &[(&str, Rule)] = &[
     // The agent's MCP server sets a wait over IPC; a controller's Dismiss
     // ends it on the chat's host, like the goal's buttons.
     (methods::SET_CHAT_WAITING, Remote(Drive)),
+    // An agent's MCP server asks in a dialog, or takes it back, over IPC.
+    // The person's answer is their next message, so it needs what sending
+    // one does.
+    (methods::OPEN_DIALOG, LocalOnly),
+    (methods::CLOSE_DIALOG, LocalOnly),
+    (methods::RESOLVE_DIALOG, Remote(Drive)),
     // A bug's own MCP server proposes another bug, over IPC: a card in its
     // transcript, never a bug.
     (methods::PROPOSE_HIVE_BUG, LocalOnly),
@@ -1072,6 +1078,7 @@ mod tests {
             methods::DESIGN_OPEN,
             methods::PUBLISH_VISUAL,
             methods::PUBLISH_IMAGE,
+            methods::OPEN_DIALOG,
             methods::PUBLISH_HTML,
             methods::PREVIEW_HTML,
             methods::REQUEST_SECRET,
@@ -1112,6 +1119,7 @@ mod tests {
             (methods::LIST_MODELS, Observe),
             (methods::QUEUE_COMMAND, Drive),
             (methods::UPLOAD_COMMIT, Drive),
+            (methods::RESOLVE_DIALOG, Drive),
             (methods::GET_CHECKOUT_DIFF, Review),
             (methods::LIST_GIT_HISTORY, Review),
             (methods::READ_WORKSPACE_FILE, Workspace),

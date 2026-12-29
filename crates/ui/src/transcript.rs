@@ -55,6 +55,8 @@ use crate::syntax_cache::{DocumentHighlightKey, SyntaxHighlightCache};
 use crate::theme::Theme;
 use halterio_syntax::LanguageId as Lang;
 
+/// A dialog the agent asks with: a card that opens it.
+pub(crate) mod agent_dialog;
 /// Find in chat (Q7): the bar, the doc-model index and the match washes.
 pub mod find;
 /// A bug's proposal of another bug: a card that opens the New bug dialog.
@@ -68,7 +70,7 @@ mod sandbox_card;
 // DAN-113: the agent's terminal calls.
 mod program_card;
 /// Images the agent opened, kept in view under their tool group.
-mod viewed_images;
+pub(crate) mod viewed_images;
 #[cfg(feature = "composer-polish-fixture")]
 pub use selection_actions::FIXTURE_COMMENT;
 #[cfg(feature = "composer-polish-fixture")]
@@ -1161,6 +1163,8 @@ pub enum RowKind {
     HandoffCard(Arc<crate::handoff_card::HandoffCard>),
     /// A bug's proposal of another bug, drawn by [`hive_proposal`].
     HiveProposal(Arc<hive_proposal::ProposalCard>),
+    /// A dialog the agent asks with, drawn by [`agent_dialog`].
+    AgentDialog(Arc<agent_dialog::DialogCard>),
     /// Thumbnails of the images the agent opened in the tool group above,
     /// shown while that group is collapsed ([`viewed_images`]).
     ViewedImages { paths: Arc<[SharedString]> },
@@ -1664,8 +1668,28 @@ pub fn rows_for_entry(
                 }
                 match other {
                     // What the agent waits on shows under the conversation
-                    // (`waiting_line.rs`), not as a row.
-                    MessagePart::Waiting { .. } => {}
+                    // (`waiting_line.rs`), not as a row. How a dialog ended
+                    // shows on its card.
+                    MessagePart::Waiting { .. } | MessagePart::DialogDone { .. } => {}
+                    MessagePart::Dialog {
+                        id: part_id,
+                        dialog,
+                    } => {
+                        let card = agent_dialog::DialogCard {
+                            id: part_id.clone().into(),
+                            dialog: Arc::new(dialog.as_ref().clone()),
+                        };
+                        rows.push(Row {
+                            id: format!("{}#{}", entry.id, part_id).into(),
+                            version: fnv1a(format!("{card:?}").as_bytes()),
+                            turn_start: false,
+                            kind: RowKind::AgentDialog(Arc::new(card)),
+                            entry_id: entry_id.clone(),
+                            timestamp: None,
+                            copy_text: None,
+                            compact_fold: None,
+                        });
+                    }
                     MessagePart::Text { id: part_id, text } => {
                         if text.trim().is_empty() {
                             continue;
@@ -2047,6 +2071,7 @@ pub fn rows_for_entry(
                 | RowKind::ResultCard(_)
                 | RowKind::HandoffCard(_)
                 | RowKind::HiveProposal(_)
+                | RowKind::AgentDialog(_)
         )
     {
         last.timestamp = Some(entry.created_at);
@@ -3753,6 +3778,10 @@ pub enum TranscriptEvent {
     /// filled in from the proposal. Nothing is made until its Create.
     ReviewProposedBug {
         proposal: halterio_doc::hive_proposal::Proposal,
+    },
+    /// A dialog card's "Answer" or "View".
+    OpenDialog {
+        asked: crate::agent_dialog::AskedDialog,
     },
     /// A new bug's starter (`shell/hive/starters.rs`): send it as the
     /// person's message.
@@ -8044,6 +8073,7 @@ impl Transcript {
                 )
             }
             RowKind::HiveProposal(card) => self.render_hive_proposal(card, &theme, cx),
+            RowKind::AgentDialog(card) => self.render_agent_dialog(card, &theme, cx),
         };
         // Diagram fences this row just requested start rendering after layout.
         self.ensure_diagram_worker(cx);
@@ -14766,6 +14796,7 @@ mod tests {
                             last_turn_outcome: None,
                             terminal_activity: None,
                             running_subagents: 0,
+                            open_dialogs: Vec::new(),
                             chat_id: "chat".into(),
                             device_id: "test".into(),
                             status: halterio_proto::SessionStatus::Working,

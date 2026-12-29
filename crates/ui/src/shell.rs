@@ -67,6 +67,7 @@ use crate::theme::Theme;
 use crate::transcript::{self, Transcript, TranscriptEvent};
 
 mod actions_ui;
+mod agent_dialog;
 mod annotation;
 mod canvas_panels;
 mod chat_dropzone;
@@ -118,6 +119,8 @@ mod panel_layout;
 use panel_layout::{AuxiliaryPanel, FitInputs, HorizontalPanelFit, panel_content_tween};
 #[cfg(test)]
 mod cloud_screen_pane_tests;
+#[cfg(test)]
+mod agent_dialog_tests;
 #[cfg(test)]
 mod panel_interaction_tests;
 #[cfg(test)]
@@ -279,7 +282,7 @@ pub(crate) fn restore_mounted_focus(
 /// Tab groups order their descendants but do not trap focus. The trailing
 /// non-tab-stop handle gives reverse traversal a stable end boundary even
 /// when a page adds or removes controls.
-fn move_settings_focus(
+pub(crate) fn move_settings_focus(
     start: &FocusHandle,
     end: &FocusHandle,
     reverse: bool,
@@ -2474,6 +2477,8 @@ pub struct Shell {
     working_shelf: sidebar_working::WorkingShelf,
     /// The Hive: its section, menus and dialog (`shell/hive.rs`).
     hive: hive::HiveState,
+    /// The open agent dialog (`shell/agent_dialog.rs`).
+    agent_dialog: agent_dialog::DialogHost,
     /// Settles and snoozes that ⌘Z or their toast can still undo.
     undo_stack: sidebar_undo::UndoStack,
     /// Sessions whose new title hasn't come back yet.
@@ -3068,6 +3073,9 @@ impl Shell {
                     this.on_question_fork_event(event, cx)
                 }
                 ComposerEvent::HandedToBug { .. } => this.on_handed_to_bug(event, cx),
+                ComposerEvent::OpenDialog { asked } => {
+                    this.open_agent_dialog(this.state.clone(), asked.clone(), cx)
+                }
             }
         });
         // Spawn chips open their subagent's transcript as a right-pane tab.
@@ -3235,6 +3243,7 @@ impl Shell {
             working_open: false,
             working_shelf: Default::default(),
             hive: Default::default(),
+            agent_dialog: Default::default(),
             undo_stack: Default::default(),
             regenerating_titles: Default::default(),
             session_export: Default::default(),
@@ -5208,6 +5217,10 @@ impl Shell {
             } => self.quote_to_bug(chat_id.as_deref(), text, bug_id, cx),
             TranscriptEvent::ReviewProposedBug { proposal } => {
                 self.open_proposed_bug(proposal, cx)
+            }
+            TranscriptEvent::OpenDialog { asked } => {
+                let state = transcript.read(cx).app_state().clone();
+                self.open_agent_dialog(state, asked.clone(), cx)
             }
             TranscriptEvent::SendStarter { chat_id, text } => {
                 self.send_bug_starter(chat_id, text, cx)
@@ -7528,6 +7541,7 @@ impl Shell {
             || self.section_dialog.is_some()
             || self.section_menu.is_some()
             || self.hive.overlay_open()
+            || self.agent_dialog.is_open()
             || self.add_space.is_some()
             || self.composer.read(cx).pickers().read(cx).is_open()
             || self.open_side_chat_pickers(cx).is_some()
@@ -12182,6 +12196,9 @@ impl Shell {
             self.close_import_sessions(cx);
             return true;
         }
+        if self.dismiss_agent_dialog(cx) {
+            return true;
+        }
         if self.close_hive_overlay(cx) {
             return true;
         }
@@ -12535,6 +12552,7 @@ impl Shell {
         overlays.extend(self.render_session_export_overlay(viewport, window, cx));
         overlays.extend(self.render_section_overlays(viewport, window, cx));
         overlays.extend(self.render_hive_overlays(viewport, window, cx));
+        overlays.extend(self.render_agent_dialog(cx));
         if let Some(overlay) =
             self.with_sidebar_model(|this| this.render_command_palette(viewport, window, cx))
         {
@@ -16422,6 +16440,7 @@ mod tests {
             last_turn_outcome: None,
             terminal_activity: None,
             running_subagents: 0,
+            open_dialogs: Vec::new(),
         }
     }
 
