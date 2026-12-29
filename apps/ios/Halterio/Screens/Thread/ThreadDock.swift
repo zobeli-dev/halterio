@@ -214,22 +214,24 @@ struct ThreadComposer: View {
     /// Why a file wasn't attached, or why the send failed.
     @State private var problem: String?
     @State private var sending = false
+    @State private var dictation = DictationStage()
 
     private var attachments: [ComposerAttachment] { workspace.draftAttachments[thread.id] ?? [] }
 
     var body: some View {
         let running = thread.indicator == .working
-        let hasText = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        VStack(alignment: .leading, spacing: 12) {
-            AttachmentStrip(key: thread.id, problem: $problem)
-            TextField(running ? "Steer, or queue a follow-up…" : thread.model.harness.replyPlaceholder, text: $draft, axis: .vertical)
-                .font(.ui(16))
-                .foregroundStyle(Palette.text)
-                .lineLimit(1 ... 6)
-                .focused($focused)
-            DictationNotice(composer: thread.id)
-            HStack(spacing: 6) {
-                AddMenu(key: thread.id, problem: $problem) {
+        VStack(alignment: .leading, spacing: 0) {
+            DictationFold(stage: dictation) {
+                AttachmentStrip(key: thread.id, problem: $problem)
+                TextField(running ? "Steer, or queue a follow-up…" : thread.model.harness.replyPlaceholder, text: $draft, axis: .vertical)
+                    .font(.ui(16))
+                    .foregroundStyle(Palette.text)
+                    .lineLimit(1 ... 6)
+                    .focused($focused)
+                DictationNotice(composer: thread.id)
+            }
+            DictationRow(stage: dictation, spacing: 6) {
+                AddMenu(key: thread.id, problem: $problem, cancel: dictation.cancel) {
                     draft = SlashCommands.start(draft)
                     focused = true
                 }
@@ -237,12 +239,14 @@ struct ThreadComposer: View {
                     get: { thread.model },
                     set: { workspace.setModel($0, for: thread.id) }
                 ), hostID: thread.hostID)
+                .hiddenWhileDictating(dictation)
                 .layoutPriority(-1)
                 AccessMenu(access: Binding(
                     get: { thread.access },
                     set: { workspace.setAccess($0, for: thread.id) }
                 ), enforcesSandbox: workspace.catalog(host: thread.hostID)?.agent(thread.model.wireHarness)?.enforcesSandbox ?? false,
                 compact: true)
+                .hiddenWhileDictating(dictation)
                 Spacer()
                 if running {
                     Button {
@@ -255,21 +259,32 @@ struct ThreadComposer: View {
                             .hitArea(width: 34)
                     }
                     .buttonStyle(.plain)
+                    .hiddenWhileDictating(dictation)
                     // "Stop agent": the sandbox's line above has its own Stop run.
                     .accessibilityLabel("Stop agent")
                 }
-                DictationButton(composer: thread.id, draft: $draft)
+                DictationButton(stage: dictation)
                 SendButton(
-                    enabled: !sending && (hasText || !attachments.isEmpty),
-                    action: { send(steer: false) },
-                    steer: running && attachments.isEmpty ? { send(steer: true) } : nil
+                    enabled: canSend(draft),
+                    action: { send(draft, steer: false) },
+                    steer: running && attachments.isEmpty ? { send(draft, steer: true) } : nil
                 )
+                .hiddenWhileDictating(dictation)
             }
         }
         .padding(.leading, 16)
         .padding(.trailing, 12)
         .padding(.vertical, 12)
         .matteGlass(.flat, cornerRadius: Metrics.composerRadius)
+        .dictates(
+            dictation, key: thread.id, draft: $draft,
+            steers: running && attachments.isEmpty, takesAnother: attachments.isEmpty
+        ) { text, delivery in
+            guard canSend(text) else { return false }
+            // Files need a new request: no steering while they're attached.
+            send(text, steer: delivery == .steer && attachments.isEmpty)
+            return true
+        }
         .sensoryFeedback(.success, trigger: sent)
         .loadsSlashCommands(draft: draft, hostID: thread.hostID, harness: thread.model.wireHarness, threadID: thread.id, spaceID: nil)
         .onAppear {
@@ -281,16 +296,23 @@ struct ThreadComposer: View {
         }
     }
 
-    private func send(steer: Bool) {
-        let text = draft
+    private func canSend(_ text: String) -> Bool {
+        !sending && (!Dictation.isBlank(text) || !attachments.isEmpty)
+    }
+
+    /// `text`: the draft, or a dictated message with the draft in it.
+    private func send(_ text: String, steer: Bool) {
         let files = attachments
+        app.voice.releaseHold(.sent)
         guard !files.isEmpty else {
-            draft = ""
+            // A dictated message goes out beside whatever the draft holds by now.
+            if draft == text { draft = "" }
             sent += 1
             workspace.send(text, to: thread.id, steer: steer)
             return
         }
         // Files go up first; a failure keeps the draft and the files.
+        draft = text
         sending = true
         problem = nil
         Task {

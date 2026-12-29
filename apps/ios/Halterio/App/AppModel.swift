@@ -122,6 +122,12 @@ final class AppModel {
         self.lock = lock
         lock.wallpaper = wallpaper
         lock.onUnlock = { [weak self] in self?.releaseHeld() }
+        // A dictation whose session was left lands in that session's draft.
+        voice.editDraft = { [weak self] key, edit in
+            guard let self else { return }
+            let text = edit(drafts[key] ?? "")
+            drafts[key] = text.isEmpty ? nil : text
+        }
     }
 
     func path(_ tab: Tab) -> Binding<[Route]> {

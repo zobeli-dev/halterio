@@ -20,6 +20,7 @@ struct NewThreadScreen: View {
     @State private var model = ModelChoice(harness: .claudeCode, model: "Opus 5.5", reasoning: "high")
     @State private var access = AccessMode.acceptEdits
     @State private var prompt = ""
+    @State private var dictation = DictationStage()
     /// Why a file wasn't attached.
     @State private var problem: String?
     @State private var composerFrame: CGRect?
@@ -36,9 +37,9 @@ struct NewThreadScreen: View {
     /// nil with `projectID` nil: a project-less session (runs in `~`).
     private var project: Project? { host?.projects.first { $0.id == projectID } }
 
-    private var canSend: Bool {
+    private func canSend(_ text: String) -> Bool {
         host?.link.isOnline == true && (projectID == nil || project != nil || githubRepo != nil)
-            && (!prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
+            && (!Dictation.isBlank(text) || !attachments.isEmpty)
             && (runOn != .cloud || cloudComputer != nil)
     }
 
@@ -201,17 +202,18 @@ struct NewThreadScreen: View {
             )
             .padding(.bottom, 6)
 
-            VStack(alignment: .leading, spacing: 12) {
-                AttachmentStrip(key: Workspace.newSessionDraft, problem: $problem)
-                TextField("Describe a task for your agent…", text: $prompt, axis: .vertical)
-                    .font(.ui(16))
-                    .foregroundStyle(Palette.text)
-                    .lineLimit(3 ... 8)
-                    .focused($focused)
-
-                DictationNotice(composer: Dictation.newSession)
-                HStack(spacing: 8) {
-                    AddMenu(key: Workspace.newSessionDraft, problem: $problem) {
+            VStack(alignment: .leading, spacing: 0) {
+                DictationFold(stage: dictation) {
+                    AttachmentStrip(key: Workspace.newSessionDraft, problem: $problem)
+                    TextField("Describe a task for your agent…", text: $prompt, axis: .vertical)
+                        .font(.ui(16))
+                        .foregroundStyle(Palette.text)
+                        .lineLimit(3 ... 8)
+                        .focused($focused)
+                    DictationNotice(composer: Dictation.newSession)
+                }
+                DictationRow(stage: dictation, spacing: 8) {
+                    AddMenu(key: Workspace.newSessionDraft, problem: $problem, cancel: dictation.cancel) {
                         prompt = SlashCommands.start(prompt)
                         focused = true
                     }
@@ -219,11 +221,14 @@ struct NewThreadScreen: View {
                         Label("\(host.name) is offline", systemImage: "wifi.slash")
                             .font(.ui(12.5, .medium))
                             .foregroundStyle(Palette.muted)
+                            .hiddenWhileDictating(dictation)
                     }
                     Spacer()
                     ModelButton(choice: $model, hostID: hostID, prominent: true)
-                    DictationButton(composer: Dictation.newSession, draft: $prompt)
-                    SendButton(enabled: canSend, action: send)
+                        .hiddenWhileDictating(dictation)
+                    DictationButton(stage: dictation)
+                    SendButton(enabled: canSend(prompt), action: send)
+                        .hiddenWhileDictating(dictation)
                 }
             }
             .padding(.leading, 16)
@@ -231,6 +236,14 @@ struct NewThreadScreen: View {
             .padding(.top, 14)
             .padding(.bottom, 8)
             .matteGlass(.overArt, cornerRadius: Metrics.composerRadius)
+            // One message starts the session, so a second recording never
+            // overlaps the first.
+            .dictates(dictation, key: Dictation.newSession, draft: $prompt, takesAnother: false) { text, _ in
+                guard canSend(text) else { return false }
+                prompt = text
+                send()
+                return true
+            }
             .loadsSlashCommands(draft: prompt, hostID: hostID, harness: model.wireHarness, threadID: nil, spaceID: project?.id)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { composerFrame = $0 }
 
@@ -374,7 +387,8 @@ struct NewThreadScreen: View {
     }
 
     private func send() {
-        guard canSend, let host else { return }
+        guard canSend(prompt), let host else { return }
+        app.voice.releaseHold(.sent)
         let files = attachments
         workspace.draftAttachments[Workspace.newSessionDraft] = nil
         if let githubRepo {
