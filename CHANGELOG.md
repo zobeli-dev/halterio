@@ -30,6 +30,8 @@
 
 - **Delete your account in one place.** halterio.com/delete-account shows what goes and what stays before anything happens, and lets you decide for each of your Cloud machines. Sessions on your computers stay where they are. You get there from Settings → Remote access on the desktop, Settings → Account in the web app, and the account page on the phones.
 
+- **The first start on a Mac can still take a moment.** When Halterio isn’t running in the background yet, opening it waits for your shell’s start files, such as `.zshrc`. If those are slow, that adds a second or more, the same as in 0.13.0. While Halterio runs in the background, it opens in about a third of a second.
+
 ## 0.13.0
 
 - **Halterio is free.** There are no plans, no hours to buy and nothing to pay Halterio for: the app, the web app, the phone apps, sync and remote control are free, and so is Cloud on Halterio’s side. The Billing page is gone from Settings, and so are the plans from the website, the web app and the phones. Your agents still use your own Claude or ChatGPT plan or your own API key.
