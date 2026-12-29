@@ -183,7 +183,16 @@ impl Live {
         println!("{}", render_tree(&snapshot.nodes, snapshot.omitted));
         if let Ok(pixels) = &snapshot.pixels {
             let png = super::super::pixels::encode_png(pixels).unwrap();
-            std::fs::write(std::env::temp_dir().join("halterio-live.png"), png).unwrap();
+            let name = std::thread::current()
+                .name()
+                .and_then(|name| name.rsplit("::").next().map(str::to_owned))
+                .unwrap_or_default();
+            println!("blank image: {}", windows_capture::blank(pixels));
+            std::fs::write(
+                std::env::temp_dir().join(format!("halterio-{name}.png")),
+                png,
+            )
+            .unwrap();
         }
         snapshot
     }
@@ -255,6 +264,10 @@ impl Live {
                 return;
             }
             let front = GetForegroundWindow();
+            // On a desktop of its own there is no window of the user's.
+            if front.is_null() {
+                return;
+            }
             assert_ne!(front, self.window, "the window came to the front");
             let mut above = GetWindow(self.window, GW_HWNDPREV);
             while !above.is_null() && above != front {
@@ -520,10 +533,24 @@ fn the_user_keeps_the_front() {
 #[ignore = "opens a window on the desktop"]
 fn a_lifted_window_is_not_seen() {
     use windows_sys::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
+    let cover = Live::script(WPF, "Halterio live WPF");
     let live = Live::script(FORMS, "Halterio live Forms");
-    live.send_to_bottom();
     let _dpi = DpiScope::enter();
     let rect = window_rect(live.window).unwrap();
+    // SAFETY: a plain window call.
+    unsafe {
+        SetWindowPos(
+            cover.window,
+            null_mut(),
+            rect.left - 20,
+            rect.top - 20,
+            rect.right - rect.left + 40,
+            rect.bottom - rect.top + 40,
+            SWP_NOACTIVATE,
+        )
+    };
+    live.send_to_bottom();
+    std::thread::sleep(Duration::from_millis(300));
     let points: Vec<POINT> = (0..256)
         .map(|i| POINT {
             x: rect.left + (rect.right - rect.left) * (2 * (i % 16) + 1) / 32,

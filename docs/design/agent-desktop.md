@@ -50,6 +50,9 @@ agent ── halterio mcp `desktop` ── IPC ComputerUseDesktop ── compute
   builds for every target and runs alone in a Linux container.
 - `crates/engine/src/computer_use/desktop_tool.rs` applies the rules.
 - `crates/mcp/src/computer_desktop.rs` is the tool.
+
+While the user's Hidden desktop switch is on (Windows), `launch` is refused and names
+`get_app_state`: the CLI only sees the user's desktop and would open the app there.
 - `crates/engine/src/computer_use/desktop_preview.rs` keeps the side pane's picture.
 - `dist/agent-desktop/pin.txt` holds the version and each archive's checksum.
   `scripts/fetch-agent-desktop.sh` (and `Get-AgentDesktop` in `scripts/package-windows.ps1`)

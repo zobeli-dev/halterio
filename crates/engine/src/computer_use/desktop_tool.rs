@@ -442,6 +442,17 @@ impl ComputerUse {
                     pid: 0,
                 };
                 refuse(&named)?;
+                if self
+                    .hidden_desktop
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    // This tool only knows the user's desktop.
+                    return Err(ComputerUseError::Invalid(format!(
+                        "The user wants the apps you open on your hidden desktop, and `launch` \
+                         would open {query} in front of them. Open it with get_app_state, and \
+                         use the app tools for it. Nothing was started."
+                    )));
+                }
                 Some(named)
             }
             Target::App(query) => Some(self.resolve(sidecar, query)?),

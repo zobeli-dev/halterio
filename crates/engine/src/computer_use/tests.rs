@@ -725,6 +725,9 @@ mod app_mode {
         foreground: AtomicBool,
         /// Whether its windows take pointer input in the background.
         takes_pointer: AtomicBool,
+        hidden: Mutex<bool>,
+        /// Windows refuses to make a desktop.
+        no_desktop: AtomicBool,
     }
 
     fn nodes() -> Vec<Node> {
@@ -756,6 +759,7 @@ mod app_mode {
                     app: open_ref(name),
                     windows: 1,
                     active: false,
+                    hidden: false,
                 })
                 .collect())
         }
@@ -806,6 +810,20 @@ mod app_mode {
                 how: line,
                 expand_menu: None,
             })
+        }
+
+        fn has_hidden_desktop(&self) -> bool {
+            true
+        }
+
+        fn set_hidden_desktop(&self, on: bool) -> anyhow::Result<()> {
+            anyhow::ensure!(!self.no_desktop.load(Ordering::SeqCst), "no more desktops");
+            *self.hidden.lock().unwrap() = on;
+            Ok(())
+        }
+
+        fn on_hidden_desktop(&self, _: &AppRef) -> Option<bool> {
+            self.hidden.lock().unwrap().then_some(true)
         }
 
         fn pointer(
@@ -1007,6 +1025,61 @@ mod app_mode {
             "action": "scroll", "element_index": 0, "direction": "down",
         }));
         assert!(wheel.starts_with("pointer Scroll"), "{wheel}");
+    }
+
+    #[test]
+    fn the_hidden_desktop_is_there_while_both_switches_are_on() {
+        let (apps, cu) = rig();
+        let there = || *apps.hidden.lock().unwrap();
+        assert_eq!(cu.view().hidden_desktop, Some(false), "off until asked for");
+        assert!(!there());
+        cu.set_hidden_desktop(true).unwrap();
+        assert!(there());
+        // Computer Use off takes it away, and on brings it back.
+        cu.set_enabled(false).unwrap();
+        assert!(!there());
+        assert_eq!(cu.view().hidden_desktop, Some(true), "the choice stays");
+        cu.set_enabled(true).unwrap();
+        assert!(there());
+        cu.set_hidden_desktop(false).unwrap();
+        assert!(!there());
+        // Chosen while Computer Use is off, it waits for it.
+        cu.set_enabled(false).unwrap();
+        cu.set_hidden_desktop(true).unwrap();
+        assert!(!there());
+        cu.set_enabled(true).unwrap();
+        assert!(there());
+    }
+
+    #[test]
+    fn a_hidden_desktop_windows_refuses_is_shown_as_off() {
+        let (apps, cu) = rig();
+        apps.no_desktop.store(true, Ordering::SeqCst);
+        assert!(cu.set_hidden_desktop(true).is_err());
+        assert_eq!(cu.view().hidden_desktop, Some(false));
+        cu.set_enabled(false).unwrap();
+        cu.set_hidden_desktop(true).unwrap();
+        cu.set_enabled(true).unwrap();
+        assert!(cu.enabled(), "the rest works on");
+        assert_eq!(cu.view().hidden_desktop, Some(false));
+    }
+
+    #[test]
+    fn agents_read_where_an_app_is_and_are_not_sent_to_the_users_pointer() {
+        let (apps, cu) = rig();
+        let click = || act(serde_json::json!({"action": "click", "element_index": 1}));
+        let note = cu.app_state("chat", "Notes").unwrap().note;
+        assert!(note.starts_with("Notes in the background."), "{note}");
+        cu.set_hidden_desktop(true).unwrap();
+        let note = cu.app_state("chat", "Notes").unwrap().note;
+        assert!(note.starts_with("Notes on your hidden desktop"), "{note}");
+        assert!(cu.list_apps("chat").unwrap().contains("hidden desktop"));
+        let quiet = cu.app_act("chat", "Notes", click()).unwrap().note;
+        assert!(!quiet.contains("computer_action"), "{quiet}");
+        apps.foreground.store(true, Ordering::SeqCst);
+        let error = cu.app_act("chat", "Notes", click()).unwrap_err();
+        assert!(matches!(error, ComputerUseError::NotWhileHidden(_)));
+        assert!(!error.to_string().contains("computer_action"), "{error}");
     }
 
     #[test]

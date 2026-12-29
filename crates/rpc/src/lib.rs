@@ -551,6 +551,10 @@ pub mod methods {
     /// clipboard marked as a password. Needs `SET_COMPUTER_USE_PERSONAL_DATA`
     /// on, and goes off with it. For the user's own UI, never for agents.
     pub const SET_COMPUTER_USE_CLIPBOARD_SECRETS: &str = "SetComputerUseClipboardSecrets";
+    /// `{enabled}` → `ComputerUseView` without the frame. Agents open apps on
+    /// a desktop of their own, out of sight (Windows, experimental); off
+    /// closes what is open there. For the user's own UI, never for agents.
+    pub const SET_COMPUTER_USE_HIDDEN_DESKTOP: &str = "SetComputerUseHiddenDesktop";
     /// Stream: the current `ComputerUseView` (latest frame included), then every change.
     pub const WATCH_COMPUTER_USE: &str = "WatchComputerUse";
     /// `{caller?}` → observation (frame, base64 PNG image, note).

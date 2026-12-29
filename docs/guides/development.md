@@ -52,6 +52,8 @@ Computer Use app mode on Windows has live tests that drive windows of their own 
 window in the test process, a Windows Forms window in a PowerShell process, and
 Calculator when it is not already open) and check that none comes to the front:
 `cargo test -p halterio-engine --lib computer_use::windows -- --include-ignored --nocapture`.
+Those windows open on your desktop. The `computer_use::windows_hidden` tests use Chrome, Edge,
+VS Code and the character map on a hidden one, with throwaway profiles.
 
 The `desktop` tool needs the agent-desktop CLI. `scripts/run-macos-dev.sh` installs it in
 the dev bundle. Anywhere else, fetch it and point the engine at it:

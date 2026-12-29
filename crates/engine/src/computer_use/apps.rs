@@ -19,6 +19,7 @@
 use std::any::Any;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use base64::Engine as _;
 use serde::Deserialize;
@@ -68,6 +69,8 @@ pub struct AppSummary {
     pub windows: usize,
     /// The app the user is in.
     pub active: bool,
+    /// Its windows are on the agent's hidden desktop.
+    pub hidden: bool,
 }
 
 /// One look at an app.
@@ -182,6 +185,19 @@ pub trait AppDesktop: Send + Sync + 'static {
         _snapshot: &Snapshot,
         _input: &Pointer<'_>,
     ) -> Option<anyhow::Result<Performed>> {
+        None
+    }
+    /// Whether agents can have a desktop of their own here, out of sight.
+    fn has_hidden_desktop(&self) -> bool {
+        false
+    }
+    /// Open apps there from now on. Off closes what is open there, which may
+    /// take a few seconds.
+    fn set_hidden_desktop(&self, _on: bool) -> anyhow::Result<()> {
+        anyhow::bail!("there is no hidden desktop on this platform")
+    }
+    /// Whether `app` is on the hidden desktop; `None` while that is off.
+    fn on_hidden_desktop(&self, _app: &AppRef) -> Option<bool> {
         None
     }
 }
@@ -583,17 +599,25 @@ impl ComputerUse {
                     .as_deref()
                     .map(|id| format!(" ({id})"))
                     .unwrap_or_default(),
-                if summary.active { " — active" } else { "" },
+                match (summary.active, summary.hidden) {
+                    (true, _) => " — active",
+                    (_, true) => " — on the hidden desktop",
+                    _ => "",
+                },
                 match protected::refusal(app) {
                     Some(_) => " — off limits",
                     None => "",
                 },
             ));
         }
-        out.push_str(
-            "\nOther installed apps can be opened by name with get_app_state; they start in the \
-             background.",
-        );
+        out.push_str(&format!(
+            "\nOther installed apps can be opened by name with get_app_state; they start {}.",
+            if self.hidden_desktop.load(Ordering::SeqCst) {
+                "on your hidden desktop, out of the user's way"
+            } else {
+                "in the background"
+            }
+        ));
         Ok(out)
     }
 
@@ -809,7 +833,15 @@ impl ComputerUse {
                     )
                 }
             };
-            performed.map_err(app_errors)
+            performed.map_err(app_errors).map_err(|error| match error {
+                // The real pointer belongs to the user's desktop.
+                ComputerUseError::NeedsForeground(reason)
+                    if apps.on_hidden_desktop(&app) == Some(true) =>
+                {
+                    ComputerUseError::NotWhileHidden(reason)
+                }
+                error => error,
+            })
         })();
         let performed = match performed {
             Ok(performed) => performed,
@@ -887,9 +919,15 @@ impl ComputerUse {
             (Some(a), Some(b)) => Some(pixels::changed_fraction(a, b) >= CHANGE_THRESHOLD),
             _ => None,
         };
+        let hidden = apps.on_hidden_desktop(&app);
+        let place = match hidden {
+            Some(true) => "on your hidden desktop, where the user does not see it",
+            Some(false) => "on the user's desktop, in the background",
+            None => "in the background",
+        };
         let mut note = match (&action, changed) {
             (None, _) => format!(
-                "{} in the background. Act on an element by its number (preferred) or on a point \
+                "{} {place}. Act on an element by its number (preferred) or on a point \
                  of this image ({}); your pointer actions do not move the user's pointer. Numbers \
                  refer to this state only.",
                 app.target.name,
@@ -898,6 +936,9 @@ impl ComputerUse {
                     .unwrap_or_else(|| "no image".into()),
             ),
             (Some((_, how)), Some(true)) => format!("{how}. The window changed."),
+            (Some((_, how)), Some(false)) if hidden == Some(true) => {
+                format!("{how}. The window did not visibly change; check the tree.")
+            }
             (Some((_, how)), Some(false)) => format!(
                 "{how}. The window did not visibly change; check the tree, and if the step \
                  needed the app in front, use the whole-screen tools (screenshot, \

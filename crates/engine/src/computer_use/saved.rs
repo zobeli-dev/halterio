@@ -1,4 +1,5 @@
-//! The Computer Use switch, kept across engine restarts.
+//! The Computer Use switch and the hidden desktop one, kept across engine
+//! restarts.
 //!
 //! The background engine restarts on every Halterio update (and after a
 //! crash), and a switch that silently went off then left agents that relied
@@ -8,7 +9,7 @@
 //! are off after every restart, as before.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -18,45 +19,64 @@ const FILE: &str = "computer-use.json";
 /// tests, a service built on its own) nothing is saved.
 static PATH: OnceLock<PathBuf> = OnceLock::new();
 
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct Saved {
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Saved {
     #[serde(default)]
-    enabled: bool,
+    pub(super) enabled: bool,
+    #[serde(default)]
+    pub(super) hidden_desktop: bool,
 }
+
+/// One change at a time: each reads the file and writes it back.
+static CHANGING: Mutex<()> = Mutex::new(());
 
 /// Save in `data_dir` from now on. False if a directory was already bound.
 pub(super) fn bind(data_dir: &Path) -> bool {
     PATH.set(data_dir.join(FILE)).is_ok()
 }
 
-/// Whether the user left Computer Use on. Nothing bound, or a missing or
-/// unreadable file, means off.
-pub(super) fn load() -> bool {
-    PATH.get().is_some_and(|path| read(path))
+/// The file, if a directory is bound: what tells one Halterio from another.
+#[cfg(windows)]
+pub(super) fn path() -> Option<&'static Path> {
+    PATH.get().map(PathBuf::as_path)
 }
 
-/// Record the switch, if a directory is bound.
-pub(super) fn store(enabled: bool) {
+/// The switches as the user left them. Nothing bound, or a missing or
+/// unreadable file, means off.
+pub(super) fn load() -> Saved {
+    PATH.get().map(|path| read(path)).unwrap_or_default()
+}
+
+/// Record a switch, if a directory is bound.
+pub(super) fn store(change: impl FnOnce(&mut Saved)) {
     if let Some(path) = PATH.get() {
-        write(path, enabled);
+        update(path, change);
     }
 }
 
-fn read(path: &Path) -> bool {
+fn update(path: &Path, change: impl FnOnce(&mut Saved)) {
+    let _changing = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut saved = read(path);
+    change(&mut saved);
+    write(path, &saved);
+}
+
+fn read(path: &Path) -> Saved {
     std::fs::read_to_string(path)
         .ok()
-        .and_then(|text| serde_json::from_str::<Saved>(&text).ok())
-        .is_some_and(|saved| saved.enabled)
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
 }
 
 /// A failure is logged, not returned: the switch itself has already changed
 /// for this run.
-fn write(path: &Path, enabled: bool) {
+fn write(path: &Path, saved: &Saved) {
     let result = (|| -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let bytes = serde_json::to_vec(&Saved { enabled }).map_err(std::io::Error::other)?;
+        let bytes = serde_json::to_vec(saved).map_err(std::io::Error::other)?;
         let temp = path.with_extension(format!("json.tmp-{}", std::process::id()));
         std::fs::write(&temp, bytes)?;
         std::fs::rename(&temp, path).inspect_err(|_| {
@@ -76,12 +96,30 @@ mod tests {
     fn the_switch_round_trips_and_defaults_off() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(FILE);
-        assert!(!read(&path), "no file is off");
-        write(&path, true);
-        assert!(read(&path));
-        write(&path, false);
-        assert!(!read(&path));
+        assert!(!read(&path).enabled, "no file is off");
+        update(&path, |saved| saved.enabled = true);
+        assert!(read(&path).enabled);
+        update(&path, |saved| saved.enabled = false);
+        assert!(!read(&path).enabled);
         std::fs::write(&path, b"not json").unwrap();
-        assert!(!read(&path), "a damaged file is off");
+        assert_eq!(read(&path), Saved::default(), "a damaged file is off");
+    }
+
+    #[test]
+    fn one_switch_leaves_the_other_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        // What a version without the hidden desktop wrote.
+        std::fs::write(&path, br#"{"enabled":true}"#).unwrap();
+        assert!(!read(&path).hidden_desktop);
+        update(&path, |saved| saved.hidden_desktop = true);
+        update(&path, |saved| saved.enabled = false);
+        assert_eq!(
+            read(&path),
+            Saved {
+                enabled: false,
+                hidden_desktop: true
+            }
+        );
     }
 }

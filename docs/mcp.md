@@ -549,7 +549,9 @@ These tools operate this computer's screen and apps (ARCHITECTURE §10.4), and t
 owns every rule: nothing works until the user turns Computer Use on, the RPCs are local
 only, and protected apps refuse input. `screenshot` and `computer_action` work on the
 whole display on macOS and Windows; on Linux they point at `desktop`. App mode
-(`get_app_state` and the actions after it) uses one app in the background. `desktop` is
+(`get_app_state` and the actions after it) uses one app in the background; with the user's
+Hidden desktop switch on (Windows, experimental) it opens apps on a desktop the user doesn't
+see, and each state says where the app is. `desktop` is
 the bundled agent-desktop CLI ([design/agent-desktop.md](design/agent-desktop.md)).
 
 ### Mesh

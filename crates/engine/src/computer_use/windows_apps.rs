@@ -104,6 +104,8 @@ const REACTS: Duration = Duration::from_millis(150);
 const MENU_WAITS: Duration = Duration::from_secs(15);
 /// How long after its first window an app may still come to the front.
 const LAUNCH_SETTLES: Duration = Duration::from_millis(2_400);
+/// How long a first window on the hidden desktop gets to fill in.
+pub(super) const FILLS_IN: Duration = Duration::from_millis(800);
 /// How long a browser may take to describe its page the first time.
 const PAGE_WAIT: Duration = Duration::from_millis(4_000);
 /// Keys that can move an app's own caret to another field.
@@ -665,18 +667,33 @@ struct AppWindow {
     owned: bool,
 }
 
-/// Visible app windows, front to back.
-fn app_windows() -> Vec<AppWindow> {
+/// The processes with any window at all, shown or not, on this thread's desktop.
+pub(super) fn window_owners() -> Vec<u32> {
+    all_windows().into_iter().filter_map(window_pid).collect()
+}
+
+/// App windows and the processes they belong to.
+pub(super) fn open_windows() -> Vec<(HWND, u32)> {
+    app_windows().into_iter().map(|w| (w.hwnd, w.pid)).collect()
+}
+
+fn all_windows() -> Vec<HWND> {
     unsafe extern "system" fn collect(window: HWND, list: LPARAM) -> i32 {
         // SAFETY: `list` is the Vec below, alive for the enumeration.
         unsafe { (*(list as *mut Vec<HWND>)).push(window) };
         1
     }
     let mut all: Vec<HWND> = Vec::new();
-    let _dpi = DpiScope::enter();
     // SAFETY: the callback only pushes onto `all`, which outlives the call.
     unsafe { EnumWindows(Some(collect), &mut all as *mut Vec<HWND> as LPARAM) };
-    all.into_iter()
+    all
+}
+
+/// Visible app windows, front to back.
+fn app_windows() -> Vec<AppWindow> {
+    let _dpi = DpiScope::enter();
+    all_windows()
+        .into_iter()
         .filter_map(|hwnd| {
             // SAFETY: plain window queries.
             let (visible, style, owner) = unsafe {
@@ -1663,9 +1680,9 @@ fn cache_request(scope: TreeScope) -> anyhow::Result<IUIAutomationCacheRequest> 
 }
 
 /// An app that can be launched: its executable and who it is.
-struct Installed {
-    executable: PathBuf,
-    target: TargetApp,
+pub(super) struct Installed {
+    pub(super) executable: PathBuf,
+    pub(super) target: TargetApp,
 }
 
 fn installed_target(name: Option<String>, executable: &Path) -> TargetApp {
@@ -1938,6 +1955,120 @@ fn matches(app: &TargetApp, query: &str) -> bool {
                     .rsplit_once('.')
                     .is_some_and(|(stem, _)| stem.eq_ignore_ascii_case(bare))
         })
+}
+
+/// Apps with a window on this thread's desktop.
+fn windowed_apps() -> impl Iterator<Item = AppRef> {
+    windowed_pids().into_iter().map(|(pid, _)| AppRef {
+        target: app_for_pid(pid),
+        pid: pid as i32,
+    })
+}
+
+/// The app called `query`, if it has a window on this thread's desktop.
+pub(super) fn running(query: &str) -> Option<AppRef> {
+    windowed_apps().find(|app| matches(&app.target, query))
+}
+
+pub(super) fn app_pids() -> HashSet<u32> {
+    windowed_pids().into_iter().map(|(pid, _)| pid).collect()
+}
+
+pub(super) fn find_installed(query: &str) -> anyhow::Result<Installed> {
+    installed(query).with_context(|| {
+        format!(
+            "No running app or installed app is called \"{query}\". Use list_apps; Store apps \
+             that are not running can be opened from Start with the whole-screen tools."
+        )
+    })
+}
+
+/// An app that was started and has yet to show its window.
+pub(super) struct Launch<'a> {
+    query: &'a str,
+    install: &'a Installed,
+    /// Apps with a window before, on the user's desktop.
+    before: HashSet<u32>,
+    /// The window the user was in, as an address.
+    front: usize,
+    /// The process that was started, if there is one.
+    pub(super) child: Option<u32>,
+}
+
+impl<'a> Launch<'a> {
+    /// To call before the app is started.
+    pub(super) fn prepare(query: &'a str, install: &'a Installed) -> Self {
+        Launch {
+            query,
+            install,
+            before: app_pids(),
+            // SAFETY: a plain window query.
+            front: unsafe { GetForegroundWindow() } as usize,
+            child: None,
+        }
+    }
+
+    /// The started app, once it has a window on this thread's desktop, where
+    /// the apps in `before` already had one.
+    pub(super) fn found(&self, before: &HashSet<u32>) -> Option<AppRef> {
+        let fresh: Vec<AppRef> = windowed_apps()
+            .filter(|app| !before.contains(&(app.pid as u32)))
+            .collect();
+        let ours = fresh.iter().find(|app| {
+            let pid = app.pid as u32;
+            let same_file = executable(pid).is_some_and(|path| {
+                path.as_os_str()
+                    .eq_ignore_ascii_case(self.install.executable.as_os_str())
+            });
+            Some(pid) == self.child
+                || same_file
+                || matches(&app.target, self.query)
+                || matches(&app.target, &self.install.target.name)
+        });
+        // A launcher (`calc.exe`) hands over to another process and exits;
+        // then the one new app is the one it started.
+        let launcher_gone = self.child.is_none_or(|pid| executable(pid).is_none());
+        let handed_over = (launcher_gone && fresh.len() == 1).then(|| &fresh[0]);
+        ours.or(handed_over).cloned()
+    }
+
+    /// Wait for its window, on the user's desktop or where `elsewhere` finds
+    /// it. On the user's, it stays behind the window they are in.
+    pub(super) fn wait(
+        &self,
+        elsewhere: impl Fn(&Self) -> Option<AppRef>,
+    ) -> anyhow::Result<AppRef> {
+        let front = self.front as HWND;
+        let started = Instant::now();
+        while started.elapsed() < LAUNCH_TIMEOUT {
+            std::thread::sleep(Duration::from_millis(250));
+            if let Some(app) = elsewhere(self) {
+                return Ok(app);
+            }
+            if let Some(app) = self.found(&self.before) {
+                // Give the first window a moment to fill in. Many apps come
+                // to the front as they start, some a while after their window
+                // shows; the user stays where they were.
+                let shown = Instant::now();
+                let mut put_back = false;
+                let watch = Front::of(&app, front);
+                place_below(&app, front);
+                while shown.elapsed() < LAUNCH_SETTLES
+                    && !(put_back && shown.elapsed() > LAUNCH_SETTLES / 3)
+                {
+                    std::thread::sleep(Duration::from_millis(50));
+                    put_back |= watch.note(&app).is_some();
+                }
+                place_below(&app, front);
+                return Ok(app);
+            }
+        }
+        bail!(
+            "{} was started but showed no window within {} seconds",
+            self.install.target.name,
+            LAUNCH_TIMEOUT.as_secs()
+        )
+    }
 }
 
 pub struct WinApps {
@@ -2315,6 +2446,7 @@ impl AppDesktop for WinApps {
                 },
                 windows,
                 active: Some(pid) == active,
+                hidden: false,
             })
             .collect();
         apps.sort_by(|a, b| {
@@ -2330,19 +2462,10 @@ impl AppDesktop for WinApps {
     }
 
     fn open(&self, query: &str, allow: &dyn Fn(&TargetApp) -> bool) -> anyhow::Result<AppRef> {
-        let running = windowed_pids().into_iter().map(|(pid, _)| AppRef {
-            target: app_for_pid(pid),
-            pid: pid as i32,
-        });
-        if let Some(app) = running.clone().find(|app| matches(&app.target, query)) {
+        if let Some(app) = running(query) {
             return Ok(app);
         }
-        let install = installed(query).with_context(|| {
-            format!(
-                "No running app or installed app is called \"{query}\". Use list_apps; Store \
-                 apps that are not running can be opened from Start with the whole-screen tools."
-            )
-        })?;
+        let install = find_installed(query)?;
         if !allow(&install.target) {
             // The caller refuses it by name; nothing is launched.
             return Ok(AppRef {
@@ -2350,59 +2473,9 @@ impl AppDesktop for WinApps {
                 pid: 0,
             });
         }
-        let before: HashSet<u32> = running.map(|app| app.pid as u32).collect();
-        // SAFETY: a plain window query.
-        let front = unsafe { GetForegroundWindow() };
-        let child = shell_open(&install.executable)?;
-        let started = Instant::now();
-        while started.elapsed() < LAUNCH_TIMEOUT {
-            std::thread::sleep(Duration::from_millis(250));
-            let fresh: Vec<AppRef> = windowed_pids()
-                .into_iter()
-                .filter(|(pid, _)| !before.contains(pid))
-                .map(|(pid, _)| AppRef {
-                    target: app_for_pid(pid),
-                    pid: pid as i32,
-                })
-                .collect();
-            let ours = fresh.iter().find(|app| {
-                let pid = app.pid as u32;
-                let same_file = executable(pid).is_some_and(|path| {
-                    path.as_os_str()
-                        .eq_ignore_ascii_case(install.executable.as_os_str())
-                });
-                Some(pid) == child
-                    || same_file
-                    || matches(&app.target, query)
-                    || matches(&app.target, &install.target.name)
-            });
-            // A launcher (`calc.exe`) hands over to another process and
-            // exits; then the one new app is the one it started.
-            let launcher_gone = child.is_none_or(|pid| executable(pid).is_none());
-            let handed_over = (launcher_gone && fresh.len() == 1).then(|| &fresh[0]);
-            if let Some(app) = ours.or(handed_over).cloned() {
-                // Give the first window a moment to fill in. Many apps come
-                // to the front as they start, some a while after their window
-                // shows; the user stays where they were.
-                let shown = Instant::now();
-                let mut put_back = false;
-                let watch = Front::of(&app, front);
-                place_below(&app, front);
-                while shown.elapsed() < LAUNCH_SETTLES
-                    && !(put_back && shown.elapsed() > LAUNCH_SETTLES / 3)
-                {
-                    std::thread::sleep(Duration::from_millis(50));
-                    put_back |= watch.note(&app).is_some();
-                }
-                place_below(&app, front);
-                return Ok(app);
-            }
-        }
-        bail!(
-            "{} was started but showed no window within {} seconds",
-            install.target.name,
-            LAUNCH_TIMEOUT.as_secs()
-        )
+        let mut launch = Launch::prepare(query, &install);
+        launch.child = shell_open(&install.executable)?;
+        launch.wait(|_| None)
     }
 
     fn snapshot(&self, app: &AppRef, expanded: Option<&str>) -> anyhow::Result<Snapshot> {

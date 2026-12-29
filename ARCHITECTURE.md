@@ -494,6 +494,22 @@ the user's window again, and any window opened this way goes below it.
 UI Automation lives in the process's multithreaded apartment, which a parked thread keeps
 open.
 
+**Hidden desktop** (experimental, Windows, `windows_hidden.rs`): with the user's switch on
+(`SetComputerUseHiddenDesktop`, saved in `computer-use.json`), apps an agent opens start on a
+second Win32 desktop of the same session, which is never the one on screen. It needs no rights
+and no Remote Desktop. A thread sees the windows of the desktop it is attached to, so
+`Desktops` runs each step for an app over there on a short-lived thread attached to it, with the
+same `WinApps` code, and starts apps with `CreateProcessW` and `lpDesktop`. An app the user has open
+is used where it is: most apps run once, and a second start would open a window in front of the
+user. For the same reason an app that was already running without a window, and a Store app, can
+open on the user's desktop, where the rules above apply. The real pointer does not reach the
+hidden desktop, so a step that needs it is refused without pointing to the whole-screen tools,
+and the `desktop` tool's `launch`, which knows only the user's desktop, points to
+`get_app_state`. The clipboard and sound are shared. Nobody can see or close what is left there, so turning the
+switch or Computer Use off closes it (`WM_CLOSE`, then terminated after three seconds). After an
+engine restart the desktop, named after the data directory, is taken up again, or cleared if the
+switches are off.
+
 On macOS, screen space is the main display's backing pixels and events are posted in
 points. Looking needs Screen Recording and input needs Accessibility; because the engine
 is spawned detached from the app rather than through launchd, macOS attributes both to

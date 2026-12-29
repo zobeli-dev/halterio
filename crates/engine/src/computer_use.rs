@@ -68,6 +68,8 @@ mod windows_capture;
 #[cfg(windows)]
 mod windows_front;
 #[cfg(windows)]
+mod windows_hidden;
+#[cfg(windows)]
 mod windows_input;
 #[cfg(windows)]
 mod windows_lift;
@@ -286,6 +288,15 @@ pub enum ComputerUseError {
          computer_action), which move the user's pointer, or ask the user."
     )]
     NeedsForeground(String),
+    #[error(
+        "This step needs the app in front: {0}. The app is on your hidden desktop, where the \
+         user's pointer and the whole-screen tools don't reach. Try another way to the same \
+         result (a menu, a shortcut, the keyboard), or ask the user to turn off the hidden \
+         desktop in Settings → Computer Use, which closes the app."
+    )]
+    NotWhileHidden(String),
+    #[error("There is no hidden desktop on this platform.")]
+    NoHiddenDesktop,
     #[error("{0}")]
     Invalid(String),
     #[error("{0}")]
@@ -348,6 +359,10 @@ pub struct ComputerUseView {
     /// own say-so, on top of `personal_data`, and it goes off with that.
     #[serde(default)]
     pub clipboard_secrets: bool,
+    /// The user's switch for a desktop of the agents' own, out of sight
+    /// (Windows, experimental). `None` where there is no such thing.
+    #[serde(default)]
+    pub hidden_desktop: Option<bool>,
     /// The OS permissions this platform needs, granted or not (macOS).
     #[serde(default)]
     pub permissions: Vec<Permission>,
@@ -400,6 +415,9 @@ pub struct ComputerUse {
     personal_data: AtomicBool,
     /// The third: copied passwords, on top of the second.
     clipboard_secrets: AtomicBool,
+    /// The user's choice to have agents open apps on a desktop of their own.
+    /// It counts while Computer Use is on.
+    hidden_desktop: AtomicBool,
     /// Held for the whole of a call: one look or action at a time.
     busy: Mutex<()>,
     state: Mutex<State>,
@@ -418,7 +436,7 @@ pub fn service() -> &'static Arc<ComputerUse> {
         #[cfg(target_os = "macos")]
         let service = service.with_apps(Box::new(macos_apps::MacApps::new()));
         #[cfg(windows)]
-        let service = service.with_apps(Box::new(windows_apps::WinApps::new()));
+        let service = service.with_apps(Box::new(windows_hidden::Desktops::new()));
         Arc::new(service)
     })
 }
@@ -428,7 +446,15 @@ pub fn service() -> &'static Arc<ComputerUse> {
 /// assemblies in this process share the one service. The service itself is
 /// only built if it has to be on.
 pub fn restore(data_dir: &std::path::Path) {
-    if saved::bind(data_dir) && saved::load() {
+    if !saved::bind(data_dir) {
+        return;
+    }
+    let saved = saved::load();
+    #[cfg(windows)]
+    if !(saved.enabled && saved.hidden_desktop) {
+        windows_hidden::sweep();
+    }
+    if saved.enabled {
         service().turn_back_on();
     }
 }
@@ -442,6 +468,7 @@ pub fn is_method(method: &str) -> bool {
             | methods::SET_COMPUTER_USE_ENABLED
             | methods::SET_COMPUTER_USE_PERSONAL_DATA
             | methods::SET_COMPUTER_USE_CLIPBOARD_SECRETS
+            | methods::SET_COMPUTER_USE_HIDDEN_DESKTOP
             | methods::WATCH_COMPUTER_USE
             | methods::COMPUTER_USE_SCREENSHOT
             | methods::COMPUTER_USE_ACTION
@@ -556,6 +583,7 @@ impl ComputerUse {
             enabled: AtomicBool::new(false),
             personal_data: AtomicBool::new(false),
             clipboard_secrets: AtomicBool::new(false),
+            hidden_desktop: AtomicBool::new(false),
             busy: Mutex::new(()),
             state: Mutex::new(State::default()),
             preview: desktop_preview::Preview::new(view.clone()),
@@ -566,6 +594,12 @@ impl ComputerUse {
 
     /// Add app mode.
     pub fn with_apps(mut self, apps: Box<dyn apps::AppDesktop>) -> Self {
+        if apps.has_hidden_desktop() {
+            let chosen = saved::load().hidden_desktop;
+            self.hidden_desktop = AtomicBool::new(chosen);
+            self.view
+                .send_modify(|view| view.hidden_desktop = Some(chosen));
+        }
         self.apps = Some(apps);
         self
     }
@@ -600,7 +634,7 @@ impl ComputerUse {
             // whatever is still missing, attributed to Halterio.
             self.desktop.request_permissions();
         }
-        saved::store(enabled);
+        saved::store(|saved| saved.enabled = enabled);
         self.apply_enabled(enabled);
         Ok(())
     }
@@ -608,6 +642,15 @@ impl ComputerUse {
     fn apply_enabled(&self, enabled: bool) {
         self.enabled.store(enabled, Ordering::SeqCst);
         if enabled {
+            if self.hidden_desktop.load(Ordering::SeqCst)
+                && let Err(error) = self.arrange(true)
+            {
+                // Off for this run, and shown as off. The saved choice stays.
+                tracing::warn!(%error, "computer use: no hidden desktop");
+                self.hidden_desktop.store(false, Ordering::SeqCst);
+                self.view
+                    .send_modify(|view| view.hidden_desktop = Some(false));
+            }
             self.preview.start();
         } else {
             self.preview.stop();
@@ -638,6 +681,33 @@ impl ComputerUse {
                 view.clipboard_secrets = false;
             }
         });
+        if !enabled && self.hidden_desktop.load(Ordering::SeqCst) {
+            // Nobody could see or close what is open there.
+            let _ = self.arrange(false);
+        }
+    }
+
+    fn arrange(&self, hidden: bool) -> anyhow::Result<()> {
+        match &self.apps {
+            Some(apps) => apps.set_hidden_desktop(hidden),
+            None => Ok(()),
+        }
+    }
+
+    /// The user's switch for a desktop of the agents' own. Saved, like the
+    /// main one. Turning it off closes what is open there, which may take a
+    /// few seconds.
+    pub fn set_hidden_desktop(&self, on: bool) -> Result<(), ComputerUseError> {
+        if !self.apps.as_ref().is_some_and(|a| a.has_hidden_desktop()) {
+            return Err(ComputerUseError::NoHiddenDesktop);
+        }
+        if self.enabled() {
+            self.arrange(on).map_err(platform)?;
+        }
+        self.hidden_desktop.store(on, Ordering::SeqCst);
+        saved::store(|saved| saved.hidden_desktop = on);
+        self.view.send_modify(|view| view.hidden_desktop = Some(on));
+        Ok(())
     }
 
     /// The user's switch for the clipboard and notifications, which only
