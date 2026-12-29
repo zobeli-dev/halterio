@@ -665,7 +665,42 @@ spelling (`[A | B]`), and cuts its words instead. A tap sends the bug an ordinar
 from the person through its queue (`QueueMessage`, held while a turn runs, as a typed
 message would be): the line's words quoted, then the answer
 (`halterio_proto::hive::answer_message`: `> {words}\n\n{answer}`), nothing else. The lead's
-line after the person's message already says to take out what it answers.
+line after the person's message already says to take out what it answers. The lead may mark one
+answer as its pick, `[Fix first (suggested) | Quarantine]`, only when the line says why (H19):
+the guide's section and the tool's description say so, and `need_line` takes the mark off, so
+an answer never comes back with it.
+
+**Put off, or let go** (H19). A line the person put off neither rings nor counts until its
+time is up; then it rings once, however old the digest is, on each desktop that was running
+(`hive_notify`; a computer that slept past the time rings when it wakes). One they bring back
+themselves doesn't ring. A line they let go is named in the lead's guide ("Let go",
+`hive/let_go.rs`) for as long as the digest still lists it, with the word to take it out and not
+to ask again in other words. The phones are sent neither kind (`crates/mobile-link`), and a line
+that comes back shows there with the next change of the host's preferences.
+
+**A bug asks another bug** (H22, `ask_bug {bug, message}`, `halterio_engine::parent_wake::asks`).
+The guide names the other bugs with what each is for (`hive/others.rs`). The tool calls
+`AskHiveBug` on the asker's own engine, which
+
+- finds the bug by its session id or its name, and refuses with a sentence: itself, a bug that
+  isn't in the Hive, a name two bugs have (it lists their ids), a paused or settled bug, one on
+  another computer with Mesh off, one that waits for the asker's answer itself, a fourth question
+  while three are open, and one longer than 8,000 characters. A Read only or Can edit session
+  can't ask at all, as it can't message sessions it didn't start;
+- keeps the question in `parent-wake.json` until its answer went, and sends it when the other
+  bug is free: not working, nothing queued, no other question there. So it is a turn of its own,
+  a Run whose header (`halterio_proto::hive::ask_message`) starts like every other session's
+  message; the lead's line says that another bug asked, that it isn't the person, and to answer in
+  the final reply. The Run's id is chosen when the question is asked, so a restart finds it in the
+  other bug's commands and doesn't send it twice;
+- hands the last thing that turn said (4,000 characters at most) to the asker as a report, by the
+  same rules as a crew session's: not in the middle of its turn, one message with what comes at
+  the same time, held while the asker is paused. The setting that keeps side chats from reporting
+  back doesn't stop an answer. No answer is told too: the turn stopped, the message was refused,
+  the bug was settled, deleted or left the Hive, or a day went by.
+
+An answer that depends on a third bug doesn't wait for it: the asked bug's turn ends when it asks,
+and what it said until then is its reply.
 
 The "Needs you" lines reach every device through the bug's row: when the agent writes the
 digest, the bug's Halterio server reads its "Needs you" section
@@ -692,7 +727,9 @@ its run's end stays quiet, its own question holds the banner, and the banner ope
 What was listed when the engine started, or was published more than ten minutes ago (a sync
 catching up), is seeded silently. A banner can't carry buttons (the notifier posts plain
 banners), so an item's answers (H10) aren't in its body, and an item compares by its words
-alone: offering other answers to the same question doesn't ring again.
+alone: offering other answers to the same question doesn't ring again. What the bug's outcome
+asks (§10) counts and rings like a line, before the digest's, once for each thing it asks,
+whatever the value is by then.
 
 **Crew results are kept.** When a crew session's report is delivered to its lead, the
 engine also writes it to the lead's `reports/` as a file named after the session
@@ -1236,6 +1273,14 @@ Not planned: a species that changes behaviour (§1), sharing a bug with other pe
   without `knowsWebhooks` keeps the stored webhook, its key and its calls). The web app
   shows a bug's webhook timer in its Schedule but no key or calls; the phones don't show
   webhooks yet.
+- **A question to a bug on a stopped Cloud computer isn't sent until something wakes it**
+  (H22), and is let go after a day. A bug on a host with a registry of its own isn't in the
+  asker's list, so it can't be asked.
+- **A bug's question isn't a crew session's brief** (H22): the other bug's rules decide what it
+  tells. Its turn counts against that bug's own outcome budget, not the asker's.
+- **A template of the person's own that hasn't reached the bug's host** (H18) seeds the home on a
+  later run, once its row is there. Deleted before that, it seeds nothing: the rules reach the
+  lead through the first message only.
 
 ## 9. More than one conversation (H13)
 
@@ -1355,6 +1400,13 @@ measurement, set the goal, the budget is spent, the target is reached, three mea
 row failed. Each is a line in "Needs you", before the digest's, with its own buttons, counted
 and rung for like the digest's lines. They are Halterio's words, not the bug's.
 
+The host's part is `halterio_engine::hive_outcome` (`decide` has the rules, without the engine),
+running wherever automations run. An action names the outcome it was given to; one that isn't the
+current one is refused ("It changed. Look at it again."). A bug learns how its outcome stands from
+its guide, which reads the host's file, so there is no tool to ask with; `propose_outcome` and
+`suggest_goal` are the only two. A session held to Read only or Can edit can propose neither: the
+command runs outside what holds it.
+
 **The command.** It runs on the bug's host, in the project's folder, as the person, like an
 automation's script check ([automations.md](automations.md) §4.5) and a project Action: no
 sandbox. So:
@@ -1364,7 +1416,24 @@ sandbox. So:
   never reads a command from it, whoever wrote the row.
 - An agent's token can't call `ApproveHiveOutcome` (`crates/rpc/src/agent_scope.rs`), and a
   paired device needs `admin`, as for saving an automation.
-- A command with characters that can't be seen is refused.
+- It runs in the folder the bug's project had when the person approved it, kept in the same file:
+  the project's row is synced too, and a command is only as safe as where it runs. A project that
+  moved isn't measured; end the outcome and approve it again.
+- That folder follows the rules every turn the host starts from a synced row does (RC-3 in the
+  security audit). A bug held to Read only or Can edit isn't measured: it could change a script
+  that then runs outside what holds it.
+- For the same reason one held turn ends the approval. When the bug, one of its conversations
+  or a crew session runs a turn held to Can edit after the person approved the command (an
+  automation's message with outside text is held for that turn only), the outcome isn't measured
+  or worked on again, also after a restart, and "Needs you" says so at once as a measurement that
+  fails. The person ends it and approves a new one. Other sessions in the same folder aren't
+  looked at.
+- The person approves the command, not what is in the files it runs: a script in the project can
+  change after. The guide forbids it, and nothing checks.
+- A command with characters that can't be seen is refused, and on Windows one of more than one
+  line: `cmd` would run only the first.
+- It ends with everything it started, at its timeout, when the outcome goes and when Halterio
+  stops (a process group; a job object on Windows).
 - Its last line that isn't blank must be a number and nothing else. 120 seconds unless the
   person says otherwise, 600 at most.
 - The bug doesn't change how it is measured: it asks the person to end the outcome and
@@ -1372,14 +1441,22 @@ sandbox. So:
 
 **When it is measured.** Once an hour, a day or a week from the last one, and on "Measure
 now". A computer that was off measures once when it is back. The last 90 are kept. While the
-bug is paused, or its project's folder is gone, it isn't measured.
+bug is paused or settled, or its project's folder is gone, it isn't measured. A failure keeps the
+last value and says why in its first line, at most 160 characters, with any value of the
+environment (six characters or longer) shown as its name. Halterio stopped in the middle is as if
+it wasn't tried; a computer that went down with it counts as a failure, so a command that does
+that isn't run again at every start.
 
 **When the bug works on it.** While `active`, not paused, and with turns left, the host sends
 the bug one message a day: the number now, the baseline and the target, the last few
 measurements, the turns left, and to do the next small step, or to say it is stuck. The first
 one goes as soon as the goal is set. Never while the bug or its crew is working, while it waits
-on a question, or while the person's message is queued. A measurement that meets the target
-makes it `reached`: measured still, no more work.
+on a question, or while the person's message is queued; nor while the bug is settled, in plan
+mode, or on a goal ([goals.md](goals.md)), which any other message would pause. The message runs
+with the bug's own settings and the permissions of its last run, as a goal's next turn does, and
+its id is saved before it is sent, so a restart neither loses it nor sends it twice. A measurement
+that meets the target makes it `reached`: measured still, no more work. A target it meets already
+is refused.
 
 **The budget.** It counts turns nobody typed: the bug's (its conversations' too) and its
 crew's, whatever started them, as each one ends. A turn the person's message started is free. A
@@ -1388,9 +1465,20 @@ no more work, and refuses a crew session the bug starts by itself, saying why; w
 runs goes on, reports still arrive, and a turn the person started may start a crew. "Add 20
 turns" adds to this week only.
 
+A turn counts when it ended after the goal was set and in this week, once per session and end
+(kept in the host's file, so a restart counts nothing twice). Who started it is asked when it
+starts, from the session's last message: what Halterio or an agent sends says so in its first
+line, and anything else is the person's. One the host can't tell is counted. A turn that waits for
+a usage limit or a retry counts once, when it really ends. Crew is everything below the bug's
+conversations, their side chats' side chats too.
+
 **Limits.**
 
 - The count is turns, not money: a long turn counts as one.
+- Spent turns refuse a new crew session under the bug. They don't stop it from sending more work
+  to crew it has, or crew from starting side chats of their own; those turns count.
+- Hiding the environment's values in a failure's reason covers values, not what a command makes
+  of them.
 - What a crew session on another computer does counts when this host hears that its turn ended.
 - A host with a registry of its own (paired over Direct Link) doesn't publish its row to this
   account, as with the digest's lines: the Overview asks it (`HiveOutcome get`), the sidebar

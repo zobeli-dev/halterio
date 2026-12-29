@@ -1,0 +1,118 @@
+use super::*;
+use serde_json::json;
+
+fn ask() -> Ask {
+    Ask {
+        id: "q1".into(),
+        asker: "shop".into(),
+        asker_bug: "shop".into(),
+        bug: "api".into(),
+        text: ask_message("Shop", "shop", "Is it frozen?"),
+        at: Utc::now(),
+        sent_at: Some(Utc::now()),
+    }
+}
+
+fn entry(id: &str, role: MessageRole, text: &str, status: Option<MessageStatus>) -> SessionMessageEntry {
+    SessionMessageEntry {
+        id: id.into(),
+        role,
+        parts: vec![MessagePart::Text { id: "p".into(), text: text.into() }],
+        created_at: 0,
+        device_id: "d".into(),
+        status,
+        continuation_of: None,
+        duration_ms: None,
+    }
+}
+
+fn run(message: &str, status: &str, resolution: Option<&str>) -> SessionCommandEntry {
+    serde_json::from_value(json!({
+        "id": format!("c-{message}"),
+        "payload": {"kind": "run", "messageId": message,
+            "request": {"prompt": "x", "cwd": "/w", "sandbox": "workspace-write"}},
+        "issuedBy": "d", "issuedAt": 1, "status": status, "resolution": resolution,
+    }))
+    .unwrap()
+}
+
+fn session(status: &str) -> Session {
+    serde_json::from_value(json!({
+        "chatId": "api", "deviceId": "d", "status": status,
+        "startedAt": null, "updatedAt": Utc::now(),
+    }))
+    .unwrap()
+}
+
+#[test]
+fn a_bug_is_found_by_id_or_by_name() {
+    let bug = |id: &str, name: &str| Bug { id: id.into(), name: name.into() };
+    let bugs = [bug("0f3a91c2-aaaa", "Shop"), bug("77b1c0de-bbbb", "API"), bug("9d00c0de-cccc", "Shop")];
+    assert_eq!(find_bug(&bugs, "api").unwrap().id, "77b1c0de-bbbb");
+    assert_eq!(find_bug(&bugs, " “API” ").unwrap().id, "77b1c0de-bbbb");
+    assert_eq!(find_bug(&bugs, "0f3a91c2").unwrap().name, "Shop");
+    let two = find_bug(&bugs, "shop").unwrap_err();
+    assert!(two.contains("0f3a91c2-aaaa, 9d00c0de-cccc"), "{two}");
+    assert!(find_bug(&bugs, "Billing").unwrap_err().contains("“Billing”"));
+    assert!(find_bug(&bugs, "").is_err());
+}
+
+#[test]
+fn an_ask_ends_with_the_turn_it_started() {
+    use MessageRole::{Assistant, User};
+    let now = Utc::now();
+    let q = entry("q1", User, "Is it frozen?", None);
+    let done = Some(MessageStatus::Complete);
+    let commands = [run("q1", "applied", None)];
+    let look = |entries: &[SessionMessageEntry], status: &str| {
+        ended(&ask(), &commands, entries, Some(&session(status)), now)
+    };
+    // Not delivered yet; running; idle but its reply isn't here yet.
+    assert_eq!(look(&[], "idle"), None);
+    let talking = entry("a1", Assistant, "Let me look.", Some(MessageStatus::Streaming));
+    assert_eq!(look(&[q.clone(), talking.clone()], "working"), None);
+    assert_eq!(look(&[q.clone(), talking], "idle"), None);
+    assert_eq!(look(std::slice::from_ref(&q), "idle"), None);
+    // A message sent into the turn doesn't end it; the last reply counts.
+    let whole = [
+        q.clone(),
+        entry("a1", Assistant, "Let me look.", done),
+        entry("s1", User, "Hurry", None),
+        entry("a2", Assistant, "Yes, since Monday.", done),
+    ];
+    assert_eq!(look(&whole, "idle"), Some(AskEnd::Answered("Yes, since Monday.".into())));
+    assert_eq!(look(&whole, "awaitingInput"), None, "it asks the person first");
+    // After a restart the session may have no row: the transcript says.
+    assert!(ended(&ask(), &commands, &whole, None, now).is_some());
+    // The next turn began before anyone looked: still this one's answer.
+    let commands = [run("q1", "applied", None), run("m2", "applied", None)];
+    let mut later = whole.to_vec();
+    later.push(entry("m2", User, "Next", None));
+    later.push(entry("a3", Assistant, "On it", Some(MessageStatus::Streaming)));
+    assert_eq!(
+        ended(&ask(), &commands, &later, Some(&session("working")), now),
+        Some(AskEnd::Answered("Yes, since Monday.".into()))
+    );
+}
+
+#[test]
+fn an_ask_that_got_no_answer_says_why() {
+    let now = Utc::now();
+    let refused = [run("q1", "rejected", Some("Mesh is off there."))];
+    let end = ended(&ask(), &refused, &[], None, now).unwrap();
+    assert_eq!(end, AskEnd::None("Mesh is off there.".into()));
+    let block = answer_block("api", Some("API"), &end);
+    assert!(block.starts_with("“API”, chat api, didn’t answer your question: Mesh is off there. "), "{block}");
+    let stopped = [
+        entry("q1", MessageRole::User, "?", None),
+        entry("a1", MessageRole::Assistant, "Well", Some(MessageStatus::Aborted)),
+    ];
+    let commands = [run("q1", "applied", None)];
+    assert!(matches!(
+        ended(&ask(), &commands, &stopped, Some(&session("idle")), now),
+        Some(AskEnd::None(_))
+    ));
+    let message = answer_message(&[answer_block("api", None, &AskEnd::Answered("Yes.".into()))]);
+    assert!(is_report(&message) && message.contains("answered your question:\nYes."));
+    assert!(!message.contains("side chat"));
+}

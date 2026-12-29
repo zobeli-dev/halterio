@@ -26,7 +26,7 @@ mod host;
 mod linear;
 mod linear_oauth;
 mod preflight;
-mod proc;
+pub(crate) mod proc;
 mod schedule;
 mod stop_condition;
 mod store;
@@ -256,6 +256,12 @@ static AUTOMATION_CHATS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Defaul
 /// a bug messaged on a schedule is told it isn't the person (the Hive, H4).
 pub(crate) fn is_automation_message(prompt: &str) -> bool {
     prompt.starts_with(template::PREAMBLE_START)
+}
+
+/// Whether `prompt` is what a watcher sent when it fired
+/// ([`template::compose_watcher`]).
+pub(crate) fn is_watcher_message(prompt: &str) -> bool {
+    prompt.starts_with(template::WATCHER_START)
 }
 
 pub(crate) fn is_automation_chat(chat_id: &str) -> bool {

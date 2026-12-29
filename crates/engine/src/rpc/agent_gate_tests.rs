@@ -971,3 +971,177 @@ mod unheld {
         rig.core.sessions.shutdown().await;
     }
 }
+
+/// H20, H22: a bug's own tools speak for the calling session's bug, whatever
+/// chat the call names, and a held session gets none that reach past it.
+#[tokio::test]
+async fn a_bug_s_outcome_and_questions_are_its_own() {
+    let temp = tempfile::tempdir().unwrap();
+    let core = core(temp.path());
+    let rpc = core.rpc_service();
+    let here = core.device_id.clone();
+    for id in ["bug", "other", "plain"] {
+        core.workspace.create_chat(id, None, Some(&here), None, Some("/w".into())).unwrap();
+    }
+    for id in ["bug", "other"] {
+        core.workspace
+            .set_hive_bug(id, halterio_proto::hive::Species::Ant, &[], &[])
+            .unwrap();
+    }
+    let outcome = |chat: &str, kind: &str, origin: &str| {
+        json!({"chatId": chat, "action": {"kind": kind}, "agentOrigin": {"chatId": origin}})
+    };
+    for kind in ["get", "propose", "suggestGoal"] {
+        let mut own = outcome("bug", kind, "bug");
+        gate(&rpc, Caller::Agent, methods::HIVE_OUTCOME, &mut own).await.unwrap();
+        assert_eq!(own["chatId"], "bug");
+        for (chat, origin) in [("other", "bug"), ("plain", "plain"), ("bug", "plain")] {
+            let mut theirs = outcome(chat, kind, origin);
+            assert!(
+                gate(&rpc, Caller::Agent, methods::HIVE_OUTCOME, &mut theirs).await.is_err(),
+                "{kind} {origin} → {chat}"
+            );
+        }
+        let mut elsewhere = outcome("bug", kind, "bug");
+        elsewhere["targetDeviceId"] = json!("dev-other");
+        assert!(gate(&rpc, Caller::Agent, methods::HIVE_OUTCOME, &mut elsewhere).await.is_err());
+    }
+    for kind in ["setGoal", "addTurns", "measureNow", "end"] {
+        let mut params = outcome("bug", kind, "bug");
+        let refused = gate(&rpc, Caller::Agent, methods::HIVE_OUTCOME, &mut params).await;
+        assert!(refused.unwrap_err().contains("Only the person"), "{kind}");
+        // The person's own call passes.
+        gate(&rpc, Caller::Local, methods::HIVE_OUTCOME, &mut params).await.unwrap();
+    }
+    let mut approve = json!({"chatId": "bug", "agentOrigin": {"chatId": "bug"}});
+    let refused = gate(&rpc, Caller::Agent, methods::APPROVE_HIVE_OUTCOME, &mut approve).await;
+    assert!(refused.unwrap_err().contains("Only the person"));
+    let mut ask = json!({"chatId": "other", "bug": "x", "message": "?", "agentOrigin": {"chatId": "bug"}});
+    gate(&rpc, Caller::Agent, methods::ASK_HIVE_BUG, &mut ask).await.unwrap();
+    assert_eq!(ask["chatId"], "bug", "asked in its own name");
+
+    // Held to Can edit: it looks, and proposes and asks nothing.
+    let mut request = run(SandboxLevel::WorkspaceWrite, "/w", true);
+    let _held = core.sessions.enforcement().run_started("bug", &mut request);
+    gate(&rpc, Caller::Agent, methods::HIVE_OUTCOME, &mut outcome("bug", "get", "bug")).await.unwrap();
+    for kind in ["propose", "suggestGoal"] {
+        let refused = gate(&rpc, Caller::Agent, methods::HIVE_OUTCOME, &mut outcome("bug", kind, "bug")).await;
+        assert!(refused.unwrap_err().contains("Read only or Can edit"), "{kind}");
+    }
+    assert!(gate(&rpc, Caller::Agent, methods::ASK_HIVE_BUG, &mut ask).await.is_err());
+    core.sessions.shutdown().await;
+}
+
+/// A held bug could change a script that is then run outside what holds it,
+/// so nothing it proposed is measured while it is held.
+#[tokio::test]
+async fn a_held_bug_is_not_measured() {
+    let temp = tempfile::tempdir().unwrap();
+    let core = core(temp.path());
+    let folder = temp.path().join("repo");
+    std::fs::create_dir(&folder).unwrap();
+    let folder = folder.to_str().unwrap().to_owned();
+    core.workspace
+        .create_chat("bug", None, Some(&core.device_id), None, Some(folder.clone()))
+        .unwrap();
+    core.workspace
+        .set_hive_bug("bug", halterio_proto::hive::Species::Ant, &[], &[])
+        .unwrap();
+    let action = |value: Value| serde_json::from_value(value).unwrap();
+    let proposed = core
+        .hive_outcomes
+        .act("bug", action(json!({"kind": "propose", "proposal": {
+            "title": "Flaky failures", "better": "lower", "command": "echo 8"}})))
+        .unwrap()
+        .unwrap();
+    let approval: halterio_proto::hive::ApproveOutcome =
+        serde_json::from_value(json!({"chatId": "bug", "id": proposed.id, "command": "echo 8"})).unwrap();
+    let mut request = run(SandboxLevel::WorkspaceWrite, &folder, true);
+    let held = core.sessions.enforcement().run_started("bug", &mut request);
+    let refused = core.hive_outcomes.approve(&approval).unwrap_err();
+    assert!(refused.contains("held to Read only or Can edit"), "{refused}");
+    drop(held);
+    core.hive_outcomes.approve(&approval).unwrap();
+    // One that may write ends the approval as well (the test below).
+    let mut request = run(SandboxLevel::ReadOnly, &folder, false);
+    let _held = core.sessions.enforcement().run_started("bug", &mut request);
+    let again = core.hive_outcomes.act("bug", action(json!({"kind": "measureNow", "id": proposed.id})));
+    assert!(again.unwrap_err().contains("held to Read only or Can edit"));
+    core.hive_outcomes.shutdown().await;
+    core.sessions.shutdown().await;
+}
+
+/// A run held for itself alone leaves no mark, but a script it changed would
+/// run at the next measurement, outside what held it: the approval ends with
+/// it, a crew session's too, and that is on disk.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_turn_ends_the_approval_of_a_measurement() {
+    let temp = tempfile::tempdir().unwrap();
+    let core = core(temp.path());
+    let folder = temp.path().join("repo");
+    std::fs::create_dir(&folder).unwrap();
+    let folder = folder.to_str().unwrap().to_owned();
+    let here = core.device_id.clone();
+    core.workspace
+        .create_chat("bug", None, Some(&here), None, Some(folder.clone()))
+        .unwrap();
+    core.workspace
+        .set_hive_bug("bug", halterio_proto::hive::Species::Ant, &[], &[])
+        .unwrap();
+    core.workspace
+        .create_chat_with_parent("crew", None, Some(&here), None, Some(folder.clone()), Some("bug".into()))
+        .unwrap();
+    let act = |value: Value| core.hive_outcomes.act("bug", serde_json::from_value(value).unwrap());
+    let approved = || {
+        let id = act(json!({"kind": "propose", "proposal": {
+            "title": "Flaky failures", "better": "lower", "command": "echo 8"}}))
+        .unwrap()
+        .unwrap()
+        .id;
+        let approval = json!({"chatId": "bug", "id": id, "command": "echo 8"});
+        (id, core.hive_outcomes.approve(&serde_json::from_value(approval).unwrap()))
+    };
+    let enforcement = core.sessions.enforcement();
+    for chat in ["bug", "crew"] {
+        let (id, ok) = approved();
+        ok.unwrap();
+        // One that only reads can't have changed anything.
+        drop(enforcement.run_started(chat, &mut run(SandboxLevel::ReadOnly, &folder, false)));
+        act(json!({"kind": "measureNow", "id": id})).unwrap();
+
+        drop(enforcement.run_started(chat, &mut run(SandboxLevel::WorkspaceWrite, &folder, true)));
+        assert_eq!(enforcement.level_of(chat), None, "no mark is left");
+        let refused = act(json!({"kind": "measureNow", "id": id})).unwrap_err();
+        assert!(refused.contains("held to Can edit"), "{chat}: {refused}");
+        let told = act(json!({"kind": "get"})).unwrap().unwrap();
+        assert!(told.failure.is_some_and(|why| why.contains("held to Can edit")), "{chat}");
+        let file = std::fs::read_to_string(
+            walk(temp.path(), "hive-outcomes.json").expect("the outcomes' file"),
+        )
+        .unwrap();
+        assert!(file.contains("\"distrusted\": true"), "{chat}: {file}");
+        act(json!({"kind": "end", "id": id})).unwrap();
+    }
+    // Not approved while such a run goes on; after it, the person's word is
+    // new.
+    let held = enforcement.run_started("crew", &mut run(SandboxLevel::WorkspaceWrite, &folder, true));
+    let (_, refused) = approved();
+    assert!(refused.unwrap_err().contains("is working now"));
+    drop(held);
+    let (id, ok) = approved();
+    ok.unwrap();
+    act(json!({"kind": "measureNow", "id": id})).unwrap();
+    core.hive_outcomes.shutdown().await;
+    core.sessions.shutdown().await;
+}
+
+fn walk(dir: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
+    std::fs::read_dir(dir).ok()?.flatten().find_map(|entry| {
+        let path = entry.path();
+        if path.is_dir() {
+            walk(&path, name)
+        } else {
+            (entry.file_name() == name).then_some(path)
+        }
+    })
+}
