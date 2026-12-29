@@ -257,6 +257,7 @@ pub struct EngineCore {
     pub session_idle: session_idle::SessionIdle,
     /// Recently deleted sessions (docs/design/inbox.md).
     pub session_trash: session_trash::SessionTrash,
+    journal_trim: tokio_util::sync::CancellationToken,
     pub limit_resume: limit_resume::LimitResume,
     /// IM20: retries after transient provider errors.
     pub turn_retries: turn_retry::TurnRetries,
@@ -606,12 +607,14 @@ impl EngineCore {
             &device_id,
             !runner::is_cloud_platform(),
         );
+        let journal_trim = tokio_util::sync::CancellationToken::new();
         let session_trash = session_trash::SessionTrash::start(
             workspace.clone(),
             doc_host.clone(),
             sessions.clone(),
             &device_id,
         );
+        run_journal::trim::spawn(sessions.run_journal(), journal_trim.clone());
         let cloud_sandboxes = cloud_sandbox::CloudSandboxes::new(
             data_dir,
             &device_id,
@@ -785,6 +788,7 @@ impl EngineCore {
             session_pull_requests,
             session_idle,
             session_trash,
+            journal_trim,
             limit_resume,
             turn_retries,
             keep_awake,
@@ -1311,6 +1315,7 @@ impl EngineCore {
         self.keep_awake.shutdown();
         self.cloud_sandboxes.shutdown();
         self.session_trash.shutdown();
+        self.journal_trim.cancel();
         self.parent_wake.shutdown();
         self.hive_pause.shutdown();
         self.hive_upkeep.shutdown();

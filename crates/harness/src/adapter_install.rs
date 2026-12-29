@@ -64,7 +64,7 @@ impl NpmPin {
     }
 
     /// Filesystem-safe directory name (`@scope/name` → `scope__name`).
-    fn dir_name(&self) -> String {
+    pub(crate) fn dir_name(&self) -> String {
         self.name.trim_start_matches('@').replace('/', "__")
     }
 }
