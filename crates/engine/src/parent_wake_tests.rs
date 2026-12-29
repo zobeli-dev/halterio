@@ -381,6 +381,7 @@ fn past_the_limit_an_answer_waits_and_isnt_lost() {
         text: "?".into(),
         at: Utc::now(),
         sent_at: None,
+        before: None,
         turns: Vec::new(),
     };
     rig.tracker.stored.asks.push(ask.clone());

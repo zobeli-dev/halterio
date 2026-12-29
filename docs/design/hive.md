@@ -724,8 +724,9 @@ The guide names the other bugs with what each is for (`hive/others.rs`). The too
   the bug was settled, deleted or left the Hive, or a day went by.
 
 The turn that counts ends where the next one begins. A message the person queued meanwhile starts
-that next one without a command of its own, so the ask keeps when each turn began (`Ask::turns`)
-and its reply is never taken for the answer. An answer starts a turn, which may ask again: a bug
+that next one without a command of its own, so the ask keeps when each turn after the asked one
+began (`Ask::turns`), and its reply is never taken for the answer. A message sent into the asked
+turn starts nothing: the answer is what the turn says last. An answer starts a turn, which may ask again: a bug
 asks at most 20 questions a day in turns the person didn't start, and an answer past the limit of
 20 reports in ten minutes waits instead of being dropped. The guide quotes what each other bug
 says it is for, as its own words and not a rule.
@@ -1537,7 +1538,9 @@ turns" adds to this week only.
 A turn counts when it ended after the goal was set and in this week, once per session and end
 (kept in the host's file, so a restart counts nothing twice). Who started it is asked when it
 starts, from the session's last message: what Halterio or an agent sends says so in its first
-line, and anything else is the person's. One the host can't tell is counted. A turn that waits for
+line, and anything else is the person's. One the host can't tell is counted. A session that was
+still warm says it started twice, when a message is sent and when the agent takes it: the same
+message is the same turn. A turn that waits for
 a usage limit or a retry counts once, when it really ends. Crew is everything below the bug's
 conversations, their side chats' side chats too.
 

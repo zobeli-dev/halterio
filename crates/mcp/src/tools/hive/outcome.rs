@@ -130,7 +130,7 @@ pub(in crate::tools) async fn call(
         let proposal = proposal.validate()?;
         (
             OutcomeAction::Propose { proposal },
-            "Shown to the person with your Needs you lines. Nothing runs until they approve the command.",
+            "Halterio asks the person for it under Needs you, so don’t add a line about it to your digest. Nothing runs until they approve the command.",
         )
     } else {
         let args: SuggestArgs = crate::tools::parse(args)?;
@@ -139,7 +139,7 @@ pub(in crate::tools) async fn call(
                 target: args.target,
                 weekly_turns: args.weekly_turns,
             },
-            "Shown to the person, who sets the goal.",
+            "Halterio asks the person for it under Needs you, so don’t add a line about it to your digest. They set the goal.",
         )
     };
     let action = serde_json::to_value(action).map_err(|error| error.to_string())?;

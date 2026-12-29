@@ -64,6 +64,77 @@ impl Harness for Echo {
     }
 }
 
+/// Answers every prompt in one runtime that stays warm, as Claude's does: a
+/// later message goes to its mailbox, and it says when it took it.
+struct Warm(Arc<Mutex<Vec<String>>>);
+
+#[async_trait]
+impl Harness for Warm {
+    fn id(&self) -> HarnessId {
+        HarnessId::Mock
+    }
+    fn display_name(&self) -> &str {
+        "Warm"
+    }
+    fn supports_steering(&self) -> bool {
+        true
+    }
+    fn steering_mode(&self) -> SteeringMode {
+        SteeringMode::StepBoundary
+    }
+    fn reasoning_levels(&self) -> &[ReasoningLevel] {
+        &[]
+    }
+    async fn models(&self) -> Result<Vec<Model>, HarnessError> {
+        Ok(vec![])
+    }
+    async fn run(
+        &self,
+        request: RunRequest,
+        controls: RunControls,
+    ) -> Result<BoxStream<'static, Result<AgentEvent, HarnessError>>, HarnessError> {
+        let prompts = self.0.clone();
+        prompts.lock().unwrap().push(request.prompt);
+        let mut steering = controls.steering;
+        let (tx, rx) = tokio::sync::mpsc::channel(32);
+        tokio::spawn(async move {
+            let turn = || {
+                [
+                    AgentEvent::TextDelta { text: "done".into() },
+                    AgentEvent::Done {
+                        status: DoneStatus::Completed,
+                        result: None,
+                        error: None,
+                        session_id: None,
+                    },
+                ]
+            };
+            for event in turn() {
+                let _ = tx.send(Ok(event)).await;
+            }
+            while let Some(steer) = steering.recv().await {
+                // Long enough for whoever watches the sessions to see it
+                // working before it says so itself.
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                prompts.lock().unwrap().push(steer.prompt);
+                let taken = AgentEvent::Steered {
+                    assistant_message_id: None,
+                    next_assistant_message_id: steer.message_id.map(|id| format!("a-{id}")),
+                };
+                for event in std::iter::once(taken).chain(turn()) {
+                    if tx.send(Ok(event)).await.is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+        Ok(futures::stream::unfold(rx, |mut rx| async move {
+            rx.recv().await.map(|event| (event, rx))
+        })
+        .boxed())
+    }
+}
+
 struct Rig {
     core: EngineCore,
     prompts: Arc<Mutex<Vec<String>>>,
@@ -71,10 +142,17 @@ struct Rig {
 
 /// An engine on `dir`, with what an earlier one left there.
 fn engine(dir: &Path) -> Rig {
+    engine_with(dir, |prompts| Arc::new(Echo(prompts)))
+}
+
+fn engine_with(
+    dir: &Path,
+    harness: impl FnOnce(Arc<Mutex<Vec<String>>>) -> Arc<dyn Harness>,
+) -> Rig {
     let data = dir.join("data");
     let prompts = Arc::new(Mutex::new(Vec::new()));
     let registry = HarnessRegistry::new();
-    registry.register(Arc::new(Echo(prompts.clone())));
+    registry.register(harness(prompts.clone()));
     let core = EngineCore::assemble(&data, Arc::new(registry), HarnessId::Mock, None).unwrap();
     core.sessions.set_ipc_port(27697);
     core.sessions
@@ -85,7 +163,10 @@ fn engine(dir: &Path) -> Rig {
 
 /// Two bugs in a project, on a new engine.
 fn rig(dir: &Path) -> Rig {
-    let rig = engine(dir);
+    bugs(dir, engine(dir))
+}
+
+fn bugs(dir: &Path, rig: Rig) -> Rig {
     let work = dir.join("work");
     std::fs::create_dir(&work).unwrap();
     let workspace = &rig.core.workspace;
@@ -462,4 +543,23 @@ async fn a_restart_keeps_the_count_and_sends_no_work_twice() {
     assert!(ended["outcome"].is_null());
     assert_eq!(second.row(), None);
     second.core.shutdown().await;
+}
+
+/// A message to a session that is still warm says it is working twice: when
+/// it is sent, and when the agent takes it. That is one turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_of_a_warm_session_counts_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = bugs(dir.path(), engine_with(dir.path(), |prompts| Arc::new(Warm(prompts))));
+    rig.person_says("hello").await;
+    let id = rig.tracked().await;
+    rig.goal(&id, 60).await;
+    rig.wait_for("the work turn", |rig| rig.work() == 1 && rig.idle()).await;
+    rig.quiet().await;
+    assert_eq!((rig.work(), rig.used()), (1, 1));
+    // The person's own is still free, and the next one nobody typed counts.
+    rig.person_says("how is it going?").await;
+    rig.quiet().await;
+    assert_eq!(rig.used(), 1);
+    rig.core.shutdown().await;
 }

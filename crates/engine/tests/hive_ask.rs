@@ -84,6 +84,78 @@ fn async_stream(
     .boxed()
 }
 
+/// Its runtime stays warm, as Claude's does. A question gets a first line at
+/// once, and its answer after a message was written into that same turn.
+struct Warm(Arc<Mutex<Vec<String>>>);
+
+#[async_trait]
+impl Harness for Warm {
+    fn id(&self) -> HarnessId {
+        HarnessId::Mock
+    }
+    fn display_name(&self) -> &str {
+        "Warm"
+    }
+    fn supports_steering(&self) -> bool {
+        true
+    }
+    fn steering_mode(&self) -> SteeringMode {
+        SteeringMode::StepBoundary
+    }
+    fn reasoning_levels(&self) -> &[ReasoningLevel] {
+        &[]
+    }
+    async fn models(&self) -> Result<Vec<Model>, HarnessError> {
+        Ok(vec![])
+    }
+    async fn run(
+        &self,
+        request: RunRequest,
+        controls: RunControls,
+    ) -> Result<BoxStream<'static, Result<AgentEvent, HarnessError>>, HarnessError> {
+        let prompts = self.0.clone();
+        let mut steering = controls.steering;
+        let (tx, rx) = tokio::sync::mpsc::channel(32);
+        tokio::spawn(async move {
+            let say = |text: &str| AgentEvent::TextDelta { text: text.into() };
+            let done = || AgentEvent::Done {
+                status: DoneStatus::Completed,
+                result: None,
+                error: None,
+                session_id: None,
+            };
+            let mut asked = is_ask(&request.prompt);
+            prompts.lock().unwrap().push(request.prompt);
+            let first = if asked { vec![say("Let me look.")] } else { vec![say("ok"), done()] };
+            for event in first {
+                let _ = tx.send(Ok(event)).await;
+            }
+            while let Some(steer) = steering.recv().await {
+                prompts.lock().unwrap().push(steer.prompt);
+                let taken = AgentEvent::Steered {
+                    assistant_message_id: None,
+                    next_assistant_message_id: steer.message_id.map(|id| format!("a-{id}")),
+                };
+                let _ = tx.send(Ok(taken)).await;
+                // The poll that looks for the answer runs in here.
+                if std::mem::take(&mut asked) {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    let _ = tx.send(Ok(say("Frozen since Monday."))).await;
+                } else {
+                    let _ = tx.send(Ok(say("ok"))).await;
+                }
+                if tx.send(Ok(done())).await.is_err() {
+                    return;
+                }
+            }
+        });
+        Ok(futures::stream::unfold(rx, |mut rx| async move {
+            rx.recv().await.map(|event| (event, rx))
+        })
+        .boxed())
+    }
+}
+
 struct Rig {
     core: EngineCore,
     prompts: Arc<Mutex<Vec<String>>>,
@@ -92,14 +164,18 @@ struct Rig {
 
 /// An engine on `dir`, with what an earlier one left there.
 fn engine(dir: &std::path::Path) -> Rig {
+    engine_with(dir, |prompts, answer| Arc::new(Answering { prompts, answer }))
+}
+
+fn engine_with(
+    dir: &std::path::Path,
+    harness: impl FnOnce(Arc<Mutex<Vec<String>>>, Arc<tokio::sync::Semaphore>) -> Arc<dyn Harness>,
+) -> Rig {
     let data = dir.join("data");
     let prompts = Arc::new(Mutex::new(Vec::new()));
     let answer = Arc::new(tokio::sync::Semaphore::new(0));
     let registry = HarnessRegistry::new();
-    registry.register(Arc::new(Answering {
-        prompts: prompts.clone(),
-        answer: answer.clone(),
-    }));
+    registry.register(harness(prompts.clone(), answer.clone()));
     let core = EngineCore::assemble(&data, Arc::new(registry), HarnessId::Mock, None).unwrap();
     core.sessions.set_ipc_port(27697);
     core.sessions
@@ -114,7 +190,10 @@ fn engine(dir: &std::path::Path) -> Rig {
 /// Bugs "Shop" (`shop`) and "API" (`api`), two called "Docs", and a session
 /// that is no bug.
 fn rig(dir: &std::path::Path) -> Rig {
-    let rig = engine(dir);
+    bugs(dir, engine(dir))
+}
+
+fn bugs(dir: &std::path::Path, rig: Rig) -> Rig {
     let work = dir.join("work");
     std::fs::create_dir(&work).unwrap();
     let workspace = &rig.core.workspace;
@@ -352,5 +431,27 @@ async fn a_reply_to_the_person_isnt_the_answer() {
     tokio::time::sleep(Duration::from_secs(4)).await;
     assert_eq!(rig.count(is_answer), 1);
     assert_eq!(rig.count(|p| p.contains("For you only.")), 0);
+    rig.core.shutdown().await;
+}
+
+/// The person writes into the turn that works on the answer. The turn goes
+/// on, so what it said before that isn't the answer yet.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_into_the_asked_turn_doesnt_cut_the_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = bugs(dir.path(), engine_with(dir.path(), |prompts, _| Arc::new(Warm(prompts))));
+    rig.ask("shop", "api", "Is v2 frozen?").await.unwrap();
+    rig.wait_for("the question", |rig| rig.count(is_ask) == 1).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    rig.call(
+        Caller::Local,
+        methods::QUEUE_COMMAND,
+        json!({"chatId": "api", "command": {"kind": "steer", "messageId": "hurry", "prompt": "Hurry"}}),
+    )
+    .await
+    .unwrap();
+    rig.wait_for("the answer", |rig| rig.count(is_answer) == 1).await;
+    let answer = rig.last(is_answer);
+    assert!(answer.contains("answered your question:\nFrozen since Monday."), "{answer}");
     rig.core.shutdown().await;
 }

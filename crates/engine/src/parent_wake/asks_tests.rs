@@ -10,6 +10,7 @@ fn ask() -> Ask {
         text: ask_message("Shop", "shop", "Is it frozen?"),
         at: Utc::now(),
         sent_at: Some(Utc::now()),
+        before: None,
         turns: Vec::new(),
     }
 }
@@ -153,4 +154,37 @@ fn an_ask_doesnt_get_the_reply_to_a_queued_message() {
     // The same turn sent again after a limit is still its own.
     ask.turns = vec![turn(10), turn(900)];
     assert_eq!(ended(&ask, &commands, &entries[..2], Some(&session("working")), now), None);
+}
+
+/// A message sent into the asked turn sets its start anew: only once that
+/// turn has finished does a start belong to a later one.
+#[test]
+fn a_start_is_a_later_turn_s_only_once_the_asked_one_finished() {
+    let mut ask = ask();
+    ask.before = Some("turn-1".into());
+    let mut session = session("working");
+    session.started_at = Some(Utc::now());
+    session.last_completed_turn = Some("turn-1".into());
+    assert_eq!(later_turn(&ask, Some(&session)), None);
+    session.last_completed_turn = Some("turn-2".into());
+    assert_eq!(later_turn(&ask, Some(&session)), session.started_at);
+    session.started_at = None;
+    assert_eq!(later_turn(&ask, Some(&session)), None);
+    assert_eq!(later_turn(&ask, None), None);
+}
+
+/// A stopped turn doesn't count as finished, and what the person writes next
+/// starts another one all the same.
+#[test]
+fn an_ask_whose_turn_was_stopped_doesnt_get_the_next_reply() {
+    use MessageRole::{Assistant, User};
+    let commands = [run("q1", "applied", None)];
+    let entries = [
+        entry("q1", User, "Is it frozen?", None),
+        entry("a1", Assistant, "Let me", Some(MessageStatus::Aborted)),
+        entry("m1", User, "Fix the login instead", None),
+        entry("a2", Assistant, "Fixed.", Some(MessageStatus::Complete)),
+    ];
+    let end = ended(&ask(), &commands, &entries, Some(&session("idle")), Utc::now());
+    assert_eq!(end, Some(AskEnd::None("its turn stopped before it answered".into())));
 }

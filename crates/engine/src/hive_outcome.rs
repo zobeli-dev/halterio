@@ -84,10 +84,26 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// A turn running now, and whether the person started it: asked when it
 /// starts, because a message sent into it would answer for it later.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Turn {
     started_at: DateTime<Utc>,
     person: bool,
+    /// The message that started it, when its transcript is here.
+    message: Option<String>,
+    /// The session's last finished turn as this one ran.
+    completed: Option<String>,
+}
+
+impl Turn {
+    /// Whether `next` is this turn with a newer start: a session that was
+    /// still warm says it is working when a message is sent to it, and again
+    /// when the agent takes it.
+    fn is_same(&self, next: &Turn) -> bool {
+        match (&self.message, &next.message) {
+            (Some(message), Some(next)) => message == next,
+            _ => self.completed == next.completed,
+        }
+    }
 }
 
 struct Measuring {
@@ -683,15 +699,19 @@ measurement for it."
         {
             let chat = &session.chat_id;
             if let Some(started_at) = session.started_at {
-                let before = running.get(chat).copied();
+                let before = running.get(chat);
                 if before.is_none_or(|turn| turn.started_at != started_at) {
-                    // The next turn began before anyone looked at the end of
-                    // the last one: it ended all the same.
+                    let mut next = self.turn(session, started_at);
                     if let Some(turn) = before {
-                        decide::count_end(kept, chat, turn.started_at, || turn.person, at);
+                        if turn.is_same(&next) {
+                            next.person = turn.person;
+                        } else {
+                            // The next turn began before anyone looked at the
+                            // end of the last one: it ended all the same.
+                            decide::count_end(kept, chat, turn.started_at, || turn.person, at);
+                        }
                     }
-                    let person = self.person_started(chat);
-                    running.insert(chat.clone(), Turn { started_at, person });
+                    running.insert(chat.clone(), next);
                 }
                 continue;
             }
@@ -712,6 +732,26 @@ measurement for it."
                 || turn.map_or_else(|| self.person_started(chat), |turn| turn.person),
                 at,
             );
+        }
+    }
+
+    /// The turn `session` runs since `started_at`.
+    fn turn(&self, session: &Session, started_at: DateTime<Utc>) -> Turn {
+        let entries = self
+            .inner
+            .doc_host
+            .open(&session.chat_id)
+            .ok()
+            .and_then(|handle| handle.doc().read_entries().ok())
+            .unwrap_or_default();
+        Turn {
+            started_at,
+            person: self.person_started(&session.chat_id),
+            message: entries
+                .into_iter()
+                .rfind(|entry| entry.role == halterio_doc::MessageRole::User)
+                .map(|entry| entry.id),
+            completed: session.last_completed_turn.clone(),
         }
     }
 

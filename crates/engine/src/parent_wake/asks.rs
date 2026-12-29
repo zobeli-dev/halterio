@@ -54,9 +54,12 @@ pub(super) struct Ask {
     pub at: DateTime<Utc>,
     #[serde(default)]
     pub sent_at: Option<DateTime<Utc>>,
-    /// When each turn of the bug asked began, as seen since it was sent. A
-    /// queued message starts a turn without a command, so this is what tells
-    /// it from a message sent into the running one ([`ended`]).
+    /// The turn the bug asked had finished last when it was sent.
+    #[serde(default)]
+    pub before: Option<String>,
+    /// When each turn after the asked one began, as seen. A queued message
+    /// starts a turn without a command, so this is what tells it from a
+    /// message sent into the asked one ([`ended`]).
     #[serde(default)]
     pub turns: Vec<DateTime<Utc>>,
 }
@@ -127,6 +130,17 @@ pub(super) fn find_bug<'a>(bugs: &'a [Bug], wanted: &str) -> Result<&'a Bug, Str
     }
 }
 
+/// When the turn `session` runs began, if it is a later one than the turn
+/// `ask` started: that one has finished. A start alone doesn't say so, since a
+/// message sent into a running turn sets it anew.
+fn later_turn(ask: &Ask, session: Option<&Session>) -> Option<DateTime<Utc>> {
+    let session = session?;
+    let finished = session.last_completed_turn.as_ref()?;
+    (ask.before.as_ref() != Some(finished))
+        .then_some(session.started_at)
+        .flatten()
+}
+
 /// The message that started the turn begun at `started`: the last one written
 /// before it. One sent into the turn is written after.
 fn starter_at(entries: &[SessionMessageEntry], started: DateTime<Utc>) -> Option<usize> {
@@ -177,7 +191,7 @@ pub(super) fn ended(
     );
     let at = entries.iter().position(|entry| entry.id == ask.id)?;
     // Up to the next turn somebody started; a message sent into this one
-    // doesn't end it.
+    // doesn't end it, unless this one had been stopped.
     let after = &entries[at + 1..];
     let started: Vec<usize> = ask
         .turns
@@ -187,6 +201,10 @@ pub(super) fn ended(
     let next = after.iter().enumerate().position(|(ix, entry)| {
         entry.role == MessageRole::User
             && (started.contains(&(at + 1 + ix))
+                || after[..ix]
+                    .iter()
+                    .rfind(|entry| entry.role == MessageRole::Assistant)
+                    .is_some_and(|entry| entry.status == Some(MessageStatus::Aborted))
                 || commands
                     .iter()
                     .any(|command| run_id(command).as_ref() == Some(&entry.id)))
@@ -351,6 +369,7 @@ final reply, and say there what you need from it."
             text: ask_message(&asker, &p.chat_id, message),
             at: Utc::now(),
             sent_at: None,
+            before: None,
             turns: Vec::new(),
         };
         let untyped = !self.person_started(&p.chat_id);
@@ -448,6 +467,13 @@ your digest."
             .iter()
             .rev()
             .filter(|entry| entry.role == MessageRole::User)
+            // Sent into it, which sets its start anew.
+            .filter(|entry| {
+                !commands.iter().any(|command| {
+                    matches!(&command.payload, SessionCommandPayload::Steer { message_id, .. }
+                        if message_id.as_ref() == Some(&entry.id))
+                })
+            })
             // A queued message has no command, and is no question.
             .take(if started.is_some() { 1 } else { usize::MAX })
             .find_map(|entry| {
@@ -507,7 +533,8 @@ your digest."
         }
         let bugs = self.inner.workspace.hive_bugs();
         let mut ends = Vec::new();
-        let mut sent: Vec<String> = Vec::new();
+        // With the turn the bug asked had finished last.
+        let mut sent: Vec<(String, Option<String>)> = Vec::new();
         let mut again = false;
         // One question at a time a bug: each gets a turn of its own.
         let mut taken: HashSet<String> = open
@@ -522,9 +549,10 @@ your digest."
                 effective_indicator(session, now),
                 Indicator::Working | Indicator::AwaitingInput
             );
+            let finished = session.and_then(|session| session.last_completed_turn.clone());
             if ask.sent_at.is_some()
                 && busy
-                && let Some(turn) = session.and_then(|session| session.started_at)
+                && let Some(turn) = later_turn(&ask, session)
                 && !ask.turns.contains(&turn)
             {
                 noted.push((ask.id.clone(), turn));
@@ -543,7 +571,7 @@ your digest."
             if ask.sent_at.is_some() && busy {
                 // Its turn runs: the sessions say when it ends. With another
                 // one begun since, look what began it.
-                if ask.turns.len() < 2 {
+                if ask.turns.is_empty() {
                     continue;
                 }
             }
@@ -559,7 +587,7 @@ your digest."
             if there || ask.sent_at.is_some() {
                 if ask.sent_at.is_none() {
                     // Sent before a restart that lost the note of it.
-                    sent.push(ask.id.clone());
+                    sent.push((ask.id.clone(), finished));
                     taken.insert(ask.bug.clone());
                 }
                 let entries = doc.read_entries().unwrap_or_default();
@@ -599,7 +627,7 @@ your digest."
             }
             taken.insert(ask.bug.clone());
             match self.send_ask(&ask, chat) {
-                Ok(()) => sent.push(ask.id.clone()),
+                Ok(()) => sent.push((ask.id.clone(), finished)),
                 Err(error) => {
                     tracing::warn!(bug = %ask.bug, %error, "sending a bug's question failed");
                     ends.push(gone("Halterio couldn’t send it the question"));
@@ -614,13 +642,11 @@ your digest."
                     ask.turns.push(turn);
                 }
             }
-            for ask in tracker
-                .stored
-                .asks
-                .iter_mut()
-                .filter(|ask| sent.contains(&ask.id))
-            {
-                ask.sent_at = Some(now);
+            for (id, finished) in sent {
+                if let Some(ask) = tracker.stored.asks.iter_mut().find(|ask| ask.id == id) {
+                    ask.sent_at = Some(now);
+                    ask.before = finished;
+                }
             }
         }
         (ends, changed, again)

@@ -12,6 +12,11 @@ pub(crate) fn guide_section(cx: &crate::hive::GuideContext<'_>) -> Option<String
     ))
 }
 
+/// Halterio's own line asks for it: a second one from the bug would count
+/// twice, and stay after the person answered the first.
+const SHOWN: &str = "Halterio asks the person for it under Needs you: don’t add a line about it to \
+your digest.";
+
 const RULE: &str = "Never change what measures it: not the command, nor a script or data it \
 reads. If it measures the wrong thing, tell the person: they can end it, and you propose another.";
 
@@ -22,7 +27,7 @@ An outcome is one number you try to move for the person (flaky failures a week, 
 run takes). Halterio measures it, not you. You have none. When they want one, or your work has a \
 number that says whether it goes well, propose it with `propose_outcome`: a shell command that \
 only reads, and whose last line is the number and nothing else. Nothing runs until the person \
-approves the command.\n"
+approves the command. Halterio asks them, so it needs no line in your digest.\n"
             .into();
     };
     let title = &outcome.title;
@@ -31,12 +36,12 @@ approves the command.\n"
     let state = match outcome.status {
         OutcomeStatus::Proposed => format!(
             "You proposed “{title}”. The person hasn’t approved how it is measured, and nothing \
-runs until they do. `propose_outcome` replaces the proposal."
+runs until they do. {SHOWN} `propose_outcome` replaces the proposal."
         ),
         OutcomeStatus::Tracking => match progress {
             Some(progress) => format!(
                 "Halterio measures “{title}” {every}: {progress}. The person hasn’t set a goal, \
-so do no work for it by yourself yet. You may suggest a target and a weekly number of turns, \
+so do no work for it by yourself yet. {SHOWN} You may suggest a target and a weekly number of turns, \
 once, with `suggest_goal`."
             ),
             None => format!(
@@ -104,11 +109,12 @@ mod tests {
         .into_outcome("b", "o".into(), chrono::Utc::now());
         let says = |outcome: &HiveOutcome| section(Some(outcome), today);
         assert!(says(&outcome).contains("hasn’t approved how it is measured"));
+        assert!(says(&outcome).contains(SHOWN));
         outcome.status = OutcomeStatus::Tracking;
         assert!(says(&outcome).contains("there is no number yet"));
         outcome.record(14.0, chrono::Utc::now());
         assert!(says(&outcome).contains("every day: 14. The person hasn’t set a goal"));
-        assert!(says(&outcome).contains("`suggest_goal`"));
+        assert!(says(&outcome).contains("`suggest_goal`") && says(&outcome).contains(SHOWN));
         outcome.status = OutcomeStatus::Active;
         outcome.target = Some(5.0);
         outcome.weekly_turns = Some(60);
