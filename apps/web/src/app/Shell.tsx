@@ -30,6 +30,7 @@ const NO_CLOUD_LIST = constantStore<{ data?: readonly { deviceId?: string }[] }>
 
 // Surfaces a person reaches after the first paint load on demand.
 const RightPane = lazy(() => import("../ui/right-pane/RightPane").then((m) => ({ default: m.RightPane })));
+const HivePage = lazy(() => import("../ui/hive/page/HivePage").then((m) => ({ default: m.HivePage })));
 const ComputersPage = lazy(() => import("../ui/computers/ComputersPage").then((m) => ({ default: m.ComputersPage })));
 const AccountSettings = lazy(() => import("../ui/settings/AccountSettings").then((m) => ({ default: m.AccountSettings })));
 const AppearanceSettings = lazy(() => import("../ui/settings/AppearanceSettings").then((m) => ({ default: m.AppearanceSettings })));
@@ -132,7 +133,7 @@ function AppShell() {
   useBrowserNotifications(backend);
   const needsYou = useNeedsYouCount();
   useEffect(() => {
-    const page = route.name === "session" ? session?.title : route.name === "computers" ? "Computers" : route.name === "settings" ? "Settings" : undefined;
+    const page = route.name === "session" ? session?.title : route.name === "hive" ? "Hive" : route.name === "computers" ? "Computers" : route.name === "settings" ? "Settings" : undefined;
     document.title = titleWithCount(page ? `${page} · Halterio` : "Halterio", needsYou);
   }, [route.name, session, needsYou]);
 
@@ -239,6 +240,8 @@ function AppShell() {
               {face ? <FacePlate species={face.species} hue={face.hue} side={22} pitch={2} /> : <AgentMark agent={session?.harness} size={14} />}
               <span className="truncate">{session?.title ?? "New session"}</span>
             </>
+          ) : route.name === "hive" ? (
+            <span>Hive</span>
           ) : route.name === "computers" ? (
             <span>Computers</span>
           ) : route.name === "settings" ? (
@@ -271,6 +274,14 @@ function RouteView({ route }: { route: Route }) {
       return <NewSession />;
     case "session":
       return <Conversation chatId={route.chatId} key={route.chatId} />;
+    case "hive":
+      return (
+        <Suspense fallback={<PageLoading />}>
+          <ErrorBoundary what="this page">
+            <HivePage />
+          </ErrorBoundary>
+        </Suspense>
+      );
     case "computers":
       return (
         <Suspense fallback={<PageLoading />}>

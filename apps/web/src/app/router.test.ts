@@ -27,3 +27,12 @@ describe("Cloud computer screen routes", () => {
     expect(parseRoute("/computers/cc-1")).toEqual({ name: "notFound", path: "/computers/cc-1" });
   });
 });
+
+describe("the Hive page (H21)", () => {
+  test("has a route of its own, so back, forward and a reload land on it", () => {
+    expect(parseRoute("/hive")).toEqual({ name: "hive" });
+    expect(parseRoute("/hive/")).toEqual({ name: "hive" });
+    expect(routePath({ name: "hive" })).toBe("/hive");
+    expect(parseRoute("/hive/x")).toEqual({ name: "notFound", path: "/hive/x" });
+  });
+});
