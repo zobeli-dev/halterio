@@ -24,6 +24,10 @@
 
 - **New Cloud computers really start signed in.** A new Cloud computer at Boat now gets the Claude, ChatGPT and GitHub sign-ins you have there. Until now it came up without them and asked you to sign in again. A computer you already have can’t get them later: sign in on it once, or add a new one.
 
+- **Halterio takes less disk space.** It kept a second, much longer record of every turn an agent ever ran, and nothing read it again. It now keeps only each session’s last turn, and less of that after a quiet week. Your messages and the agents’ work in a session stay as they are. This happens by itself, a few minutes after the update. Logs stay smaller too.
+
+- **Settings → Storage counts the agents Halterio installed.** They were missing from the list, and can be the largest thing on it. Clean up now also removes their old versions and leftover install files.
+
 ## 0.14.0
 
 - **Signing in is enough.** Sign in on a new computer, phone or browser and your other computers are there, with no approval on another device. Until now a new account turned on account lock by itself, so every new device had to be approved first. Your computers still tell you when a device joins, and Settings → Remote access lists it for a week with Remove. If you already have account lock on, turn it off there, or on the phone and in the web app under Settings → Account. If you’d like to approve each new device, leave it on or turn it on in the same place: without it, someone who gets into your sign-in can reach your computers.

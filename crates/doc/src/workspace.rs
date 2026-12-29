@@ -761,6 +761,20 @@ pub(crate) struct RawChat {
     parent_chat_id: Option<String>,
 }
 
+/// Whether this process meets `error` for the first time. Rows are decoded on
+/// every change, so one unreadable row filled an engine's log (150,000 lines,
+/// 40 MB, in a month).
+fn first_seen(error: &str) -> bool {
+    /// Errors remembered; past this many, new ones aren't logged.
+    const MAX: usize = 64;
+    static SEEN: std::sync::Mutex<std::collections::BTreeSet<String>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let mut seen = SEEN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    seen.len() < MAX && seen.insert(error.to_owned())
+}
+
 /// Decode a chat row's `config` leniently: unknown enum values (a newer
 /// peer's harness id, reasoning level or sandbox mode) cost the CONFIG, not
 /// the row. Mirrors the transcript salvage rule: a missing field must cost
@@ -773,7 +787,9 @@ where
     Ok(value.and_then(|value| match serde_json::from_value::<ChatConfig>(value) {
         Ok(config) => Some(config),
         Err(err) => {
-            tracing::warn!(error = %err, "chat config from a newer peer; showing the row without it");
+            if first_seen(&err.to_string()) {
+                tracing::warn!(error = %err, "chat config from a newer peer; showing the row without it");
+            }
             None
         }
     }))
