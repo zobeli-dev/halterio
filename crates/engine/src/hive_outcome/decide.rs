@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use halterio_proto::hive::{
-    ADD_TURNS, ApproveOutcome, HiveOutcome, MAX_MEASURE_SECS, MAX_WEEKLY_TURNS, OutcomeAction,
+    ADD_TURNS, ApproveOutcome, FAILURES_BEFORE_ASKING, HiveOutcome, MAX_MEASURE_SECS, MAX_WEEKLY_TURNS, OutcomeAction,
     OutcomeStatus, check_command, check_target, clean_weekly_turns, parse_measurement, week_of,
 };
 use serde::{Deserialize, Serialize};
@@ -59,6 +59,14 @@ pub(crate) struct Kept {
     /// By session: the last turn end counted, or let through.
     #[serde(default)]
     pub counted: BTreeMap<String, DateTime<Utc>>,
+    /// A run held to Can edit worked for the bug after the approval
+    /// ([`distrust`]): not measured again.
+    #[serde(default)]
+    pub distrusted: bool,
+    /// `Enforcement::edits` at the approval. That count starts over with the
+    /// engine, so this does too.
+    #[serde(skip)]
+    pub approved_edits: u64,
 }
 
 impl Kept {
@@ -72,6 +80,8 @@ impl Kept {
             sending: None,
             counting_since: None,
             counted: BTreeMap::new(),
+            distrusted: false,
+            approved_edits: 0,
         }
     }
 
@@ -295,11 +305,27 @@ fn already_met(outcome: &HiveOutcome, target: f64, latest: f64) -> Result<(), St
 /// however long the host was away.
 pub(crate) fn measure_due(kept: &Kept, now: DateTime<Utc>) -> bool {
     kept.measured()
+        && !kept.distrusted
         && !kept.outcome.measuring
         && kept.attempted_at.is_none_or(|last| {
             // A clock set back doesn't stop it for as long as it was ahead.
             (now - last).abs() >= kept.outcome.every.span()
         })
+}
+
+/// Why a [`distrust`]ed outcome isn't measured.
+pub(crate) const DISTRUSTED: &str = "A turn held to Can edit ran after the approval and could \
+have changed what the command runs. End the outcome and approve a new one.";
+
+/// A run held to Can edit worked for the bug after the person approved the
+/// command. It could have changed a script the command runs, and the command
+/// runs outside what held it: never again under this approval. The person
+/// hears of it at once, as of a measurement that keeps failing.
+pub(crate) fn distrust(kept: &mut Kept) {
+    kept.distrusted = true;
+    kept.sending = None;
+    kept.outcome.failure = Some(DISTRUSTED.into());
+    kept.outcome.failures = kept.outcome.failures.max(FAILURES_BEFORE_ASKING);
 }
 
 /// A measurement starts.
@@ -431,6 +457,8 @@ pub(crate) struct Seen {
 pub(crate) fn may_work(kept: &Kept, seen: &Seen, at: &Moment) -> bool {
     let outcome = &kept.outcome;
     outcome.status == OutcomeStatus::Active
+        // Nobody would see whether the work helped.
+        && !kept.distrusted
         && !outcome.measuring
         && !outcome.budget_spent(at.today)
         && *seen == Seen::default()

@@ -1062,9 +1062,86 @@ async fn a_held_bug_is_not_measured() {
     assert!(refused.contains("held to Read only or Can edit"), "{refused}");
     drop(held);
     core.hive_outcomes.approve(&approval).unwrap();
+    // One that may write ends the approval as well (the test below).
+    let mut request = run(SandboxLevel::ReadOnly, &folder, false);
     let _held = core.sessions.enforcement().run_started("bug", &mut request);
     let again = core.hive_outcomes.act("bug", action(json!({"kind": "measureNow", "id": proposed.id})));
     assert!(again.unwrap_err().contains("held to Read only or Can edit"));
     core.hive_outcomes.shutdown().await;
     core.sessions.shutdown().await;
+}
+
+/// A run held for itself alone leaves no mark, but a script it changed would
+/// run at the next measurement, outside what held it: the approval ends with
+/// it, a crew session's too, and that is on disk.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_turn_ends_the_approval_of_a_measurement() {
+    let temp = tempfile::tempdir().unwrap();
+    let core = core(temp.path());
+    let folder = temp.path().join("repo");
+    std::fs::create_dir(&folder).unwrap();
+    let folder = folder.to_str().unwrap().to_owned();
+    let here = core.device_id.clone();
+    core.workspace
+        .create_chat("bug", None, Some(&here), None, Some(folder.clone()))
+        .unwrap();
+    core.workspace
+        .set_hive_bug("bug", halterio_proto::hive::Species::Ant, &[], &[])
+        .unwrap();
+    core.workspace
+        .create_chat_with_parent("crew", None, Some(&here), None, Some(folder.clone()), Some("bug".into()))
+        .unwrap();
+    let act = |value: Value| core.hive_outcomes.act("bug", serde_json::from_value(value).unwrap());
+    let approved = || {
+        let id = act(json!({"kind": "propose", "proposal": {
+            "title": "Flaky failures", "better": "lower", "command": "echo 8"}}))
+        .unwrap()
+        .unwrap()
+        .id;
+        let approval = json!({"chatId": "bug", "id": id, "command": "echo 8"});
+        (id, core.hive_outcomes.approve(&serde_json::from_value(approval).unwrap()))
+    };
+    let enforcement = core.sessions.enforcement();
+    for chat in ["bug", "crew"] {
+        let (id, ok) = approved();
+        ok.unwrap();
+        // One that only reads can't have changed anything.
+        drop(enforcement.run_started(chat, &mut run(SandboxLevel::ReadOnly, &folder, false)));
+        act(json!({"kind": "measureNow", "id": id})).unwrap();
+
+        drop(enforcement.run_started(chat, &mut run(SandboxLevel::WorkspaceWrite, &folder, true)));
+        assert_eq!(enforcement.level_of(chat), None, "no mark is left");
+        let refused = act(json!({"kind": "measureNow", "id": id})).unwrap_err();
+        assert!(refused.contains("held to Can edit"), "{chat}: {refused}");
+        let told = act(json!({"kind": "get"})).unwrap().unwrap();
+        assert!(told.failure.is_some_and(|why| why.contains("held to Can edit")), "{chat}");
+        let file = std::fs::read_to_string(
+            walk(temp.path(), "hive-outcomes.json").expect("the outcomes' file"),
+        )
+        .unwrap();
+        assert!(file.contains("\"distrusted\": true"), "{chat}: {file}");
+        act(json!({"kind": "end", "id": id})).unwrap();
+    }
+    // Not approved while such a run goes on; after it, the person's word is
+    // new.
+    let held = enforcement.run_started("crew", &mut run(SandboxLevel::WorkspaceWrite, &folder, true));
+    let (_, refused) = approved();
+    assert!(refused.unwrap_err().contains("is working now"));
+    drop(held);
+    let (id, ok) = approved();
+    ok.unwrap();
+    act(json!({"kind": "measureNow", "id": id})).unwrap();
+    core.hive_outcomes.shutdown().await;
+    core.sessions.shutdown().await;
+}
+
+fn walk(dir: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
+    std::fs::read_dir(dir).ok()?.flatten().find_map(|entry| {
+        let path = entry.path();
+        if path.is_dir() {
+            walk(&path, name)
+        } else {
+            (entry.file_name() == name).then_some(path)
+        }
+    })
 }

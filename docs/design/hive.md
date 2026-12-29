@@ -1362,6 +1362,12 @@ sandbox. So:
 - That folder follows the rules every turn the host starts from a synced row does (RC-3 in the
   security audit). A bug held to Read only or Can edit isn't measured: it could change a script
   that then runs outside what holds it.
+- For the same reason one held turn ends the approval. When the bug, one of its conversations
+  or a crew session runs a turn held to Can edit after the person approved the command (an
+  automation's message with outside text is held for that turn only), the outcome isn't measured
+  or worked on again, also after a restart, and "Needs you" says so at once as a measurement that
+  fails. The person ends it and approves a new one. Other sessions in the same folder aren't
+  looked at.
 - The person approves the command, not what is in the files it runs: a script in the project can
   change after. The guide forbids it, and nothing checks.
 - A command with characters that can't be seen is refused, and on Windows one of more than one

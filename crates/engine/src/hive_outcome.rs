@@ -15,8 +15,10 @@
 //! - **Measuring** runs the command as an automation's script check runs
 //!   (`automations::proc`), one at a time a bug, `every` after the last
 //!   attempt, never while the bug is paused, settled or its project's folder
-//!   is gone. The engine's stop ends it with everything it started, as if it
-//!   hadn't been tried.
+//!   is gone, and never again once a run held to Can edit worked for the bug
+//!   after the approval (`decide::distrust`): it could have changed a script
+//!   the command runs. The engine's stop ends it with everything it started,
+//!   as if it hadn't been tried.
 //! - **Work turns**: at most one a day, the first as soon as the goal is set,
 //!   when the bug and its crew are idle and nothing waits ([`Seen`]). Sent as
 //!   a goal's next turn is (`goals::host_turn_request`), once across a
@@ -310,6 +312,13 @@ impl HiveOutcomes {
         if matches!(action, OutcomeAction::Get) {
             return Ok(all.get(&bug.id).map(|kept| kept.outcome.clone()));
         }
+        if let Some(kept) = all.get_mut(&bug.id)
+            && self.distrust(kept, &self.family_now(&bug.id))
+        {
+            let _ = self.save(&all);
+            self.publish(&bug.id, all.get(&bug.id));
+            self.stop_measuring(&bug.id);
+        }
         let mut kept = all.get(&bug.id).cloned();
         let before = kept.as_ref().map(|kept| kept.outcome.id.clone());
         let measure = decide::act(
@@ -346,9 +355,24 @@ impl HiveOutcomes {
             .doc_host
             .guard_row_folder(&bug.id, bug.space_id.as_deref(), &folder)?;
         self.not_held(&bug.id)?;
+        // Read before the look: a run that starts after it counts.
+        let enforcement = self.inner.sessions.enforcement();
+        let edits = enforcement.edits();
+        if self
+            .family_now(&bug.id)
+            .iter()
+            .any(|chat| enforcement.edited_since(chat, edits))
+        {
+            return Err("A session of this bug that is held to Can edit is working now. Approve \
+it when that has ended."
+                .into());
+        }
         let mut all = lock(&self.inner.kept);
         let mut kept = all.get(&bug.id).cloned();
         decide::approve(&mut kept, approved, folder)?;
+        if let Some(kept) = &mut kept {
+            kept.approved_edits = edits;
+        }
         self.keep(&mut all, &bug.id, kept)?;
         if all.get(&bug.id).is_some_and(|kept| self.can_measure(kept).is_ok()) {
             self.measure(&mut all, &bug.id, Utc::now());
@@ -391,9 +415,28 @@ measurement for it."
         Ok(())
     }
 
+    /// Stop trusting `kept`'s approval when a session of its `family` ran
+    /// held to Can edit since. True when it was trusted until now.
+    fn distrust(&self, kept: &mut Kept, family: &HashSet<String>) -> bool {
+        let enforcement = self.inner.sessions.enforcement();
+        let changed = kept.measured()
+            && !kept.distrusted
+            && family
+                .iter()
+                .any(|chat| enforcement.edited_since(chat, kept.approved_edits));
+        if changed {
+            tracing::warn!(bug = %kept.outcome.session_id, "a held run could have changed a measurement; stopped measuring");
+            decide::distrust(kept);
+        }
+        changed
+    }
+
     /// Whether `kept` can be measured now, or why not.
     fn can_measure(&self, kept: &Kept) -> Result<(), String> {
         let bug = &kept.outcome.session_id;
+        if kept.distrusted {
+            return Err(decide::DISTRUSTED.into());
+        }
         self.not_held(bug)?;
         if crate::hive_pause::paused(&self.inner.workspace.hive_bugs(), bug) {
             return Err("The bug is paused. Resume it to measure.".into());
@@ -499,6 +542,7 @@ measurement for it."
         };
         let mut due = Vec::new();
         let mut work = Vec::new();
+        let mut distrusted = Vec::new();
         for bug in before.keys() {
             let Some(chat) = chats.iter().find(|chat| chat.id == *bug) else {
                 // In Recently deleted it may come back; deleted for good, or
@@ -519,6 +563,9 @@ measurement for it."
                 continue;
             };
             let family = self.family(bug, &chats);
+            if self.distrust(kept, &family) {
+                distrusted.push(bug.clone());
+            }
             decide::roll_week(&mut kept.outcome, at.today);
             decide::prune_counted(kept, at);
             if kept.outcome.status == OutcomeStatus::Active {
@@ -540,6 +587,9 @@ measurement for it."
         }
         if *all != before {
             let _ = self.save(&all);
+        }
+        for bug in distrusted {
+            self.stop_measuring(&bug);
         }
         for bug in before.keys().filter(|bug| !all.contains_key(*bug)) {
             tracing::info!(%bug, "dropped the outcome of a bug that is gone");
@@ -579,6 +629,10 @@ measurement for it."
                 self.publish(&row.session_id, None);
             }
         }
+    }
+
+    fn family_now(&self, bug: &str) -> HashSet<String> {
+        self.family(bug, &self.inner.workspace.read_chats().unwrap_or_default())
     }
 
     /// The bug's sessions: its own, its live conversations', and everything

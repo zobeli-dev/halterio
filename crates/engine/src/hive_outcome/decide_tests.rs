@@ -240,3 +240,20 @@ fn a_command_of_more_lines_is_refused_where_only_the_first_would_run() {
     let error = go(&mut kept, json!({"kind": "propose", "proposal": proposal("cd x\necho 8")}));
     assert!(error.unwrap_err().contains("one line"));
 }
+
+#[test]
+fn a_distrusted_measurement_stops_for_good_and_asks_at_once() {
+    let mut kept = active();
+    let later = wednesday().now + chrono::Duration::days(2);
+    assert!(measure_due(&kept, later) && may_work(&kept, &Seen::default(), &wednesday()));
+    distrust(&mut kept);
+    assert!(!measure_due(&kept, later) && !may_work(&kept, &Seen::default(), &wednesday()));
+    assert_eq!(
+        kept.outcome.ask(wednesday().today),
+        Some(halterio_proto::hive::OutcomeAsk::MeasureFailing)
+    );
+    assert!(DISTRUSTED.chars().count() <= 160, "as long as any failure");
+    // Also after a restart.
+    let kept: Kept = serde_json::from_str(&serde_json::to_string(&kept).unwrap()).unwrap();
+    assert!(kept.distrusted);
+}
