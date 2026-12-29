@@ -35,10 +35,14 @@ impl Router {
     async fn open(&self, device: &str, service: &str, websocket: bool) -> anyhow::Result<Stream> {
         if device == self.catalog.device_id() {
             self.local.open(service, websocket).await
-        } else if let Some(linked) = self.links.open(device, service, websocket).await {
-            linked
         } else {
-            self.peers.open(device, service, websocket).await
+            match self.links.open(device, service, websocket).await {
+                // Nothing of the request was sent yet, so the mesh may carry
+                // it, to a server the device also advertises there.
+                Some(Err(error)) if !self.catalog.advertised(device, service) => Err(error),
+                Some(Ok(stream)) => Ok(stream),
+                _ => self.peers.open(device, service, websocket).await,
+            }
         }
     }
     /// WebKit on older macOS releases delegates `.localhost` DNS to the OS.

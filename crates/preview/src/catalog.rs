@@ -258,6 +258,14 @@ impl Catalog {
         state.remote.remove(device);
         self.publish(&state);
     }
+    /// Whether account device `device` advertises `service` itself.
+    pub(crate) fn advertised(&self, device: &str, service: &str) -> bool {
+        let state = self.0.state.lock().unwrap();
+        state
+            .remote
+            .get(device)
+            .is_some_and(|services| services.iter().any(|s| s.id == service))
+    }
     pub fn remove_linked(&self, device: &str) {
         let mut state = self.0.state.lock().unwrap();
         state.linked.remove(device);

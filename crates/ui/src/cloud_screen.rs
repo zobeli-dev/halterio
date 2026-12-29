@@ -295,7 +295,9 @@ impl CloudScreen {
         let page = cx.subscribe(&browser, |this, _, event, cx| match event {
             BrowserEvent::Changed => this.on_page_changed(cx),
             BrowserEvent::Close => cx.emit(CloudScreenEvent::Close),
-            BrowserEvent::NewTab(_) | BrowserEvent::Comment(_) => {}
+            BrowserEvent::NewTab(_)
+            | BrowserEvent::Comment(_)
+            | BrowserEvent::CloudBrowser(_) => {}
         });
         let awake = state.read(cx).cloud_computer_awake(&device_id);
         let watch = cx.observe_in(&state, window, |this, _, window, cx| {

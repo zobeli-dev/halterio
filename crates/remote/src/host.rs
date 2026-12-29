@@ -1134,7 +1134,8 @@ impl RemoteHost {
         )
         .with_relay(self.relay.lock().unwrap().clone())
         .with_cloud(self.cloud_service.lock().unwrap().clone())
-        .with_audit(self.audit.clone());
+        .with_audit(self.audit.clone())
+        .over_account_relay(peer.is_relay());
         let (out_tx, out_rx) = mpsc::channel::<String>(256);
         let (in_tx, in_rx) = mpsc::channel::<String>(256);
         let server = tokio::spawn(halterio_rpc::serve_connection_as(

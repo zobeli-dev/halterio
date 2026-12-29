@@ -787,6 +787,16 @@ pub fn mutate_rule(op: &str) -> Rule {
     MUTATE_TABLE.get(op).copied().unwrap_or(LocalOnly)
 }
 
+/// Methods refused to a device whose session comes through the account relay:
+/// what they carry is the size of the pages somebody browses, and
+/// docs/preview-networking.md promises that it never crosses Halterio's
+/// servers.
+pub const DIRECT_ONLY: &[&str] = &[
+    methods::WATCH_HOST_PREVIEWS,
+    methods::OPEN_PREVIEW_TUNNEL,
+    methods::SEND_PREVIEW_TUNNEL,
+];
+
 /// Why a paired device can't make a call.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Denied {
@@ -799,6 +809,9 @@ pub enum Denied {
     /// can reach.
     #[error("paired devices can't forward calls to other devices")]
     Forward,
+    /// [`DIRECT_ONLY`].
+    #[error("{method} needs a direct connection to this computer")]
+    DirectOnly { method: String },
 }
 
 /// What a device the host relays for is ([`Relay`]).

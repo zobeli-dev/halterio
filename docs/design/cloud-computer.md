@@ -433,8 +433,11 @@ carries the same frames instead:
 | Open | `crates/ui/src/shell/remote_page.rs` | A localhost link in the session's transcript or terminal opens at the preview address of the server on that port, with its path and query. So does one typed in the browser pane |
 
 The three methods need the `terminal` scope, which already reaches those servers from a
-shell, and are served over Direct Link only: page bytes never cross Halterio's servers
-through the account relay. Both ends need this version or later.
+shell. They are served over a direct connection (the computer's own address, or Boat's for
+a Cloud computer) and refused to a session that comes through the account relay
+(`policy::DIRECT_ONLY`): page bytes never cross Halterio's servers. A link that fails before
+a request was sent leaves it to the account's preview mesh, for a server the computer
+advertises there too. Both ends need this version or later.
 
 **The Cloud browser (desktop and web app).** The computer's own browser opens the page,
 and Cloud browser shows it. Its stream takes no paste (Boat: the browser view "has no
@@ -449,13 +452,19 @@ whatever version the computer runs.
   computer, a server outside the session's project, `https`, a name under `.localhost`.
 - In the web app, which has no local proxy, localhost links in replies, terminals and
   Servers open there.
+- A Cloud computer whose Halterio predates `host-previews-v1` gets its links there at once.
 - A link given before the browser shows waits for it. It never starts a computer.
 - The edge takes `http` and `https` addresses up to 4096 characters with no sign-in in
   them, for the account's owner only, and neither stores nor logs them. The address and the
   script reach the machine base64-encoded, so nothing in an address is run.
 
-For any other paired computer, a link with no preview address opens as written, on this
-computer, and the browser pane says so.
+**A page that isn't found.** In a session on another computer, a `localhost` address never
+opens as written: this computer's own port would answer. The browser tab
+(`crates/ui/src/browser/other_computer.rs`) looks for its preview address for six seconds, long
+enough for a server that just started, then names the computer and offers to look again, to
+open it in the Cloud browser, or to open it on this computer after all, for a port the
+person forwards themselves. A WSL distro's address does open as written then: Windows
+forwards its localhost.
 
 ## 3. Running it
 

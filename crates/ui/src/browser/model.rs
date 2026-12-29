@@ -85,10 +85,11 @@ pub fn own_localhost(url: &str) -> Option<u16> {
 /// Where `url`, a `localhost` address as the computer in `previews` means
 /// it, opens on this one: the preview address of the server on that port,
 /// with the same path, query and fragment. None when no such server is
-/// listed, for `https` (previews are plain HTTP) and for a name under
+/// listed, while previews have a problem (another program may have their
+/// port), for `https` (previews are plain HTTP) and for a name under
 /// `.localhost`, which its server tells apart.
 pub fn preview_address(url: &str, previews: &halterio_proto::PreviewSnapshot) -> Option<String> {
-    let port = own_localhost(url)?;
+    let port = own_localhost(url).filter(|_| previews.error.is_none())?;
     let from = url::Url::parse(url).ok()?;
     let named = matches!(from.host(), Some(url::Host::Domain(host)) if host != "localhost");
     if from.scheme() != "http" || named {
@@ -237,6 +238,12 @@ mod tests {
         ] {
             assert_eq!(to(url), None, "{url}");
         }
+        // Whatever answers on the previews' port isn't Halterio.
+        let taken = halterio_proto::PreviewSnapshot {
+            error: Some("Local previews could not listen on port 7331".into()),
+            ..previews.clone()
+        };
+        assert_eq!(preview_address("http://localhost:5173/", &taken), None);
         assert_eq!(own_localhost("http://localhost/"), Some(80));
         assert_eq!(own_localhost("http://cloud.site.localhost:7331/a"), None);
         assert_eq!(own_localhost("https://example.com/"), None);
