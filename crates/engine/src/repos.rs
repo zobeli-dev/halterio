@@ -370,6 +370,8 @@ impl Repos {
         cmd.args(Self::NO_FSMONITOR);
         // Reads never write the index behind the person's back (F2-19).
         cmd.env("GIT_OPTIONAL_LOCKS", "0");
+        // Some of git's messages are read ([`worktree_name_taken`]).
+        cmd.env("LANGUAGE", "en");
         if let Some(cwd) = cwd {
             cmd.current_dir(cwd);
         }
@@ -1615,6 +1617,122 @@ impl Repos {
         repo_path: &Path,
         branch: &str,
     ) -> Result<Worktree, EngineError> {
+        let new = self
+            .add_worktree(repo_path, branch)
+            .await
+            .map_err(|(error, _)| error)?;
+        let checkout = self.checkout_identity(&new.path).await?;
+        Ok(self.finish_worktree(repo_path, new, checkout).await)
+    }
+
+    /// [`Self::create_worktree`] on exactly `commit` (a full object id), for
+    /// a session that goes on from there (DAN-130). When it fails, nothing
+    /// is left: this call's own worktree and branch go, without the
+    /// project's teardown Action, since nobody has worked there.
+    pub async fn create_worktree_at(
+        &self,
+        repo_path: &Path,
+        commit: &str,
+    ) -> Result<Worktree, EngineError> {
+        if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(EngineError::Other(format!("{commit:?} isn’t a commit id")));
+        }
+        let new = match self.add_worktree(repo_path, commit).await {
+            Ok(new) => new,
+            Err((error, left)) => {
+                if let Some(left) = left {
+                    self.discard_worktree(repo_path, &left).await;
+                }
+                return Err(error);
+            }
+        };
+        match self.identity_at(&new.path, commit).await {
+            Ok(checkout) => Ok(self.finish_worktree(repo_path, new, checkout).await),
+            Err(error) => {
+                self.discard_worktree(repo_path, &new).await;
+                Err(error)
+            }
+        }
+    }
+
+    /// The new checkout, when it is on `commit`: a git hook can move it.
+    async fn identity_at(
+        &self,
+        path: &Path,
+        commit: &str,
+    ) -> Result<CheckoutIdentity, EngineError> {
+        let head = self
+            .git(&["rev-parse", "--verify", "HEAD^{commit}"], Some(path))
+            .await?;
+        if !head.eq_ignore_ascii_case(commit) {
+            return Err(EngineError::Other(format!(
+                "a git hook moved the new worktree to commit {}",
+                head.get(..7).unwrap_or(&head)
+            )));
+        }
+        self.checkout_identity(path).await
+    }
+
+    /// Remove a worktree and its branch that this engine made just now.
+    async fn discard_worktree(&self, repo_path: &Path, new: &NewWorktree) {
+        #[cfg(windows)]
+        let path = windows_git_worktree_path(&new.path.to_string_lossy());
+        #[cfg(not(windows))]
+        let path = new.path.to_string_lossy();
+        // Forced twice: a hook may have locked it.
+        let removed = self
+            .git(
+                &["worktree", "remove", "--force", "--force", &path],
+                Some(repo_path),
+            )
+            .await;
+        if removed.is_err() {
+            // Not registered, or half: the folder, then git's note of it.
+            if new.path.exists()
+                && let Err(error) = tokio::fs::remove_dir_all(&new.path).await
+            {
+                tracing::warn!(path = %new.path.display(), %error, "couldn’t remove an unused worktree");
+            }
+            let _ = self.git(&["worktree", "prune"], Some(repo_path)).await;
+        }
+        if self.branch_exists(repo_path, &new.branch).await
+            && let Err(error) = self
+                .git(&["branch", "-D", "--", &new.branch], Some(repo_path))
+                .await
+        {
+            tracing::warn!(branch = %new.branch, %error, "couldn’t remove an unused worktree’s branch");
+        }
+    }
+
+    /// The files the project wants copied, then the answer.
+    async fn finish_worktree(
+        &self,
+        repo_path: &Path,
+        new: NewWorktree,
+        checkout: CheckoutIdentity,
+    ) -> Worktree {
+        if let Some(hooks) = self.inner.worktree_hooks.get() {
+            hooks.created(repo_path, &new.path).await;
+        }
+        Worktree {
+            repo_path: repo_path.to_string_lossy().to_string(),
+            path: new.path.to_string_lossy().to_string(),
+            branch: new.branch,
+            name: new.name,
+            checkout_id: Some(checkout.id),
+        }
+    }
+
+    /// Pick a free name and add a worktree on a new `halterio/…` branch at
+    /// `branch`. A failure says what git may have left behind, if that is
+    /// this call's own: a hook that fails leaves the whole worktree, and a
+    /// checkout that fails leaves the branch.
+    async fn add_worktree(
+        &self,
+        repo_path: &Path,
+        branch: &str,
+    ) -> Result<NewWorktree, (EngineError, Option<NewWorktree>)> {
+        let nothing = |error: EngineError| (error, None);
         let repo_name = repo_path
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -1631,28 +1749,32 @@ impl Repos {
             std::fs::canonicalize(repo_path),
         ) && root.join(&repo_name).starts_with(&repo)
         {
-            return Err(EngineError::Other(format!(
+            return Err(nothing(EngineError::Other(format!(
                 "Worktrees for {repo_name} would be created inside the repository at {}. Choose a different worktree location in Settings.",
                 repo_path.display()
-            )));
+            ))));
         }
         // Owner-only where the engine creates it (LO-4): worktrees hold
         // `.worktreeinclude` copies of `.env` files. Agents, terminals and dev
         // servers run as this user, so nothing they do needs other users'
         // access. A folder that already exists (a custom location the person
         // picked) keeps its mode.
-        halterio_rpc::private_fs::create_private_dir_all(&base)?;
+        halterio_rpc::private_fs::create_private_dir_all(&base)
+            .map_err(|error| nothing(error.into()))?;
         // Concurrent creations (an agent's create_chats with several
         // worktrees) can pick the same free name; the loser's `worktree add`
         // fails on the branch or folder the winner just made, so it picks
         // again.
         let mut attempts = 0;
-        let (path, branch_name, name) = loop {
+        loop {
             attempts += 1;
-            let name = self.free_worktree_name(repo_path, &base).await?;
+            let name = self
+                .free_worktree_name(repo_path, &base)
+                .await
+                .map_err(nothing)?;
             let path = base.join(&name);
             #[cfg(windows)]
-            validate_windows_worktree_path(&path.to_string_lossy())?;
+            validate_windows_worktree_path(&path.to_string_lossy()).map_err(nothing)?;
             let branch_name = format!("halterio/{name}");
             // Git makes the branch before it reads the other worktrees. When
             // it stops there, the branch is this call's own, so the next try
@@ -1688,25 +1810,22 @@ impl Repos {
                     added => break added,
                 }
             };
+            let new = NewWorktree {
+                path,
+                branch: branch_name,
+                name,
+            };
             match added {
-                Ok(()) => break (path, branch_name, name),
-                Err(err) if attempts < 5 && err.to_string().contains("already exists") => {
-                    tracing::info!(name = %name, "worktree name taken meanwhile; picking another");
+                Ok(()) => return Ok(new),
+                Err(err) if worktree_name_taken(&err, &new.name) => {
+                    if attempts >= 5 {
+                        return Err(nothing(err));
+                    }
+                    tracing::info!(name = %new.name, "worktree name taken meanwhile; picking another");
                 }
-                Err(err) => return Err(err),
+                Err(err) => return Err((err, Some(new))),
             }
-        };
-        let checkout = self.checkout_identity(&path).await?;
-        if let Some(hooks) = self.inner.worktree_hooks.get() {
-            hooks.created(repo_path, &path).await;
         }
-        Ok(Worktree {
-            repo_path: repo_path.to_string_lossy().to_string(),
-            path: path.to_string_lossy().to_string(),
-            branch: branch_name,
-            name,
-            checkout_id: Some(checkout.id),
-        })
     }
 
     /// Git's built-in checkout passes `<destination>/.git` in GIT_DIR, whose
@@ -2733,6 +2852,24 @@ fn canonical_search_root(root: &Path) -> Result<PathBuf, EngineError> {
         .map_err(|e| EngineError::Other(format!("could not search workspace: {e}")))
 }
 
+/// A worktree git has just added.
+struct NewWorktree {
+    path: PathBuf,
+    branch: String,
+    name: String,
+}
+
+/// Git's refusal to add a worktree because someone else just took its name,
+/// for the folder, the branch or its lock. Not a hook's words about a file
+/// of its own: then the worktree is there, and this call's.
+fn worktree_name_taken(err: &EngineError, name: &str) -> bool {
+    err.to_string().lines().any(|line| {
+        (line.contains("fatal: ") || line.contains("error: "))
+            && line.contains(name)
+            && (line.ends_with("already exists") || line.contains("File exists"))
+    })
+}
+
 /// Git's error when it reads the worktrees of a repository while another
 /// `worktree add` is writing one: that one's `commondir` file is there, and
 /// empty until the next moment. The path is in the message in every language.
@@ -3298,6 +3435,174 @@ mod tests {
                 .is_some_and(|listed| same_file::is_same_file(listed, &path).unwrap_or(false))
         }));
         assert_eq!(repos.current_branch(&repo).await.unwrap(), "main");
+    }
+
+    /// Counts what runs around a worktree's life.
+    #[derive(Default)]
+    struct Counting {
+        created: std::sync::Mutex<Vec<String>>,
+        removing: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::worktree_env::WorktreeHooks for Counting {
+        /// Notes which commit the worktree was on by then.
+        async fn created(&self, _: &Path, worktree: &Path) {
+            let head = std::process::Command::new("git")
+                .args(["rev-parse", "HEAD"])
+                .current_dir(worktree)
+                .output()
+                .unwrap();
+            let head = String::from_utf8(head.stdout).unwrap().trim().to_owned();
+            self.created.lock().unwrap().push(head);
+        }
+        async fn removing(
+            &self,
+            _: &Path,
+            _: &Path,
+        ) -> Option<halterio_proto::worktree_env::WorktreeTeardownReport> {
+            self.removing
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            None
+        }
+        fn take_include_report(
+            &self,
+            _: &Path,
+        ) -> Option<halterio_proto::worktree_env::WorktreeIncludeReport> {
+            None
+        }
+    }
+
+    /// [`two_step_fixture`] with counting hooks, and `main` one commit past
+    /// the returned one.
+    async fn at_commit_fixture() -> (
+        tempfile::TempDir,
+        Repos,
+        PathBuf,
+        String,
+        std::sync::Arc<Counting>,
+    ) {
+        let (tmp, repos, repo) = two_step_fixture(0).await;
+        let hooks = std::sync::Arc::new(Counting::default());
+        repos.set_worktree_hooks(hooks.clone());
+        let commit = repos
+            .git(&["rev-parse", "HEAD"], Some(&repo))
+            .await
+            .unwrap();
+        std::fs::write(repo.join("later"), "later\n").unwrap();
+        repos.git(&["add", "."], Some(&repo)).await.unwrap();
+        repos
+            .git(&["commit", "-m", "later"], Some(&repo))
+            .await
+            .unwrap();
+        (tmp, repos, repo, commit, hooks)
+    }
+
+    /// What there is of worktrees: the refs, git's list, the folders.
+    async fn worktree_state(repos: &Repos, tmp: &Path, repo: &Path) -> (String, String, usize) {
+        let refs = repos
+            .git(
+                &["for-each-ref", "--format=%(refname) %(objectname)"],
+                Some(repo),
+            )
+            .await
+            .unwrap();
+        let listed = repos
+            .git(&["worktree", "list", "--porcelain"], Some(repo))
+            .await
+            .unwrap();
+        let folders = std::fs::read_dir(tmp.join("worktrees/repo")).map_or(0, Iterator::count);
+        (refs, listed, folders)
+    }
+
+    #[tokio::test]
+    async fn a_worktree_at_a_commit_is_on_exactly_that_one() {
+        let (_tmp, repos, repo, commit, hooks) = at_commit_fixture().await;
+        let made = repos.create_worktree_at(&repo, &commit).await.unwrap();
+        let path = Path::new(&made.path);
+        let head = repos.git(&["rev-parse", "HEAD"], Some(path)).await.unwrap();
+        assert_eq!(head, commit);
+        assert_eq!(repos.current_branch(path).await.unwrap(), made.branch);
+        assert_eq!(made.branch, format!("halterio/{}", made.name));
+        assert!(!path.join("later").exists());
+        assert!(made.checkout_id.is_some());
+        assert_eq!(*hooks.created.lock().unwrap(), [commit]);
+    }
+
+    /// Whatever fails, and however far git got: no branch, no worktree, no
+    /// folder, and no teardown Action for a worktree nobody used.
+    #[tokio::test]
+    async fn a_failed_worktree_at_a_commit_leaves_nothing() {
+        let (tmp, repos, repo, commit, hooks) = at_commit_fixture().await;
+        let before = worktree_state(&repos, tmp.path(), &repo).await;
+        let hook = repo.join(".githooks/failing");
+        std::fs::create_dir(&hook).unwrap();
+        let hook = hook.join("post-checkout");
+        let config = async |key: &str, value: &str| {
+            repos
+                .git(&["config", key, value], Some(&repo))
+                .await
+                .unwrap();
+        };
+        let mut failures = Vec::new();
+        for script in [
+            // Git keeps the whole worktree after this one.
+            "echo 'setup broke' >&2; exit 1",
+            // Not the name's fault, whatever it says.
+            "echo 'cache already exists' >&2; exit 1",
+            // It succeeds, on another commit.
+            "git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m hook",
+            // And one nobody can remove with a single --force.
+            "git worktree lock .; exit 1",
+        ] {
+            std::fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            config("core.hooksPath", hook.parent().unwrap().to_str().unwrap()).await;
+            let error = repos.create_worktree_at(&repo, &commit).await.unwrap_err();
+            assert_eq!(
+                worktree_state(&repos, tmp.path(), &repo).await,
+                before,
+                "{script}: {error}"
+            );
+            failures.push(error.to_string());
+        }
+        assert!(failures[0].contains("setup broke"), "{failures:?}");
+        assert!(failures[1].contains("cache already exists"), "{failures:?}");
+        assert!(failures[2].contains("a git hook moved"), "{failures:?}");
+
+        // The checkout itself fails: git removes the folder, not the branch.
+        config("core.hooksPath", ".githooks").await;
+        config("filter.fixture.smudge", "exit 1").await;
+        config("filter.fixture.required", "true").await;
+        let error = repos.create_worktree_at(&repo, &commit).await.unwrap_err();
+        assert!(error.to_string().contains("smudge"), "{error}");
+        assert_eq!(worktree_state(&repos, tmp.path(), &repo).await, before);
+
+        // A commit that isn't here, and what isn't a commit id at all.
+        for wrong in ["f".repeat(40).as_str(), "main", "HEAD", "--detach", ""] {
+            assert!(repos.create_worktree_at(&repo, wrong).await.is_err());
+        }
+        assert_eq!(worktree_state(&repos, tmp.path(), &repo).await, before);
+        assert!(hooks.created.lock().unwrap().is_empty());
+        assert_eq!(hooks.removing.load(std::sync::atomic::Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn a_taken_worktree_name_is_gits_word_and_about_that_name() {
+        let taken = |text: &str| worktree_name_taken(&EngineError::Other(text.into()), "wry-newt");
+        assert!(taken(
+            "git: Preparing worktree\nfatal: a branch named 'halterio/wry-newt' already exists"
+        ));
+        assert!(taken("git: fatal: '/w/repo/wry-newt' already exists"));
+        assert!(taken(
+            "git: fatal: cannot lock ref 'refs/heads/halterio/wry-newt': reference already exists"
+        ));
+        assert!(!taken("git: mkdir: /w/repo/wry-newt/cache already exists"));
+        assert!(!taken("git: fatal: '/w/repo/other' already exists"));
     }
 
     #[test]
