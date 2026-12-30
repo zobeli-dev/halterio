@@ -279,6 +279,8 @@ enum Command {
     ArchiveThread,
     NextNeedsYou,
     Shortcuts,
+    /// Write to Halterio: a public issue or an email.
+    ReportProblem,
     OpenIn(crate::external_apps::OpenApp),
     /// Export the focused session to a file (IM7).
     ExportSession,
@@ -295,6 +297,7 @@ impl Command {
         match self {
             Self::NextNeedsYou => "Go to next session that needs you",
             Self::Shortcuts => "Show keyboard shortcuts",
+            Self::ReportProblem => "Report a problem",
             Self::OpenIn(app) => app.palette_label(),
             Self::NewChat => "New session",
             Self::NewProject => "New project",
@@ -324,6 +327,7 @@ impl Command {
             Self::ArchiveThread => icons::CHECK,
             Self::NextNeedsYou => icons::BELL,
             Self::Shortcuts => icons::KEYBOARD,
+            Self::ReportProblem => icons::DANGER_TRIANGLE,
             Self::OpenIn(app) => app.icon(),
             Self::ExportSession => icons::DOWNLOAD,
             Self::PromptLibrary => icons::CLOCK_CIRCLE,
@@ -441,7 +445,11 @@ fn commands_for(
     ]
     .into_iter()
     .chain(can_archive.then_some(Command::ArchiveThread))
-    .chain([Command::NextNeedsYou, Command::Shortcuts])
+    .chain([
+        Command::NextNeedsYou,
+        Command::Shortcuts,
+        Command::ReportProblem,
+    ])
     .chain(open_in.iter().copied().map(Command::OpenIn))
     .filter(|command| matches_query(query, command.label()))
     .collect()
@@ -1026,6 +1034,7 @@ impl Shell {
             RowKind::Command(Command::ArchiveThread) => self.archive_selected_chat(cx),
             RowKind::Command(Command::NextNeedsYou) => self.open_next_needs_you(cx),
             RowKind::Command(Command::Shortcuts) => self.toggle_shortcut_sheet(window, cx),
+            RowKind::Command(Command::ReportProblem) => self.open_report_problem(window, cx),
             RowKind::Command(Command::PromptLibrary) => self.open_prompt_library(cx),
             RowKind::Command(Command::Setting(ix)) => self.open_setting_entry(ix, cx),
             RowKind::Command(Command::SidebarView(view)) => self.set_sidebar_view(view, cx),
@@ -1139,6 +1148,7 @@ impl Shell {
             Command::PromptLibrary => ShortcutId::OpenPromptLibrary,
             Command::OpenIn(_)
             | Command::NewBug
+            | Command::ReportProblem
             | Command::ImportCliSession
             | Command::ExportSession
             | Command::SidebarView(_)
@@ -3145,6 +3155,7 @@ mod tests {
                 Command::Theme(AppearanceMode::Light),
                 Command::NextNeedsYou,
                 Command::Shortcuts,
+                Command::ReportProblem,
             ]
         );
         assert_eq!(
