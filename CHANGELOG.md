@@ -40,6 +40,10 @@
 
 - **The Android app no longer closes by itself after it opens.** It could happen when your computers sent their sessions just as the list was being drawn.
 
+- **A phone that can’t pair says why.** When a computer’s account lock refuses a phone, the phone now says that the lock hasn’t approved it yet and where to do that, instead of that the computer rejected the pairing. That needs this version on both.
+
+- **“Restart Halterio to finish sync” is in Settings.** A computer you signed in on but didn’t restart yet isn’t connected to your account, so no request to approve a device ever showed there. Settings → Remote access now says so, with a button to restart. A device that waits for approval also stops sending you to a computer that isn’t connected, or tells you to open or restart Halterio there first. Desktop, iPhone and Android.
+
 ## 0.14.0
 
 - **Signing in is enough.** Sign in on a new computer, phone or browser and your other computers are there, with no approval on another device. Until now a new account turned on account lock by itself, so every new device had to be approved first. Your computers still tell you when a device joins, and Settings → Remote access lists it for a week with Remove. If you already have account lock on, turn it off there, or on the phone and in the web app under Settings → Account. If you’d like to approve each new device, leave it on or turn it on in the same place: without it, someone who gets into your sign-in can reach your computers.

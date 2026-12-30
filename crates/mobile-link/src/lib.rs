@@ -188,6 +188,9 @@ impl From<halterio_remote::RemoteError> for LinkError {
             E::Io(_) | E::WebSocket(_) | E::Timeout => LinkError::Unreachable {
                 message: err.to_string(),
             },
+            E::Pairing(halterio_remote::PairingError::LockRefused) => LinkError::Pairing {
+                message: account_lock::PAIRING_REFUSED.into(),
+            },
             E::Pairing(_) | E::Offer(_) | E::HostKeyMismatch => LinkError::Pairing {
                 message: err.to_string(),
             },

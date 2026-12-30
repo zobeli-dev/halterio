@@ -22,6 +22,9 @@
 //! account lists it as off and this computer keeps it on, and
 //! `lock-reset-here` asks before resetting it on this computer.
 //!
+//! `lock-waiting-offline`: the only computer that could approve this one isn't connected.
+//! `finish-sync`: signed in, and still on the local workspace until a restart.
+//!
 //! `account`: signed in, with "Delete account" at the end of the page (scroll
 //! down to it).
 //!
@@ -195,7 +198,7 @@ fn main() -> anyhow::Result<()> {
             composer::init(cx, settings.composer_send_behavior);
             let state = cx.new(|_| {
                 let mut state = state::AppState::new();
-                state.auth = (what == "account").then(|| halterio_proto::AuthState::SignedIn {
+                state.auth = matches!(what.as_str(), "account" | "finish-sync").then(|| halterio_proto::AuthState::SignedIn {
                     user: halterio_proto::UserProfile {
                         id: "user_1".into(),
                         email: "ada@example.com".into(),
@@ -203,6 +206,8 @@ fn main() -> anyhow::Result<()> {
                     },
                     org_id: Some("org_1".into()),
                 });
+                state.workspace_scope =
+                    (what == "finish-sync").then_some(halterio_proto::WorkspaceScope::Local);
                 state
             });
 
@@ -413,14 +418,28 @@ fn lock_state(what: &str) -> Option<(halterio_ui::account_lock::LockStatus, Opti
                     name: "MacBook Pro".into(),
                     kind: "computer".into(),
                     platform: "macos".into(),
+                    offline: false,
                 },
                 halterio_ui::account_lock::ApproverDevice {
                     device_id: "phone-1a2b".into(),
                     name: "Pixel 9".into(),
                     kind: "phone".into(),
                     platform: "android".into(),
+                    offline: false,
                 },
             ],
+            ..base.clone()
+        },
+        "lock-waiting-offline" => LockStatus {
+            enabled: true,
+            join_code: Some("9061-4046-3567-8594".into()),
+            approvers: vec![halterio_ui::account_lock::ApproverDevice {
+                device_id: "laptop-3c".into(),
+                name: "Studio laptop".into(),
+                kind: "computer".into(),
+                platform: "windows".into(),
+                offline: true,
+            }],
             ..base.clone()
         },
         // No approved device that can sign: the recovery code is the way in.

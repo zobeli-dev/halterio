@@ -8,10 +8,12 @@ import dev.halterio.android.account.JoinRequest
 import dev.halterio.android.account.LockConfirmCard
 import dev.halterio.android.account.approverNames
 import dev.halterio.android.account.joinCodeGroups
+import dev.halterio.android.account.waitingCopy
 import dev.halterio.android.screens.memberId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AccountLockTests {
@@ -77,6 +79,21 @@ class AccountLockTests {
         assertEquals("MacBook Pro, Chrome on macOS or Pixel 9", approverNames(listOf(mac, chrome, pixel)))
         assertEquals("MacBook Pro, Chrome on macOS, Pixel 9 or another of your devices", approverNames(listOf(mac, chrome, pixel, unnamed)))
         assertEquals("A phone", unnamed.displayName)
+    }
+
+    @Test
+    fun aComputerThatCantShowTheRequestIsntWhereToGo() {
+        val laptop = AccountMember("a", "Laptop", "computer", "windows", status = AccountMember.Status.Approved, offline = true)
+        val pixel = AccountMember("c", "Pixel 9", "phone", "android", status = AccountMember.Status.Approved)
+        val both = waitingCopy(listOf(laptop, pixel))
+        assertTrue(both, both.startsWith("Open Halterio on Pixel 9 and approve"))
+        assertTrue(both, both.contains("If nothing is waiting there, restart Halterio on it."))
+        assertFalse(both, both.contains("Laptop"))
+        val alone = waitingCopy(listOf(laptop))
+        assertTrue(alone, alone.startsWith("Laptop can approve this phone, but Halterio isn’t connected there now."))
+        assertTrue(alone, alone.contains("restart it"))
+        assertTrue(waitingCopy(emptyList()).contains("recovery code"))
+        assertFalse((both + alone).contains('\''))
     }
 
     @Test

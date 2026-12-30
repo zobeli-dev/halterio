@@ -476,6 +476,8 @@ pub(crate) struct Inner {
     /// The account lock as this phone pinned it (F3-4). The app stores it
     /// ([`Account::account_lock_pin`]).
     pub(crate) lock_pin: Mutex<crate::account_lock::PhoneLockPin>,
+    /// The computers connected at the last [`Account::computers`], and when.
+    pub(crate) connected: Mutex<Option<(std::time::Instant, std::collections::HashSet<String>)>>,
 }
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -610,6 +612,7 @@ impl Account {
                 registry: Default::default(),
                 dl_pins: Default::default(),
                 lock_pin: Default::default(),
+                connected: Default::default(),
             }),
         })
     }
@@ -628,6 +631,7 @@ impl Account {
                 registry: Default::default(),
                 dl_pins: Default::default(),
                 lock_pin: Default::default(),
+                connected: Default::default(),
             }),
         })
     }

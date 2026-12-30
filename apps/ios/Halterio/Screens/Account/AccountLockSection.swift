@@ -207,18 +207,17 @@ struct WaitingCard: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        let names = approverNames(approvers)
+        let alone = approvers.isEmpty
         AttentionCard {
             DeviceHeading(symbol: "iphone", title: "Approve this phone", subtitle: "Account lock is on for your account")
-            Text(names.map { "Open Halterio on \($0) and approve this phone under Account lock. Check that it shows this code. If you’d rather not approve new devices, turn account lock off there instead." }
-                ?? "None of your devices that could approve this phone is signed in. Use your recovery code.")
+            Text(waitingCopy(approvers))
                 .font(.ui(13.5))
                 .foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
-            if names != nil {
+            if !alone {
                 JoinCodeView(code: code)
             }
-            if recovering || names == nil {
+            if recovering || alone {
                 VStack(alignment: .leading, spacing: 8) {
                     TextField("Recovery code", text: $typed, prompt: Text("XXXX-XXXX-XXXX-XXXX-XXXX-XXXX").foregroundStyle(Palette.faint))
                         .font(.uiMono(14))

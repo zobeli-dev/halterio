@@ -452,7 +452,7 @@ impl RemoteHost {
             });
         if refused {
             let name = pending_name(state, request_id);
-            let result = state.pairing.reject(request_id, now)?;
+            let result = state.pairing.refuse_by_lock(request_id, now)?;
             tracing::warn!("remote: pairing refused, account lock doesn't approve that key");
             self.record(
                 AuditEntry::event(now, "", Event::PairingRejected)
@@ -994,14 +994,14 @@ impl RemoteHost {
                 tracing::info!(%peer, error = %err, "remote: pairing request refused");
                 match err {
                     PairingError::NoOffer | PairingError::Expired => PairResult::Expired,
-                    _ => PairResult::Rejected,
+                    _ => PairResult::Rejected { reason: None },
                 }
             }
             Ok((pending, answered)) => {
                 tracing::info!(%peer, name = %pending.name, "remote: pairing request waiting for approval");
                 let wait = Duration::from_secs(pending.expires_at.saturating_sub(unix_now()));
                 tokio::select! {
-                    answer = answered => answer.unwrap_or(PairResult::Rejected),
+                    answer = answered => answer.unwrap_or(PairResult::Rejected { reason: None }),
                     _ = tokio::time::sleep(wait) => {
                         self.drop_request(&pending.request_id);
                         PairResult::Expired

@@ -721,3 +721,50 @@ fn a_device_row_says_how_it_joined() {
     assert!(account.from_account());
     assert_eq!(account.origin_label(), "Signed in to Halterio");
 }
+
+#[gpui::test]
+fn a_signed_in_computer_still_on_local_asks_for_the_restart(cx: &mut gpui::TestAppContext) {
+    use halterio_proto::{AuthState, UserProfile, WorkspaceScope};
+    let _dir = init(cx);
+    let window = page(cx, None, None, Vec::new());
+    let asks = |scope: WorkspaceScope, auth: AuthState, cx: &mut gpui::TestAppContext| {
+        window
+            .update(cx, |page, _, cx| {
+                page.state.update(cx, |state, cx| {
+                    state.workspace_scope = Some(scope);
+                    state.auth = Some(auth);
+                    cx.notify();
+                });
+                finish_sync::waits_for_restart(page.state.read(cx))
+            })
+            .unwrap()
+    };
+    let signed_in = AuthState::SignedIn {
+        user: UserProfile {
+            id: "user_1".into(),
+            email: "ada@example.com".into(),
+            name: None,
+        },
+        org_id: Some("org-1".into()),
+    };
+    assert!(!asks(WorkspaceScope::Local, AuthState::SignedOut, cx));
+    assert!(!asks(WorkspaceScope::Synced, signed_in.clone(), cx));
+    assert!(asks(WorkspaceScope::Local, signed_in, cx));
+
+    // Its button only tells the shell, which owns the restart.
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let page = window.root(cx).unwrap();
+    let _sub = cx.update(|cx| {
+        let asked = asked.clone();
+        cx.subscribe(&page, move |_, _: &FinishSync, _| {
+            asked.set(asked.get() + 1)
+        })
+    });
+    let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    let bounds = cx
+        .debug_bounds("remote-finish-sync")
+        .expect("the prompt shows");
+    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+    assert_eq!(asked.get(), 1);
+}

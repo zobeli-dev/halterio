@@ -29,6 +29,10 @@ const STATUS_ASKS: usize = 8;
 /// off, each poll would ask again.
 const STATUS_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// How long the last list says which computers are connected (the apps read
+/// it again well inside this while they are open).
+const CONNECTED_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// A computer of the account the phone can reach through the relay.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AccountDevice {
@@ -208,6 +212,17 @@ fn server_now(response: &reqwest::Response) -> i64 {
         .unwrap_or_else(|| chrono::Utc::now().timestamp_millis())
 }
 
+impl crate::account::Inner {
+    /// The computers connected to the account when they were last listed;
+    /// `None` when that was too long ago to say anything about now.
+    pub(crate) fn connected_computers(&self) -> Option<std::collections::HashSet<String>> {
+        crate::account::lock(&self.connected)
+            .as_ref()
+            .filter(|(at, _)| at.elapsed() < CONNECTED_FOR)
+            .map(|(_, connected)| connected.clone())
+    }
+}
+
 #[uniffi::export]
 impl Account {
     /// The account's computers, as the registry room has them now. Cheap to
@@ -272,6 +287,12 @@ impl Account {
                 }
             }
             computers.sort_by_key(|computer| !computer.online);
+            let connected = computers
+                .iter()
+                .filter(|computer| computer.online)
+                .map(|computer| computer.id.clone())
+                .collect();
+            *crate::account::lock(&inner.connected) = Some((std::time::Instant::now(), connected));
             Ok(computers)
         })
         .await
