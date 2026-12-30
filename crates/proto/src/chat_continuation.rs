@@ -77,7 +77,37 @@ pub struct ContinuationPlan {
     pub hidden_edits: u32,
 }
 
+/// The agent a session runs and the access it has: what the person is shown
+/// before they continue it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunsAs {
+    pub harness: HarnessId,
+    pub sandbox: SandboxLevel,
+}
+
+impl RunsAs {
+    /// Whether a session that runs as `now` still is what was shown: the
+    /// same agent, with no more access.
+    pub fn covers(self, now: Self) -> bool {
+        self.harness == now.harness && self.sandbox.narrowest(now.sandbox) == now.sandbox
+    }
+}
+
 impl ContinuationPlan {
+    /// What the new session will run as. A session with no settings of its
+    /// own runs Claude Code with Full access.
+    pub fn runs_as(&self) -> RunsAs {
+        let (harness, asked) = self.config.as_ref().map_or(
+            (HarnessId::ClaudeCode, SandboxLevel::DangerFullAccess),
+            |config| (config.harness, config.sandbox),
+        );
+        RunsAs {
+            harness,
+            sandbox: self.held_at.map_or(asked, |held| held.narrowest(asked)),
+        }
+    }
+
     /// What to ask the other computer for. A Cloud computer's GitHub access
     /// covers only the https address, so there it is `None` when `origin`
     /// isn't on github.com.
@@ -205,15 +235,23 @@ pub struct ContinueChatRequest {
     /// answer ([`RefusalCode::Unfinished`]).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub start_over: bool,
+    /// What the dialog said it runs as. The session's computer is asked
+    /// again after the click, and another agent or more access refuses.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shown: Option<RunsAs>,
 }
 
 /// The new session. With `linked` false the original has no link to it
-/// ([`not_linked`]); asking again repeats only that.
+/// ([`not_linked`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContinuedChat {
     pub chat: Chat,
     pub linked: bool,
+    /// Asking again repeats only the link. Not when the original's computer
+    /// refused it: asking again starts another continuation then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub link_again: bool,
 }
 
 /// `PrepareChatContinuation`'s answer, for whoever only passes the entries
@@ -346,6 +384,12 @@ pub enum RefusalCode {
     AlreadyContinuing,
     /// §8: the commit moved between the checks.
     CheckoutChanged,
+    /// §8: another agent or more access than the dialog showed.
+    RunChanged,
+    /// 34: the project takes longer to get there than one call may.
+    StillGettingProject,
+    /// A computer's answer has something this build doesn't know.
+    NewerThere,
     /// Written by a newer build.
     #[serde(other)]
     Unknown,
@@ -856,6 +900,17 @@ impl ContinuationRefusal {
         )
     }
 
+    /// The clone goes on there after the call that asked for it gave up.
+    pub fn still_getting_project(target: &str) -> Self {
+        Self::new(
+            RefusalCode::StillGettingProject,
+            format!(
+                "{} is still getting this project. Try again in a few minutes.",
+                computer_lead(target)
+            ),
+        )
+    }
+
     pub fn fetch_failed(target: &str, raw: &str) -> Self {
         Self::new(
             RefusalCode::FetchFailed,
@@ -929,6 +984,91 @@ impl ContinuationRefusal {
             RefusalCode::CheckoutChanged,
             "This session’s checkout changed while it was being continued. Try again.",
         )
+    }
+
+    pub fn run_changed() -> Self {
+        Self::new(
+            RefusalCode::RunChanged,
+            "This session’s agent or access changed while it was being continued. Check them, then try again.",
+        )
+    }
+
+    /// `name`, either computer, answered with something this build can't
+    /// read.
+    pub fn newer_there(name: &str) -> Self {
+        Self::new(
+            RefusalCode::NewerThere,
+            format!(
+                "{}’s Halterio is newer than the one here. Update Halterio on this computer, then try again.",
+                computer_lead(name)
+            ),
+        )
+    }
+
+    /// Why the session's own computer, `source`, couldn't be asked, when
+    /// there is a sentence for it. `error` is an `RpcError`'s text.
+    pub fn from_source_error(source: &str, error: &str) -> Option<Self> {
+        match CallFailure::of(error) {
+            CallFailure::TooOld => Some(Self::source_too_old(source)),
+            CallFailure::NotAllowed => Some(Self::not_allowed_on_source(source)),
+            CallFailure::Late | CallFailure::Lost => Some(Self::source_offline(source)),
+            CallFailure::BadParams | CallFailure::Other => None,
+        }
+    }
+}
+
+/// How a call to one of the computers failed, read from its words: an error
+/// that came through another computer (a WSL distro behind its Windows) is
+/// only text by the time it is here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallFailure {
+    /// Its engine doesn't have the call yet, or is too old for the way there.
+    TooOld,
+    /// It lets this computer do less than the call needs, or nothing any more.
+    NotAllowed,
+    /// The call wasn't understood.
+    BadParams,
+    /// No answer in the time the call has. It may still be at it.
+    Late,
+    /// It didn't get the call, or its answer got lost.
+    Lost,
+    /// Anything it said itself.
+    Other,
+}
+
+impl CallFailure {
+    pub fn of(error: &str) -> Self {
+        let has = |text: &str| error.contains(text);
+        if has("unknown method")
+            // An older host's policy rules an unknown method local-only.
+            || has("is not available to paired devices")
+            || has("update Halterio there")
+        {
+            Self::TooOld
+        } else if has(" needs the ") && has(" scope") || has("no longer accepts this computer") {
+            Self::NotAllowed
+        } else if error.starts_with("bad params: ") {
+            Self::BadParams
+        } else if has("no reply from device ") && has(" within ") {
+            Self::Late
+        } else if error.starts_with("transport: ")
+            || error == "connection closed"
+            || has("remote routing unavailable")
+        {
+            Self::Lost
+        } else {
+            Self::Other
+        }
+    }
+
+    /// The computer refused the call before it did anything.
+    pub fn before_the_work(self) -> bool {
+        matches!(self, Self::TooOld | Self::NotAllowed | Self::BadParams)
+    }
+
+    /// The same call may still work later.
+    pub fn may_pass(self) -> bool {
+        matches!(self, Self::Late | Self::Lost)
     }
 }
 

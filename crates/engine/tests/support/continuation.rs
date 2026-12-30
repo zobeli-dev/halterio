@@ -35,9 +35,11 @@ const WAIT: Duration = Duration::from_secs(60);
 pub const AGENT: HarnessId = HarnessId::OhMyPi;
 
 /// The home folder of everything in this process: no sign-in, no git
-/// settings of whoever runs the tests.
+/// settings of whoever runs the tests. It is there while a [`Home`] is.
 static HOME: LazyLock<PathBuf> = LazyLock::new(|| {
-    let home = tempfile::tempdir().unwrap().keep();
+    let home = std::env::temp_dir().join(format!("halterio-continuation-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let home = test_git::real(&home);
     // SAFETY: every test here goes through this before it starts an engine or
     // a git, and nothing changes the environment afterwards.
     unsafe {
@@ -48,6 +50,8 @@ static HOME: LazyLock<PathBuf> = LazyLock::new(|| {
         std::env::set_var("CODEX_HOME", home.join("codex"));
         std::env::set_var("AGY_ACP_FORCE_FILE_STORAGE", "true");
         std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
+        // A turn about to go again stays about to, however slow the test is.
+        std::env::set_var("HALTERIO_TURN_RETRY_DELAYS_MS", "3600000");
         for name in [
             "XDG_DATA_HOME",
             "XDG_CONFIG_HOME",
@@ -60,9 +64,44 @@ static HOME: LazyLock<PathBuf> = LazyLock::new(|| {
     home
 });
 
+static AT_HOME: Mutex<usize> = Mutex::new(0);
+
+/// Keeps [`HOME`] there; the last one takes it away.
+pub struct Home(());
+
+impl Home {
+    fn new() -> Self {
+        let mut there = AT_HOME.lock().unwrap_or_else(|held| held.into_inner());
+        if *there == 0 {
+            std::fs::create_dir_all(&*HOME).unwrap();
+            // Another computer's address is never a folder of this one, but
+            // the origins here are. And this person's git runs what an
+            // `ext::` address says when they name one.
+            let config =
+                "[protocol \"file\"]\n\tallow = always\n[protocol \"ext\"]\n\tallow = user\n";
+            std::fs::write(HOME.join(".gitconfig"), config).unwrap();
+        }
+        *there += 1;
+        Self(())
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let mut there = AT_HOME.lock().unwrap_or_else(|held| held.into_inner());
+        *there -= 1;
+        if *there == 0 {
+            let _ = std::fs::remove_dir_all(&*HOME);
+        }
+    }
+}
+
 /// Every clone of `url` in this process reads `bare` instead.
 #[cfg(unix)]
 pub fn serve(url: &str, bare: &Path) {
+    // Git lets one at a time write it, and doesn't wait.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|held| held.into_inner());
     let key = format!("url.{}.insteadOf", bare.display());
     git(&HOME, &["config", "--global", "--add", &key, url]);
 }
@@ -215,7 +254,6 @@ pub async fn computer(root: &Path, name: &str) -> Computer {
 
 /// `edge`: where it is signed in.
 pub async fn computer_with(root: &Path, name: &str, edge: Option<String>) -> Computer {
-    LazyLock::force(&HOME);
     let agent = Arc::new(Switches {
         installed: AtomicBool::new(true),
         holds_levels: AtomicBool::new(true),
@@ -235,7 +273,7 @@ pub async fn computer_with(root: &Path, name: &str, edge: Option<String>) -> Com
     registry.set_run_environment(signed_in.clone());
     let data = root.join(format!("{name} data"));
     std::fs::create_dir_all(&data).unwrap();
-    let data = std::fs::canonicalize(data).unwrap();
+    let data = test_git::real(&data);
     let edge = edge.map(|url| EdgeConfig::with_static_token(url, "dev-user"));
     let core = EngineCore::assemble(&data, Arc::new(registry), AGENT, edge).unwrap();
     core.workspace.rename_device(&core.device_id, name).unwrap();
@@ -559,17 +597,49 @@ impl Computer {
 
 /// `host` offers Direct Link; the pairing link.
 pub async fn offer(host: &Computer) -> String {
-    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = free.local_addr().unwrap().port();
-    drop(free);
-    let status = host.app().call(
-        methods::SET_REMOTE_ACCESS,
-        json!({ "enabled": true, "bind": "127.0.0.1", "port": port }),
-    );
-    let status = status.await.unwrap();
-    assert_eq!(status["listening"], true, "{status}");
+    // The setting takes no port 0, and something else can take a free one
+    // before the engine does: then another.
+    let mut tries = 0;
+    loop {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = free.local_addr().unwrap().port();
+        drop(free);
+        let status = host.app().call(
+            methods::SET_REMOTE_ACCESS,
+            json!({ "enabled": true, "bind": "127.0.0.1", "port": port }),
+        );
+        let status = status.await.unwrap();
+        if status["listening"] == true {
+            break;
+        }
+        tries += 1;
+        assert!(tries < 10, "{status}");
+    }
     let offer = host.app().call(methods::BEGIN_PAIRING, json!({})).await;
     offer.unwrap()["uri"].as_str().unwrap().to_owned()
+}
+
+/// The computers paired with `host` have a link to it, or lose it.
+pub async fn remote_access(host: &Computer, on: bool) {
+    let set = json!({ "enabled": on });
+    let status = host.app().call(methods::SET_REMOTE_ACCESS, set);
+    assert_eq!(status.await.unwrap()["listening"], on);
+}
+
+/// `controller`'s link to `host`, which it paired with, is up.
+pub async fn connected(controller: &Computer, host: &Computer) {
+    let mut hosts = controller
+        .app()
+        .subscribe(methods::WATCH_REMOTE_HOSTS, json!({}))
+        .await
+        .unwrap();
+    let id = host.id();
+    wait_for(&mut hosts, "a live link", |view| {
+        let hosts = view["hosts"].as_array()?;
+        let connected = |row: &&Value| row["id"] == id.as_str() && row["state"] == "connected";
+        hosts.iter().find(connected).map(drop)
+    })
+    .await;
 }
 
 /// `controller` pairs with `host`, which gives it `scopes`.
@@ -605,18 +675,8 @@ pub async fn pair_with(controller: &Computer, host: &Computer, scopes: &[&str]) 
     });
     let (paired, ()) = tokio::join!(paired, approving);
     assert_eq!(paired["event"], "paired", "{paired}");
-    let mut hosts = controller
-        .app()
-        .subscribe(methods::WATCH_REMOTE_HOSTS, json!({}))
-        .await
-        .unwrap();
+    connected(controller, host).await;
     let id = host.id();
-    wait_for(&mut hosts, "a live link", |view| {
-        let hosts = view["hosts"].as_array()?;
-        let connected = |row: &&Value| row["id"] == id.as_str() && row["state"] == "connected";
-        hosts.iter().find(connected).map(drop)
-    })
-    .await;
     // Its name, and its sessions, come with its rows.
     let mut chats = controller
         .app()
@@ -659,6 +719,10 @@ pub enum Meet {
     /// It does it once this is notified.
     Once(Arc<Notify>),
     Fail(&'static str),
+    /// It does it, and then this is all that arrives.
+    DoAndFail(&'static str),
+    /// It answers, and this is what becomes of the answer.
+    Change(fn(&mut Value)),
 }
 
 type Rule = Arc<dyn Fn(&str, &Value) -> Meet + Send + Sync>;
@@ -694,6 +758,17 @@ impl RpcService for Behind {
             Meet::Pass => self.service.handle(method, params).await,
             Meet::Older => Err(RpcError::UnknownMethod(method.to_owned())),
             Meet::Fail(why) => Err(RpcError::Failed(why.into())),
+            Meet::DoAndFail(why) => {
+                self.service.handle(method, params).await?;
+                Err(RpcError::Failed(why.into()))
+            }
+            Meet::Change(change) => match self.service.handle(method, params).await? {
+                RpcReply::Value(mut answer) => {
+                    change(&mut answer);
+                    Ok(RpcReply::Value(answer))
+                }
+                stream => Ok(stream),
+            },
             Meet::Once(may) => {
                 may.notified().await;
                 self.service.handle(method, params).await
@@ -781,6 +856,7 @@ pub fn row_of(controller: &Computer, host: &Computer, capabilities: Vec<String>)
 /// A session "main" on `from`, on a clean, pushed commit, and another
 /// computer.
 pub struct World {
+    pub home: Home,
     pub dir: tempfile::TempDir,
     pub origin: Origin,
     pub from: Computer,
@@ -801,7 +877,7 @@ pub async fn world_without_project() -> World {
 /// `edge`: where the source is signed in. `files` are in its data folder
 /// before its engine starts.
 pub async fn world_with(edge: Option<String>, files: &[(&str, Value)]) -> World {
-    LazyLock::force(&HOME);
+    let home = Home::new();
     let dir = tempfile::tempdir().unwrap();
     let origin = test_git::origin(dir.path());
     let data = dir.path().join("Mac mini data");
@@ -820,6 +896,7 @@ pub async fn world_with(edge: Option<String>, files: &[(&str, Value)]) -> World 
         config(AGENT, SandboxLevel::DangerFullAccess),
     );
     World {
+        home,
         dir,
         origin,
         from,
@@ -830,7 +907,7 @@ pub async fn world_with(edge: Option<String>, files: &[(&str, Value)]) -> World 
 impl World {
     /// `to`'s own clone ([`world`]).
     pub fn here(&self) -> PathBuf {
-        std::fs::canonicalize(self.dir.path()).unwrap().join("here")
+        test_git::real(self.dir.path()).join("here")
     }
 
     pub fn head(&self) -> String {
@@ -862,6 +939,7 @@ impl World {
     /// The source's engine ends and starts again on the same data.
     pub async fn restart_source(self) -> Self {
         let World {
+            home,
             dir,
             origin,
             from,
@@ -871,6 +949,7 @@ impl World {
         drop(from);
         let from = computer(dir.path(), "Mac mini").await;
         World {
+            home,
             dir,
             origin,
             from,

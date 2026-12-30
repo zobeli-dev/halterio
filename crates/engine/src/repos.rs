@@ -186,6 +186,14 @@ struct ReposInner {
     presence: presence::Presence,
 }
 
+/// Who named the address of a repository to clone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UrlFrom {
+    Person,
+    /// Another computer.
+    Elsewhere,
+}
+
 /// [`Repos::set_before_worktree_removal`]'s hook.
 pub type WorktreeRemovalHook = std::sync::Arc<dyn Fn(&std::path::Path) + Send + Sync>;
 
@@ -392,7 +400,16 @@ impl Repos {
     }
 
     async fn git_once(&self, args: &[&str], cwd: Option<&Path>) -> Result<String, EngineError> {
-        let output = Self::git_command(args, cwd).output().await.map_err(|e| {
+        Self::printed(Self::git_command(args, cwd), args, cwd).await
+    }
+
+    /// What `command`, git with `args`, printed.
+    async fn printed(
+        mut command: tokio::process::Command,
+        args: &[&str],
+        cwd: Option<&Path>,
+    ) -> Result<String, EngineError> {
+        let output = command.output().await.map_err(|e| {
             EngineError::Other(format!("git {args:?} in {cwd:?} failed to start: {e}"))
         })?;
         if !output.status.success() {
@@ -750,7 +767,8 @@ impl Repos {
     /// an "Already exists" error.
     pub async fn clone_repo(&self, url: &str) -> Result<Repo, EngineError> {
         let repos_dir = self.inner.data_dir.join("repos");
-        self.clone_repo_into(url, &repos_dir, false).await
+        self.clone_repo_into(url, &repos_dir, false, UrlFrom::Person)
+            .await
     }
 
     /// [`Self::clone_repo`], but a folder that holds another repository of
@@ -760,7 +778,17 @@ impl Repos {
     /// same repository is reused under either name.
     pub async fn clone_repo_owner_aware(&self, url: &str) -> Result<Repo, EngineError> {
         let repos_dir = self.inner.data_dir.join("repos");
-        self.clone_repo_into(url, &repos_dir, true).await
+        self.clone_repo_into(url, &repos_dir, true, UrlFrom::Person)
+            .await
+    }
+
+    /// [`Self::clone_repo_owner_aware`] for an address another computer
+    /// named: a folder of this one or a command (`ext::sh -c …`) isn't a
+    /// repository to it, whatever this person's git allows them.
+    pub(crate) async fn clone_repo_from_elsewhere(&self, url: &str) -> Result<Repo, EngineError> {
+        let repos_dir = self.inner.data_dir.join("repos");
+        self.clone_repo_into(url, &repos_dir, true, UrlFrom::Elsewhere)
+            .await
     }
 
     /// [`Self::clone_repo`] into `<parent>/<name>` instead: where the user
@@ -774,7 +802,8 @@ impl Repos {
                 parent.display()
             )));
         }
-        self.clone_repo_into(url, &parent, false).await
+        self.clone_repo_into(url, &parent, false, UrlFrom::Person)
+            .await
     }
 
     /// A project copy's clone (T14): `url` into a NEW `<parent>/<name>`, on
@@ -822,6 +851,7 @@ impl Repos {
         url: &str,
         repos_dir: &Path,
         owner_fallback: bool,
+        from: UrlFrom,
     ) -> Result<Repo, EngineError> {
         let trimmed = url.trim().trim_end_matches('/');
         let name = clone_folder_name(trimmed);
@@ -834,10 +864,13 @@ impl Repos {
             if !self.holds_remote(&target, trimmed).await
                 && (!owned.exists() || self.holds_remote(&owned, trimmed).await)
             {
-                return self.clone_into_target(trimmed, repos_dir, &owned).await;
+                return self
+                    .clone_into_target(trimmed, repos_dir, &owned, from)
+                    .await;
             }
         }
-        self.clone_into_target(trimmed, repos_dir, &target).await
+        self.clone_into_target(trimmed, repos_dir, &target, from)
+            .await
     }
 
     /// Whether `target` is a checkout whose origin is `url`.
@@ -856,6 +889,7 @@ impl Repos {
         trimmed: &str,
         repos_dir: &Path,
         target: &Path,
+        from: UrlFrom,
     ) -> Result<Repo, EngineError> {
         let target = target.to_path_buf();
         if target.exists() {
@@ -879,8 +913,21 @@ impl Repos {
         }
         std::fs::create_dir_all(repos_dir)?;
         // `--`: a URL is never read as an option (`--upload-pack=…`).
-        self.git(&["clone", "--", trimmed, &target.to_string_lossy()], None)
-            .await?;
+        let target_str = target.to_string_lossy();
+        let args = ["clone", "--", trimmed, &target_str];
+        let mut clone = Self::git_command(&args, None);
+        if from == UrlFrom::Elsewhere {
+            // Folders and helper programs are for addresses the person gave.
+            clone.env("GIT_PROTOCOL_FROM_USER", "0");
+            // The origins of the tests here are folders.
+            #[cfg(test)]
+            clone.envs([
+                ("GIT_CONFIG_COUNT", "1"),
+                ("GIT_CONFIG_KEY_0", "protocol.file.allow"),
+                ("GIT_CONFIG_VALUE_0", "always"),
+            ]);
+        }
+        Self::printed(clone, &args, None).await?;
         self.register(&target.to_string_lossy())?;
         self.to_repo(&target).await
     }

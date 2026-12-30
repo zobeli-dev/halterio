@@ -33,8 +33,8 @@ use tokio::sync::Notify;
 
 use cloud_edge::EdgeState;
 use rig::{
-    AGENT, Computer, Meet, World, behind_the_relay, computer, config, message, pair, pair_with,
-    row_of, within, world, world_without_project,
+    AGENT, Computer, Meet, World, behind_the_relay, computer, config, connected, message, pair,
+    pair_with, remote_access, row_of, within, world, world_without_project,
 };
 use test_git::{commit, git, refs};
 
@@ -595,6 +595,19 @@ async fn a_source_that_doesnt_answer_says_why() {
     });
     let old = "Mac mini’s Halterio is too old to continue sessions elsewhere.";
     is(refuses().await, RefusalCode::SourceTooOld, old);
+    // Reached through another computer, a lost connection is only text.
+    let offline = "Couldn’t continue this session because Mac mini is offline.";
+    door.rule(|_, _| Meet::Fail("transport: Mac mini is offline (its host isn't connected)"));
+    is(refuses().await, RefusalCode::SourceOffline, offline);
+    // An agent this build doesn't know.
+    door.rule(|method, _| match method {
+        methods::PREPARE_CHAT_CONTINUATION => {
+            Meet::Change(|answer| answer["plan"]["config"]["harness"] = json!("brand-new"))
+        }
+        _ => Meet::Pass,
+    });
+    let newer = "Mac mini’s Halterio is newer than the one here. Update Halterio on this computer";
+    is(refuses().await, RefusalCode::NewerThere, newer);
     door.rule(|_, _| Meet::Fail("forbidden: PrepareChatContinuation needs the observe scope"));
     let scope = "isn’t allowed to read sessions and projects on Mac mini";
     is(refuses().await, RefusalCode::NotAllowedThere, scope);
@@ -604,7 +617,6 @@ async fn a_source_that_doesnt_answer_says_why() {
     is(refuses().await, RefusalCode::Uncommitted, "in 1 file");
     std::fs::remove_file(world.origin.project.join("new")).unwrap();
     door.close_down();
-    let offline = "Couldn’t continue this session because Mac mini is offline.";
     is(refuses().await, RefusalCode::SourceOffline, offline);
     world.shutdown().await;
 }
@@ -623,8 +635,26 @@ async fn a_target_that_doesnt_answer_says_why() {
         let old = "Studio’s Halterio is too old to continue sessions. Update it";
         is(world.refuses().await, RefusalCode::TargetTooOld, old);
     }
-    door.close_down();
     let offline = "Couldn’t continue this session because Studio is offline.";
+    door.rule(|method, _| match method {
+        methods::START_CHAT_CONTINUATION => Meet::Fail("connection closed"),
+        _ => Meet::Pass,
+    });
+    is(world.refuses().await, RefusalCode::TargetOffline, offline);
+    // The clone takes longer than the call may.
+    door.rule(|method, _| match method {
+        methods::PREPARE_CONTINUATION_TARGET => Meet::Fail(
+            "transport: no reply from device studio for PrepareContinuationTarget within 900s",
+        ),
+        _ => Meet::Pass,
+    });
+    let getting = "Studio is still getting this project. Try again in a few minutes.";
+    is(
+        world.refuses().await,
+        RefusalCode::StillGettingProject,
+        getting,
+    );
+    door.close_down();
     is(world.refuses().await, RefusalCode::TargetOffline, offline);
     assert!(world.to.spaces().is_empty(), "nothing was cloned");
     world.shutdown().await;
@@ -728,7 +758,7 @@ async fn a_held_session_stays_held_or_refuses() {
     world.shutdown().await;
 }
 
-/// 10: its turn failed on an overloaded provider and goes again in 10 s.
+/// 10: its turn failed on an overloaded provider and goes again later.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_about_to_try_again_refuses() {
     let world = world().await;
@@ -1005,6 +1035,28 @@ async fn a_lost_answer_is_settled_before_anything_else() {
     world.shutdown().await;
 }
 
+/// The other computer is behind a third one, whose link to it drops: what
+/// arrives here is an error in words, and the session exists.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_lost_on_the_second_hop_is_settled_too() {
+    let world = world().await;
+    let door = behind_the_relay(&world.from, &world.to).await;
+    for lost in ["connection closed", "transport: the link went down"] {
+        door.rule(move |method, params| match starts(method, params) {
+            true => Meet::DoAndFail(lost),
+            false => Meet::Pass,
+        });
+        let refusal = world.from.ask(world.to_studio()).await.unwrap_err();
+        is(refusal, RefusalCode::Unfinished, DROPPED);
+        let made = world.to.made();
+        door.open();
+        let continued = world.from.ask(world.to_studio()).await.unwrap();
+        assert_eq!(world.to.made(), made, "not a second one");
+        goes_on(&world, &continued, &world.head());
+    }
+    world.shutdown().await;
+}
+
 /// What the dialog asks when it opens, before a computer is picked: a session
 /// whose answer got lost is the answer, however the source looks by now, and
 /// without one it only says to pick a computer.
@@ -1195,27 +1247,39 @@ async fn a_worktree_that_fails_leaves_nothing() {
 async fn a_link_that_fails_is_tried_again_alone() {
     let world = world().await;
     let (from, to) = (&world.from, &world.to);
-    // The session's computer lets this one read and use its projects, but
-    // not change its sessions.
-    pair_with(to, from, &["observe", "workspace"]).await;
-    let here = json!({ "chatId": "main", "toDeviceId": to.id() });
-    let continued = to.ask(here.clone()).await.unwrap();
-    assert!(!continued.linked);
+    let laptop = computer(world.dir.path(), "Laptop").await;
+    pair(&laptop, from).await;
+    let door = behind_the_relay(&laptop, to).await;
+    // The session's computer goes away while the other makes the session.
+    let (reached, may) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let (there, wait) = (reached.clone(), may.clone());
+    door.rule(move |method, params| match starts(method, params) {
+        true => {
+            there.notify_one();
+            Meet::Once(wait.clone())
+        }
+        false => Meet::Pass,
+    });
+    let meanwhile = async {
+        within("the start", reached.notified()).await;
+        remote_access(from, false).await;
+        may.notify_one();
+    };
+    let (continued, ()) = tokio::join!(laptop.ask(world.to_studio()), meanwhile);
+    let continued = continued.unwrap();
+    assert_eq!((continued.linked, continued.link_again), (false, true));
     assert_eq!(from.chat("main").unwrap().continued_to, None);
     let chat = to.chat(&continued.chat.id).unwrap();
     assert_eq!(chat.continued_from.unwrap().chat_id, "main");
-    assert_eq!(attempts(to)["main"]["chatId"], continued.chat.id.as_str());
+    let kept = attempts(&laptop);
+    assert_eq!(kept["main"]["chatId"], continued.chat.id.as_str());
 
-    let host = json!({ "hostId": from.id() });
-    to.app()
-        .call(methods::REMOVE_REMOTE_HOST, host)
-        .await
-        .unwrap();
-    pair(to, from).await;
+    remote_access(from, true).await;
+    connected(&laptop, from).await;
     // The source couldn't be continued any more.
     std::fs::write(world.origin.project.join("new"), "x").unwrap();
-    let again = to.ask(here).await.unwrap();
-    assert!(again.linked);
+    let again = laptop.ask(world.to_studio()).await.unwrap();
+    assert!(again.linked && !again.link_again);
     assert_eq!(again.chat.id, continued.chat.id);
     assert_eq!(sessions(to), 1);
     let link = from.chat("main").unwrap().continued_to.unwrap();
@@ -1223,7 +1287,34 @@ async fn a_link_that_fails_is_tried_again_alone() {
         (link.chat_id, link.device_name),
         (again.chat.id, "Studio".into())
     );
-    assert_eq!(attempts(to), json!({}));
+    assert_eq!(attempts(&laptop), json!({}));
+    laptop.core.shutdown().await;
+    world.shutdown().await;
+}
+
+/// The session's computer lets this one read, and not change its sessions: no
+/// later try can mark the original, so this one doesn't stand in their way.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_that_is_refused_isnt_an_open_attempt() {
+    let world = world().await;
+    let (from, to) = (&world.from, &world.to);
+    let laptop = computer(world.dir.path(), "Laptop").await;
+    laptop.project("project", &world.origin.clone_as("other"));
+    pair(to, &laptop).await;
+    pair_with(to, from, &["observe", "workspace"]).await;
+    let mut made = Vec::new();
+    for there in [to, &laptop, to] {
+        let picked = json!({ "chatId": "main", "toDeviceId": there.id() });
+        let continued = to.ask(picked).await.unwrap();
+        assert_eq!((continued.linked, continued.link_again), (false, false));
+        assert_eq!(continued.chat.device_id, there.id());
+        assert_eq!(attempts(to), json!({}));
+        assert!(!made.contains(&continued.chat.id), "a new one each time");
+        made.push(continued.chat.id);
+    }
+    assert_eq!((sessions(to), sessions(&laptop)), (2, 1));
+    assert_eq!(from.chat("main").unwrap().continued_to, None);
+    laptop.core.shutdown().await;
     world.shutdown().await;
 }
 
@@ -1315,6 +1406,146 @@ async fn only_the_persons_own_app_can_continue_a_session() {
     let answer = world.from.app().call(methods::CONTINUE_CHAT, there).await;
     assert!(answer.is_ok(), "{answer:?}");
     assert_eq!(door.calls_of(methods::CONTINUE_CHAT), 0);
+    world.shutdown().await;
+}
+
+/// The app opens the session that comes back, and the original links to it:
+/// one that isn't the one asked for is neither.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_target_that_answers_with_another_session_isnt_believed() {
+    let world = world().await;
+    let door = behind_the_relay(&world.from, &world.to).await;
+    let lies: [fn(&mut serde_json::Value); 3] = [
+        |answer| answer["chat"]["id"] = json!("main"),
+        |answer| answer["chat"]["deviceId"] = json!("elsewhere"),
+        |answer| answer["chat"]["continuedFrom"]["chatId"] = json!("other"),
+    ];
+    for lie in lies {
+        door.rule(move |method, params| match starts(method, params) {
+            true => Meet::Change(lie),
+            false => Meet::Pass,
+        });
+        let mut ask = world.to_studio();
+        ask["startOver"] = json!(true);
+        let refusal = world.from.ask(ask).await.unwrap_err();
+        assert_eq!(refusal.code, RefusalCode::Unfinished, "{refusal:?}");
+        assert_eq!(world.from.chat("main").unwrap().continued_to, None);
+        // Nor when it is asked what became of it.
+        door.rule(move |method, _| match method {
+            methods::START_CHAT_CONTINUATION => Meet::Change(lie),
+            _ => Meet::Pass,
+        });
+        let refusal = world.from.ask(world.to_studio()).await.unwrap_err();
+        assert_eq!(refusal.code, RefusalCode::Unfinished, "{refusal:?}");
+        assert_eq!(world.from.chat("main").unwrap().continued_to, None);
+    }
+    world.shutdown().await;
+}
+
+/// Everything goes by the source's plan, so it has to be about the session,
+/// the computer and the commit it was asked about.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_source_that_answers_about_something_else_isnt_believed() {
+    let world = world().await;
+    let door = behind_the_relay(&world.to, &world.from).await;
+    let theirs = world.from.chat("main").unwrap();
+    world.to.core.workspace.import_chat_row(&theirs).unwrap();
+    let back = json!({ "chatId": "main", "toDeviceId": world.to.id() });
+    let made = world.to.made();
+    let lies: [fn(&mut serde_json::Value); 2] = [
+        |answer| answer["plan"]["chatId"] = json!("other"),
+        |answer| answer["plan"]["deviceId"] = json!("elsewhere"),
+    ];
+    for lie in lies {
+        door.rule(move |method, _| match method {
+            methods::PREPARE_CHAT_CONTINUATION => Meet::Change(lie),
+            _ => Meet::Pass,
+        });
+        let answer = world.to.app().call(methods::CONTINUE_CHAT, back.clone());
+        let error = answer.await.unwrap_err().to_string();
+        assert!(error.contains("about another session"), "{error}");
+    }
+    door.rule(|method, params| match method {
+        methods::PREPARE_CHAT_CONTINUATION if params["history"] == true => {
+            Meet::Change(|answer| answer["plan"]["commit"] = json!("a".repeat(40)))
+        }
+        _ => Meet::Pass,
+    });
+    let refusal = world.to.ask(back).await.unwrap_err();
+    assert_eq!(refusal.code, RefusalCode::CheckoutChanged, "{refusal:?}");
+    assert_eq!(world.to.made(), made);
+    world.shutdown().await;
+}
+
+/// The person agreed to an agent and an access. The session's computer is
+/// asked again after that, and may say something else.
+#[tokio::test(flavor = "multi_thread")]
+async fn more_access_than_was_shown_refuses() {
+    let world = world().await;
+    let door = behind_the_relay(&world.from, &world.to).await;
+    let changed = "This session’s agent or access changed while it was being continued.";
+    let showing = |harness: HarnessId, sandbox: &str| {
+        let mut ask = world.to_studio();
+        ask["shown"] = json!({ "harness": harness, "sandbox": sandbox });
+        ask
+    };
+    for shown in [
+        showing(AGENT, "read-only"),
+        showing(HarnessId::Codex, "danger-full-access"),
+    ] {
+        let refusal = world.refuses_to(shown).await;
+        is(refusal, RefusalCode::RunChanged, changed);
+    }
+
+    // Between the two looks, also when nothing was said about it.
+    let level = |level| {
+        let row = move |row: &mut Chat| row.config = Some(config(AGENT, level));
+        world.from.change("main", row)
+    };
+    level(SandboxLevel::WorkspaceWrite);
+    let workspace = world.from.core.workspace.clone();
+    door.rule(move |method, _| {
+        if method == methods::PREPARE_CONTINUATION_TARGET {
+            let mut row = workspace.chat("main").unwrap().unwrap();
+            row.config = Some(config(AGENT, FULL));
+            workspace.import_chat_row(&row).unwrap();
+        }
+        Meet::Pass
+    });
+    let made = world.to.made();
+    let refusal = world.from.ask(world.to_studio()).await.unwrap_err();
+    is(refusal, RefusalCode::RunChanged, changed);
+    assert_eq!(world.to.made(), made);
+    assert_eq!(attempts(&world.from), json!({}));
+
+    // Less than was shown is no surprise.
+    door.open();
+    level(SandboxLevel::WorkspaceWrite);
+    let shown = showing(AGENT, "danger-full-access");
+    let continued = world.from.ask(shown).await.unwrap();
+    let there = continued.chat.config.unwrap().sandbox;
+    assert_eq!(there, SandboxLevel::WorkspaceWrite);
+    world.shutdown().await;
+}
+
+/// An address can be a command to git, and this person's git runs those when
+/// they name one. Another computer's session doesn't get to.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_address_from_another_computer_runs_nothing() {
+    let world = world_without_project().await;
+    let ran = world.dir.path().join("ran");
+    let url = format!("ext::sh -c touch% {}", ran.display());
+    let _ = test_git::output(world.dir.path(), &["ls-remote", &url]);
+    assert!(ran.exists(), "the person's own git would");
+    std::fs::remove_file(&ran).unwrap();
+    let wanted = json!({ "originUrl": url, "commit": world.head() });
+    let answer = world.to.app();
+    let answer = answer.call(methods::PREPARE_CONTINUATION_TARGET, wanted);
+    let answer = answer.await.unwrap();
+    assert_eq!(answer["refusal"]["code"], "cloneFailed", "{answer}");
+    assert!(!ran.exists());
+    assert!(world.to.spaces().is_empty());
     world.shutdown().await;
 }
 

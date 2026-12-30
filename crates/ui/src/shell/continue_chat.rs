@@ -15,7 +15,7 @@ use halterio_proto::chat_continuation::{
     AGENT_CANT_PUSH, ContinuationAnswer, ContinuationPlan, ContinuationRefusal,
     ContinueChatRequest, ContinuedChat, PreparedChatContinuation, PushBy, RefusalCode, not_linked,
 };
-use halterio_proto::{ChatConfig, Device, HarnessId, SandboxLevel};
+use halterio_proto::{Device, HarnessId, SandboxLevel};
 
 use super::*;
 use crate::rail::truncate_preview;
@@ -25,6 +25,14 @@ use crate::remote_access::{RemoteHost, Scope};
 const BUTTON_NAME_CHARS: usize = 28;
 /// The computers' list scrolls past this.
 const LIST_HEIGHT: f32 = 204.0;
+/// Where that list is among the parts of the text.
+const LIST_IN_BODY: usize = 1;
+/// Room above and below the card in a low window; past it the text scrolls.
+const CARD_MARGIN: f32 = 24.0;
+/// After a stop, how often a session that still works is looked at again,
+/// and how long between: an agent takes a moment to end.
+const STOP_RECHECKS: u8 = 20;
+const STOP_RECHECK_AFTER: Duration = Duration::from_millis(500);
 
 /// "Ask the agent to commit and push", as the person's own message.
 const PUSH_PROMPT: &str = "Commit the work in this checkout and push it to origin. If it’s on main or another default branch, or on no branch, make a new branch first. Leave out files that look like secrets or build output, and tell me about them. Don’t open a pull request.";
@@ -134,23 +142,20 @@ fn agent_name(harness: HarnessId) -> &'static str {
 }
 
 /// "Runs Codex with Full access on Studio."
-fn runs_copy(config: &ChatConfig, held_at: Option<SandboxLevel>, computer: &str) -> String {
-    let level = held_at.map_or(config.sandbox, |held| held.narrowest(config.sandbox));
+fn runs_copy(plan: &ContinuationPlan, computer: &str) -> String {
+    let runs = plan.runs_as();
     format!(
         "Runs {} with {} on {computer}.",
-        agent_name(config.harness),
-        level_name(level)
+        agent_name(runs.harness),
+        level_name(runs.sandbox)
     )
 }
 
 /// Who else can read it, on a computer that isn't on the account.
 fn outside_copy(plan: &ContinuationPlan, computer: &str) -> String {
-    let sign_in = match &plan.config {
-        Some(config) => format!("their {} sign-in", agent_name(config.harness)),
-        None => "their sign-in".into(),
-    };
+    let agent = agent_name(plan.runs_as().harness);
     format!(
-        "{computer} isn’t on your Halterio account. Whoever uses it can read this conversation, and it runs on {sign_in}."
+        "{computer} isn’t on your Halterio account. Whoever uses it can read this conversation, and it runs on their {agent} sign-in."
     )
 }
 
@@ -202,6 +207,8 @@ fn about_the_target(code: RefusalCode) -> bool {
             | C::CommitNotFound
             | C::WorktreeFailed
             | C::StartFailed
+            | C::StillGettingProject
+            | C::NewerThere
             | C::Unfinished
     )
 }
@@ -248,7 +255,8 @@ impl Help {
 /// computer may change sign-ins on the one that was picked.
 fn help_for(refusal: &ContinuationRefusal, may_sign_in: bool) -> Vec<Help> {
     match (refusal.code, refusal.push) {
-        (_, Some(PushBy::Person)) => Vec::new(),
+        // They push it themselves, and come back.
+        (_, Some(PushBy::Person)) => vec![Help::TryAgain],
         (RefusalCode::Uncommitted | RefusalCode::NotPushed, Some(push)) => {
             vec![Help::AskToPush(push)]
         }
@@ -297,6 +305,11 @@ pub(super) struct ContinueDialog {
     /// Takes Escape, the arrows and Enter; focused on the first paint.
     focus: FocusHandle,
     focus_pending: bool,
+    /// Looks that are left after a stop ([`STOP_RECHECKS`]).
+    rechecks: u8,
+    /// The text above the buttons, and the computers in it.
+    body_scroll: gpui::ScrollHandle,
+    list_scroll: gpui::ScrollHandle,
     /// The check, or the stop. Dropping it forgets the answer.
     task: Option<Task<()>>,
 }
@@ -319,6 +332,21 @@ impl ContinueDialog {
             Phase::Checking | Phase::Picking | Phase::Continuing | Phase::Stopping => Vec::new(),
         }
     }
+}
+
+/// Why the session's own computer couldn't be asked, `elsewhere` by its
+/// name, in the sentence `ContinueChat` has for it too. Not when it is this
+/// app's own background service that didn't answer: that error never came
+/// over a wire.
+fn source_refusal(
+    elsewhere: Option<&str>,
+    error: &halterio_rpc::RpcError,
+) -> Option<ContinuationRefusal> {
+    use halterio_rpc::RpcError as E;
+    if matches!(error, E::Transport(_) | E::Closed) {
+        return None;
+    }
+    ContinuationRefusal::from_source_error(elsewhere?, &error.to_string())
 }
 
 type Answered<T> = Result<ContinuationAnswer<T>, halterio_rpc::RpcError>;
@@ -395,6 +423,9 @@ impl Shell {
             may_sign_in: false,
             focus: cx.focus_handle(),
             focus_pending: true,
+            rechecks: 0,
+            body_scroll: gpui::ScrollHandle::new(),
+            list_scroll: gpui::ScrollHandle::new(),
             task: None,
         });
         self.check_continue_chat(false, cx);
@@ -427,10 +458,15 @@ impl Shell {
             }
             Some(_) => None,
         };
-        let local = state.local_device_id.clone();
         let Some(dialog) = self.continue_chat.as_mut() else {
             return;
         };
+        // Another computer's session, and what the app calls that computer.
+        let elsewhere = (state.local_device_id.as_deref() != Some(dialog.source_device.as_str()))
+            .then(|| {
+                let name = state.device_name(&dialog.source_device);
+                name.unwrap_or_default().to_owned()
+            });
         cx.notify();
         dialog.plan = None;
         if let Some(phase) = unavailable {
@@ -438,14 +474,17 @@ impl Shell {
             return;
         }
         let Some(engine) = engine else { return };
-        dialog.phase = Phase::Checking;
+        dialog.phase = match dialog.rechecks {
+            0 => Phase::Checking,
+            _ => Phase::Stopping,
+        };
         let settle = ContinueChatRequest {
             chat_id: dialog.chat_id.clone(),
             start_over,
             ..Default::default()
         };
         let mut look = serde_json::json!({ "chatId": dialog.chat_id, "history": false });
-        if local.as_deref() != Some(dialog.source_device.as_str()) {
+        if elsewhere.is_some() {
             look["targetDeviceId"] = dialog.source_device.clone().into();
         }
         dialog.task = Some(cx.spawn(async move |this, cx| {
@@ -483,14 +522,39 @@ impl Shell {
                     Ok(prepared) => {
                         if let Some(dialog) = shell.continue_chat.as_mut() {
                             dialog.plan = Some(prepared.plan);
+                            dialog.rechecks = 0;
                         }
                         shell.set_continue_phase(Phase::Picking, cx);
                     }
-                    Err(refusal) => shell.set_continue_phase(Phase::Refused(refusal), cx),
+                    Err(refusal) => shell.source_refused(refusal, cx),
                 },
-                Err(error) => shell.fail_continue_chat(&error, cx),
+                Err(error) => match source_refusal(elsewhere.as_deref(), &error) {
+                    Some(refusal) => shell.source_refused(refusal, cx),
+                    None => shell.fail_continue_chat(&error, cx),
+                },
             })
             .ok();
+        }));
+    }
+
+    /// The session's own checks say no. Just after a stop the agent can still
+    /// be on its way out, which the session's status doesn't show: look again.
+    fn source_refused(&mut self, refusal: ContinuationRefusal, cx: &mut Context<Self>) {
+        let Some(dialog) = self.continue_chat.as_mut() else {
+            return;
+        };
+        if refusal.code != RefusalCode::Working || dialog.rechecks == 0 {
+            dialog.rechecks = 0;
+            return self.set_continue_phase(Phase::Refused(refusal), cx);
+        }
+        dialog.rechecks -= 1;
+        if dialog.rechecks == 0 {
+            return self.set_continue_phase(Phase::Refused(refusal), cx);
+        }
+        dialog.task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(STOP_RECHECK_AFTER).await;
+            this.update(cx, |shell, cx| shell.check_continue_chat(false, cx))
+                .ok();
         }));
     }
 
@@ -524,7 +588,8 @@ impl Shell {
         let Some(dialog) = self.continue_chat.as_ref() else {
             return;
         };
-        let mut open = targets(self.state.read(cx), &dialog.source_device, Utc::now());
+        let listed = targets(self.state.read(cx), &dialog.source_device, Utc::now());
+        let mut open = listed.clone();
         open.retain(|target| !target.off);
         if open.is_empty() {
             return;
@@ -539,7 +604,12 @@ impl Shell {
             (Some(at), true) => (at + 1) % open.len(),
             (Some(at), false) => (at + open.len() - 1) % open.len(),
         };
-        self.pick_continue_target(open.swap_remove(next), cx);
+        let next = open.swap_remove(next);
+        if let Some(row) = listed.iter().position(|target| target.id == next.id) {
+            dialog.list_scroll.scroll_to_item(row);
+            dialog.body_scroll.scroll_to_item(LIST_IN_BODY);
+        }
+        self.pick_continue_target(next, cx);
     }
 
     /// Continue: this computer's engine does all of it.
@@ -565,6 +635,7 @@ impl Shell {
             to_device_id: Some(target.id.clone()),
             to_computer_id: target.computer_id.clone(),
             start_over,
+            shown: dialog.plan.as_ref().map(ContinuationPlan::runs_as),
         });
         cx.notify();
         // Detached: closing the dialog doesn't stop the engine halfway, and
@@ -669,14 +740,16 @@ impl Shell {
     }
 
     /// The original couldn't be marked: said with a button that tries only
-    /// that again (`ContinueChat` finds the session it already made).
+    /// that again (`ContinueChat` finds the session it already made), when
+    /// that can work.
     fn tell_if_not_linked(&mut self, continued: &ContinuedChat, cx: &mut Context<Self>) {
         use crate::toast::{self, ToastKind};
         if continued.linked {
             return;
         }
         let message = not_linked(&self.continuation_computer(continued, cx));
-        let Some(original) = continued.chat.continued_from.clone() else {
+        let original = continued.chat.continued_from.clone();
+        let Some(original) = original.filter(|_| continued.link_again) else {
             return toast::error(cx, message);
         };
         let shell = cx.weak_entity();
@@ -732,11 +805,7 @@ impl Shell {
             Help::Stop => self.stop_to_continue(cx),
             Help::AskToPush(push) => self.ask_to_push(push, cx),
             Help::SignIn => {
-                let harness = dialog
-                    .plan
-                    .as_ref()
-                    .and_then(|plan| plan.config.as_ref())
-                    .map(|config| config.harness);
+                let harness = dialog.plan.as_ref().map(|plan| plan.runs_as().harness);
                 let device = dialog
                     .picked
                     .as_ref()
@@ -777,6 +846,7 @@ impl Shell {
             return;
         };
         dialog.phase = Phase::Stopping;
+        dialog.rechecks = STOP_RECHECKS;
         let params = crate::composer::interrupt_params(&dialog.chat_id);
         dialog.task = Some(cx.spawn(async move |this, cx| {
             let stopped = engine.client().call(methods::QUEUE_COMMAND, params).await;
@@ -789,6 +859,9 @@ impl Shell {
                         shell.recheck_stopped_chat(cx);
                     }
                     Err(error) => {
+                        if let Some(dialog) = shell.continue_chat.as_mut() {
+                            dialog.rechecks = 0;
+                        }
                         let message = crate::user_error::rpc("stop the session", &error);
                         shell.set_continue_phase(Phase::Failed(message.into()), cx);
                     }
@@ -879,7 +952,12 @@ impl Shell {
             _ => None,
         };
         let picking = dialog.plan.is_some();
+        let targets = targets(self.state.read(cx), &dialog.source_device, Utc::now());
+        // Nowhere to go on: that is all there is to say.
+        let alone = dialog.phase == Phase::Picking && targets.is_empty();
         let body = match (&dialog.plan, &wrong) {
+            _ if alone => popover::dialog_body(&theme, NO_COMPUTER)
+                .debug_selector(|| "continue-chat-no-computer".into()),
             (Some(plan), _) => popover::dialog_body(&theme, plan_copy(plan)),
             (None, Some(wrong)) => popover::dialog_body(&theme, wrong.clone())
                 .debug_selector(|| "continue-chat-refusal".into())
@@ -889,12 +967,10 @@ impl Shell {
             }
             (None, None) => popover::dialog_body(&theme, "Checking this session…"),
         };
-        let computers = picking.then(|| self.render_continue_targets(dialog, &theme, cx));
-        let details = dialog.plan.as_ref().map(|plan| {
-            let runs = dialog.picked.as_ref().and_then(|target| {
-                let config = plan.config.as_ref()?;
-                Some(runs_copy(config, plan.held_at, &target.name))
-            });
+        let computers =
+            (picking && !alone).then(|| self.render_continue_targets(dialog, targets, &theme, cx));
+        let details = dialog.plan.as_ref().filter(|_| !alone).map(|plan| {
+            let runs = (dialog.picked.as_ref()).map(|target| runs_copy(plan, &target.name));
             let outside = dialog
                 .picked
                 .as_ref()
@@ -950,7 +1026,7 @@ impl Shell {
                     .into_any_element()
             })
             .collect();
-        if help.is_empty() && (picking || dialog.busy()) {
+        if help.is_empty() && !alone && (picking || dialog.busy()) {
             let label = match &dialog.picked {
                 _ if continuing => "Continuing…".into(),
                 Some(target) => format!(
@@ -978,6 +1054,7 @@ impl Shell {
             .role(gpui::Role::Dialog)
             .aria_label(SharedString::from(title.clone()))
             .w(px(480.0))
+            .max_h(viewport.height - px(2.0 * CARD_MARGIN))
             .track_focus(&focus)
             .on_key_down(
                 cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
@@ -1000,13 +1077,27 @@ impl Shell {
                     cx.stop_propagation();
                 }),
             )
-            .child(popover::dialog_title(&theme, &title))
-            .child(div().mt(px(6.0)).child(body))
-            .children(computers)
-            .children(details)
-            .children(status.map(|status| div().mt(px(12.0)).child(status)))
+            .child(popover::dialog_title(&theme, &title).flex_none())
             .child(
                 div()
+                    .id("continue-chat-body")
+                    .debug_selector(|| "continue-chat-body".into())
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&dialog.body_scroll)
+                    // The computers' rows reach past the text.
+                    .mx(px(-8.0))
+                    .px(px(8.0))
+                    .flex()
+                    .flex_col()
+                    .child(div().flex_none().mt(px(6.0)).child(body))
+                    .children(computers)
+                    .children(details.map(|details| details.flex_none()))
+                    .children(status.map(|status| div().flex_none().mt(px(12.0)).child(status))),
+            )
+            .child(
+                div()
+                    .flex_none()
                     .mt(px(16.0))
                     .flex()
                     .flex_wrap()
@@ -1016,7 +1107,11 @@ impl Shell {
                         popover::btn_ghost(
                             &theme,
                             // It goes on without the dialog.
-                            if continuing { "Close" } else { "Cancel" },
+                            if continuing || alone {
+                                "Close"
+                            } else {
+                                "Cancel"
+                            },
                             "continue-chat-cancel",
                         )
                         .id("continue-chat-cancel")
@@ -1033,17 +1128,10 @@ impl Shell {
     fn render_continue_targets(
         &self,
         dialog: &ContinueDialog,
+        targets: Vec<Target>,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let targets = targets(self.state.read(cx), &dialog.source_device, Utc::now());
-        if targets.is_empty() {
-            return div()
-                .mt(px(12.0))
-                .debug_selector(|| "continue-chat-no-computer".into())
-                .child(popover::dialog_body(theme, NO_COMPUTER).text_color(theme.text))
-                .into_any_element();
-        }
         let busy = dialog.busy();
         let rows =
             targets.into_iter().map(|target| {
@@ -1100,8 +1188,10 @@ impl Shell {
             .mt(px(12.0))
             // The rows' text lines up with the dialog's.
             .mx(px(-8.0))
+            .flex_none()
             .max_h(px(LIST_HEIGHT))
             .overflow_y_scroll()
+            .track_scroll(&dialog.list_scroll)
             .flex()
             .flex_col()
             .gap(px(2.0))
@@ -1182,6 +1272,9 @@ impl Shell {
             picked,
             focus: cx.focus_handle(),
             focus_pending: true,
+            rechecks: 0,
+            body_scroll: gpui::ScrollHandle::new(),
+            list_scroll: gpui::ScrollHandle::new(),
             task: None,
         });
         cx.notify();

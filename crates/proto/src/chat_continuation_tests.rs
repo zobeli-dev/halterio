@@ -59,6 +59,9 @@ fn all(name: &str, text: &str) -> Vec<ContinuationRefusal> {
         R::unfinished(name),
         R::already_continuing(),
         R::checkout_changed(),
+        R::run_changed(),
+        R::still_getting_project(name),
+        R::newer_there(name),
     ]
 }
 
@@ -142,6 +145,9 @@ fn every_code_is_covered_and_reads_back() {
         StartFailed,
         AlreadyContinuing,
         CheckoutChanged,
+        RunChanged,
+        StillGettingProject,
+        NewerThere,
     ];
     let refusals = all("Studio", "Fix login");
     for code in codes {
@@ -328,6 +334,13 @@ fn a_plan_round_trips() {
         plan
     );
 
+    // No settings of its own, and held to a level.
+    let runs = plan.runs_as();
+    assert_eq!(
+        (runs.harness, runs.sandbox),
+        (HarnessId::ClaudeCode, SandboxLevel::ReadOnly)
+    );
+
     // A Cloud computer reads GitHub through the https address only.
     let ssh = ContinuationPlan {
         origin_url: "git@github-work:acme/app.git".into(),
@@ -368,4 +381,51 @@ fn an_answer_is_its_result_or_a_refusal_and_never_both_by_mistake() {
 fn an_agent_halterio_doesnt_sign_in_to_is_named_too() {
     let said = ContinuationRefusal::agent_not_installed(HarnessId::OhMyPi, "Studio").message;
     assert!(said.contains("oh-my-pi"), "{said}");
+}
+
+/// Through another computer only an error's text arrives.
+#[test]
+fn a_failed_call_is_read_from_its_words() {
+    use CallFailure as F;
+    for (error, failure) in [
+        ("transport: Studio is offline (Direct Link)", F::Lost),
+        ("connection closed", F::Lost),
+        (
+            "cannot reach device x: remote routing unavailable (offline)",
+            F::Lost,
+        ),
+        (
+            "transport: no reply from device x for StartChatContinuation within 180s",
+            F::Late,
+        ),
+        ("unknown method: StartChatContinuation", F::TooOld),
+        (
+            "StartChatContinuation is not available to paired devices",
+            F::TooOld,
+        ),
+        (
+            "forbidden: StartChatContinuation needs the drive scope",
+            F::NotAllowed,
+        ),
+        (
+            "transport: Studio no longer accepts this computer",
+            F::NotAllowed,
+        ),
+        ("bad params: missing field `chatId`", F::BadParams),
+        ("the disk is full", F::Other),
+        ("the last connection closed badly", F::Other),
+    ] {
+        assert_eq!(F::of(error), failure, "{error}");
+    }
+}
+
+#[test]
+fn what_was_shown_covers_the_same_agent_with_no_more_access() {
+    use SandboxLevel::*;
+    let runs = |harness, sandbox| RunsAs { harness, sandbox };
+    let shown = runs(HarnessId::Codex, WorkspaceWrite);
+    assert!(shown.covers(shown));
+    assert!(shown.covers(runs(HarnessId::Codex, ReadOnly)));
+    assert!(!shown.covers(runs(HarnessId::Codex, DangerFullAccess)));
+    assert!(!shown.covers(runs(HarnessId::ClaudeCode, ReadOnly)));
 }

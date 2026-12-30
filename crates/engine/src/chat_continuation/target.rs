@@ -243,7 +243,7 @@ impl Inner {
     ) -> Answer<(Space, PathBuf)> {
         let from = clone_url(url, github);
         let no_access = self.renew_access(github).await;
-        let cloned = self.deps.repos.clone_repo_owner_aware(&from).await;
+        let cloned = self.deps.repos.clone_repo_from_elsewhere(&from).await;
         let repo = cloned.map_err(|error| {
             let raw = match no_access {
                 Some(reason) => format!("no GitHub access: {reason}"),

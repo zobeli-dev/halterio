@@ -12,14 +12,13 @@
 
 use chrono::Utc;
 use halterio_proto::chat_continuation::{
-    ContinuationAnswer, ContinuationRefusal, ContinuationSourceSession, ContinuationTargetReady,
-    ContinueChatRequest, ContinuedChat, PrepareChatContinuationRequest, PreparedChatContinuation,
-    StartChatContinuationRequest, StartChatContinuationResponse,
+    CallFailure, ContinuationAnswer, ContinuationRefusal, ContinuationSourceSession,
+    ContinuationTargetReady, ContinueChatRequest, ContinuedChat, PrepareChatContinuationRequest,
+    PreparedChatContinuation, StartChatContinuationRequest, StartChatContinuationResponse,
 };
 use halterio_proto::{Chat, ChatLink, CloudComputer};
 
 use super::cloud_computer_chat::{computer_refused, named_computer, rpc_message};
-use super::project_copy::unknown_method;
 use super::*;
 use crate::chat_continuation::attempts::{Attempt, Attempts};
 use crate::chat_continuation::source::ContinuationSource;
@@ -100,51 +99,62 @@ pub(super) fn checked_link(to: ChatLink) -> Result<ChatLink, RpcError> {
     })
 }
 
-/// The computer didn't get the call, or its answer got lost.
-fn lost(error: &RpcError) -> bool {
-    matches!(error, RpcError::Transport(_) | RpcError::Closed)
-        || error.to_string().contains("remote routing unavailable")
+/// Why a step has no answer.
+enum Unanswered {
+    Failed(RpcError),
+    /// It answered something this build can't read, or about something else
+    /// than it was asked. Whatever it did stands.
+    Unreadable,
 }
 
-/// Its engine doesn't have the call yet, or is too old for the way there.
-fn too_old(error: &RpcError) -> bool {
-    unknown_method(error) || error.to_string().contains("update Halterio there")
+impl std::fmt::Display for Unanswered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Failed(error) => error.fmt(f),
+            Self::Unreadable => f.write_str("its answer can’t be read"),
+        }
+    }
 }
 
-/// It lets this computer do less than the call needs, or nothing any more.
-fn not_allowed(error: &RpcError) -> bool {
-    let text = error.to_string();
-    (text.contains(" needs the ") && text.contains(" scope"))
-        || text.contains("no longer accepts this computer")
+impl Unanswered {
+    /// An answer that can't be read is no [`CallFailure`] of the call.
+    fn failure(&self) -> CallFailure {
+        match self {
+            Self::Failed(error) => CallFailure::of(&error.to_string()),
+            Self::Unreadable => CallFailure::Other,
+        }
+    }
 }
 
 impl Computer {
     /// `error` from the session's own computer.
-    fn source_stop(&self, error: RpcError) -> Stop {
-        if too_old(&error) {
-            ContinuationRefusal::source_too_old(&self.name).into()
-        } else if not_allowed(&error) {
-            ContinuationRefusal::not_allowed_on_source(&self.name).into()
-        } else if lost(&error) {
-            ContinuationRefusal::source_offline(&self.name).into()
-        } else {
-            Stop::Failed(error)
+    fn source_stop(&self, error: Unanswered) -> Stop {
+        let error = match error {
+            Unanswered::Failed(error) => error,
+            Unanswered::Unreadable => return ContinuationRefusal::newer_there(&self.name).into(),
+        };
+        match ContinuationRefusal::from_source_error(&self.name, &error.to_string()) {
+            Some(refusal) => refusal.into(),
+            None => Stop::Failed(error),
         }
     }
 
-    /// `error` from the computer that goes on.
-    fn target_refusal(&self, error: &RpcError) -> ContinuationRefusal {
-        if too_old(error) {
-            ContinuationRefusal::target_too_old(&self.name)
-        } else if not_allowed(error) {
-            ContinuationRefusal::not_allowed_there(&self.name)
-        } else if lost(error) {
-            ContinuationRefusal::target_offline(&self.name)
-        } else if self.cloud {
+    /// `error` from the computer that goes on, before it was asked for the
+    /// session.
+    fn target_refusal(&self, error: &Unanswered) -> ContinuationRefusal {
+        let error = match error {
+            Unanswered::Failed(error) => error,
+            Unanswered::Unreadable => return ContinuationRefusal::newer_there(&self.name),
+        };
+        match CallFailure::of(&error.to_string()) {
+            CallFailure::TooOld => ContinuationRefusal::target_too_old(&self.name),
+            CallFailure::NotAllowed => ContinuationRefusal::not_allowed_there(&self.name),
+            CallFailure::Late | CallFailure::Lost => {
+                ContinuationRefusal::target_offline(&self.name)
+            }
             // What the edge or the provider said to its start.
-            ContinuationRefusal::cloud_computer(rpc_message(error))
-        } else {
-            ContinuationRefusal::start_failed(&self.name, &rpc_message(error))
+            _ if self.cloud => ContinuationRefusal::cloud_computer(rpc_message(error)),
+            _ => ContinuationRefusal::start_failed(&self.name, &rpc_message(error)),
         }
     }
 }
@@ -272,6 +282,11 @@ impl EngineRpc {
             history: false,
         };
         let first = self.prepare_source(&source, &look).await?.plan;
+        // What the person was told, or what this look found.
+        let shown = request.shown.unwrap_or(first.runs_as());
+        if !shown.covers(first.runs_as()) {
+            return Err(ContinuationRefusal::run_changed().into());
+        }
 
         // Step 2: the other computer, and whether it can run the session.
         let target = match cloud {
@@ -294,7 +309,9 @@ impl EngineRpc {
         };
         self.may_start_on(&target, chat_id).await?;
         let agents = self.agents_on(&target.device, target.cloud, target.cloud);
-        let agents = agents.await.map_err(|err| target.target_refusal(&err))?;
+        let agents = agents
+            .await
+            .map_err(|err| target.target_refusal(&Unanswered::Failed(err)))?;
         let can_run = |plan: &halterio_proto::chat_continuation::ContinuationPlan| {
             agents
                 .refusal(plan.config.as_ref(), plan.held_at, &target.name)
@@ -316,7 +333,11 @@ impl EngineRpc {
                 &wanted,
             )
             .await
-            .map_err(|err| target.target_refusal(&err))??;
+            .map_err(|err| match err.failure() {
+                // It answers, and the clone goes on: the next try finds it.
+                CallFailure::Late => ContinuationRefusal::still_getting_project(&target.name),
+                _ => target.target_refusal(&err),
+            })??;
 
         // Step 4: the same checks again, and the conversation.
         let look = PrepareChatContinuationRequest {
@@ -326,6 +347,9 @@ impl EngineRpc {
         };
         let last = self.prepare_source(&source, &look).await?;
         let plan = last.plan;
+        if !shown.covers(plan.runs_as()) {
+            return Err(ContinuationRefusal::run_changed().into());
+        }
         can_run(&plan)?;
 
         // Step 5. A target that went away meanwhile is only offline as long
@@ -366,13 +390,14 @@ impl EngineRpc {
                 attempts.forget(chat_id);
                 return Err(refusal.into());
             }
-            Err(error) if lost(&error) => {
-                tracing::warn!(%error, chat = %chat_id, "a continuation’s answer was lost");
-                return Err(ContinuationRefusal::unfinished(&target.name).into());
-            }
-            Err(error) => {
+            Err(error) if error.failure().before_the_work() => {
                 attempts.forget(chat_id);
                 return Err(target.target_refusal(&error).into());
+            }
+            // Whatever else went wrong, the session may exist.
+            Err(error) => {
+                tracing::warn!(%error, chat = %chat_id, "a continuation’s answer was lost");
+                return Err(ContinuationRefusal::unfinished(&target.name).into());
             }
         };
         // Its first calls find their computer before its rows are here.
@@ -400,7 +425,8 @@ impl EngineRpc {
     }
 
     /// Step 6: the original says where its work went on. The new session
-    /// stands without it, and the attempt stays to try that again.
+    /// stands without it. The attempt stays while the link may still be
+    /// made, and no longer: it would be the answer to every later try.
     async fn link(
         &self,
         attempts: &Attempts,
@@ -423,17 +449,19 @@ impl EngineRpc {
             "targetDeviceId": attempt.source_device_id,
             "to": to,
         });
-        let linked = match <Self as RpcService>::handle(self, methods::MUTATE, params).await {
-            Ok(_) => true,
-            Err(error) => {
-                tracing::warn!(%error, chat = %chat_id, "the original has no link to its continuation");
-                false
-            }
-        };
-        if linked {
+        let marked = <Self as RpcService>::handle(self, methods::MUTATE, params).await;
+        let link_again = marked.as_ref().is_err_and(|error| {
+            tracing::warn!(%error, chat = %chat_id, "the original has no link to its continuation");
+            CallFailure::of(&error.to_string()).may_pass()
+        });
+        if !link_again {
             attempts.forget(chat_id);
         }
-        ContinuedChat { chat, linked }
+        ContinuedChat {
+            chat,
+            linked: marked.is_ok(),
+            link_again,
+        }
     }
 
     async fn prepare_source(
@@ -441,10 +469,24 @@ impl EngineRpc {
         source: &Computer,
         look: &PrepareChatContinuationRequest,
     ) -> Result<PreparedChatContinuation, Stop> {
-        let answer = self
+        let answer: Answer<PreparedChatContinuation> = self
             .ask(&source.device, methods::PREPARE_CHAT_CONTINUATION, look)
-            .await;
-        Ok(answer.map_err(|err| source.source_stop(err))??)
+            .await
+            .map_err(|err| source.source_stop(err))?;
+        let prepared = answer?;
+        // Everything after this goes by the plan, so it is about what was
+        // asked or it is nothing.
+        let plan = &prepared.plan;
+        if plan.chat_id != look.chat_id || plan.device_id != source.device {
+            return Err(RpcError::Failed(
+                "that session’s computer answered about another session".into(),
+            )
+            .into());
+        }
+        if (look.expected_commit.as_ref()).is_some_and(|commit| *commit != plan.commit) {
+            return Err(ContinuationRefusal::checkout_changed().into());
+        }
+        Ok(prepared)
     }
 
     /// Whether `target` answers, is new enough and lets this computer start
@@ -454,7 +496,7 @@ impl EngineRpc {
         let mut asked = self.start_on(&target.device, &question).await;
         // A Cloud computer that only just stopped still looks connected: the
         // second call finds the link gone and starts it.
-        if target.cloud && asked.as_ref().is_err_and(lost) {
+        if target.cloud && asked.as_ref().is_err_and(|err| err.failure().may_pass()) {
             asked = self.start_on(&target.device, &question).await;
         }
         asked.map_err(|err| target.target_refusal(&err))?.map(drop)
@@ -464,11 +506,25 @@ impl EngineRpc {
         &self,
         device: &str,
         request: &StartChatContinuationRequest,
-    ) -> Result<Answer<Option<Chat>>, RpcError> {
+    ) -> Result<Answer<Option<Chat>>, Unanswered> {
         let answer: Answer<StartChatContinuationResponse> = self
             .ask(device, methods::START_CHAT_CONTINUATION, request)
             .await?;
-        Ok(answer.map(|started| started.chat))
+        // The app opens this session and the original links to it: only the
+        // one that was asked for, on the computer that was asked.
+        let other = |chat: &Chat| {
+            let from = chat.continued_from.as_ref();
+            chat.id != request.chat_id
+                || chat.device_id != device
+                || from.is_none_or(|from| from.chat_id != request.from.chat_id)
+        };
+        match answer {
+            Ok(started) if started.chat.as_ref().is_some_and(other) => {
+                tracing::warn!(device, chat = %request.chat_id, "answered with another session");
+                Err(Unanswered::Unreadable)
+            }
+            answer => Ok(answer.map(|started| started.chat)),
+        }
     }
 
     /// One step on `device`, through the normal routing.
@@ -477,15 +533,17 @@ impl EngineRpc {
         device: &str,
         method: &str,
         request: &impl serde::Serialize,
-    ) -> Result<Answer<T>, RpcError> {
+    ) -> Result<Answer<T>, Unanswered> {
         let params = serde_json::to_value(request)
-            .map_err(|err| RpcError::Failed(format!("{method}: {err}")))?;
-        let answer: serde_json::Value = self.call_on(device, method, params).await?;
-        // Whatever it did stands, so an answer this build can't read is one
-        // that got lost.
+            .map_err(|err| Unanswered::Failed(RpcError::Failed(format!("{method}: {err}"))))?;
+        let answer = self.call_on(device, method, params).await;
+        let answer: serde_json::Value = answer.map_err(Unanswered::Failed)?;
         serde_json::from_value::<ContinuationAnswer<T>>(answer)
             .map(ContinuationAnswer::into_result)
-            .map_err(|err| RpcError::Transport(format!("{method} answered: {err}")))
+            .map_err(|error| {
+                tracing::warn!(%error, method, device, "a continuation’s answer can’t be read");
+                Unanswered::Unreadable
+            })
     }
 
     /// The computer that hosts `chat_id`, by this engine's rows.

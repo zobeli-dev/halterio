@@ -49,6 +49,7 @@ fn done(linked: bool) -> serde_json::Value {
             },
         })),
         "linked": linked,
+        "linkAgain": !linked,
     })
 }
 
@@ -169,6 +170,9 @@ fn every_refusal_has_the_button_that_helps() {
         C::StartFailed,
         C::AlreadyContinuing,
         C::CheckoutChanged,
+        C::RunChanged,
+        C::StillGettingProject,
+        C::NewerThere,
         C::Unknown,
     ];
     for code in try_again {
@@ -194,9 +198,9 @@ fn every_refusal_has_the_button_that_helps() {
                 [Help::AskToPush(push)]
             );
         }
-        // Not this session's agent: words instead of a button.
+        // Not this session's agent: the person pushes, and looks again.
         let person = refusal(code, Some(PushBy::Person));
-        assert_eq!(help_for(&person, false), []);
+        assert_eq!(help_for(&person, false), [Help::TryAgain]);
         assert_eq!(refusal_copy(&person), format!("Because. {AGENT_CANT_PUSH}"));
     }
     assert_eq!(Help::SignIn.label("Studio"), "Sign in on Studio");
@@ -235,14 +239,14 @@ fn the_dialog_says_what_starts_there_and_what_will_be_different() {
     plan.hidden_edits = 2;
     assert!(notes(&plan)[2].contains("2 files here. They may"));
 
-    let config = plan.config.clone().unwrap();
     assert_eq!(
-        runs_copy(&config, None, "Studio"),
+        runs_copy(&plan, "Studio"),
         "Runs Codex with Full access on Studio."
     );
     // The level it really runs at.
+    plan.held_at = Some(SandboxLevel::ReadOnly);
     assert_eq!(
-        runs_copy(&config, Some(SandboxLevel::ReadOnly), "Studio"),
+        runs_copy(&plan, "Studio"),
         "Runs Codex with Read only on Studio."
     );
     assert_eq!(
@@ -366,6 +370,11 @@ fn a_session_continues_and_opens_before_its_row_arrives(cx: &mut gpui::TestAppCo
     let asked = engine.take(methods::CONTINUE_CHAT, cx);
     assert_eq!(asked.len(), 1);
     assert_eq!(asked[0]["params"]["toDeviceId"], "studio");
+    // What the dialog said it runs as.
+    assert_eq!(
+        asked[0]["params"]["shown"],
+        serde_json::json!({ "harness": "codex", "sandbox": "danger-full-access" })
+    );
 
     engine.reply(&asked[0], done(true));
     cx.run_until_parked();
@@ -659,4 +668,365 @@ fn the_dialog_is_drawn_and_works_with_the_keyboard(cx: &mut gpui::TestAppContext
             assert!(shell.continue_chat.is_none())
         })
         .unwrap();
+}
+
+/// The session's computer can't be asked: the design's sentence, with its
+/// name in it, as when `ContinueChat` finds out.
+#[gpui::test]
+fn a_source_that_cant_be_asked_is_named(cx: &mut gpui::TestAppContext) {
+    use ContinuationRefusal as R;
+    for (error, refusal) in [
+        (
+            "transport: Studio is offline (Direct Link)",
+            R::source_offline("studio"),
+        ),
+        ("connection closed", R::source_offline("studio")),
+        (
+            "unknown method: PrepareChatContinuation",
+            R::source_too_old("studio"),
+        ),
+        (
+            "forbidden: PrepareChatContinuation needs the workspace scope",
+            R::not_allowed_on_source("studio"),
+        ),
+    ] {
+        let (window, _dir, mut engine) = shell(cx);
+        open(window, serde_json::json!({ "deviceId": "studio" }), cx);
+        let settle = engine.take(methods::CONTINUE_CHAT, cx);
+        engine.reply(&settle[0], refused(RefusalCode::SameComputer));
+        let look = engine.take(methods::PREPARE_CHAT_CONTINUATION, cx);
+        engine.fail(&look[0], error);
+        cx.run_until_parked();
+        dialog(window, cx, |dialog| {
+            let dialog = dialog.unwrap();
+            assert_eq!(dialog.phase, Phase::Refused(refusal));
+            assert_eq!(dialog.help(), [Help::TryAgain]);
+        });
+    }
+}
+
+/// Anything else that fails says so, and can be tried again.
+#[gpui::test]
+fn a_call_that_fails_is_told_with_a_way_on(cx: &mut gpui::TestAppContext) {
+    let failed = |dialog: Option<&ContinueDialog>| {
+        let dialog = dialog.unwrap();
+        assert_eq!(dialog.help(), [Help::TryAgain]);
+        assert!(!dialog.busy());
+        match &dialog.phase {
+            Phase::Failed(message) => message.to_string(),
+            phase => panic!("{phase:?}"),
+        }
+    };
+    // This computer's own session: an error of its background service isn't
+    // about another computer.
+    let (window, _dir, mut engine) = shell(cx);
+    open(window, serde_json::json!({}), cx);
+    let settle = engine.take(methods::CONTINUE_CHAT, cx);
+    engine.reply(&settle[0], refused(RefusalCode::SameComputer));
+    let look = engine.take(methods::PREPARE_CHAT_CONTINUATION, cx);
+    engine.fail(&look[0], "the disk is full");
+    cx.run_until_parked();
+    let message = dialog(window, cx, failed);
+    assert!(
+        message.starts_with("Couldn’t continue the session"),
+        "{message}"
+    );
+    window
+        .update(cx, |shell, _, cx| {
+            shell.help_continue_chat(Help::TryAgain, cx)
+        })
+        .unwrap();
+    // Its first question fails too.
+    let settle = engine.take(methods::CONTINUE_CHAT, cx);
+    engine.fail(&settle[0], "connection closed");
+    cx.run_until_parked();
+    dialog(window, cx, failed);
+
+    // And the continuation itself, whose computer stays picked.
+    let (window, _dir, mut engine) = shell(cx);
+    let asked = submitted(window, &mut engine, cx);
+    engine.fail(&asked, "connection closed");
+    cx.run_until_parked();
+    dialog(window, cx, failed);
+    window
+        .update(cx, |shell, _, cx| {
+            shell.help_continue_chat(Help::TryAgain, cx)
+        })
+        .unwrap();
+    let again = engine.take(methods::CONTINUE_CHAT, cx);
+    assert_eq!(again[0]["params"]["toDeviceId"], "studio");
+}
+
+#[gpui::test]
+fn signing_in_there_opens_the_sign_in(cx: &mut gpui::TestAppContext) {
+    let (window, _dir, mut engine) = shell(cx);
+    // The settings page reads it.
+    cx.update(|cx| {
+        crate::history::init(
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            cx,
+        )
+    });
+    let asked = submitted(window, &mut engine, cx);
+    engine.reply(&asked, refused(RefusalCode::AgentSignedOut));
+    let hosts = engine.take(methods::LIST_REMOTE_HOSTS, cx);
+    engine.reply(
+        &hosts[0],
+        serde_json::json!({ "hosts": [
+            { "id": "studio", "name": "Studio", "fingerprint": "ab", "state": "connected", "scopes": ["admin"] },
+        ] }),
+    );
+    cx.run_until_parked();
+    window
+        .update(cx, |shell, _, cx| {
+            shell.help_continue_chat(Help::SignIn, cx);
+            assert!(shell.continue_chat.is_none());
+        })
+        .unwrap();
+    // Settings → Providers, on that computer.
+    window
+        .update(cx, |shell, _, _| assert!(shell.harnesses_page.is_some()))
+        .unwrap();
+    let listed = engine.take(methods::LIST_HARNESSES, cx);
+    assert!(
+        listed
+            .iter()
+            .any(|request| request["params"]["targetDeviceId"] == "studio"),
+        "{listed:?}"
+    );
+}
+
+/// `Continue anyway` with a computer picked goes on there at once.
+#[gpui::test]
+fn continue_anyway_keeps_the_picked_computer(cx: &mut gpui::TestAppContext) {
+    let (window, _dir, mut engine) = shell(cx);
+    let asked = submitted(window, &mut engine, cx);
+    engine.reply(&asked, refused(RefusalCode::Unfinished));
+    cx.run_until_parked();
+    let help = dialog(window, cx, |dialog| dialog.unwrap().help());
+    assert_eq!(help, [Help::ContinueAnyway, Help::TryAgain]);
+    window
+        .update(cx, |shell, _, cx| shell.help_continue_chat(help[0], cx))
+        .unwrap();
+    let again = engine.take(methods::CONTINUE_CHAT, cx);
+    assert_eq!(again[0]["params"]["toDeviceId"], "studio");
+    assert_eq!(again[0]["params"]["startOver"], true);
+}
+
+/// Closed and opened again while the first one still runs.
+#[gpui::test]
+fn opening_it_again_meanwhile_says_it_is_running(cx: &mut gpui::TestAppContext) {
+    let (window, _dir, mut engine) = shell(cx);
+    let first = submitted(window, &mut engine, cx);
+    window
+        .update(cx, |shell, _, cx| {
+            shell.close_continue_chat(cx);
+            shell.open_continue_chat("main", cx);
+        })
+        .unwrap();
+    let second = engine.take(methods::CONTINUE_CHAT, cx);
+    engine.reply(&second[0], refused(RefusalCode::AlreadyContinuing));
+    cx.run_until_parked();
+    dialog(window, cx, |dialog| {
+        let dialog = dialog.unwrap();
+        assert_eq!(
+            dialog.phase,
+            Phase::Refused(refusal(RefusalCode::AlreadyContinuing, None))
+        );
+        assert_eq!(dialog.help(), [Help::TryAgain]);
+    });
+    // The first one ends: told, and this dialog stays as it is.
+    engine.reply(&first, done(true));
+    cx.run_until_parked();
+    dialog(window, cx, |dialog| assert!(dialog.is_some()));
+    cx.update(|cx| {
+        assert_eq!(
+            crate::toast::messages(cx),
+            ["“Fix login” continues on studio"]
+        )
+    });
+}
+
+/// The original's computer refused the link: trying again can't make it.
+#[gpui::test]
+fn a_link_that_cant_be_made_offers_no_second_try(cx: &mut gpui::TestAppContext) {
+    let (window, _dir, mut engine) = shell(cx);
+    let asked = submitted(window, &mut engine, cx);
+    let mut answer = done(false);
+    answer["linkAgain"] = false.into();
+    engine.reply(&asked, answer);
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert_eq!(crate::toast::messages(cx), [not_linked("studio")]);
+        assert!(crate::toast::last_action(cx).is_none());
+    });
+}
+
+/// The turn was over, and only work it left behind ran: the status says
+/// idle all along, and the agent takes a moment to end.
+#[gpui::test]
+fn stop_looks_again_while_the_agent_ends(cx: &mut gpui::TestAppContext) {
+    let (window, _dir, mut engine) = shell(cx);
+    open(window, serde_json::json!({}), cx);
+    let answer = |engine: &mut FakeEngine, cx: &mut gpui::TestAppContext, answer| {
+        let settle = engine.take(methods::CONTINUE_CHAT, cx);
+        assert_eq!(settle.len(), 1);
+        engine.reply(&settle[0], refused(RefusalCode::SameComputer));
+        let look = engine.take(methods::PREPARE_CHAT_CONTINUATION, cx);
+        engine.reply(&look[0], answer);
+        cx.run_until_parked();
+    };
+    let phase =
+        |cx: &mut gpui::TestAppContext| dialog(window, cx, |dialog| dialog.unwrap().phase.clone());
+    let working = Phase::Refused(refusal(RefusalCode::Working, None));
+    let stop = |engine: &mut FakeEngine, cx: &mut gpui::TestAppContext| {
+        window
+            .update(cx, |shell, _, cx| shell.help_continue_chat(Help::Stop, cx))
+            .unwrap();
+        let stop = engine.take(methods::QUEUE_COMMAND, cx);
+        engine.reply(&stop[0], serde_json::json!({}));
+    };
+    answer(&mut engine, cx, refused(RefusalCode::Working));
+    assert_eq!(phase(cx), working);
+    stop(&mut engine, cx);
+    for _ in 0..2 {
+        answer(&mut engine, cx, refused(RefusalCode::Working));
+        assert_eq!(phase(cx), Phase::Stopping, "not the same refusal again");
+        assert!(engine.take(methods::CONTINUE_CHAT, cx).is_empty());
+        cx.executor().advance_clock(STOP_RECHECK_AFTER);
+    }
+    answer(&mut engine, cx, serde_json::json!({ "plan": plan() }));
+    assert_eq!(phase(cx), Phase::Picking);
+
+    // One that never ends is said to be working after all.
+    window
+        .update(cx, |shell, _, cx| shell.check_continue_chat(false, cx))
+        .unwrap();
+    answer(&mut engine, cx, refused(RefusalCode::Working));
+    assert_eq!(phase(cx), working);
+    stop(&mut engine, cx);
+    for _ in 0..STOP_RECHECKS {
+        answer(&mut engine, cx, refused(RefusalCode::Working));
+        cx.executor().advance_clock(STOP_RECHECK_AFTER);
+    }
+    assert_eq!(phase(cx), working);
+    assert!(engine.take(methods::CONTINUE_CHAT, cx).is_empty());
+}
+
+/// The two ways in, as the person takes them.
+#[gpui::test]
+fn the_menu_row_and_the_palette_open_it(cx: &mut gpui::TestAppContext) {
+    let (window, _dir, _engine) = shell(cx);
+    window
+        .update(cx, |shell, _, cx| {
+            shell.state.update(cx, |state, cx| {
+                state.chats = vec![chat(serde_json::json!({}))];
+                state.select_chat(Some("main".into()), cx);
+            });
+        })
+        .unwrap();
+    let mut cx = drawn(window, cx);
+    window
+        .update(&mut cx, |shell, _, cx| {
+            shell.fixture_continue_chat_menu("main", cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let row = cx.debug_bounds("chat-menu-continue").unwrap();
+    cx.simulate_click(row.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    let opened = |cx: &mut gpui::VisualTestContext| {
+        window
+            .update(cx, |shell, _, cx| {
+                let opened = shell.continue_chat.take().map(|dialog| dialog.chat_id);
+                cx.notify();
+                opened
+            })
+            .unwrap()
+    };
+    assert_eq!(opened(&mut cx).as_deref(), Some("main"));
+
+    window
+        .update(&mut cx, |shell, window, cx| {
+            shell.toggle_command_palette(window, cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+    cx.simulate_input("another computer");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(opened(&mut cx).as_deref(), Some("main"));
+}
+
+/// The smallest window, ten computers and everything there is to say: the
+/// buttons stay in it, and so does the computer the arrows pick.
+#[gpui::test]
+fn a_low_window_keeps_the_buttons_and_the_picked_row(cx: &mut gpui::TestAppContext) {
+    let (window, _dir, mut engine) = shell(cx);
+    let mut cx = drawn(window, cx);
+    cx.simulate_resize(gpui::size(px(640.0), px(480.0)));
+    // Opened in a window that shows, it has the keyboard.
+    picking(window, &mut engine, &mut cx);
+    window
+        .update(&mut cx, |shell, _, cx| {
+            shell.state.update(cx, |state, cx| {
+                for ix in 0..10 {
+                    let mut other = device(&format!("pc-{ix}"), "linux", &[]);
+                    other.last_seen_at = Some(Utc::now());
+                    state.devices.push(other);
+                }
+                cx.notify();
+            });
+            let plan = shell.continue_chat.as_mut().unwrap().plan.as_mut().unwrap();
+            plan.pull_request = Some(42);
+            plan.submodules = true;
+            plan.hidden_edits = 2;
+        })
+        .unwrap();
+    cx.run_until_parked();
+    for step in 0..12 {
+        cx.simulate_keystrokes("down");
+        cx.run_until_parked();
+        let picked = window
+            .update(&mut cx, |shell, _, _| {
+                let picked = shell.continue_chat.as_ref().unwrap().picked.as_ref();
+                picked.unwrap().id.clone()
+            })
+            .unwrap();
+        let selector: &'static str = format!("continue-chat-to-{picked}").leak();
+        let row = cx.debug_bounds(selector).unwrap();
+        let body = cx.debug_bounds("continue-chat-body").unwrap();
+        assert!(
+            row.top() >= body.top() && row.bottom() <= body.bottom(),
+            "{step}: {picked} is at {row:?}, outside {body:?}"
+        );
+        let button = cx.debug_bounds("continue-chat-submit").unwrap();
+        assert!(button.bottom() <= px(480.0), "{button:?}");
+        assert!(button.top() >= body.bottom());
+    }
+}
+
+#[gpui::test]
+fn without_another_computer_there_is_only_that_to_say(cx: &mut gpui::TestAppContext) {
+    let (window, _dir, mut engine) = shell(cx);
+    picking(window, &mut engine, cx);
+    window
+        .update(cx, |shell, _, cx| {
+            shell.state.update(cx, |state, cx| {
+                state.devices.retain(|device| device.id == "here");
+                cx.notify();
+            });
+        })
+        .unwrap();
+    let mut cx = drawn(window, cx);
+    assert!(cx.debug_bounds("continue-chat-no-computer").is_some());
+    assert!(cx.debug_bounds("continue-chat-submit").is_none());
+    let close = cx.debug_bounds("continue-chat-cancel").unwrap();
+    cx.simulate_click(close.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    dialog(window, &mut cx, |dialog| assert!(dialog.is_none()));
 }
