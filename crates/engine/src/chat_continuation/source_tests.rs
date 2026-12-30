@@ -26,7 +26,8 @@ use crate::EngineCore;
 
 const PR: &str = "https://github.com/acme/app/pull/42";
 
-/// An agent whose turn doesn't end.
+/// An agent whose turn doesn't end, or, asked to "park", ends and leaves the
+/// agent running.
 struct Busy;
 
 #[async_trait]
@@ -38,7 +39,7 @@ impl Harness for Busy {
         "Busy"
     }
     fn supports_steering(&self) -> bool {
-        false
+        true
     }
     fn steering_mode(&self) -> SteeringMode {
         SteeringMode::TurnBoundary
@@ -51,10 +52,20 @@ impl Harness for Busy {
     }
     async fn run(
         &self,
-        _: RunRequest,
+        request: RunRequest,
         _: RunControls,
     ) -> Result<BoxStream<'static, Result<AgentEvent, HarnessError>>, HarnessError> {
-        Ok(futures::stream::pending().boxed())
+        let stays = futures::stream::pending();
+        if request.prompt != "park" {
+            return Ok(stays.boxed());
+        }
+        let done = AgentEvent::Done {
+            status: halterio_proto::DoneStatus::Completed,
+            result: None,
+            error: None,
+            session_id: Some("native".into()),
+        };
+        Ok(futures::stream::iter([Ok(done)]).chain(stays).boxed())
     }
 }
 
@@ -360,6 +371,51 @@ async fn credentials_in_the_origin_never_leave() {
     rig.core.shutdown().await;
 }
 
+/// A Cloud computer's GitHub access.
+#[cfg(unix)]
+struct Access(PathBuf);
+
+#[cfg(unix)]
+#[async_trait]
+impl crate::registry::RunEnvironment for Access {
+    async fn prepare(&self, _: HarnessId, _: &mut RunRequest) -> Result<(), String> {
+        Ok(())
+    }
+    async fn github_access(&self, repo: &str) -> Result<(), String> {
+        std::fs::write(&self.0, repo).map_err(|error| error.to_string())
+    }
+}
+
+/// It lasts an hour, so it is renewed before origin is asked.
+#[cfg(unix)]
+#[tokio::test]
+async fn github_access_is_renewed_before_origin_is_asked() {
+    use std::os::unix::fs::PermissionsExt;
+    let rig = rig();
+    let p = &rig.origin.project;
+    let (ssh, pass) = (
+        rig.origin.bare.with_file_name("ssh"),
+        rig.origin.bare.with_file_name("pass"),
+    );
+    let bare = rig.origin.bare.display();
+    let script = format!(
+        "#!/bin/sh\ntest -f '{}' && exec git-upload-pack '{bare}'\n",
+        pass.display()
+    );
+    std::fs::write(&ssh, script).unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    git(p, &["config", "core.sshCommand", ssh.to_str().unwrap()]);
+    git(p, &["config", "ssh.variant", "simple"]);
+    let url = "git@github.com:acme/app.git";
+    git(p, &["remote", "set-url", "origin", url]);
+    assert_eq!(rig.refused().await.code, RefusalCode::OriginUnreachable);
+    let access = Arc::new(Access(pass.clone()));
+    rig.core.registry.set_run_environment(access);
+    rig.look().await.unwrap();
+    assert_eq!(std::fs::read_to_string(pass).unwrap(), "acme/app");
+    rig.core.shutdown().await;
+}
+
 fn pull_request(state: ChangeRequestState) -> ChangeRequestSummary {
     ChangeRequestSummary {
         provider: "github".into(),
@@ -443,6 +499,46 @@ async fn a_turn_running_or_on_its_way_refuses() {
     let rig = self::rig();
     rig.work("main").await;
     assert_eq!(rig.refused().await.code, RefusalCode::Working);
+    rig.core.shutdown().await;
+}
+
+/// 6, between two turns: the agent listens, although nothing runs.
+#[tokio::test]
+async fn a_voice_call_refuses_until_it_ends() {
+    let rig = rig();
+    let request = RunRequest {
+        harness: Some(HarnessId::Mock),
+        prompt: "park".into(),
+        ..run_request(&rig.origin.project)
+    };
+    let sessions = &rig.core.sessions;
+    let mut statuses = sessions.watch_sessions();
+    let run = sessions.dispatch("main", HarnessId::Mock, request, None);
+    run.await.unwrap();
+    while sessions.turn_in_flight("main") {
+        statuses.changed().await.unwrap();
+    }
+    rig.look().await.expect("an agent that waits isn’t working");
+    let call = sessions.test_voice_call("main").expect("it still runs");
+    assert_eq!(rig.refused().await.code, RefusalCode::Working);
+    drop(call);
+    rig.look().await.unwrap();
+    rig.core.shutdown().await;
+}
+
+/// Deleted meanwhile: there is nothing to say a sentence about.
+#[tokio::test]
+async fn a_deleted_session_isnt_checked() {
+    let rig = rig();
+    rig.look().await.unwrap();
+    rig.core.workspace.delete_chat("main").unwrap();
+    let request = PrepareChatContinuationRequest {
+        chat_id: "main".into(),
+        expected_commit: None,
+        history: true,
+    };
+    let error = rig.source().prepare(&request).await.unwrap_err();
+    assert!(error.to_string().contains("no longer exists"), "{error}");
     rig.core.shutdown().await;
 }
 

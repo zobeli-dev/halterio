@@ -462,7 +462,7 @@ fn with_reason(before: String, raw: &str) -> String {
 
 /// The line of a command's output that says what went wrong, without git's
 /// own prefixes and without credentials.
-fn reason(raw: &str) -> String {
+pub fn reason(raw: &str) -> String {
     const PREFIXES: [&str; 5] = ["git: ", "fatal: ", "error: ", "remote: ", "ERROR: "];
     let lines: Vec<&str> = raw
         .lines()

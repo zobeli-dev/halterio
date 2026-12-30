@@ -892,6 +892,13 @@ impl SessionsEngine {
         .await
     }
 
+    /// A voice call in `chat_id`'s running agent, until this is dropped.
+    #[cfg(test)]
+    pub(crate) fn test_voice_call(&self, chat_id: &str) -> Option<VoiceCall> {
+        let runs = lock(&self.inner.runs);
+        Some(runs.get(chat_id)?.voice_active.call())
+    }
+
     pub(crate) fn take_voice_bridge(
         &self,
         chat_id: &str,

@@ -31,10 +31,19 @@ pub struct Origin {
     pub project: PathBuf,
 }
 
+/// `path` as git spells it: a temp folder can be behind a link. On Windows
+/// without the `\\?\` in front, which git doesn't write and can't clone from.
+pub fn real(path: &Path) -> PathBuf {
+    let path = std::fs::canonicalize(path).unwrap();
+    match path.to_str().and_then(|path| path.strip_prefix(r"\\?\")) {
+        Some(plain) if !plain.starts_with("UNC") => PathBuf::from(plain),
+        _ => path,
+    }
+}
+
 /// `<root>/origin.git` and `<root>/project`.
 pub fn origin(root: &Path) -> Origin {
-    // As git spells it: a temp folder can be behind a link.
-    let root = std::fs::canonicalize(root).unwrap();
+    let root = real(root);
     let bare = root.join("origin.git");
     std::fs::create_dir_all(&bare).unwrap();
     git(&bare, &["init", "--bare", "-b", "main"]);

@@ -2,7 +2,7 @@
 
 use halterio_proto::chat_continuation::RefusalCode;
 
-use super::super::test_git::{Origin, commit, git, origin, output, refs};
+use super::super::test_git::{self, Origin, commit, git, origin, output, refs};
 use super::*;
 
 const AROUND: Around<'static> = Around {
@@ -22,6 +22,8 @@ async fn look_around(cwd: &Path, expected: Option<&str>, around: &Around<'_>) ->
             refs(cwd),
             git(cwd, &["status", "--porcelain", "--ignored"]),
             git(cwd, &["stash", "list"]),
+            // What the person fetched last, for their next merge.
+            std::fs::read_to_string(cwd.join(".git/FETCH_HEAD")).ok(),
         )
     };
     let before = state();
@@ -187,6 +189,108 @@ async fn any_uncommitted_file_refuses_and_a_hidden_edit_is_counted() {
     assert_eq!(look(p).await.unwrap().hidden_edits, 1);
 }
 
+/// A repository can keep work in a submodule out of its status: it stays
+/// behind all the same.
+#[tokio::test]
+async fn work_in_a_submodule_refuses_also_when_git_is_told_to_ignore_it() {
+    let (dir, o) = rig();
+    let p = &o.project;
+    let library = test_git::origin(&{
+        let root = dir.path().join("library");
+        std::fs::create_dir(&root).unwrap();
+        root
+    });
+    let bare = library.bare.to_str().unwrap();
+    let from_folder = ["-c", "protocol.file.allow=always"];
+    let add = ["submodule", "add", "-q", "--", bare, "lib"];
+    git(p, &[&from_folder[..], &add].concat());
+    git(p, &["commit", "-qm", "library"]);
+    git(p, &["push", "-q", "origin", "main"]);
+    assert!(look(p).await.unwrap().submodules);
+
+    let lib = p.join("lib");
+    for ignored in ["dirty", "all"] {
+        git(p, &["config", "submodule.lib.ignore", ignored]);
+        std::fs::write(lib.join("new"), "x").unwrap();
+        assert_eq!(git(p, &["status", "--porcelain"]), "", "{ignored}");
+        assert_eq!(refused(p).await.code, RefusalCode::Uncommitted, "{ignored}");
+        std::fs::remove_file(lib.join("new")).unwrap();
+        look(p).await.unwrap();
+    }
+    // Moved to another commit, which only `all` hides.
+    let moved = commit(&lib, "newer", "x");
+    assert_eq!(git(&lib, &["rev-parse", "HEAD"]), moved);
+    assert_eq!(git(p, &["status", "--porcelain"]), "");
+    assert_eq!(refused(p).await.code, RefusalCode::Uncommitted);
+}
+
+/// Git quotes the address it needs a password for, and a token is often its
+/// user name.
+#[tokio::test]
+async fn the_log_doesnt_have_the_token_in_origins_address() {
+    use std::io::{Read, Write};
+    let (_dir, o) = rig();
+    let p = &o.project;
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = server.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in server.incoming() {
+            let mut stream = stream.unwrap();
+            let mut request = [0; 4096];
+            let _ = stream.read(&mut request);
+            let _ = stream.write_all(
+                b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"x\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        }
+    });
+    git(p, &["config", "credential.helper", ""]);
+    git(p, &["config", "core.askPass", ""]);
+    let url = format!("http://SECRETTOKEN@{host}/app.git");
+    git(p, &["remote", "set-url", "origin", &url]);
+    // What git says, so the test is about something.
+    let asked = std::process::Command::new("git")
+        .args(["ls-remote", "origin"])
+        .current_dir(p)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .unwrap();
+    let raw = String::from_utf8_lossy(&asked.stderr);
+    assert!(raw.contains("SECRETTOKEN"), "{raw}");
+
+    let log = Log::default();
+    let to = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(move || to.clone())
+        .finish();
+    let refusal = {
+        // The test runs on one thread.
+        let _here = tracing::subscriber::set_default(subscriber);
+        refused(p).await
+    };
+    assert_eq!(refusal.code, RefusalCode::OriginUnreachable);
+    let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert!(log.contains("origin didn’t answer"), "{log}");
+    assert!(
+        log.contains(&host.to_string()),
+        "the reason is there: {log}"
+    );
+    assert!(!log.contains("SECRETTOKEN"), "{log}");
+}
+
+#[derive(Clone, Default)]
+struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, line: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(line);
+        Ok(line.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 #[tokio::test]
 async fn a_project_in_a_subfolder_has_to_be_in_the_commit() {
     let (_dir, o) = rig();
@@ -310,6 +414,7 @@ async fn a_commit_below_a_tip_passes_also_when_the_tip_isnt_here() {
     git(p, &["config", "fetch.prune", "true"]);
     git(p, &["config", "remote.origin.tagOpt", "--tags"]);
     git(p, &["update-ref", "refs/remotes/origin/gone", "HEAD"]);
+    git(p, &["fetch", "-q", "origin", "refs/heads/main"]);
     assert!(
         !refs(p).contains("refs/remotes/origin/HEAD"),
         "git would add it by itself"

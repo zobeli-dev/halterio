@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use halterio_proto::chat_continuation::{ContinuationRefusal, PushBy};
+use halterio_proto::chat_continuation::{ContinuationRefusal, PushBy, reason};
 
 use crate::git_command::{GIT_TIMEOUT, Output, git, run};
 
@@ -14,6 +14,7 @@ use crate::git_command::{GIT_TIMEOUT, Output, git, run};
 const ORIGIN_TIMEOUT: Duration = Duration::from_secs(45);
 /// Longest a fetch of the branches that decide may take.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(90);
+const NO_FETCH_HEAD: &str = "--no-write-fetch-head";
 
 type Checked<T> = Result<T, ContinuationRefusal>;
 
@@ -208,7 +209,14 @@ async fn in_progress(cwd: &Path) -> Checked<Option<&'static str>> {
 async fn clean(top: &Path, around: &Around<'_>) -> Checked<()> {
     let status = answer(
         top,
-        &["status", "--porcelain", "-z", "--untracked-files=normal"],
+        &[
+            "status",
+            "--porcelain",
+            "-z",
+            "--untracked-files=normal",
+            // A repository can ask not to hear about work in a submodule.
+            "--ignore-submodules=none",
+        ],
     )
     .await?;
     let files = changed_files(&status);
@@ -286,7 +294,8 @@ async fn unpushed(
     source_name: &str,
 ) -> Checked<u64> {
     let unreachable = |raw: &str| {
-        tracing::info!(reason = %raw.trim(), "continue: origin didn’t answer");
+        // Git quotes the address, with a token that is its user name.
+        tracing::info!(reason = %reason(raw), "continue: origin didn’t answer");
         ContinuationRefusal::origin_unreachable(source_name)
     };
     let listed = run(
@@ -310,7 +319,8 @@ async fn unpushed(
     if missing.is_empty() {
         return Ok(left);
     }
-    // Objects only: no tag, no tracking ref, nothing pruned.
+    // Objects only: no tag, no tracking ref, nothing pruned, and the person's
+    // own `FETCH_HEAD` stays.
     let mut args = vec![
         "-c",
         "remote.origin.followRemoteHEAD=never",
@@ -321,6 +331,7 @@ async fn unpushed(
         "--no-prune",
         "--no-recurse-submodules",
         "--no-auto-gc",
+        NO_FETCH_HEAD,
         "origin",
     ];
     let refs: Vec<String> = missing
@@ -328,9 +339,21 @@ async fn unpushed(
         .map(|branch| format!("refs/heads/{branch}"))
         .collect();
     args.extend(refs.iter().map(String::as_str));
-    let fetched = run("git", top, &args, None, FETCH_TIMEOUT)
-        .await
-        .map_err(|error| unreachable(&error.to_string()))?;
+    let fetch = async |args: &[&str]| {
+        run("git", top, args, None, FETCH_TIMEOUT)
+            .await
+            .map_err(|error| unreachable(&error.to_string()))
+    };
+    let mut fetched = fetch(&args).await?;
+    if !fetched.success
+        && fetched
+            .stderr
+            .contains(NO_FETCH_HEAD.trim_start_matches('-'))
+    {
+        // Before git 2.29.
+        args.retain(|arg| *arg != NO_FETCH_HEAD);
+        fetched = fetch(&args).await?;
+    }
     if !fetched.success {
         return Err(unreachable(&fetched.stderr));
     }
