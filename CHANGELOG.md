@@ -36,6 +36,10 @@
 
 - **“Sign in to Claude” only when you need to.** Settings → Cloud asked for it on every running Cloud computer, even one where Claude was already signed in. Now that computer shows “Agent sign-ins” instead. And on Windows, where “Connect Claude plan” could never work, the composer now says to sign in on the Cloud computer and takes you there.
 
+- **A copy of your Halterio folder doesn’t start your agents.** Copy the data folder or move it, and Halterio opens without picking up cut-off turns, scheduled messages, goals or automations. It says why, and “This is my Halterio now” starts them. For a copy you made before this version, open it with `halterio --no-resume`.
+
+- **Start Halterio without resuming anything.** Use Settings → General → Restart without resuming, or `--no-resume` on the command line. Sessions that were cut off show as interrupted, and everything else waits until you start it. When Halterio does pick sessions back up, the sidebar now says which.
+
 ## 0.14.0
 
 - **Signing in is enough.** Sign in on a new computer, phone or browser and your other computers are there, with no approval on another device. Until now a new account turned on account lock by itself, so every new device had to be approved first. Your computers still tell you when a device joins, and Settings → Remote access lists it for a week with Remove. If you already have account lock on, turn it off there, or on the phone and in the web app under Settings → Account. If you’d like to approve each new device, leave it on or turn it on in the same place: without it, someone who gets into your sign-in can reach your computers.

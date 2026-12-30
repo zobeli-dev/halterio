@@ -568,6 +568,12 @@ impl ParentWake {
                 held: crate::hive_pause::HeldStore::at(store_root),
             }),
         };
+        // A held boot's reports go once it is released: look again then.
+        let hold = service.inner.workspace.boot_hold();
+        if hold.held() {
+            let inner = service.inner.clone();
+            hold.when_released(move || inner.asked.notify_one());
+        }
         tokio::spawn(service.clone().run(sessions));
         service
     }
@@ -685,7 +691,15 @@ impl ParentWake {
                 .unwrap_or_else(|| id.to_owned())
         };
         let session_of = |id: &str| sessions.iter().find(|s| s.chat_id == id);
-        let parent = |id: &str| parent_state(by_id.get(id).copied(), session_of(id), now, paused());
+        // A held boot (`boot_hold`) wakes no parent nobody spoke to since:
+        // its reports wait, as for one that is busy.
+        let hold = self.inner.workspace.boot_hold();
+        let parent = |id: &str| {
+            if hold.holds(id) {
+                return ParentState::Busy;
+            }
+            parent_state(by_id.get(id).copied(), session_of(id), now, paused())
+        };
         let started_at = lock(&self.inner.tracker).started_at;
         let starts: Vec<&Chat> = chats
             .iter()

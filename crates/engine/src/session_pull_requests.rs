@@ -321,16 +321,19 @@ impl SessionPullRequests {
         let by_url = hosted_links(&links, &hosted);
         memory.reads.retain(|url, _| by_url.contains_key(url));
         let now = Instant::now();
+        // A held boot (`boot_hold`) reads states and tells no session.
+        let held = self.workspace.boot_hold().held();
         // Auto-fix (IM4): which reads carry the checks, and which it needs now.
         let carries: HashSet<&str> = by_url
             .iter()
+            .filter(|_| !held)
             .filter(|(_, linked)| AutoFixCi::watches(&preferences, linked))
             .map(|(url, _)| url.as_str())
             .collect();
         // The Hive (H4): crew pull requests whose bug lives here carry them too.
         let hive_carries: HashSet<&str> = by_url
             .iter()
-            .filter(|_| self.hive_wake.is_some())
+            .filter(|_| self.hive_wake.is_some() && !held)
             .filter(|(_, linked)| HiveWake::watches(&preferences, &chats, &hosted, linked))
             .map(|(url, _)| url.as_str())
             .collect();
@@ -412,12 +415,12 @@ impl SessionPullRequests {
         memory.swept = true;
         memory.merged.retain(|id| hosted.contains(id.as_str()));
         self.settle_merged(&chats, &mut memory.merged);
-        if let Some(auto_fix) = &self.auto_fix {
+        if let Some(auto_fix) = self.auto_fix.as_ref().filter(|_| !held) {
             auto_fix.retain(&by_url.keys().map(String::as_str).collect());
             let sessions = self.sessions.borrow().clone();
             memory.auto_fix_reads = auto_fix.review(&chats, &hosted, &sessions);
         }
-        if let Some(hive_wake) = &self.hive_wake {
+        if let Some(hive_wake) = self.hive_wake.as_ref().filter(|_| !held) {
             let sessions = self.sessions.borrow().clone();
             hive_wake.review(&chats, &hosted, &sessions, Instant::now());
         }

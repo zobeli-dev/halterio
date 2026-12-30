@@ -361,6 +361,11 @@ pub mod methods {
     pub const LOCAL_IMPORT_STATUS: &str = "LocalImportStatus";
     /// One-time local→synced profile import: run it (stream of progress items).
     pub const IMPORT_LOCAL_WORKSPACE: &str = "ImportLocalWorkspace";
+    /// What this boot did about unfinished work: the sessions it picked back
+    /// up, or why it starts nothing (`halterio_engine::boot_hold`; unary).
+    pub const BOOT_STATUS: &str = "BootStatus";
+    /// Start waiting work, or note that the resumed sessions were seen.
+    pub const BOOT_ACT: &str = "BootAct";
     // Repos / worktrees / folders (ControlRpc, relay-forwardable).
     pub const LIST_REPOS: &str = "ListRepos";
     pub const ADD_REPO: &str = "AddRepo";

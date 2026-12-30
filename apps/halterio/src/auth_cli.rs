@@ -10,7 +10,11 @@
 
 use std::io::IsTerminal;
 
-use halterio_engine::{AuthState, Engine, EngineConfig, InstanceLock, WorkspaceScope};
+use halterio_engine::boot_hold::{self, BootAction, BootStatus, HoldReason};
+use halterio_engine::{
+    AuthState, Engine, EngineConfig, InstanceLock, WorkspaceScope, installation,
+};
+use halterio_rpc::methods;
 
 #[derive(Debug, PartialEq, Eq)]
 struct AccountStatus {
@@ -191,6 +195,13 @@ pub async fn status(config: EngineConfig) -> anyhow::Result<()> {
     }
     println!("Mode:     {}", account.mode);
     println!("Auth:     {}", account.auth);
+    let held = match live_boot_status(config.ipc_port, &config.data_dir).await {
+        Some(live) => live.held,
+        None => boot_hold::kept(&config.data_dir),
+    };
+    if let Some(reason) = held {
+        println!("Work:     {}", held_line(reason));
+    }
     match InstanceLock::holder(&config.data_dir) {
         Some(pid) => println!("Engine:   running (pid {pid})"),
         None => println!("Engine:   not running"),
@@ -226,6 +237,58 @@ async fn live_engine_scope(ipc_port: u16, data_dir: &std::path::Path) -> Option<
     serde_json::from_value::<halterio_engine::EngineInfo>(value)
         .ok()
         .map(|info| info.workspace_scope)
+}
+
+/// What the running engine left alone at its start; `None` without one, or
+/// from an engine that doesn't know.
+async fn live_boot_status(ipc_port: u16, data_dir: &std::path::Path) -> Option<BootStatus> {
+    let client = halterio_rpc::connect_ipc(ipc_port, Some(data_dir))
+        .await
+        .ok()?;
+    let value = client
+        .call(methods::BOOT_STATUS, serde_json::json!({}))
+        .await
+        .ok()?;
+    serde_json::from_value(value).ok()
+}
+
+fn held_line(reason: HoldReason) -> &'static str {
+    match reason {
+        HoldReason::Copy => {
+            "waiting; this data folder was copied or moved. `halterio resume` makes it this \
+             computer’s own and starts what waits"
+        }
+        HoldReason::Asked => {
+            "waiting; Halterio opened without resuming. `halterio resume` starts what waits"
+        }
+        HoldReason::Local => {
+            "waiting; Local was opened from the synced workspace. `halterio resume` starts what \
+             waits"
+        }
+    }
+}
+
+/// `halterio resume`: what the app's “Start waiting work” and “This is my
+/// Halterio now” do, for a computer without the app.
+pub async fn resume(config: EngineConfig) -> anyhow::Result<()> {
+    let data_dir = &config.data_dir;
+    if let Ok(client) = halterio_rpc::connect_ipc(config.ipc_port, Some(data_dir)).await {
+        client
+            .call(
+                methods::BOOT_ACT,
+                serde_json::json!({ "action": BootAction::Release }),
+            )
+            .await
+            .map_err(|e| anyhow::anyhow!("the running engine couldn’t start waiting work: {e}"))?;
+        println!("Scheduled messages, goals, automations and retries run again.");
+        return Ok(());
+    }
+    halterio_rpc::private_fs::secure_data_dir(data_dir)?;
+    let _lock = engine_lock(&config, "change this")?;
+    installation::adopt(data_dir)?;
+    boot_hold::let_go(data_dir)?;
+    println!("The next start of Halterio picks its work back up.");
+    Ok(())
 }
 
 /// The same exclusive data-dir lock the engine holds for its lifetime: taken for
@@ -289,6 +352,23 @@ mod tests {
                 },
             )
             .healthy
+        );
+    }
+
+    #[tokio::test]
+    async fn resume_without_an_engine_lets_the_next_start_resume() {
+        let dir = tempfile::tempdir().unwrap();
+        // Nothing listens there.
+        let config = EngineConfig {
+            ipc_port: 1,
+            ..config(dir.path())
+        };
+        boot_hold::keep(dir.path(), HoldReason::Asked).unwrap();
+        resume(config).await.unwrap();
+        assert_eq!(boot_hold::kept(dir.path()), None);
+        assert_eq!(
+            installation::check(dir.path()),
+            installation::Standing::Ours
         );
     }
 

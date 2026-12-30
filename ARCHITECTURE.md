@@ -270,6 +270,16 @@ feature spec `docs/research/feature-inventory.md` §1.
   persistence. Colors remain paint-only; hairline borders and bundled Geist/Geist Mono remain
   shared presentation foundations.
 
+## Starts that resume nothing
+
+A start normally picks work back up: turns the last engine cut off, waits for a usage limit, retries, scheduled messages, goals, automations, watchers and the Hive. Three starts leave all of it waiting (`crates/engine/src/boot_hold.rs`), show cut-off sessions as interrupted, and say why in the app:
+
+- **A copied or moved data directory.** `{data_dir}/installation.json` records the directory’s canonical path and, on file systems with lasting ids (APFS, ext4, NTFS and the like), its id and that of `engine.lock` (`crates/engine/src/installation.rs`). A start whose record doesn’t match resumes nothing until “This is my Halterio now” writes a new one. A directory without a record is adopted silently, so the first start after an update is an ordinary one. That is also the limit: a copy made from a version before the record can’t be told apart, and neither can a clone of a whole disk or virtual machine. Open those with `--no-resume`.
+- **A start that was asked to**: `--no-resume`, `HALTERIO_NO_RESUME=1`, or Settings → General → Restart without resuming. The app hands the first two to the background engine it starts; the last is kept in `{data_dir}/boot-hold.json`.
+- **Local opened from the synced workspace** (kept the same way).
+
+The kept ones last over restarts until “Start waiting work” (`halterio resume`). A message the person sends starts its session as always, and that session’s own goal, retries and side chats go on. A copy has the original’s device id, so other devices see one computer; while it is held it runs nothing that is sent to that computer from elsewhere. Cloud computers are never held.
+
 ## 5. Engine plan
 
 Direct ports of the TypeScript original's behaviors (spec: feature-inventory §3):

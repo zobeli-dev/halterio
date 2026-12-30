@@ -1158,6 +1158,15 @@ impl DocHost {
         lock(&self.inner.sessions).clone()
     }
 
+    /// Whether this boot starts anything by itself (never held before the
+    /// workspace is wired, or in a test without one).
+    pub(crate) fn boot_hold(&self) -> crate::boot_hold::BootHold {
+        self.workspace()
+            .map_or_else(crate::boot_hold::BootHold::none, |workspace| {
+                workspace.boot_hold()
+            })
+    }
+
     /// Entered by a drain that may start work; `None` while quiesced. Count
     /// first, check second (both SeqCst): a quiesce that set its flag then
     /// either sees this drain counted or this drain sees the flag.
@@ -3758,10 +3767,7 @@ impl DocHost {
             turn_id: Some(m.id.clone()),
             frontier: None,
         });
-        let is_message = matches!(
-            payload,
-            SessionCommandPayload::Run { .. } | SessionCommandPayload::Steer { .. }
-        );
+        let is_message = is_prompt(&payload);
         let entry = SessionCommandEntry {
             id: id.clone(),
             payload,
@@ -3773,6 +3779,7 @@ impl DocHost {
             resolution: None,
             agent,
         };
+        self.boot_hold().sent_here(&id);
         handle.doc.queue_command_sealed(&entry, sealed.as_ref())?;
         // Sending a message revives an archived chat: the user is acting in it
         // again, so the LWW row flips back to active on every device. Best-
@@ -3841,6 +3848,7 @@ impl DocHost {
         let handle = self.open(chat_id)?;
         let id = new_id();
         let seal = self.queued_seal(chat_id, &id, text, &attachments);
+        self.boot_hold().sent_here(&id);
         handle.doc.push_queued(&QueuedMessage {
             id: id.clone(),
             text: text.to_string(),
@@ -4439,6 +4447,13 @@ impl DocHost {
             }) else {
                 return;
             };
+            // A held boot (`boot_hold`): a message that came due stays.
+            if self
+                .boot_hold()
+                .leaves_row(&head.id, head.issued_at, paused)
+            {
+                return;
+            }
             match &head.delivery_gate {
                 Some(QueueDeliveryGate::Editing {
                     lease_id,
@@ -5105,6 +5120,7 @@ impl DocHost {
                 );
                 SealedBody { body, seal }
             });
+            self.boot_hold().sent_here(&reissue.id);
             handle.doc.queue_command_sealed(&reissue, sealed.as_ref())?;
             let transfers = command_transfers(&reissue);
             self.spawn_command_delivery(chat_id, reissue, transfers);
@@ -5141,6 +5157,11 @@ impl DocHost {
         mut entry: SessionCommandEntry,
         sealed: Option<SealedBody>,
     ) -> Result<&'static str, EngineError> {
+        if self.boot_hold().leaves(&entry.id, entry.issued_at) {
+            return Err(EngineError::Other(
+                "this computer isn’t starting work yet".into(),
+            ));
+        }
         let handle = self.open(chat_id)?;
         // Run what was signed, not a re-encoding beside it.
         if let Some(sealed) = &sealed {
@@ -5570,6 +5591,8 @@ impl DocHost {
         } else {
             handle.command_drain_lock.try_lock().ok()
         };
+        // A held boot (`boot_hold`) leaves earlier prompts unsent, `Pending`.
+        let hold = self.boot_hold();
         // Entries this pass decided to leave alone (processed dedupe hits).
         let mut skipped: HashSet<String> = HashSet::new();
         loop {
@@ -5620,6 +5643,7 @@ impl DocHost {
                     c.status == SessionCommandStatus::Pending
                         && !skipped.contains(&c.id)
                         && !is_processed(&c.id)
+                        && !(is_prompt(&c.payload) && hold.leaves(&c.id, c.issued_at))
                         && (prompt_guard.is_some()
                             || !matches!(
                                 c.payload,
@@ -6231,6 +6255,7 @@ impl DocHost {
             seal: None,
         };
         // The command was checked before it ran; the row is this host's.
+        self.boot_hold().sent_here(&item.id);
         let item = QueuedMessage {
             seal: self.own_queued_seal(&handle.chat_id, &item),
             ..item
@@ -7182,6 +7207,14 @@ impl Seen {
         }
         due
     }
+}
+
+/// A message for the agent, as opposed to a control over its turn.
+fn is_prompt(payload: &SessionCommandPayload) -> bool {
+    matches!(
+        payload,
+        SessionCommandPayload::Run { .. } | SessionCommandPayload::Steer { .. }
+    )
 }
 
 /// Per-chat background task: reacts to doc changes (local commits and remote imports)

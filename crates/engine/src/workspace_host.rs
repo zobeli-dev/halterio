@@ -262,6 +262,8 @@ struct WorkspaceHostInner {
     /// Bumped when the registry room says the account device directory
     /// changed, and on every (re)join: `account_devices` reads it again.
     account_devices_tx: watch::Sender<u64>,
+    /// Whether this boot starts anything by itself; unset, it does.
+    boot_hold: std::sync::OnceLock<crate::boot_hold::BootHold>,
 }
 
 /// "This peer is alive" callback (device id) — see `WorkspaceHost::set_peer_alive_hook`.
@@ -446,6 +448,7 @@ impl WorkspaceHost {
                 presence_watch: Mutex::new(PresenceWatch::default()),
                 room_joined_at: std::sync::atomic::AtomicI64::new(0),
                 account_devices_tx: watch::channel(0u64).0,
+                boot_hold: std::sync::OnceLock::new(),
             }),
         };
         // Persist immediately: after this boot the migration source is never
@@ -1424,6 +1427,19 @@ impl WorkspaceHost {
         &self,
     ) -> Vec<halterio_proto::session_pull_requests::SessionPullRequest> {
         self.read(|doc| doc.session_pull_requests())
+    }
+
+    /// Engine assembly, before anything can start work.
+    pub fn set_boot_hold(&self, hold: crate::boot_hold::BootHold) {
+        let _ = self.inner.boot_hold.set(hold);
+    }
+
+    pub fn boot_hold(&self) -> crate::boot_hold::BootHold {
+        self.inner
+            .boot_hold
+            .get()
+            .cloned()
+            .unwrap_or_else(crate::boot_hold::BootHold::none)
     }
 
     /// Mutation acknowledgements and watches share the same ordered revision.

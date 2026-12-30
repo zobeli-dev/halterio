@@ -116,6 +116,8 @@ pub const ALL: &[&str] = &[
     SELECT_ORG,
     LOCAL_IMPORT_STATUS,
     IMPORT_LOCAL_WORKSPACE,
+    BOOT_STATUS,
+    BOOT_ACT,
     LIST_REPOS,
     ADD_REPO,
     CLONE_REPO,

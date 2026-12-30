@@ -1851,6 +1851,16 @@ impl EngineRpc {
             .ok_or_else(|| RpcError::Failed("agent updates unavailable".into()))
     }
 
+    fn boot_status(&self) -> crate::boot_hold::BootStatus {
+        self.workspace.boot_hold().status(|chat_id| {
+            self.workspace
+                .chat(chat_id)
+                .ok()
+                .flatten()
+                .and_then(|chat| chat.title)
+        })
+    }
+
     fn local_importer(&self) -> Result<&crate::local_import::LocalImporter, RpcError> {
         self.local_import
             .as_ref()
@@ -5077,6 +5087,20 @@ impl RpcService for EngineRpc {
                     .map_err(|e| RpcError::Failed(e.to_string()))?
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 RpcReply::value(&status)
+            }
+            methods::BOOT_STATUS => RpcReply::value(&self.boot_status()),
+            methods::BOOT_ACT => {
+                use crate::boot_hold::{BootActParams, BootAction};
+                let BootActParams { action } = serde_json::from_value(params)
+                    .map_err(|e| RpcError::BadParams(e.to_string()))?;
+                let hold = self.workspace.boot_hold();
+                match action {
+                    BootAction::Release => hold
+                        .release()
+                        .map_err(|e| RpcError::Failed(e.to_string()))?,
+                    BootAction::Seen => hold.seen(),
+                }
+                RpcReply::value(&self.boot_status())
             }
             methods::IMPORT_LOCAL_WORKSPACE => {
                 let importer = self.local_importer()?.clone();

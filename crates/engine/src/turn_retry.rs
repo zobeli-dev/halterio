@@ -623,6 +623,10 @@ impl TurnRetries {
             if self.shutdown.is_cancelled() {
                 return;
             }
+            // A held boot (`boot_hold`) leaves the retry as it is.
+            if self.workspace.boot_hold().holds(&chat_id) {
+                continue;
+            }
             let Some(entry) = self.book.entry(&chat_id).filter(|entry| !entry.taken) else {
                 continue;
             };
