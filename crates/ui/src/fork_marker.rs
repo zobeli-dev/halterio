@@ -21,7 +21,7 @@ pub(crate) struct MarkerCopy {
     pub note: Option<String>,
 }
 
-fn harness_name(slug: Option<&str>) -> &'static str {
+pub(crate) fn harness_name(slug: Option<&str>) -> &'static str {
     match slug.and_then(HarnessId::from_slug) {
         Some(HarnessId::ClaudeCode) => "Claude Code",
         Some(HarnessId::Codex) => "Codex",

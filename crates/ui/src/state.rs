@@ -4725,6 +4725,20 @@ impl AppState {
         self.unlisted_sent_chat = Some(chat_id);
     }
 
+    /// Select a chat the engine just made, often on another computer, whose
+    /// row may arrive after it: listed now, it stays selected until then.
+    pub fn select_new_chat(&mut self, chat: Chat, cx: &mut Context<Self>) {
+        if self.chats.iter().any(|known| known.id == chat.id) {
+            return self.select_chat(Some(chat.id), cx);
+        }
+        let chat_id = chat.id.clone();
+        let mut chats = self.chats.clone();
+        chats.push(chat);
+        self.apply_chats(chats);
+        self.select_sent_chat(chat_id, cx);
+        cx.notify();
+    }
+
     /// The project and device picks follow `chat_id`'s row, when it has one.
     fn follow_chat_target(&mut self, chat_id: &str) {
         let Some(chat) = self.chats.iter().find(|c| c.id == chat_id) else {

@@ -284,6 +284,8 @@ enum Command {
     OpenIn(crate::external_apps::OpenApp),
     /// Export the focused session to a file (IM7).
     ExportSession,
+    /// Continue the focused session on another computer (DAN-130).
+    ContinueElsewhere,
     /// Search sent prompts and put one in the draft (IM21).
     PromptLibrary,
     /// One setting, by its index in `settings_search::entries` (IM18).
@@ -309,6 +311,7 @@ impl Command {
             Self::Theme(AppearanceMode::Dark) => "Switch to dark theme",
             Self::ArchiveThread => "Settle session",
             Self::ExportSession => "Export session…",
+            Self::ContinueElsewhere => "Continue on another computer…",
             Self::PromptLibrary => "Open prompt library",
             Self::Setting(ix) => crate::settings_search::entries()[*ix].title,
             Self::SidebarView(SidebarView::Projects) => "Show projects in the sidebar",
@@ -330,6 +333,7 @@ impl Command {
             Self::ReportProblem => icons::DANGER_TRIANGLE,
             Self::OpenIn(app) => app.icon(),
             Self::ExportSession => icons::DOWNLOAD,
+            Self::ContinueElsewhere => icons::MONITOR,
             Self::PromptLibrary => icons::CLOCK_CIRCLE,
             Self::Setting(ix) => crate::settings_search::entries()[*ix].page.icon(),
             Self::SidebarView(SidebarView::Projects) => icons::FOLDER,
@@ -749,6 +753,9 @@ impl Shell {
         );
         let can_export = self.state.read(cx).selected_chat.is_some()
             && matches_query(&query, Command::ExportSession.label());
+        let can_continue = matches_query(&query, Command::ContinueElsewhere.label())
+            && (self.state.read(cx).selected_chat.as_deref())
+                .is_some_and(|chat_id| self.can_continue_elsewhere(chat_id, cx));
         let can_open_prompts = self.can_open_prompt_library(cx)
             && matches_query(&query, Command::PromptLibrary.label());
         let other_sidebar = Command::SidebarView(if self.sidebar_projects_view() {
@@ -768,6 +775,7 @@ impl Shell {
                 )
                 .into_iter()
                 .chain(can_export.then_some(Command::ExportSession))
+                .chain(can_continue.then_some(Command::ContinueElsewhere))
                 .chain(can_open_prompts.then_some(Command::PromptLibrary))
                 .chain(other_sidebar.clone())
                 .chain(settings.iter().copied().map(Command::Setting))
@@ -1043,6 +1051,11 @@ impl Shell {
                     self.open_export_session(chat_id, cx);
                 }
             }
+            RowKind::Command(Command::ContinueElsewhere) => {
+                if let Some(chat_id) = self.state.read(cx).selected_chat.clone() {
+                    self.open_continue_chat(&chat_id, cx);
+                }
+            }
             RowKind::Command(Command::OpenIn(app)) => {
                 if let Some(chat_id) = self.state.read(cx).selected_chat.clone() {
                     self.open_checkout_in(&chat_id, app, cx);
@@ -1151,6 +1164,7 @@ impl Shell {
             | Command::ReportProblem
             | Command::ImportCliSession
             | Command::ExportSession
+            | Command::ContinueElsewhere
             | Command::SidebarView(_)
             | Command::Setting(_) => return None,
             Command::Theme(_) => return None,

@@ -80,6 +80,7 @@ mod chat_pull_requests;
 mod chat_rename_tests;
 mod command_palette;
 mod commit_dialog;
+mod continue_chat;
 mod copy_project;
 mod import_sessions;
 mod local_work;
@@ -337,6 +338,7 @@ const CHAT_MENU_ROW_SETTLE_ON_MERGE: u8 = 17;
 const CHAT_MENU_ROW_REGENERATE_TITLE: u8 = 18;
 const CHAT_MENU_ROW_LIMIT_RESUME: u8 = 19;
 const CHAT_MENU_ROW_EXPORT: u8 = 40;
+const CHAT_MENU_ROW_CONTINUE: u8 = 41;
 const CHAT_MENU_ROW_NOTIFY: u8 = 44;
 
 #[derive(Clone, Copy)]
@@ -2665,6 +2667,8 @@ pub struct Shell {
     commit_dialog: Option<commit_dialog::CommitDialog>,
     /// Settings → Projects' copy to another computer (T14).
     copy_project: Option<copy_project::CopyDialog>,
+    /// Continue a session on another computer (DAN-130).
+    continue_chat: Option<continue_chat::ContinueDialog>,
     report_problem: Option<report_problem::ReportDialog>,
     /// Import a CLI session (Q10).
     import_sessions: Option<import_sessions::ImportSessionsDialog>,
@@ -2964,6 +2968,7 @@ impl Shell {
         let simulators = simulators_pane::SimulatorsPane::new(state.clone(), cx);
         let observation = cx.observe(&state, |this: &mut Shell, state, cx| {
             this.on_state_changed(&state, cx);
+            this.recheck_stopped_chat(cx);
             this.sync_program_watches(cx);
             this.sync_design_host(cx);
             cx.notify();
@@ -3361,6 +3366,7 @@ impl Shell {
             discard_working_tree_task: None,
             commit_dialog: None,
             copy_project: None,
+            continue_chat: None,
             report_problem: None,
             import_sessions: None,
             local_work: Self::new_local_work(&boot.data_dir),
@@ -12272,6 +12278,10 @@ impl Shell {
             self.close_copy_project(cx);
             return true;
         }
+        if self.continue_chat.is_some() {
+            self.close_continue_chat(cx);
+            return true;
+        }
         if self.close_report_problem(cx) {
             return true;
         }
@@ -12445,7 +12455,7 @@ impl Shell {
             let archive_id = chat_id.clone();
             let delete_id = chat_id.clone();
             let menu = popover::popover_card(&theme)
-                .w(px(216.0))
+                .w(px(252.0))
                 .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                     // The Copy submenu floats outside this card: a press on
                     // it is inside the menu.
@@ -12539,6 +12549,9 @@ impl Shell {
                     let regenerate = self.render_regenerate_title_row(&chat_id, &theme, cx);
                     let copy = self.render_chat_copy_trigger(&chat_id, copy_open, &theme, cx);
                     let export = self.render_export_session_row(&chat_id, &theme, cx);
+                    let elsewhere = self
+                        .render_continue_chat_row(&chat_id, &theme, cx)
+                        .map(|row| self.chat_menu_hover_row(CHAT_MENU_ROW_CONTINUE, row, cx));
                     let snooze = self.render_snooze_menu_row(&chat_id, &theme, cx);
                     // A bug in the Hive never settles: no Settle, and no
                     // "Settle when merged" switch.
@@ -12565,6 +12578,7 @@ impl Shell {
                         .children(limit_resume)
                         .child(self.chat_menu_hover_row(CHAT_MENU_ROW_COPY, copy, cx))
                         .child(self.chat_menu_hover_row(CHAT_MENU_ROW_EXPORT, export, cx))
+                        .children(elsewhere)
                 };
                 let delete = popover::menu_row(&theme, false, format!("chat-menu-delete-{chat_id}"))
                     .id("chat-menu-delete")
@@ -12752,6 +12766,7 @@ impl Shell {
         }
         overlays.extend(self.render_commit_dialog(viewport, window, cx));
         overlays.extend(self.render_copy_project(viewport, cx));
+        overlays.extend(self.render_continue_chat(viewport, window, cx));
         overlays.extend(self.render_report_problem(viewport, window, cx));
         overlays.extend(self.render_import_sessions(viewport, cx));
         overlays.extend(self.render_local_import(viewport, cx));

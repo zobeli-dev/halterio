@@ -352,6 +352,10 @@ name = "session-git-fixture"
 required-features = ["ui-fixture"]
 
 [[example]]
+name = "continue-chat-fixture"
+required-features = ["ui-fixture"]
+
+[[example]]
 name = "side-result-fixture"
 required-features = ["ui-fixture"]
 
