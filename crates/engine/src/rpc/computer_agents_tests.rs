@@ -175,3 +175,29 @@ fn a_cloud_chat_counts_an_unknown_sign_in_as_ready() {
     };
     assert!(nobody.ready().is_empty());
 }
+
+/// Also in the projects pinned to an account, and an answer that is no
+/// snapshot at all is only one that can't be read.
+#[test]
+fn accounts_of_agents_only_another_build_knows_are_passed_over() {
+    let read = known_accounts(serde_json::json!({
+        "accounts": [account(true, false)],
+        "warnings": [],
+        "projectAccounts": [
+            { "project": "app", "harness": "brand-new", "accountId": "b" },
+            { "project": "app", "harness": CODEX, "accountId": "a" },
+        ],
+    }))
+    .unwrap();
+    assert_eq!(read.accounts.len(), 1);
+    assert_eq!(read.project_accounts.len(), 1);
+    assert_eq!(read.project_accounts[0].harness, CODEX);
+    for other in [
+        serde_json::json!([]),
+        serde_json::json!("no"),
+        serde_json::json!(null),
+        serde_json::json!({}),
+    ] {
+        assert!(known_accounts(other).is_none());
+    }
+}

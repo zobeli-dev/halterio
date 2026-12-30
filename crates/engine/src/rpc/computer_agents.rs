@@ -91,6 +91,17 @@ impl ComputerAgents {
     }
 }
 
+/// A `ListAgentAccounts` reply. `None`: it can't be read.
+fn known_accounts(mut reply: serde_json::Value) -> Option<AgentAccountsSnapshot> {
+    let lists = reply.as_object_mut()?;
+    for name in ["accounts", "warnings", "projectAccounts"] {
+        if let Some(list) = lists.get_mut(name) {
+            *list = of_known_agents(list.take(), "harness");
+        }
+    }
+    serde_json::from_value(reply).ok()
+}
+
 /// `list` without what is about an agent only a newer build knows, which
 /// its entries name in `key`: no session here runs it.
 fn of_known_agents(mut list: serde_json::Value, key: &str) -> serde_json::Value {
@@ -135,12 +146,7 @@ impl EngineRpc {
             )
             .await
             .ok()
-            .and_then(|mut v| {
-                for list in ["accounts", "warnings"] {
-                    v[list] = of_known_agents(v[list].take(), "harness");
-                }
-                serde_json::from_value(v).ok()
-            });
+            .and_then(known_accounts);
         let keys = if cloud {
             crate::cloud_accounts::ready_harnesses(&self.cloud()).await
         } else {
