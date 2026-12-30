@@ -42,6 +42,7 @@ pub fn handles(method: &str) -> bool {
         methods::WATCH_HOST_PREVIEWS
             | methods::OPEN_PREVIEW_TUNNEL
             | methods::SEND_PREVIEW_TUNNEL
+            | methods::OPEN_COMPUTER_PROXY
     )
 }
 
@@ -59,11 +60,50 @@ struct TunnelParams {
     data: String,
 }
 
+/// `OpenComputerProxy`, for this computer's own app: an agent has the page's
+/// computer to itself already, and no other device needs this one's browser.
+/// The way there is open for as long as the stream.
+async fn open_computer_proxy(
+    previews: Option<&PreviewService>,
+    params: serde_json::Value,
+) -> Result<RpcReply, RpcError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Params {
+        device_id: String,
+    }
+    if !halterio_rpc::caller().is_local() {
+        return Err(RpcError::Failed("Only the Halterio app opens these.".into()));
+    }
+    let p: Params = parse_params(params)?;
+    let previews =
+        previews.ok_or_else(|| RpcError::Failed("Preview discovery unavailable".into()))?;
+    let (port, password, lease) = previews
+        .computer_proxy(&p.device_id)
+        .await
+        .map_err(|err| RpcError::Failed(err.to_string()))?;
+    let way = json!({
+        "port": port,
+        "username": halterio_preview::computer_proxy::USERNAME,
+        "password": password,
+    });
+    let open = futures::stream::unfold(lease, |lease| async move {
+        let _held = lease;
+        futures::future::pending().await
+    });
+    Ok(RpcReply::Stream(
+        futures::stream::once(async { way }).chain(open).boxed(),
+    ))
+}
+
 pub async fn dispatch(
     previews: Option<&PreviewService>,
     method: &str,
     params: serde_json::Value,
 ) -> Result<RpcReply, RpcError> {
+    if method == methods::OPEN_COMPUTER_PROXY {
+        return open_computer_proxy(previews, params).await;
+    }
     let Caller::DirectLink { device_id } = halterio_rpc::caller() else {
         return Err(RpcError::Failed(
             "Pages on this computer open only on a computer paired with it.".into(),

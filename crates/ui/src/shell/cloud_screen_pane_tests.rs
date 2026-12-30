@@ -524,6 +524,53 @@ fn a_missing_page_never_opens_on_the_wrong_computer(cx: &mut TestAppContext) {
     assert_eq!(cx.opened_url(), None);
 }
 
+/// The pane asks for the computer itself, whatever its previews list. One
+/// this engine isn't paired with has no such way: its preview is looked for.
+#[cfg(windows)]
+#[gpui::test]
+fn the_pane_opens_any_port_of_a_paired_computer(cx: &mut TestAppContext) {
+    let runtime = runtime();
+    let _guard = runtime.enter();
+    let (_dir, shell, cx) = setup(cx);
+    let (engine, mut requests, replies) = fake_engine();
+    seed(&shell, cx, Some(engine));
+    shell.update(cx, |shell, cx| {
+        shell.state.update(cx, |state, _| {
+            state.local_device_id = Some("local".into());
+            state.workspace_scope = Some(halterio_proto::WorkspaceScope::Local);
+            state.devices.last_mut().unwrap().capabilities =
+                vec![halterio_proto::capabilities::HOST_PORTS_V1.into()];
+        })
+    });
+    open_session(&shell, cx, "b");
+    sent(&mut requests, "");
+    change(&shell, cx, |shell, window, cx| {
+        shell.add_browser_surface(Some("0.0.0.0:4321/a".into()), window, cx)
+    });
+    settled(&shell, cx);
+    let (ways, all) = sent(&mut requests, methods::OPEN_COMPUTER_PROXY);
+    assert_eq!(ways.len(), 1, "{all:?}");
+    assert_eq!(ways[0]["params"]["deviceId"], "cloud");
+    let looking = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, cx| {
+            let browser = shell.browsers.values().next().expect("a browser tab");
+            let (url, missing) = browser.read(cx).looking_for().expect("no page is loaded");
+            (url.to_owned(), missing)
+        })
+    };
+    assert_eq!(looking(cx), ("http://localhost:4321/a".into(), false));
+    reply(
+        &runtime,
+        &replies,
+        cx,
+        json!({ "id": ways[0]["id"], "err": "The other computer isn't connected." }),
+    );
+    settled(&shell, cx);
+    cx.executor().advance_clock(std::time::Duration::from_secs(10));
+    settled(&shell, cx);
+    assert_eq!(looking(cx), ("http://localhost:4321/a".into(), true));
+}
+
 #[gpui::test]
 fn a_page_with_no_preview_opens_in_the_cloud_browser(cx: &mut TestAppContext) {
     let runtime = runtime();

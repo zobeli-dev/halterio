@@ -66,13 +66,16 @@ pub fn loopback(url: &url::Url) -> bool {
     }
 }
 
+fn unspecified(url: &url::Url) -> bool {
+    matches!(url.host(), Some(url::Host::Ipv4(ip)) if ip.is_unspecified())
+}
+
 /// The port of a page on whichever computer runs the browser: `localhost`, a
 /// loopback address, or the `0.0.0.0` dev servers print. Not one of
 /// Halterio's own preview addresses, which already reach another computer.
 pub fn own_localhost(url: &str) -> Option<u16> {
     let url = url::Url::parse(url).ok()?;
-    let unspecified = matches!(url.host(), Some(url::Host::Ipv4(ip)) if ip.is_unspecified());
-    if !loopback(&url) && !unspecified {
+    if !loopback(&url) && !unspecified(&url) {
         return None;
     }
     let preview = url.port() == Some(halterio_proto::PREVIEW_PROXY_PORT)
@@ -80,6 +83,30 @@ pub fn own_localhost(url: &str) -> Option<u16> {
             .host_str()
             .is_some_and(|host| host.ends_with(".localhost"));
     (!preview).then(|| url.port_or_known_default()).flatten()
+}
+
+/// The addresses a page may go to and keep its browser context, in a session
+/// on another computer (`there.rs`).
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Area {
+    #[default]
+    Anywhere,
+    /// The other computer's loopback.
+    Computer,
+    /// Everything but that.
+    Elsewhere,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Area {
+    pub fn holds(self, url: &str) -> bool {
+        match self {
+            Self::Anywhere => true,
+            Self::Computer => own_localhost(url).is_some(),
+            Self::Elsewhere => own_localhost(url).is_none(),
+        }
+    }
 }
 
 /// Where `url`, a `localhost` address as the computer in `previews` means
@@ -111,6 +138,14 @@ pub fn normalize_address(input: &str) -> Result<String, &'static str> {
     if text.chars().any(|c| c.is_control()) {
         return Err("This address contains invalid characters.");
     }
+    // A port alone ("3000", ":3000") is a local server's.
+    let digits = text.strip_prefix(':').unwrap_or(text);
+    if digits.chars().all(|c| c.is_ascii_digit()) {
+        return match digits.parse::<u16>() {
+            Ok(port) if port > 0 => Ok(format!("http://localhost:{port}/")),
+            _ => Err("Ports go from 1 to 65535."),
+        };
+    }
     // A bare host:port looks like a URI scheme to a URL parser. Only accept
     // that ambiguity when the suffix is an actual numeric port.
     let authority = text.split(['/', '?', '#']).next().unwrap_or(text);
@@ -131,7 +166,7 @@ pub fn normalize_address(input: &str) -> Result<String, &'static str> {
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err("Use an address without an embedded username or password.");
     }
-    if !explicit && loopback(&parsed) {
+    if !explicit && (loopback(&parsed) || unspecified(&parsed)) {
         let _ = parsed.set_scheme("http");
     }
     Ok(parsed.into())
@@ -250,6 +285,24 @@ mod tests {
     }
 
     #[test]
+    fn a_page_changes_contexts_only_between_a_computer_and_the_internet() {
+        let there = [
+            "http://localhost:5173/a",
+            "https://127.0.0.1:8443/",
+            "http://app.localhost:3000/",
+        ];
+        // A preview address leads to its computer from here.
+        let elsewhere = ["https://example.com/", "http://cloud.site.localhost:7331/"];
+        for url in there {
+            assert!(Area::Computer.holds(url) && !Area::Elsewhere.holds(url), "{url}");
+        }
+        for url in elsewhere {
+            assert!(!Area::Computer.holds(url) && Area::Elsewhere.holds(url), "{url}");
+        }
+        assert!(there.iter().chain(&elsewhere).all(|url| Area::Anywhere.holds(url)));
+    }
+
+    #[test]
     fn normalizes_web_addresses_and_loopback_ports() {
         for (input, expected) in [
             ("localhost:3000", "http://localhost:3000/"),
@@ -260,6 +313,9 @@ mod tests {
             ("example.com/path", "https://example.com/path"),
             ("https://localhost:3000", "https://localhost:3000/"),
             ("http://example.com", "http://example.com/"),
+            ("0.0.0.0:8000", "http://0.0.0.0:8000/"),
+            ("3000", "http://localhost:3000/"),
+            (":5173", "http://localhost:5173/"),
         ] {
             assert_eq!(normalize_address(input), Ok(expected.into()), "{input}");
         }
@@ -276,6 +332,9 @@ mod tests {
             "https://",
             "two words",
             "https://example.com/\nsecret",
+            "0",
+            "70000",
+            ":",
         ] {
             assert!(normalize_address(input).is_err(), "{input}");
         }

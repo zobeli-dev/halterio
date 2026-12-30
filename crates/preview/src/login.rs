@@ -62,6 +62,13 @@ impl CallbackRoutes {
         self.0.lock().unwrap().contains_key(login_id)
     }
 
+    /// Whether a live login's callback listens on loopback `port`.
+    pub(crate) fn waits_on(&self, port: u16) -> bool {
+        let now = Instant::now();
+        let routes = self.0.lock().unwrap();
+        routes.values().any(|route| route.port == port && route.expires > now)
+    }
+
     /// The loopback port of a live login `peer` started — for a device that
     /// relays the browser's callback request itself rather than piping a
     /// connection (the phone has no P2P mux).

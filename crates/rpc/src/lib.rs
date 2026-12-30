@@ -63,6 +63,11 @@ pub mod methods {
     pub const OPEN_PREVIEW_TUNNEL: &str = "OpenPreviewTunnel";
     /// `{tunnelId, data}` → `{ok}`: frames the other way.
     pub const SEND_PREVIEW_TUNNEL: &str = "SendPreviewTunnel";
+    /// `{deviceId}` → one `{port, username, password}`: the HTTP proxy on
+    /// this computer's loopback through which a browser sees that paired
+    /// computer's `localhost` as its own. It is open for as long as a stream
+    /// is. The app only.
+    pub const OPEN_COMPUTER_PROXY: &str = "OpenComputerProxy";
     pub const LIST_HARNESSES: &str = "ListHarnesses";
     pub const CANCEL_INSTALL: &str = "CancelInstall";
     pub const INSTALL_HARNESS: &str = "InstallHarness";

@@ -111,6 +111,9 @@ pub mod capabilities {
     /// `OpenPreviewTunnel`, `SendPreviewTunnel`;
     /// docs/design/cloud-computer.md, "Pages the session runs").
     pub const HOST_PREVIEWS_V1: &str = "host-previews-v1";
+    /// Those tunnels also reach any loopback port, not only the servers
+    /// listed.
+    pub const HOST_PORTS_V1: &str = "host-ports-v1";
 
     pub const CURRENT: &[&str] = &[
         COMPOSER_REFERENCES_V1,
@@ -135,6 +138,7 @@ pub mod capabilities {
         SIGNED_ROWS_V2,
         CHAT_PROGRAMS_V1,
         HOST_PREVIEWS_V1,
+        HOST_PORTS_V1,
     ];
 
     pub fn current() -> Vec<String> {
@@ -266,7 +270,8 @@ mod tests {
                     "voice-client-media-v1",
                     "signed-rows-v2",
                     "chat-programs-v1",
-                    "host-previews-v1"
+                    "host-previews-v1",
+                    "host-ports-v1"
                 ],
                 "version": "0.7.1",
             })

@@ -4760,6 +4760,8 @@ impl Shell {
         self.sync_browser_profile(cx);
         let key = self.panel_key(cx);
         let computer = self.other_computer(cx);
+        #[cfg(windows)]
+        let reach = self.reach_other_computer(cx);
         self.browser_seq += 1;
         let id = self.browser_seq;
         let browser = cx.new(|cx| {
@@ -4767,6 +4769,8 @@ impl Shell {
             let mut browser =
                 crate::browser::BrowserSurface::new(context, computer.is_some(), window, cx);
             browser.set_other_computer(computer);
+            #[cfg(windows)]
+            browser.set_reach(reach);
             browser
         });
         // Previews are a chat's dev servers; the canvas has none yet.

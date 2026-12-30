@@ -108,7 +108,7 @@ The initial transport uses host candidates and public STUN, without a TURN
 service or a cloud byte-relay fallback. Networks that prohibit direct ICE
 connectivity return a bounded connection error. Deploy the Worker with its v4
 PreviewRoom migration to enable cross-device coordination; local previews work
-independently of edge availability. macOS and Linux currently provide discovery.
+independently of edge availability. macOS, Linux and Windows provide discovery.
 
 ## Validation
 

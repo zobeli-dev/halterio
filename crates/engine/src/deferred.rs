@@ -208,6 +208,7 @@ impl DeferredEngine {
                     let service: Arc<dyn RpcService> = runtime.core().rpc_service();
                     if let Some(port) = served_ipc_port {
                         runtime.core().sessions.set_ipc_port(port);
+                        runtime.core().previews.reserve_port(port);
                         runtime.core().sessions.set_ipc_token_file(ipc_token_file);
                     }
                     on_ready(&runtime);
