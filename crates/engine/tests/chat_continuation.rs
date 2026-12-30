@@ -1477,6 +1477,33 @@ async fn a_source_that_answers_about_something_else_isnt_believed() {
     world.shutdown().await;
 }
 
+/// A newer computer has an agent this build has never heard of.
+#[tokio::test(flavor = "multi_thread")]
+async fn agents_only_the_other_computer_knows_are_passed_over() {
+    let world = world().await;
+    let door = behind_the_relay(&world.from, &world.to).await;
+    let codex = |row: &mut Chat| row.config = Some(config(HarnessId::Codex, FULL));
+    world.from.change("main", codex);
+    let accounts = &world.to.signed_in.accounts;
+    *accounts.lock().unwrap() = vec![rig::account(HarnessId::Codex, false)];
+    door.rule(|method, _| match method {
+        methods::LIST_HARNESSES => Meet::Change(|answer| {
+            let mut other = answer[0].clone();
+            other["id"] = json!("brand-new");
+            answer.as_array_mut().unwrap().insert(0, other);
+        }),
+        methods::LIST_AGENT_ACCOUNTS => Meet::Change(|answer| {
+            let mut other = answer["accounts"][0].clone();
+            other["harness"] = json!("brand-new");
+            answer["accounts"].as_array_mut().unwrap().push(other);
+        }),
+        _ => Meet::Pass,
+    });
+    let continued = world.from.ask(world.to_studio()).await.unwrap();
+    assert_eq!(continued.chat.config.unwrap().harness, HarnessId::Codex);
+    world.shutdown().await;
+}
+
 /// The person agreed to an agent and an access. The session's computer is
 /// asked again after that, and may say something else.
 #[tokio::test(flavor = "multi_thread")]

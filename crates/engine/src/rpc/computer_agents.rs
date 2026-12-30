@@ -91,6 +91,15 @@ impl ComputerAgents {
     }
 }
 
+/// `list` without what is about an agent only a newer build knows, which
+/// its entries name in `key`: no session here runs it.
+fn of_known_agents(mut list: serde_json::Value, key: &str) -> serde_json::Value {
+    if let Some(entries) = list.as_array_mut() {
+        entries.retain(|entry| HarnessId::deserialize(&entry[key]).is_ok());
+    }
+    list
+}
+
 impl EngineRpc {
     /// The agents of `device`, this computer included. A Cloud computer is
     /// started if it sleeps. `Err` when its list didn't come; with `retry`
@@ -110,7 +119,7 @@ impl EngineRpc {
                     serde_json::json!({}),
                 )
                 .await?;
-            serde_json::from_value(reply)
+            serde_json::from_value(of_known_agents(reply, "id"))
                 .map_err(|err| RpcError::Failed(format!("{}: {err}", methods::LIST_HARNESSES)))
         };
         let harnesses = match list().await {
@@ -126,7 +135,12 @@ impl EngineRpc {
             )
             .await
             .ok()
-            .and_then(|v| serde_json::from_value(v).ok());
+            .and_then(|mut v| {
+                for list in ["accounts", "warnings"] {
+                    v[list] = of_known_agents(v[list].take(), "harness");
+                }
+                serde_json::from_value(v).ok()
+            });
         let keys = if cloud {
             crate::cloud_accounts::ready_harnesses(&self.cloud()).await
         } else {
