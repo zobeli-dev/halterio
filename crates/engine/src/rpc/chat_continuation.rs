@@ -16,9 +16,9 @@ use halterio_proto::chat_continuation::{
     ContinueChatRequest, ContinuedChat, PrepareChatContinuationRequest, PreparedChatContinuation,
     StartChatContinuationRequest, StartChatContinuationResponse,
 };
-use halterio_proto::{Chat, ChatLink};
+use halterio_proto::{Chat, ChatLink, CloudComputer};
 
-use super::cloud_computer_chat::rpc_message;
+use super::cloud_computer_chat::{computer_refused, named_computer, rpc_message};
 use super::project_copy::unknown_method;
 use super::*;
 use crate::chat_continuation::attempts::{Attempt, Attempts};
@@ -26,6 +26,8 @@ use crate::chat_continuation::source::ContinuationSource;
 use crate::chat_continuation::target::ContinuationTarget;
 use crate::remote_peers::PeerView;
 
+/// Bringing a Cloud computer up, one that is still set up included.
+const CLOUD_DEADLINE: Duration = Duration::from_secs(13 * 60);
 /// Longest a name or a title is kept in a link, as on the new session.
 const LINK_TEXT_CHARS: usize = 200;
 /// Longest an id in a link is: one op of the registry carries 16 KB.
@@ -58,6 +60,9 @@ struct Computer {
     name: String,
     cloud: bool,
 }
+
+/// The Cloud computer that was picked, not started yet, or why it can't be.
+type CloudPick = Answer<(PeerView, CloudComputer)>;
 
 pub(super) fn handles(method: &str) -> bool {
     method == methods::CONTINUE_CHAT || forwardable(method)
@@ -251,12 +256,14 @@ impl EngineRpc {
 
         // Step 1: the session's own computer.
         let source = self.computer_of(chat_id)?;
-        if request.to_computer_id.is_some() {
-            let unavailable = halterio_proto::cloud_chats::CLOUD_UNAVAILABLE;
-            return Err(ContinuationRefusal::cloud_computer(unavailable).into());
-        }
-        let picked = request.to_device_id.clone().unwrap_or_default();
-        if picked.is_empty() || picked == source.device {
+        let cloud = self.picked_cloud_computer(request).await;
+        let picked = match &cloud {
+            Some(Ok((_, computer))) => computer.device_id.as_deref(),
+            Some(Err(_)) => None,
+            None => request.to_device_id.as_deref(),
+        };
+        let nothing_picked = cloud.is_none() && picked.is_none_or(str::is_empty);
+        if nothing_picked || picked == Some(source.device.as_str()) {
             return Err(ContinuationRefusal::same_computer().into());
         }
         let look = PrepareChatContinuationRequest {
@@ -267,10 +274,23 @@ impl EngineRpc {
         let first = self.prepare_source(&source, &look).await?.plan;
 
         // Step 2: the other computer, and whether it can run the session.
-        let target = Computer {
-            name: self.name_of(&picked),
-            cloud: self.is_cloud(&picked),
-            device: picked,
+        let target = match cloud {
+            None => {
+                let device = request.to_device_id.clone().unwrap_or_default();
+                Computer {
+                    name: self.name_of(&device),
+                    device,
+                    cloud: false,
+                }
+            }
+            Some(pick) => {
+                let (peers, computer) = pick?;
+                // Before it is started, which its provider bills for.
+                if first.for_target(true).is_none() {
+                    return Err(ContinuationRefusal::not_on_github(&computer.name).into());
+                }
+                self.cloud_computer_up(&peers, computer).await?
+            }
         };
         self.may_start_on(&target, chat_id).await?;
         let agents = self.agents_on(&target.device, target.cloud, target.cloud);
@@ -502,6 +522,53 @@ impl EngineRpc {
     fn is_cloud(&self, device: &str) -> bool {
         self.peers.as_ref().is_some_and(|peers| {
             peers.reaches_cloud_computer(device) || peers.lists_cloud_computer(device)
+        })
+    }
+
+    /// The Cloud computer `request` picked, as the edge lists it now. `None`
+    /// when it picked another kind. Nothing is started yet.
+    async fn picked_cloud_computer(&self, request: &ContinueChatRequest) -> Option<CloudPick> {
+        let by_id = request.to_computer_id.as_deref();
+        let by_device = request.to_device_id.as_deref();
+        let named = by_id.or_else(|| by_device.filter(|device| self.is_cloud(device)))?;
+        let refuse = |message: &str| Some(Err(ContinuationRefusal::cloud_computer(message)));
+        let Some(peers) = self.peers.clone() else {
+            return refuse(halterio_proto::cloud_chats::CLOUD_COMPUTER_NOT_CONNECTED);
+        };
+        let list = match self.cloud_computers_read().await {
+            Ok(list) if list.available => list,
+            Ok(_) => return refuse(halterio_proto::cloud_chats::CLOUD_UNAVAILABLE),
+            Err(error) => return refuse(&rpc_message(&error)),
+        };
+        peers.set_cloud_computers(&list);
+        let Some(computer) = named_computer(&list, Some(named)).cloned() else {
+            return refuse(
+                "Couldn’t continue this session: that Cloud computer is no longer on your account.",
+            );
+        };
+        if computer_refused(&computer, &peers) {
+            return refuse(&halterio_proto::cloud_chats::computer_refusal(
+                &computer.name,
+                &computer.state,
+                computer.error.as_deref(),
+            ));
+        }
+        Some(Ok((peers, computer)))
+    }
+
+    /// Start `computer` if it sleeps, wait for one still being set up, and
+    /// pair with it when this computer hasn't yet.
+    async fn cloud_computer_up(
+        &self,
+        peers: &PeerView,
+        computer: CloudComputer,
+    ) -> Answer<Computer> {
+        let deadline = tokio::time::Instant::now() + CLOUD_DEADLINE;
+        let device = self.bring_up_computer(peers, &computer, deadline).await;
+        Ok(Computer {
+            device: device.map_err(|err| ContinuationRefusal::cloud_computer(rpc_message(&err)))?,
+            name: computer.name,
+            cloud: true,
         })
     }
 }
