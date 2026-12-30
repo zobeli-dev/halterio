@@ -194,6 +194,13 @@ enum UrlFrom {
     Elsewhere,
 }
 
+/// What an address from another computer may use, for `GIT_ALLOW_PROTOCOL`.
+#[cfg(not(test))]
+const NETWORK_PROTOCOLS: &str = "http:https:git:ssh";
+/// The origins of the tests in this crate are folders.
+#[cfg(test)]
+const NETWORK_PROTOCOLS: &str = "http:https:git:ssh:file";
+
 /// [`Repos::set_before_worktree_removal`]'s hook.
 pub type WorktreeRemovalHook = std::sync::Arc<dyn Fn(&std::path::Path) + Send + Sync>;
 
@@ -784,7 +791,7 @@ impl Repos {
 
     /// [`Self::clone_repo_owner_aware`] for an address another computer
     /// named: a folder of this one or a command (`ext::sh -c …`) isn't a
-    /// repository to it, whatever this person's git allows them.
+    /// repository to it, whatever this person's git config allows.
     pub(crate) async fn clone_repo_from_elsewhere(&self, url: &str) -> Result<Repo, EngineError> {
         let repos_dir = self.inner.data_dir.join("repos");
         self.clone_repo_into(url, &repos_dir, true, UrlFrom::Elsewhere)
@@ -918,14 +925,8 @@ impl Repos {
         let mut clone = Self::git_command(&args, None);
         if from == UrlFrom::Elsewhere {
             // Folders and helper programs are for addresses the person gave.
-            clone.env("GIT_PROTOCOL_FROM_USER", "0");
-            // The origins of the tests here are folders.
-            #[cfg(test)]
-            clone.envs([
-                ("GIT_CONFIG_COUNT", "1"),
-                ("GIT_CONFIG_KEY_0", "protocol.file.allow"),
-                ("GIT_CONFIG_VALUE_0", "always"),
-            ]);
+            // This one goes before every `protocol.*` in their git config.
+            clone.env("GIT_ALLOW_PROTOCOL", NETWORK_PROTOCOLS);
         }
         Self::printed(clone, &args, None).await?;
         self.register(&target.to_string_lossy())?;

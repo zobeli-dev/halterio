@@ -74,11 +74,13 @@ impl Home {
         let mut there = AT_HOME.lock().unwrap_or_else(|held| held.into_inner());
         if *there == 0 {
             std::fs::create_dir_all(&*HOME).unwrap();
-            // Another computer's address is never a folder of this one, but
-            // the origins here are. And this person's git runs what an
-            // `ext::` address says when they name one.
-            let config =
-                "[protocol \"file\"]\n\tallow = always\n[protocol \"ext\"]\n\tallow = user\n";
+            // This person's git takes folders and runs what an `ext::`
+            // address says, always. Another computer's address may do
+            // neither, so what is cloned here comes over "ssh".
+            let config = "[protocol \"file\"]\n\tallow = always\n\
+                [protocol \"ext\"]\n\tallow = always\n\
+                [ssh]\n\tvariant = simple\n\
+                [core]\n\tsshCommand = \"f() { eval \\\"$2\\\"; }; f\"\n";
             std::fs::write(HOME.join(".gitconfig"), config).unwrap();
         }
         *there += 1;
@@ -96,13 +98,19 @@ impl Drop for Home {
     }
 }
 
+/// An address that isn't a folder's and reads `bare`.
+#[cfg(unix)]
+fn network(bare: &Path) -> String {
+    format!("ssh://here{}", bare.display())
+}
+
 /// Every clone of `url` in this process reads `bare` instead.
 #[cfg(unix)]
 pub fn serve(url: &str, bare: &Path) {
     // Git lets one at a time write it, and doesn't wait.
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|held| held.into_inner());
-    let key = format!("url.{}.insteadOf", bare.display());
+    let key = format!("url.{}.insteadOf", network(bare));
     git(&HOME, &["config", "--global", "--add", &key, url]);
 }
 
@@ -908,6 +916,14 @@ impl World {
     /// `to`'s own clone ([`world`]).
     pub fn here(&self) -> PathBuf {
         test_git::real(self.dir.path()).join("here")
+    }
+
+    /// The session's origin is one another computer may name: not a folder.
+    #[cfg(unix)]
+    pub fn origin_can_be_cloned(&self) {
+        let address = network(&self.origin.bare);
+        let project = &self.origin.project;
+        git(project, &["remote", "set-url", "origin", &address]);
     }
 
     pub fn head(&self) -> String {

@@ -122,9 +122,10 @@ GitHub only, which is checked before it is started.
 
 **The project.** Found by its GitHub name or its remote's address, preferring the same
 subfolder, then a main checkout, then the oldest. When there is none it is cloned into the
-default folder and added, over git's network protocols only (`GIT_PROTOCOL_FROM_USER=0`): an
-address from another computer never names a folder here or runs a command. Credentials in the source's address are never sent. The commit has
-to be there after a fetch.
+default folder and added, over git's network protocols only (`GIT_ALLOW_PROTOCOL`, which goes
+before the person's git config): an address from another computer never names a folder here or
+runs a command. Credentials in the source's address are never sent. The commit has to be there
+after a fetch.
 
 ## 5. The new session
 
@@ -187,9 +188,10 @@ account computer offers Try again.
 
 **The links.** The seam (`fork_marker.rs`), a line above the original's composer
 (`crates/ui/src/continued.rs`), and a row on the session card on both sides
-(`shell/session_continued.rs`), which stays when the line is dismissed. They show the live
-title, in the accent color where it opens the session. A session this app doesn't have is text
-with a tooltip, not a link.
+(`shell/session_continued.rs`), which stays when the line is dismissed. The seam and the line
+show the live title, in the accent color where it opens the session. The card's row names the
+computer, in normal text, and has the title in its tooltip. A session this app doesn't have is
+text with a tooltip, not a link.
 
 **Web app and phones** show the same links and don't start a continuation. The web app has the
 seam and the line above the composer, with Dismiss (`apps/web/src/lib/model/continuation.ts`).

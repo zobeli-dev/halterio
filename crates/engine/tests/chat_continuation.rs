@@ -146,9 +146,11 @@ fn key_of(computer: &Computer) -> [u8; 32] {
 
 /// The same with a computer of the account, reached with Direct Link through
 /// the relay under a computer's own scopes, and with nothing of the project.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_continues_on_an_account_computer_that_clones_the_project() {
     let world = world_without_project().await;
+    world.origin_can_be_cloned();
     let relay = device_room::FakeDeviceRoom::start().await;
     let (from, to) = (&world.from, &world.to);
     let mini = AccountEntry {
@@ -743,6 +745,7 @@ const HELD_CHATS: &str = "orgs/dev-org/dev-user/held-chats.json";
 async fn a_held_session_stays_held_or_refuses() {
     let held = json!({ "main": { "level": "read-only" } });
     let world = rig::world_with(None, &[(HELD_CHATS, held)]).await;
+    world.to.project("project", &world.origin.clone_as("here"));
     pair(&world.from, &world.to).await;
     let to = &world.to;
     to.agent.holds_levels.store(false, Ordering::SeqCst);
@@ -785,8 +788,12 @@ async fn a_project_or_a_commit_the_target_cant_get_refuses() {
         Meet::Pass
     });
     let clone = "Studio doesn’t have this project and couldn’t clone it:";
+    #[cfg(unix)]
+    world.origin_can_be_cloned();
     is(world.refuses().await, RefusalCode::CloneFailed, clone);
     std::fs::rename(&away, &bare).unwrap();
+    let folder = ["remote", "set-url", "origin", bare.to_str().unwrap()];
+    git(&world.origin.project, &folder);
 
     let here = world.origin.clone_as("here");
     world.to.project("project", &here);
@@ -1146,9 +1153,11 @@ async fn a_silent_computer_can_be_given_up_on() {
 
 /// It goes away once the project is there: only offline, as it wasn't asked
 /// for the session yet.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_target_gone_before_the_start_is_only_offline() {
     let world = world_without_project().await;
+    world.origin_can_be_cloned();
     let door = behind_the_relay(&world.from, &world.to).await;
     let ready = std::sync::atomic::AtomicBool::new(false);
     door.rule(move |method, _| match method {
@@ -1292,6 +1301,53 @@ async fn a_link_that_fails_is_tried_again_alone() {
     world.shutdown().await;
 }
 
+/// The session's computer is a Cloud one that stopped meanwhile and can't be
+/// started now: it refused nothing, so the link is still to be made.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cloud_source_that_doesnt_start_gets_its_link_later() {
+    let edge = Arc::new(Mutex::new(EdgeState::default()));
+    let url = cloud_edge::stateful_edge(edge.clone()).await;
+    let world = world().await;
+    let (from, to) = (&world.from, &world.to);
+    let mut cloud = cloud_computer("cc-1", "ready");
+    cloud["deviceId"] = json!(from.id());
+    edge.lock().unwrap().computers = vec![cloud];
+    let laptop = rig::computer_with(world.dir.path(), "Laptop", Some(url)).await;
+    pair(&laptop, from).await;
+    let door = behind_the_relay(&laptop, to).await;
+    let (reached, may) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let (there, wait) = (reached.clone(), may.clone());
+    door.rule(move |method, params| match starts(method, params) {
+        true => {
+            there.notify_one();
+            Meet::Once(wait.clone())
+        }
+        false => Meet::Pass,
+    });
+    let meanwhile = async {
+        within("the start", reached.notified()).await;
+        remote_access(from, false).await;
+        edge.lock().unwrap().failing_reads = u32::MAX;
+        may.notify_one();
+    };
+    let (continued, ()) = tokio::join!(laptop.ask(world.to_studio()), meanwhile);
+    let continued = continued.unwrap();
+    assert_eq!((continued.linked, continued.link_again), (false, true));
+    let kept = attempts(&laptop);
+    assert_eq!(kept["main"]["chatId"], continued.chat.id.as_str());
+
+    edge.lock().unwrap().failing_reads = 0;
+    remote_access(from, true).await;
+    connected(&laptop, from).await;
+    let again = laptop.ask(world.to_studio()).await.unwrap();
+    assert!(again.linked && !again.link_again);
+    assert_eq!(again.chat.id, continued.chat.id);
+    assert_eq!(sessions(to), 1);
+    assert_eq!(attempts(&laptop), json!({}));
+    laptop.core.shutdown().await;
+    world.shutdown().await;
+}
+
 /// The session's computer lets this one read, and not change its sessions: no
 /// later try can mark the original, so this one doesn't stand in their way.
 #[tokio::test(flavor = "multi_thread")]
@@ -1320,9 +1376,11 @@ async fn a_link_that_is_refused_isnt_an_open_attempt() {
 
 // ── project and history ─────────────────────────────────────────────────
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_project_in_a_subfolder_continues_in_it() {
     let world = world_without_project().await;
+    world.origin_can_be_cloned();
     let _door = behind_the_relay(&world.from, &world.to).await;
     let folder = world.origin.project.join("app");
     world.from.project("app", &folder);
@@ -1496,6 +1554,8 @@ async fn agents_only_the_other_computer_knows_are_passed_over() {
             let mut other = answer["accounts"][0].clone();
             other["harness"] = json!("brand-new");
             answer["accounts"].as_array_mut().unwrap().push(other);
+            let pinned = json!({ "project": "app", "harness": "brand-new", "accountId": "b" });
+            answer["projectAccounts"] = json!([pinned]);
         }),
         _ => Meet::Pass,
     });
@@ -1555,22 +1615,27 @@ async fn more_access_than_was_shown_refuses() {
     world.shutdown().await;
 }
 
-/// An address can be a command to git, and this person's git runs those when
-/// they name one. Another computer's session doesn't get to.
+/// An address can be a command to git, or a folder, and this person's git
+/// config allows both, always. Another computer's session doesn't get to.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
-async fn an_address_from_another_computer_runs_nothing() {
+async fn an_address_from_another_computer_is_no_command_or_folder() {
     let world = world_without_project().await;
     let ran = world.dir.path().join("ran");
     let url = format!("ext::sh -c touch% {}", ran.display());
     let _ = test_git::output(world.dir.path(), &["ls-remote", &url]);
     assert!(ran.exists(), "the person's own git would");
     std::fs::remove_file(&ran).unwrap();
-    let wanted = json!({ "originUrl": url, "commit": world.head() });
-    let answer = world.to.app();
-    let answer = answer.call(methods::PREPARE_CONTINUATION_TARGET, wanted);
-    let answer = answer.await.unwrap();
-    assert_eq!(answer["refusal"]["code"], "cloneFailed", "{answer}");
+    let folder = world.origin.bare.display().to_string();
+    for url in [url, format!("file://{folder}"), folder] {
+        let wanted = json!({ "originUrl": url, "commit": world.head() });
+        let answer = world.to.app();
+        let answer = answer.call(methods::PREPARE_CONTINUATION_TARGET, wanted);
+        let answer = answer.await.unwrap();
+        assert_eq!(answer["refusal"]["code"], "cloneFailed", "{url}: {answer}");
+        let why = answer["refusal"]["message"].as_str().unwrap();
+        assert!(why.contains("not allowed"), "{why}");
+    }
     assert!(!ran.exists());
     assert!(world.to.spaces().is_empty());
     world.shutdown().await;

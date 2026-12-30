@@ -449,10 +449,17 @@ impl EngineRpc {
             "targetDeviceId": attempt.source_device_id,
             "to": to,
         });
-        let marked = <Self as RpcService>::handle(self, methods::MUTATE, params).await;
+        // One that can't be started now has refused nothing.
+        let (marked, asked) = match self.source_up(&attempt.source_device_id).await {
+            Ok(()) => {
+                let marked = <Self as RpcService>::handle(self, methods::MUTATE, params);
+                (marked.await.map(drop), true)
+            }
+            Err(error) => (Err(error), false),
+        };
         let link_again = marked.as_ref().is_err_and(|error| {
             tracing::warn!(%error, chat = %chat_id, "the original has no link to its continuation");
-            CallFailure::of(&error.to_string()).may_pass()
+            !asked || CallFailure::of(&error.to_string()).may_pass()
         });
         if !link_again {
             attempts.forget(chat_id);
@@ -461,6 +468,17 @@ impl EngineRpc {
             chat,
             linked: marked.is_ok(),
             link_again,
+        }
+    }
+
+    /// Start `device` when it is a Cloud computer that sleeps. `Err`: it
+    /// didn't come up. Any other computer is left to the call itself.
+    async fn source_up(&self, device: &str) -> Result<(), RpcError> {
+        match &self.peers {
+            Some(peers) if peers.is_host(device) && peers.client(device).is_none() => {
+                self.wake_cloud_host(peers, device).await.map(drop)
+            }
+            _ => Ok(()),
         }
     }
 
