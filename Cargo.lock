@@ -4495,6 +4495,7 @@ version = "0.14.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "base64 0.22.1",
  "bytes",
  "chrono",
  "futures",
@@ -4709,6 +4710,7 @@ dependencies = [
  "halterio-markdown",
  "halterio-notify",
  "halterio-orb",
+ "halterio-preview",
  "halterio-proto",
  "halterio-remote",
  "halterio-rpc",

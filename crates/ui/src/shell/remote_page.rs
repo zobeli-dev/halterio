@@ -2,9 +2,10 @@
 //! (docs/design/cloud-computer.md, "Pages the session runs"). It names a page
 //! on that computer, so opening it as written would look on this one.
 //!
-//! It opens at the preview address that reaches the page over the pairing,
-//! wherever web links open. In the browser pane, the tab looks for that
-//! address and says when there is none (`browser/other_computer`). For the
+//! In the browser pane it opens as written, in a context where localhost is
+//! that computer (`browser/there`, on Windows so far). Elsewhere it opens at
+//! the preview address that reaches the page over the pairing: the tab looks
+//! for it and says when there is none (`browser/other_computer`). For the
 //! person's own browser it is looked up here first; without one, a Cloud
 //! computer's own browser opens the page, and for any other computer the
 //! pane takes over. It never opens as written, except in a WSL distro, whose
@@ -38,6 +39,10 @@ impl Shell {
         let Some(device) = self.other_computer_of(source, cx) else {
             return false;
         };
+        if action == LinkAction::Internal && self.opens_any_port(device.1.as_ref()) {
+            self.show_page(url.to_owned(), action, window, cx);
+            return true;
+        }
         if let Some(page) = self.session_server_address(source, url) {
             self.show_page(page, action, window, cx);
             return true;
@@ -122,6 +127,54 @@ impl Shell {
             cloud: self.cloud_screen_device(cx).as_ref() == Some(id),
             shares_ports: device.is_some_and(wsl_machines::is_distro),
         })
+    }
+
+    /// Whether the browser pane opens any port of `device` at its own address.
+    /// Only for a paired computer: the engine answers for the rest, and the
+    /// pane then looks for the page's preview.
+    fn opens_any_port(&self, device: Option<&halterio_proto::Device>) -> bool {
+        cfg!(windows)
+            && self.browser_profile.is_some()
+            && device
+                .is_some_and(|device| device.supports(halterio_proto::capabilities::HOST_PORTS_V1))
+    }
+
+    /// The way to the computer of the session on screen, for its tabs.
+    #[cfg(windows)]
+    pub(super) fn reach_other_computer(&self, cx: &App) -> Option<crate::browser::Reach> {
+        let state = self.state.read(cx);
+        let id = &state.selected_chat_row()?.device_id;
+        if state.local_device_id.as_deref() == Some(id) {
+            return None;
+        }
+        let device = state.devices.iter().find(|device| device.id == *id);
+        if !self.opens_any_port(device) {
+            return None;
+        }
+        Some(crate::browser::Reach {
+            engine: state.engine()?.clone(),
+            device_id: id.clone(),
+            root: self.browser_profile.as_ref()?.for_computer(id),
+        })
+    }
+
+    /// Where a listed server of the session on screen opens in the pane.
+    pub(super) fn server_page(
+        &self,
+        service: &halterio_proto::PreviewService,
+        snapshot: &halterio_proto::PreviewSnapshot,
+        cx: &App,
+    ) -> String {
+        let device = || {
+            let devices = &self.state.read(cx).devices;
+            devices.iter().find(|device| device.id == service.device_id)
+        };
+        if snapshot.error.is_some() || (snapshot.remote && self.opens_any_port(device())) {
+            // Without the previews' proxy the pane opens the port itself, or
+            // says why it can't when the server is on another computer.
+            return format!("http://localhost:{}/", service.port);
+        }
+        service.url(snapshot.proxy_port)
     }
 
     /// The computer `source` runs on, with its row, unless it is this one.

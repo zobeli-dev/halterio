@@ -2703,6 +2703,61 @@ async fn a_paired_computer_opens_a_page_the_host_runs() {
     let pages = within("the pages over the link", pages).await;
     assert!(pages.iter().all(|page| *page == body), "every page arrives whole");
 
+    // Any port of the host, found or not, under its own address: this
+    // computer's browser goes through a proxy that makes localhost the host's.
+    let hidden = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let hidden_port = hidden.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = hidden.accept().await {
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                match socket.read_u8().await {
+                    Ok(byte) => head.push(byte),
+                    Err(_) => break,
+                }
+            }
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                head.len()
+            );
+            let _ = socket.write_all(answer.as_bytes()).await;
+            let _ = socket.write_all(&head).await;
+        }
+    });
+    let mut ways = controller
+        .local
+        .subscribe_scoped(methods::OPEN_COMPUTER_PROXY, json!({ "deviceId": host_id }))
+        .await
+        .unwrap();
+    let way = ways.recv().await.unwrap();
+    let through = reqwest::Proxy::all(format!("http://127.0.0.1:{}", way["port"]))
+        .unwrap()
+        .basic_auth(way["username"].as_str().unwrap(), way["password"].as_str().unwrap());
+    let browser = reqwest::Client::builder().proxy(through).build().unwrap();
+    let seen = within("the page at its own address", async {
+        let url = format!("http://localhost:{hidden_port}/page");
+        browser.get(url).send().await.unwrap().text().await.unwrap()
+    })
+    .await;
+    assert!(seen.contains(&format!("localhost:{hidden_port}")), "{seen}");
+    // Halterio's own port on the host stays closed.
+    host.core.previews.reserve_port(hidden_port);
+    let closed = browser
+        .get(format!("http://localhost:{hidden_port}/page"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(closed.status(), halterio_preview::computer_proxy::UNREACHABLE);
+    // The last tab closed, the way is too.
+    drop(ways);
+    within("the way to close", async {
+        let url = format!("http://localhost:{hidden_port}/page");
+        while browser.get(&url).send().await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+
     // A device without the scope can't list or reach the host's servers.
     let phone = pair(&host, "Test phone", "ios", Scopes::phone()).await;
     let link = phone.resume(&host.addr).await.unwrap();
@@ -2712,6 +2767,13 @@ async fn a_paired_computer_opens_a_page_the_host_runs() {
             .await,
         "terminal",
         "a page tunnel without the scope",
+    );
+    // Nor may a paired device use this computer's own way elsewhere.
+    assert!(
+        link.client()
+            .subscribe_checked(methods::OPEN_COMPUTER_PROXY, json!({ "deviceId": "any" }))
+            .await
+            .is_err()
     );
     // Nor is there one on this computer itself, or through the relay.
     assert!(

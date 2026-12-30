@@ -2063,6 +2063,7 @@ impl Engine {
         // Only a port this process actually serves goes to agents: the
         // injected MCP server must dial back into THIS engine.
         runtime.core().sessions.set_ipc_port(config.ipc_port);
+        runtime.core().previews.reserve_port(config.ipc_port);
         runtime
             .core()
             .sessions

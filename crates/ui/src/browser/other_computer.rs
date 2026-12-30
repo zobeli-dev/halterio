@@ -1,8 +1,10 @@
 //! A `localhost` address in a session that runs on another computer
 //! (docs/design/cloud-computer.md, "Pages the session runs"). It names a page
 //! there, so the pane never loads it as written: that would show whatever
-//! this computer has on the port. It looks for the page's preview address and
-//! opens that, or says that there is none and what the person can do.
+//! this computer has on the port. Where the pane can, it opens the address on
+//! that computer (`there.rs`). Otherwise it looks for the page's preview
+//! address and opens that, or says that there is none and what the person can
+//! do.
 
 use std::time::Duration;
 
@@ -36,6 +38,12 @@ pub(super) struct Lookup {
     _look: Option<Task<()>>,
 }
 
+impl Lookup {
+    pub(super) fn url(&self) -> &str {
+        &self.url
+    }
+}
+
 /// Whether a preview can carry `url` at all.
 fn previewable(url: &str) -> bool {
     url::Url::parse(url).is_ok_and(|url| {
@@ -45,8 +53,13 @@ fn previewable(url: &str) -> bool {
 }
 
 /// Why `url` isn't on screen.
-fn reason(url: &str, computer: &str, proxy_error: Option<&str>) -> String {
+fn reason(url: &str, computer: &str, any_port: bool, proxy_error: Option<&str>) -> String {
     let port = own_localhost(url).unwrap_or_default();
+    if any_port {
+        return format!(
+            "Nothing answered on port {port} of {computer}. Check that the server is running there and that the computer is on."
+        );
+    }
     if let Some(error) = proxy_error {
         return error.to_owned();
     }
@@ -79,6 +92,10 @@ impl BrowserSurface {
         if !self.remote || self.embedded || own_localhost(&url).is_none() {
             return Some(url);
         }
+        #[cfg(windows)]
+        if self.go_there(&url, window, cx) {
+            return None;
+        }
         if let Some(page) = preview_address(&url, &self.previews) {
             return Some(page);
         }
@@ -86,27 +103,15 @@ impl BrowserSurface {
         None
     }
 
-    fn look_for(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.leave_page(cx);
-        self.page = super::model::PageState {
-            url: Some(url.clone()),
-            ..Default::default()
-        };
-        self.address
-            .update(cx, |input, cx| input.set_text(url.clone(), cx));
-        self.address_edited = false;
-        self.validation = None;
+    pub(super) fn look_for(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_lookup(&url, cx);
         let shares_ports = self.other_computer.shares_ports;
         if !previewable(&url) {
             if shares_ports {
                 self.open_page(url, window, cx);
                 return;
             }
-            self.lookup = Some(Lookup {
-                url,
-                missing: true,
-                _look: None,
-            });
+            self.give_up(url, window, cx);
         } else {
             let wanted = url.clone();
             let look = cx.spawn_in(window, async move |this, cx| {
@@ -133,29 +138,87 @@ impl BrowserSurface {
                     }
                 }
             });
-            self.lookup = Some(Lookup {
-                url,
-                missing: false,
-                _look: Some(look),
-            });
+            self.wait_for(url, look, window, cx);
         }
+    }
+
+    /// Say that `url` is looked for, until `look` opens it.
+    pub(super) fn wait_for(
+        &mut self,
+        url: String,
+        look: Task<()>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_lookup(url, Some(look), window, cx);
+    }
+
+    /// Say that `url` isn't there.
+    pub(super) fn give_up(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_lookup(url, None, window, cx);
+    }
+
+    fn set_lookup(
+        &mut self,
+        url: String,
+        look: Option<Task<()>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_lookup(&url, cx);
+        self.lookup = Some(Lookup {
+            url,
+            missing: look.is_none(),
+            _look: look,
+        });
         window.focus(&self.focus, cx);
         cx.emit(BrowserEvent::Changed);
         cx.notify();
+    }
+
+    /// Clear the page for `url`, which has none yet.
+    fn show_lookup(&mut self, url: &str, cx: &mut Context<Self>) {
+        self.leave_page(cx);
+        self.page = super::model::PageState {
+            url: Some(url.to_owned()),
+            ..Default::default()
+        };
+        self.address
+            .update(cx, |input, cx| input.set_text(url.to_owned(), cx));
+        self.address_edited = false;
+        self.validation = None;
+    }
+
+    /// The other computer's name, for a sentence.
+    pub(super) fn computer(&self) -> &str {
+        match self.other_computer.name.trim() {
+            "" => "the other computer",
+            name => name,
+        }
+    }
+
+    /// Whether what shows was asked of the computer itself.
+    fn asked_there(&self) -> bool {
+        #[cfg(windows)]
+        return self.is_there();
+        #[cfg(not(windows))]
+        false
     }
 
     /// What shows instead of the page while it is looked for or missing.
     pub(super) fn lookup_body(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let lookup = self.lookup.as_ref()?;
         let port = own_localhost(&lookup.url).unwrap_or_default();
-        let computer = match self.other_computer.name.trim() {
-            "" => "the other computer",
-            name => name,
-        };
+        let computer = self.computer();
         let (title, text) = if lookup.missing {
             (
                 format!("Can’t open localhost:{port}"),
-                reason(&lookup.url, computer, self.previews.error.as_deref()),
+                reason(
+                    &lookup.url,
+                    computer,
+                    self.asked_there(),
+                    self.previews.error.as_deref(),
+                ),
             )
         } else {
             (
@@ -206,6 +269,8 @@ impl BrowserSurface {
                 button("browser-open-here", "Open on this computer", false).on_click(cx.listener(
                     |this, _, window, cx| {
                         if let Some(lookup) = this.lookup.take() {
+                            #[cfg(windows)]
+                            this.enter(false, cx);
                             this.open_page(lookup.url, window, cx);
                         }
                     },
@@ -258,16 +323,18 @@ mod tests {
 
     #[test]
     fn the_reason_names_the_port_and_the_computer() {
-        let missing = reason("http://localhost:5173/a", "Studio", None);
+        let closed = reason("https://localhost:5173/a", "Studio", true, Some("7331"));
+        assert!(closed.contains("answered on port 5173 of Studio"), "{closed}");
+        let missing = reason("http://localhost:5173/a", "Studio", false, None);
         assert!(missing.contains("port 5173 of Studio"), "{missing}");
         for url in ["https://localhost:5173/", "http://admin.localhost:5173/"] {
             assert!(!previewable(url));
-            assert!(reason(url, "Studio", None).contains("plain http://localhost"));
+            assert!(reason(url, "Studio", false, None).contains("plain http://localhost"));
         }
         assert!(previewable("http://127.0.0.1:5173/"));
         // The previews' own trouble explains more than a missing page.
         assert_eq!(
-            reason("http://localhost:5173/", "Studio", Some("Port 7331 is taken.")),
+            reason("http://localhost:5173/", "Studio", false, Some("Port 7331 is taken.")),
             "Port 7331 is taken."
         );
     }

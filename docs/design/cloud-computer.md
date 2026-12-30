@@ -417,8 +417,39 @@ Not done:
 ### Pages the session runs
 
 A dev server a session starts (`http://localhost:5173/`) listens on the session's
-computer, so its address means nothing on the person's own. Two ways reach it. Neither
+computer, so its address means nothing on the person's own. Three ways reach it. None
 asks for another sign-in: pairing is what lets a device in.
+
+**Its own address (desktop app, Windows so far).** In the browser pane of a session on
+another computer, `localhost` *is* that computer: `http://localhost:5173/` opens as
+written, on any port, whether or not Halterio discovered a server there. The address stays,
+so cookies, OAuth redirects, a page's calls to `localhost:3001`, WebSockets and hot reload
+work as they do there, and no port is taken here. It works for any computer paired over
+Direct Link, a Cloud computer included, that has `host-ports-v1`.
+
+- The page loads in a browser context of its own (`crates/ui/src/browser/there.rs`): one data
+  folder per computer, so two computers' `localhost` share no cookies with each other or
+  with this one's.
+- That context's HTTP proxy (`crates/preview/src/computer_proxy.rs`) listens on a random
+  loopback port of this computer, behind a password only the app gets
+  (`OpenComputerProxy`, local callers only). Every loopback host goes to the other computer
+  over the tunnel below. Anything else a page loads goes straight out from here, and a public
+  name that resolves to loopback leads nowhere. There is no fallback to a direct connection.
+- It carries nothing while no tab holds it open: the way closes with the last one.
+- Only that computer's loopback is open there. A page that goes elsewhere (a sign-in on another
+  site, a link) continues in the ordinary context, where the person's own sign-ins are, and
+  comes back when it leads to `localhost` again; Back crosses too. A page that *posts* to the
+  other side arrives without the form.
+- On the other computer a tunnel dials `127.0.0.1:<port>`, then `[::1]:<port>`, never
+  another address (`crates/preview/src/ports.rs`). Halterio's own ports, 7331 and the port a
+  sign-in's callback waits on are refused. Only a Direct Link tunnel gets this, which needs
+  the `terminal` scope: a shell there reaches the same ports. The account's preview mesh
+  keeps to the discovered servers.
+- The person's own browser can't use it. "Open in default browser" gives it the preview
+  address, when the page has one.
+
+macOS and Linux use the preview address until their web views are shown to send `localhost`
+through a proxy.
 
 **The preview address (desktop app).** The page opens in the browser pane at
 `http://<device>.<project>.localhost:7331`, like the previews of the account's other
@@ -430,6 +461,7 @@ carries the same frames instead:
 | --- | --- | --- |
 | List | `WatchHostPreviews`, engine `preview_links.rs` | The viewer's engine follows every paired host that has `host-previews-v1` and adds its servers to its own previews |
 | Carry | `OpenPreviewTunnel`, `SendPreviewTunnel`, `crates/preview/src/link.rs` | The preview multiplexer's frames, in batches, over the encrypted link. One tunnel per host, opened by the first page; four at most per device |
+| Any port | `OpenPreviewTunnel` with `host-ports-v1` | The same tunnels take `port:<n>` as a service, for the page's own address above |
 | Open | `crates/ui/src/shell/remote_page.rs` | A localhost link in the session's transcript or terminal opens at the preview address of the server on that port, with its path and query. So does one typed in the browser pane |
 
 The three methods need the `terminal` scope, which already reaches those servers from a
@@ -459,7 +491,8 @@ whatever version the computer runs.
   script reach the machine base64-encoded, so nothing in an address is run.
 
 **A page that isn't found.** In a session on another computer, a `localhost` address never
-opens as written: this computer's own port would answer. The browser tab
+opens as this computer's: its own port would answer. Asked at its own address, the tab says
+that nothing answered. Otherwise it
 (`crates/ui/src/browser/other_computer.rs`) looks for its preview address for six seconds, long
 enough for a server that just started, then names the computer and offers to look again, to
 open it in the Cloud browser, or to open it on this computer after all, for a port the

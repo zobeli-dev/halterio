@@ -177,6 +177,8 @@ pub const RULES: &[(&str, Rule)] = &[
     (methods::WATCH_HOST_PREVIEWS, Remote(Terminal)),
     (methods::OPEN_PREVIEW_TUNNEL, Remote(Terminal)),
     (methods::SEND_PREVIEW_TUNNEL, Remote(Terminal)),
+    // The way there of this computer's own browser, password included.
+    (methods::OPEN_COMPUTER_PROXY, LocalOnly),
     // Harness catalog and device settings.
     (methods::LIST_HARNESSES, Remote(Observe)),
     (methods::CANCEL_INSTALL, Remote(Admin)),

@@ -6,9 +6,9 @@
 //! The viewer opens one tunnel per computer, on the first request for a page
 //! there. The computer sends its frames as items of that stream; the viewer
 //! sends its own with calls, one in flight at a time so they stay in order,
-//! each carrying whatever queued up meanwhile. A tunnel reaches only the dev
-//! servers the computer itself discovered, by service id, never a port the
-//! viewer names.
+//! each carrying whatever queued up meanwhile. A tunnel reaches the dev servers
+//! the computer discovered, by service id, and its loopback ports
+//! ([`crate::ports`]).
 use crate::mux::{BoxIo, Connector, Mux, Stream, Transport};
 use std::{
     collections::HashMap,
@@ -248,6 +248,9 @@ impl Links {
         if let Some(old) = self.lock().insert(device.to_owned(), linked) {
             old.stop.cancel();
         }
+    }
+    pub(crate) fn has(&self, device: &str) -> bool {
+        self.lock().contains_key(device)
     }
     pub(crate) fn remove(&self, device: &str) {
         if let Some(old) = self.lock().remove(device) {

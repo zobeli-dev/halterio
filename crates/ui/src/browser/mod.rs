@@ -17,6 +17,10 @@ mod other_computer;
 mod page_context;
 pub use other_computer::OtherComputer;
 pub(crate) mod profile;
+#[cfg(windows)]
+mod there;
+#[cfg(windows)]
+pub use there::Reach;
 mod view;
 
 use crate::composer::{ComposerInput, ComposerInputEvent};
@@ -118,6 +122,9 @@ pub struct BrowserSurface {
     other_computer: other_computer::OtherComputer,
     /// The `localhost` page of that computer the tab waits for.
     lookup: Option<other_computer::Lookup>,
+    /// Its pages at their own address, in a context of their own.
+    #[cfg(windows)]
+    travel: there::Travel,
     /// Hosted inside another surface that draws its own toolbar and states
     /// (`crate::cloud_screen`): the page alone, with nothing to navigate.
     embedded: bool,
@@ -207,6 +214,8 @@ impl BrowserSurface {
             remote,
             other_computer: Default::default(),
             lookup: None,
+            #[cfg(windows)]
+            travel: Default::default(),
             embedded: false,
             previews: halterio_proto::PreviewSnapshot::default(),
             previews_loading: true,
@@ -393,6 +402,8 @@ impl BrowserSurface {
         };
         // In a session on another computer, localhost is that computer's.
         if let Some(url) = self.reachable(url, window, cx) {
+            #[cfg(windows)]
+            self.enter(false, cx);
             self.open_page(url, window, cx);
         }
     }
@@ -415,13 +426,37 @@ impl BrowserSurface {
                 self.favicon_generation += 1;
                 self.favicon_task = None;
             }
+            // Asked for as it is: also a `localhost` that is this computer's.
+            #[cfg(windows)]
+            let area = match self.area(self.is_there()) {
+                model::Area::Elsewhere if !model::Area::Elsewhere.holds(&url) => {
+                    model::Area::Anywhere
+                }
+                area => area,
+            };
+            #[cfg(windows)]
+            if let Some(native) = &self.native {
+                native.set_area(area);
+            }
             let result = if let Some(native) = &self.native {
                 native.load(&url)
             } else {
                 #[cfg(any(target_os = "macos", windows))]
                 {
-                    native::NativePage::new(window, &self.context.data, self.native_tx.clone())
-                        .map(|mut native| {
+                    #[cfg(windows)]
+                    let page = native::NativePage::new(
+                        window,
+                        &self.page_data(),
+                        area,
+                        self.native_tx.clone(),
+                    );
+                    #[cfg(target_os = "macos")]
+                    let page = native::NativePage::new(
+                        window,
+                        &self.context.data,
+                        self.native_tx.clone(),
+                    );
+                    page.map(|mut native| {
                             native.present(self.presentation);
                             self.native = Some(native);
                         })
@@ -452,7 +487,10 @@ impl BrowserSurface {
         self.navigate(&url, window, cx);
     }
 
-    fn reload(&mut self, cx: &mut Context<Self>) {
+    fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(url) = self.lookup.as_ref().map(|lookup| lookup.url().to_owned()) {
+            return self.navigate(&url, window, cx);
+        }
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         if let Some(native) = &self.native {
             if self.page.error.is_some() {
@@ -474,14 +512,38 @@ impl BrowserSurface {
         if self.lookup.is_some() {
             return;
         }
-        if let Some(url) = self
-            .page
-            .url
-            .as_deref()
-            .filter(|url| model::allowed_navigation(url))
-        {
-            cx.open_url(url);
+        #[cfg(windows)]
+        let url = self.external_address();
+        #[cfg(not(windows))]
+        let url = self.page.url.clone();
+        if let Some(url) = url.filter(|url| model::allowed_navigation(url)) {
+            cx.open_url(&url);
         }
+    }
+
+    /// Whether the person's own browser reaches the page too.
+    fn opens_outside(&self) -> bool {
+        #[cfg(windows)]
+        return self.external_address().is_some();
+        #[cfg(not(windows))]
+        true
+    }
+
+    fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        if !self.page.can_back {
+            return self.cross_back(window, cx);
+        }
+        let _ = (window, cx);
+        self.history(false);
+    }
+
+    fn can_back(&self) -> bool {
+        #[cfg(windows)]
+        if self.can_cross_back() {
+            return true;
+        }
+        self.page.can_back
     }
 
     fn history(&mut self, forward: bool) {
@@ -504,6 +566,10 @@ impl BrowserSurface {
         self.set_presentation(Presentation::Hidden, cx);
         self.lookup = None;
         self.leave_page(cx);
+        #[cfg(windows)]
+        {
+            self.travel = Default::default();
+        }
     }
 
     /// Let go of the native page; the next address gets a new one.
@@ -574,6 +640,15 @@ impl BrowserSurface {
                     self.address_edited = false;
                 }
                 native.present(self.presentation);
+                #[cfg(windows)]
+                if native.unanswered()
+                    && self.travel.on
+                    && let Some(url) = page.url
+                {
+                    // As for a page that isn't found, with what to do about it.
+                    self.give_up(url, window, cx);
+                    return;
+                }
                 if finished
                     && !self.embedded
                     && let Some(url) = &page.url
@@ -588,6 +663,13 @@ impl BrowserSurface {
             }
             #[cfg(target_os = "macos")]
             native::NativeEvent::Annotate(raw) => self.on_annotate(&raw, window, cx),
+            #[cfg(windows)]
+            native::NativeEvent::Leaves { page, url } => {
+                // Not one that was replaced since.
+                if native.id() == page {
+                    self.cross_over(&url, window, cx);
+                }
+            }
             native::NativeEvent::NewTab(url) => {
                 if self.presentation == Presentation::Live && !self.embedded {
                     cx.emit(BrowserEvent::NewTab(Some(url)));
@@ -616,11 +698,18 @@ impl BrowserSurface {
                 // reqwest's system proxy has no loopback exemption; a local dev
                 // server's favicon must be fetched directly.
                 let direct = url::Url::parse(&url).is_ok_and(|parsed| model::loopback(&parsed));
+                // Another computer's page: its server is there.
+                #[cfg(windows)]
+                let through = self.way_there().and_then(|way| way.proxy());
+                #[cfg(not(windows))]
+                let through: Option<reqwest::Proxy> = None;
                 let download = gpui_tokio::Tokio::spawn(cx, async move {
                     let mut builder = reqwest::Client::builder()
                         .timeout(std::time::Duration::from_secs(5))
                         .redirect(reqwest::redirect::Policy::limited(3));
-                    if direct {
+                    if let Some(proxy) = through {
+                        builder = builder.no_proxy().proxy(proxy);
+                    } else if direct {
                         builder = builder.no_proxy();
                     }
                     let client = builder.build().ok()?;
