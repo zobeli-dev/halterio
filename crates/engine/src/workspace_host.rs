@@ -2077,6 +2077,11 @@ impl WorkspaceHost {
         self.read(|doc| doc.chat_was_deleted(chat_id))
     }
 
+    /// Whether `chat_id` is in Recently deleted.
+    pub fn is_trashed(&self, chat_id: &str) -> bool {
+        self.read(|doc| doc.is_trashed(chat_id))
+    }
+
     pub fn space_was_deleted(&self, space_id: &str) -> bool {
         self.read(|doc| doc.space_was_deleted(space_id))
     }

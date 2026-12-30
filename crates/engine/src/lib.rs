@@ -257,6 +257,8 @@ pub struct EngineCore {
     /// Tasks from Linear and GitHub through the Halterio bot
     /// (docs/design/halterio-bot.md §11).
     pub bot_tasks: bot_tasks::BotTasks,
+    /// Sessions of other computers that go on here (DAN-130).
+    pub continuation_target: chat_continuation::target::ContinuationTarget,
     /// Customizations an agent wrote for this computer (Halterio).
     pub customizations: customizations::Customizations,
     pub previews: halterio_preview::PreviewService,
@@ -773,6 +775,17 @@ impl EngineCore {
             cloud_computer: bot_tasks::BotTasks::is_cloud_computer(data_dir),
         });
         bot_tasks.set_secret_requests(secret_requests.watch());
+        let continuation_target = chat_continuation::target::ContinuationTarget::new(
+            chat_continuation::target::TargetDeps {
+                workspace: workspace.clone(),
+                doc_host: doc_host.clone(),
+                sessions: sessions.clone(),
+                registry: registry.clone(),
+                repos: repos.clone(),
+                project_actions: project_actions.clone(),
+                terminals: terminals.clone(),
+            },
+        );
         let customizations = customizations::Customizations::open(data_dir);
         // Send later (IM14): come back for scheduled messages, now that
         // everything a send needs is wired.
@@ -801,6 +814,7 @@ impl EngineCore {
             automations,
             secret_requests,
             bot_tasks,
+            continuation_target,
             customizations,
             previews,
             change_requests,

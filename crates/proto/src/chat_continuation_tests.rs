@@ -325,4 +325,21 @@ fn a_plan_round_trips() {
         serde_json::from_value::<ContinuationPlan>(json).unwrap(),
         plan
     );
+
+    // A Cloud computer reads GitHub through the https address only.
+    let ssh = ContinuationPlan {
+        origin_url: "git@github-work:acme/app.git".into(),
+        ..plan
+    };
+    let origin = |plan: &ContinuationPlan, cloud| plan.for_target(cloud).map(|ask| ask.origin_url);
+    assert_eq!(origin(&ssh, false).as_ref(), Some(&ssh.origin_url));
+    assert_eq!(
+        origin(&ssh, true).as_deref(),
+        Some("https://github.com/acme/app.git")
+    );
+    let elsewhere = ContinuationPlan {
+        github_repo: None,
+        ..ssh
+    };
+    assert_eq!(origin(&elsewhere, true), None);
 }

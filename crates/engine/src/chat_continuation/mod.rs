@@ -4,9 +4,12 @@
 //!
 //! [`source`] is what the session's own computer runs: whether it may go on
 //! elsewhere, on which commit, and the conversation to take along.
+//! [`target`] is what the other computer runs: the project with that commit,
+//! then the new session.
 
 mod checkout;
 pub mod history;
 pub mod source;
+pub mod target;
 #[cfg(test)]
 mod test_git;

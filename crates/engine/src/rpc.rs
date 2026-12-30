@@ -6352,42 +6352,15 @@ impl RpcService for EngineRpc {
                     worktree_include,
                 };
                 if let Some((space, project_root)) = setup_space {
-                    match self
-                        .project_actions
-                        .setup_action(&space.id, std::path::Path::new(&space.path))
-                    {
-                        Ok(Some(action)) => {
-                            let worktree_root = std::fs::canonicalize(&outcome.worktree.path)
-                                .unwrap_or_else(|_| outcome.worktree.path.clone().into());
-                            match crate::project_actions::launch_project_setup_action(
-                                &self.terminals,
-                                &action,
-                                &project_root,
-                                &worktree_root,
-                                80,
-                                24,
-                            ) {
-                                Ok(run) => outcome.setup_action = Some(run),
-                                Err(err) => {
-                                    tracing::warn!(
-                                        space_id = %space.id,
-                                        worktree = %outcome.worktree.path,
-                                        error = %err,
-                                        "failed to start project setup Action"
-                                    );
-                                    outcome.setup_error = Some(err.to_string());
-                                }
-                            }
-                        }
-                        Ok(None) => {}
-                        Err(err) => {
-                            tracing::warn!(
-                                space_id = %space.id,
-                                error = %err,
-                                "failed to resolve project setup Action"
-                            );
-                            outcome.setup_error = Some(err.to_string());
-                        }
+                    match crate::project_actions::start_worktree_setup(
+                        &self.project_actions,
+                        &self.terminals,
+                        &space,
+                        &project_root,
+                        std::path::Path::new(&outcome.worktree.path),
+                    ) {
+                        Ok(run) => outcome.setup_action = run,
+                        Err(err) => outcome.setup_error = Some(err.to_string()),
                     }
                 }
                 RpcReply::value(&outcome)

@@ -77,6 +77,117 @@ pub struct ContinuationPlan {
     pub hidden_edits: u32,
 }
 
+impl ContinuationPlan {
+    /// What to ask the other computer for. A Cloud computer's GitHub access
+    /// covers only the https address, so there it is `None` when `origin`
+    /// isn't on github.com.
+    pub fn for_target(&self, cloud: bool) -> Option<PrepareContinuationTargetRequest> {
+        let origin_url = if cloud {
+            crate::cloud_chats::github_clone_url(self.github_repo.as_deref()?)?
+        } else {
+            self.origin_url.clone()
+        };
+        Some(PrepareContinuationTargetRequest {
+            origin_url,
+            github_repo: self.github_repo.clone(),
+            subfolder: self.subfolder.clone(),
+            commit: self.commit.clone(),
+        })
+    }
+
+    /// The session as the other computer is told about it.
+    pub fn as_source(&self, omitted: u32) -> ContinuationSourceSession {
+        ContinuationSourceSession {
+            chat_id: self.chat_id.clone(),
+            device_id: self.device_id.clone(),
+            device_name: self.device_name.clone(),
+            title: self.title.clone(),
+            root: self.root.clone(),
+            cwd: self.cwd.clone(),
+            branch: self.branch.clone(),
+            omitted,
+        }
+    }
+}
+
+/// `PrepareContinuationTarget`'s parameters: which project, and the commit
+/// that has to be there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrepareContinuationTargetRequest {
+    /// The source's `origin`, without credentials.
+    pub origin_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github_repo: Option<String>,
+    /// The session's folder below the repository's top, with forward slashes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subfolder: Option<String>,
+    pub commit: String,
+}
+
+/// The target has the project, and in it the commit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContinuationTargetReady {
+    pub space_id: String,
+    /// The repository's top folder.
+    pub repo_path: String,
+}
+
+/// The original session, as text for the new one: the target shows it and
+/// quotes it, and looks nothing up by it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ContinuationSourceSession {
+    pub chat_id: String,
+    pub device_id: String,
+    pub device_name: String,
+    pub title: String,
+    pub root: String,
+    pub cwd: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// Earlier messages that didn't fit in `entries`.
+    pub omitted: u32,
+}
+
+/// `StartChatContinuation`'s parameters. With `existing_only`, only
+/// `chat_id` and `from.chat_id` count.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StartChatContinuationRequest {
+    /// The new session's id, a UUID the orchestrator made for this target.
+    pub chat_id: String,
+    pub space_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subfolder: Option<String>,
+    pub commit: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config: Option<ChatConfig>,
+    /// The level the source's engine held the session to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held_at: Option<SandboxLevel>,
+    /// The original's title; the new session's gets “(continued)”.
+    pub title: String,
+    pub from: ContinuationSourceSession,
+    /// The conversation, as the session doc's entries. The target reads them
+    /// strictly, so one it doesn't know refuses instead of vanishing.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<serde_json::Value>,
+    /// Only say whether the session exists. After a "no", a start with this
+    /// id that arrives late is refused.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub existing_only: bool,
+}
+
+/// The new session; `None` only for `existing_only`, when there is none.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartChatContinuationResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<Chat>,
+}
+
 /// Why a session can't continue. The number is the check's in
 /// docs/design/continue-on-another-computer.md §5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

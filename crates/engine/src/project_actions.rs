@@ -356,6 +356,36 @@ pub fn launch_project_setup_action(
     )
 }
 
+/// Start `space`'s setup Action, when it has one, in `folder` of a worktree
+/// just made for the project. `project_root` is canonical; the store keys
+/// Actions by the space's own path.
+pub fn start_worktree_setup(
+    store: &ProjectActionsStore,
+    terminals: &Terminals,
+    space: &halterio_proto::Space,
+    project_root: &Path,
+    folder: &Path,
+) -> Result<Option<ProjectActionRun>, EngineError> {
+    let started = store
+        .setup_action(&space.id, Path::new(&space.path))
+        .and_then(|action| {
+            let Some(action) = action else {
+                return Ok(None);
+            };
+            let folder = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+            launch_project_setup_action(terminals, &action, project_root, &folder, 80, 24).map(Some)
+        });
+    if let Err(err) = &started {
+        tracing::warn!(
+            space_id = %space.id,
+            worktree = %folder.display(),
+            error = %err,
+            "failed to start project setup Action"
+        );
+    }
+    started
+}
+
 fn launch_project_action_with_environment(
     terminals: &Terminals,
     action: &ProjectAction,

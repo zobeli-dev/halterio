@@ -370,6 +370,8 @@ impl Repos {
         cmd.args(Self::NO_FSMONITOR);
         // Reads never write the index behind the person's back (F2-19).
         cmd.env("GIT_OPTIONAL_LOCKS", "0");
+        // Nobody sees a question it would ask in a terminal.
+        cmd.env("GIT_TERMINAL_PROMPT", "0");
         // Some of git's messages are read ([`worktree_name_taken`]).
         cmd.env("LANGUAGE", "en");
         if let Some(cwd) = cwd {
@@ -1673,6 +1675,18 @@ impl Repos {
         self.checkout_identity(path).await
     }
 
+    /// Remove a worktree [`Self::create_worktree_at`] made that nobody got
+    /// to use, without the project's teardown Action.
+    pub(crate) async fn discard_unused_worktree(&self, worktree: &Worktree) {
+        let new = NewWorktree {
+            path: PathBuf::from(&worktree.path),
+            branch: worktree.branch.clone(),
+            name: worktree.name.clone(),
+        };
+        self.discard_worktree(Path::new(&worktree.repo_path), &new)
+            .await;
+    }
+
     /// Remove a worktree and its branch that this engine made just now.
     async fn discard_worktree(&self, repo_path: &Path, new: &NewWorktree) {
         #[cfg(windows)]
@@ -2579,9 +2593,6 @@ fn compact_history_commits(
         .collect()
 }
 
-/// Whether two remote URLs name the same repository: `https://`, `ssh://` and
-/// scp-style spellings, a `.git` suffix, a trailing slash, embedded
-/// credentials, and host/owner/name case are all ignored.
 /// The folder a clone of `url` lands in: its last path segment minus
 /// `.git`. Local paths split on `\\` too (a Windows path must not become an
 /// absolute "name" that replaces the destination), and a segment that would
@@ -2613,33 +2624,38 @@ fn clone_owner(url: &str) -> Option<String> {
     (!owner.is_empty() && owner != "." && owner != "..").then_some(owner)
 }
 
+/// Whether two remote URLs name the same repository ([`remote_key`]).
 pub(crate) fn same_remote(a: &str, b: &str) -> bool {
-    fn key(url: &str) -> String {
-        if let Some(remote) = crate::source_control::parse_git_remote(url) {
-            return format!(
-                "{}/{}/{}",
-                remote.host,
-                remote.owner.to_ascii_lowercase(),
-                remote.repository.to_ascii_lowercase()
-            );
-        }
-        // Not owner/name shaped (nested groups, local paths): compare the
-        // URL minus scheme, credentials, trailing slash and `.git`.
-        let url = url.trim().trim_end_matches('/');
-        let url = url.strip_suffix(".git").unwrap_or(url);
-        let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-        let rest = match rest.split_once('/') {
-            Some((authority, path)) => format!(
-                "{}/{path}",
-                authority
-                    .rsplit_once('@')
-                    .map_or(authority, |(_, host)| host)
-            ),
-            None => rest.to_string(),
-        };
-        rest.to_ascii_lowercase()
+    remote_key(a) == remote_key(b)
+}
+
+/// What names the repository in a remote URL: `https://`, `ssh://` and
+/// scp-style spellings, a `.git` suffix, a trailing slash, embedded
+/// credentials, and host/owner/name case are all ignored.
+pub(crate) fn remote_key(url: &str) -> String {
+    if let Some(remote) = crate::source_control::parse_git_remote(url) {
+        return format!(
+            "{}/{}/{}",
+            remote.host,
+            remote.owner.to_ascii_lowercase(),
+            remote.repository.to_ascii_lowercase()
+        );
     }
-    key(a) == key(b)
+    // Not owner/name shaped (nested groups, local paths): compare the
+    // URL minus scheme, credentials, trailing slash and `.git`.
+    let url = url.trim().trim_end_matches('/');
+    let url = url.strip_suffix(".git").unwrap_or(url);
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let rest = match rest.split_once('/') {
+        Some((authority, path)) => format!(
+            "{}/{path}",
+            authority
+                .rsplit_once('@')
+                .map_or(authority, |(_, host)| host)
+        ),
+        None => rest.to_string(),
+    };
+    rest.to_ascii_lowercase()
 }
 
 fn search_files_blocking(

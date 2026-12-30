@@ -169,7 +169,7 @@ pub fn cut(entries: &[SessionMessageEntry], at: CutAt<'_>) -> Result<Cut, String
 
 /// Copy `entries` into `target` (skipping ids it already holds), their
 /// questions resolved: they belong to the source's runtime.
-fn copy_entries(
+pub(crate) fn copy_entries(
     target: &halterio_doc::SessionDoc,
     entries: &[SessionMessageEntry],
 ) -> Result<(), EngineError> {
@@ -198,9 +198,9 @@ pub(crate) fn settled(mut entry: SessionMessageEntry) -> SessionMessageEntry {
     entry
 }
 
-fn seam_message(
+pub(crate) fn seam_message(
     id: String,
-    source: &Chat,
+    source_chat_id: &str,
     source_title: String,
     seam: ForkSeam,
     device_id: &str,
@@ -211,7 +211,7 @@ fn seam_message(
         role: MessageRole::System,
         parts: vec![MessagePart::Fork {
             id,
-            source_chat_id: source.id.clone(),
+            source_chat_id: source_chat_id.to_owned(),
             source_title,
             seam: Some(seam),
         }],
@@ -431,7 +431,7 @@ impl ChatForks<'_> {
         if !target.doc().read_entries()?.iter().any(|e| e.id == marker) {
             target.doc().push_message(&seam_message(
                 marker,
-                &source,
+                &source.id,
                 title_of(&source),
                 ForkSeam {
                     kind: ForkKind::At,
@@ -505,7 +505,7 @@ impl ChatForks<'_> {
         copy_entries(kept_doc.doc(), &entries)?;
         kept_doc.doc().push_message(&seam_message(
             format!("fork:{}", kept.id),
-            &chat,
+            &chat.id,
             title_of(&chat),
             ForkSeam {
                 kind: ForkKind::Kept,
@@ -561,7 +561,7 @@ impl ChatForks<'_> {
         doc.doc().truncate_from(&req.message_id)?;
         doc.doc().push_message(&seam_message(
             format!("edit:{}", kept.id),
-            &kept,
+            &kept.id,
             kept.title.clone().unwrap_or_default(),
             ForkSeam {
                 kind: ForkKind::Edited,
