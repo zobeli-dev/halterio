@@ -437,6 +437,7 @@ pub fn service() -> &'static Arc<ComputerUse> {
         let service = service.with_apps(Box::new(macos_apps::MacApps::new()));
         #[cfg(windows)]
         let service = service.with_apps(Box::new(windows_hidden::Desktops::new()));
+        service.recall_hidden_desktop();
         Arc::new(service)
     })
 }
@@ -595,10 +596,8 @@ impl ComputerUse {
     /// Add app mode.
     pub fn with_apps(mut self, apps: Box<dyn apps::AppDesktop>) -> Self {
         if apps.has_hidden_desktop() {
-            let chosen = saved::load().hidden_desktop;
-            self.hidden_desktop = AtomicBool::new(chosen);
             self.view
-                .send_modify(|view| view.hidden_desktop = Some(chosen));
+                .send_modify(|view| view.hidden_desktop = Some(false));
         }
         self.apps = Some(apps);
         self
@@ -610,6 +609,15 @@ impl ComputerUse {
 
     pub fn enabled(&self) -> bool {
         self.enabled.load(Ordering::SeqCst)
+    }
+
+    /// The hidden desktop as the user left it; made once Computer Use is on.
+    fn recall_hidden_desktop(&self) {
+        if self.view().hidden_desktop.is_some() && saved::load().hidden_desktop {
+            self.hidden_desktop.store(true, Ordering::SeqCst);
+            self.view
+                .send_modify(|view| view.hidden_desktop = Some(true));
+        }
     }
 
     /// The saved switch said on. The user's earlier go-ahead stands, but no
