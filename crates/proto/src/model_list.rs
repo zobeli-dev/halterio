@@ -1,4 +1,4 @@
-//! `ListModels {harness, force?, account?, project?, detail?}` (DAN-119).
+//! `ListModels {harness, force?, revalidate?, account?, project?, detail?}` (DAN-119).
 //!
 //! What an agent offers depends on the account it runs on, so the list is
 //! the one of the account a session would run on: `account` is the session's
@@ -8,6 +8,12 @@
 //! [`ModelList`]. A host that knows none of these fields lists its own login
 //! and still answers with the bare array, so a client reads
 //! [`ModelListReply`].
+//!
+//! The host reuses a list it got in the last half hour without asking the
+//! agent (DAN-152). `force` asks anyway: somebody pressed refresh.
+//! `revalidate` waits for a new list only when the one the host has is
+//! older: somebody opened the picker. A host that doesn't know it answers
+//! with the older list and renews it for the next time.
 
 use serde::{Deserialize, Serialize};
 

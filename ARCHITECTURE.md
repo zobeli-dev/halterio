@@ -273,6 +273,11 @@ feature spec `docs/research/feature-inventory.md` §1.
 ## 5. Engine plan
 
 Direct ports of the TypeScript original's behaviors (spec: feature-inventory §3):
+- **Model lists** (`model_catalogs`, `model_discovery`): an agent's list is saved per binary,
+  version, account and settings, and reused for 30 minutes. A client asks ahead of time
+  (nothing), on opening the picker (`revalidate`) or for a new list (`force`). At most two
+  agents are asked at once, requests for one list share the answer, a signed-out agent is only
+  asked again after a sign-in or on request, and other failures wait longer each time.
 - **Sessions engine**: per-session broadcast hub; on-disk run journal (resumable `seq` replay,
   crash auto-resume); persistent steerable sessions (steering mailbox at step/turn boundary; idle
   reaper; 10min stall watchdog); recovery stamps `aborted`.

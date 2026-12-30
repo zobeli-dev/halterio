@@ -17,7 +17,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -28,7 +28,8 @@ use fff_search::{
     SharedFilePicker, SharedFrecency,
 };
 
-use crate::home_index::HomeIndex;
+use crate::home_index::refresh::{self, Look};
+use crate::home_index::{HomeIndex, HomePath};
 
 /// An index nobody searched or warmed for this long is dropped.
 pub const IDLE_EVICT: Duration = Duration::from_secs(15 * 60);
@@ -47,9 +48,6 @@ pub const NAME_SCAN_WAIT: Duration = Duration::from_millis(2000);
 /// Interactive content searches return partial results past this budget.
 pub const CONTENT_TIME_BUDGET: Duration = Duration::from_secs(2);
 const REAPER_INTERVAL: Duration = Duration::from_secs(60);
-/// A home index older than this is rebuilt in the background on next use
-/// (it has no watcher); searches keep answering from the old one meanwhile.
-const HOME_REFRESH: Duration = Duration::from_secs(60);
 /// Ceiling for logging a finished scan; a scan still running then is not logged.
 const SCAN_LOG_WAIT: Duration = Duration::from_secs(10 * 60);
 
@@ -133,6 +131,11 @@ struct Inner {
     home: Option<PathBuf>,
     home_index: Mutex<HomeEntry>,
     home_built: Condvar,
+    /// Held while home is walked: a walk whose index was dropped can still be
+    /// stopping when the next one is asked for.
+    home_walk: Arc<Mutex<()>>,
+    /// Home is one of the projects: its index stays, idle or not.
+    home_is_project: AtomicBool,
     clock: Clock,
     /// Whether indexes run a file watcher; off only for eviction tests, which
     /// need many indexes but no updates (each watcher is an inotify instance).
@@ -152,8 +155,13 @@ struct Entry {
 #[derive(Default)]
 struct HomeEntry {
     index: Option<Arc<HomeIndex>>,
+    built: Option<Instant>,
+    /// Walks in a row that found nothing new ([`refresh::interval`]).
+    unchanged: u32,
     /// A walk is running; `cancel` stops it when the index is dropped.
     building: Option<Arc<AtomicBool>>,
+    look: Look,
+    looking: bool,
     last_used: Option<Instant>,
     warmed: bool,
 }
@@ -179,6 +187,8 @@ impl WorkspaceSearch {
                 home,
                 home_index: Mutex::new(HomeEntry::default()),
                 home_built: Condvar::new(),
+                home_walk: Arc::default(),
+                home_is_project: AtomicBool::new(false),
                 clock,
                 watch,
                 reaper_started: std::sync::Once::new(),
@@ -226,13 +236,17 @@ impl WorkspaceSearch {
         wait: Duration,
     ) -> Result<NameSearch, WorkspaceSearchError> {
         if self.is_home(root) {
-            let index = self.home_index(root, false, wait);
+            let Some((index, added)) = self.home_index(root, false, wait) else {
+                return Ok(NameSearch {
+                    matches: Vec::new(),
+                    indexing: true,
+                });
+            };
+            let matches = index.search(&added, query, limit, kinds);
+            let missed = matches.is_empty() && limit > 0 && !query.trim().is_empty();
             return Ok(NameSearch {
-                matches: index
-                    .as_ref()
-                    .map(|index| index.search(query, limit, kinds))
-                    .unwrap_or_default(),
-                indexing: index.is_none(),
+                matches,
+                indexing: missed && self.home_missed(root),
             });
         }
         let query = normalize_name_query(query);
@@ -406,7 +420,7 @@ impl WorkspaceSearch {
     /// with an index it may have started. `true` if dropped.
     pub fn release_unless_warmed(&self, root: &Path) -> bool {
         if self.is_home(root) {
-            return self.release_home(|home| !home.warmed);
+            return !self.home_is_project() && self.release_home(|home| !home.warmed);
         }
         let removed = {
             let mut entries = lock(&self.inner.entries);
@@ -445,6 +459,9 @@ impl WorkspaceSearch {
         for (root, entry) in expired {
             release(&root, entry, "idle");
         }
+        if self.home_is_project() {
+            return;
+        }
         self.release_home(|home| {
             home.last_used
                 .is_some_and(|used| now.saturating_duration_since(used) >= IDLE_EVICT)
@@ -455,42 +472,132 @@ impl WorkspaceSearch {
         self.inner.home.as_deref() == Some(root)
     }
 
-    /// Home's index, walking it in the background when missing or stale;
-    /// waits up to `wait` for a first walk. `warm`: a chat is asking.
-    fn home_index(&self, root: &Path, warm: bool, wait: Duration) -> Option<Arc<HomeIndex>> {
+    /// Whether home is one of this computer's projects, by their folders.
+    /// Compared as text: a project can be on a drive that doesn't answer.
+    pub fn set_projects<'a>(&self, mut folders: impl Iterator<Item = &'a str>) {
+        let Some(home) = &self.inner.home else {
+            return;
+        };
+        let spelled = crate::repos::session_home_dir();
+        let is_project = folders.any(|folder| {
+            let folder = Path::new(folder);
+            folder == home || spelled.as_deref().is_ok_and(|spelled| folder == spelled)
+        });
+        self.inner
+            .home_is_project
+            .store(is_project, Ordering::Relaxed);
+    }
+
+    fn home_is_project(&self) -> bool {
+        self.inner.home_is_project.load(Ordering::Relaxed)
+    }
+
+    /// Home's index and what appeared since, walking it in the background
+    /// when missing or due; waits up to `wait` for a first walk or a look
+    /// near the top. `warm`: a chat is asking.
+    fn home_index(
+        &self,
+        root: &Path,
+        warm: bool,
+        wait: Duration,
+    ) -> Option<(Arc<HomeIndex>, Arc<Vec<HomePath>>)> {
         self.start_reaper();
         let now = (self.inner.clock)();
+        let since = |at: Option<Instant>| at.map(|at| now.saturating_duration_since(at));
         let mut home = lock(&self.inner.home_index);
         home.last_used = Some(now);
         home.warmed |= warm;
-        let stale = home
-            .index
-            .as_ref()
-            .is_none_or(|index| index.built.elapsed() >= HOME_REFRESH);
-        if stale && home.building.is_none() {
-            let cancel = Arc::new(AtomicBool::new(false));
-            home.building = Some(cancel.clone());
-            let inner = Arc::downgrade(&self.inner);
-            let root = root.to_path_buf();
-            let spawned = std::thread::Builder::new()
-                .name("workspace-search-home".into())
-                .spawn(move || build_home(inner, root, cancel));
-            if let Err(error) = spawned {
-                home.building = None;
-                tracing::warn!(%error, "home search index did not start");
-            }
+        let due = home.index.as_ref().is_none_or(|index| {
+            since(home.built).is_none_or(|age| age >= refresh::interval(index.scan, home.unchanged))
+        });
+        if due {
+            self.walk_home(&mut home, root);
         }
-        if home.index.is_none() && home.building.is_some() && !wait.is_zero() {
+        if home.building.is_none()
+            && !home.looking
+            && since(home.look.at.max(home.built)).is_some_and(|age| age >= refresh::LOOK)
+        {
+            self.look_home(&mut home, now);
+        }
+        let waiting = |home: &mut HomeEntry| {
+            home.looking || (home.index.is_none() && home.building.is_some())
+        };
+        if !wait.is_zero() && waiting(&mut home) {
             home = self
                 .inner
                 .home_built
-                .wait_timeout_while(home, wait, |home| {
-                    home.index.is_none() && home.building.is_some()
-                })
+                .wait_timeout_while(home, wait, waiting)
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .0;
         }
-        home.index.clone()
+        Some((home.index.clone()?, home.look.added.clone()))
+    }
+
+    /// A search found nothing: walk again if that's worth it by now. Whether
+    /// a walk is running that may still find it.
+    fn home_missed(&self, root: &Path) -> bool {
+        let now = (self.inner.clock)();
+        let mut home = lock(&self.inner.home_index);
+        if let (Some(index), Some(built)) = (&home.index, home.built)
+            && now.saturating_duration_since(built) >= refresh::miss_interval(index.scan)
+        {
+            self.walk_home(&mut home, root);
+        }
+        home.building.is_some()
+    }
+
+    /// Start a walk unless one is running.
+    fn walk_home(&self, home: &mut HomeEntry, root: &Path) {
+        if home.building.is_some() {
+            return;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        home.building = Some(cancel.clone());
+        let inner = Arc::downgrade(&self.inner);
+        let walk = self.inner.home_walk.clone();
+        let root = root.to_path_buf();
+        let spawned = std::thread::Builder::new()
+            .name("workspace-search-home".into())
+            .spawn(move || {
+                let _one_at_a_time = lock(&walk);
+                build_home(inner, root, cancel)
+            });
+        if let Err(error) = spawned {
+            home.building = None;
+            tracing::warn!(%error, "home search index did not start");
+        }
+    }
+
+    fn look_home(&self, home: &mut HomeEntry, now: Instant) {
+        let Some(index) = home.index.clone() else {
+            return;
+        };
+        home.looking = true;
+        home.look.at = Some(now);
+        let inner = Arc::downgrade(&self.inner);
+        let spawned = std::thread::Builder::new()
+            .name("workspace-search-home-look".into())
+            .spawn(move || {
+                let added = index.look_again();
+                let Some(inner) = inner.upgrade() else {
+                    return;
+                };
+                let mut home = lock(&inner.home_index);
+                // Dropped or walked again meanwhile: that one knows better.
+                if home
+                    .index
+                    .as_ref()
+                    .is_some_and(|now| Arc::ptr_eq(now, &index))
+                {
+                    home.look.added = Arc::new(added);
+                    home.looking = false;
+                }
+                inner.home_built.notify_all();
+            });
+        if let Err(error) = spawned {
+            home.looking = false;
+            tracing::warn!(%error, "home search look did not start");
+        }
     }
 
     /// Drop home's index (and stop its walk) when `drop` says so.
@@ -500,7 +607,7 @@ impl WorkspaceSearch {
             return false;
         }
         if let Some(cancel) = home.building.take() {
-            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            cancel.store(true, Ordering::Relaxed);
         }
         *home = HomeEntry::default();
         self.inner.home_built.notify_all();
@@ -558,7 +665,6 @@ impl WorkspaceSearch {
 }
 
 fn build_home(inner: Weak<Inner>, root: PathBuf, cancel: Arc<AtomicBool>) {
-    let started = Instant::now();
     let index = HomeIndex::build(&root, &cancel);
     let Some(inner) = inner.upgrade() else {
         return;
@@ -575,11 +681,18 @@ fn build_home(inner: Weak<Inner>, root: PathBuf, cancel: Arc<AtomicBool>) {
     tracing::info!(
         root = %root.display(),
         entries = index.len(),
-        scan_ms = started.elapsed().as_millis() as u64,
+        scan_ms = index.scan.as_millis() as u64,
         "workspace search home index scanned"
     );
+    home.unchanged = match &home.index {
+        Some(last) if index.same_as(last) => home.unchanged + 1,
+        _ => 0,
+    };
     home.index = Some(Arc::new(index));
+    home.built = Some((inner.clock)());
     home.building = None;
+    home.look = Look::default();
+    home.looking = false;
     inner.home_built.notify_all();
 }
 
@@ -989,6 +1102,74 @@ mod tests {
                 .is_empty()
         );
         assert!(search.release_unless_warmed(&home));
+        assert_eq!(search.live(), 0);
+    }
+
+    /// Waits for a walk or a look that `use_home` may have started.
+    fn settled(search: &WorkspaceSearch) -> Arc<HomeIndex> {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let home = lock(&search.inner.home_index);
+            if home.building.is_none() && !home.looking {
+                return home.index.clone().unwrap();
+            }
+            drop(home);
+            assert!(Instant::now() < deadline, "home never settled");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn home_is_walked_far_less_often_and_new_files_are_still_found() {
+        let (_dir, home) = folder(&[("dev/app/plan.md", b""), ("a/b/c/d/e.md", b"")]);
+        let (mut search, clock) = manual();
+        Arc::get_mut(&mut search.inner).unwrap().home = Some(home.clone());
+        let minute = Duration::from_secs(60);
+        search.warm(&home).unwrap();
+        let first = settled(&search);
+
+        // Nine minutes of searches: the same walk answers.
+        for _ in 0..9 {
+            clock.advance(minute);
+            assert_eq!(names(&search, &home, "plan"), ["dev/app/plan.md"]);
+            assert!(Arc::ptr_eq(&settled(&search), &first));
+        }
+        // Near the top a new file is found by the next look, and a file that
+        // is gone isn't listed.
+        std::fs::write(home.join("dev/app/roadmap.md"), b"").unwrap();
+        std::fs::remove_file(home.join("dev/app/plan.md")).unwrap();
+        clock.advance(minute);
+        assert!(names(&search, &home, "plan").is_empty());
+        settled(&search);
+        assert_eq!(names(&search, &home, "roadmap"), ["dev/app/roadmap.md"]);
+
+        // Deep down, looking for it walks again.
+        let before = settled(&search);
+        std::fs::write(home.join("a/b/c/d/deep.md"), b"").unwrap();
+        clock.advance(2 * minute);
+        let missed = search
+            .search_names(&home, "deep.md", 20, NameKinds::Files)
+            .unwrap();
+        assert!(missed.indexing && missed.matches.is_empty());
+        assert!(!Arc::ptr_eq(&settled(&search), &before));
+        assert_eq!(names(&search, &home, "deep.md"), ["a/b/c/d/deep.md"]);
+    }
+
+    #[test]
+    fn a_home_that_is_a_project_keeps_its_index() {
+        let (_dir, home) = folder(&[("dev/plan.md", b"")]);
+        let (mut search, clock) = manual();
+        Arc::get_mut(&mut search.inner).unwrap().home = Some(home.clone());
+        names(&search, &home, "plan");
+        let index = settled(&search);
+        search.set_projects([home.to_str().unwrap()].into_iter());
+        assert!(!search.release_unless_warmed(&home));
+        clock.advance(2 * IDLE_EVICT);
+        search.evict_idle();
+        assert!(Arc::ptr_eq(&settled(&search), &index));
+
+        search.set_projects(["/elsewhere"].into_iter());
+        search.evict_idle();
         assert_eq!(search.live(), 0);
     }
 

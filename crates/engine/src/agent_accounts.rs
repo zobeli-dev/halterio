@@ -478,6 +478,12 @@ struct TaskLoginState {
 }
 
 impl LoginFlow {
+    fn harness(&self) -> HarnessId {
+        match self {
+            LoginFlow::Spawned { harness, .. } | LoginFlow::Task { harness, .. } => *harness,
+        }
+    }
+
     fn started_at(&self) -> Instant {
         match self {
             LoginFlow::Spawned { started_at, .. } | LoginFlow::Task { started_at, .. } => {
@@ -1713,6 +1719,9 @@ impl AgentAccounts {
         login_id: &str,
         code: &str,
     ) -> Result<AgentAccountsSnapshot, EngineError> {
+        let harness = lock(&self.inner.flows)
+            .get(login_id)
+            .map(LoginFlow::harness);
         match self.paste_cli_code(login_id, code).await {
             Some(result) => result?,
             None => {
@@ -1721,10 +1730,26 @@ impl AgentAccounts {
                 ));
             }
         }
+        if let Some(harness) = harness {
+            crate::model_discovery::credentials_changed(harness);
+        }
         self.list(false).await
     }
 
     pub async fn poll_login(&self, login_id: &str) -> Result<AgentLoginPoll, EngineError> {
+        let harness = lock(&self.inner.flows)
+            .get(login_id)
+            .map(LoginFlow::harness);
+        let poll = self.poll_flow(login_id).await?;
+        if let Some(harness) = harness
+            && poll.status == AgentLoginStatus::Done
+        {
+            crate::model_discovery::credentials_changed(harness);
+        }
+        Ok(poll)
+    }
+
+    async fn poll_flow(&self, login_id: &str) -> Result<AgentLoginPoll, EngineError> {
         self.sweep_flows();
         if let Some(poll) = self.poll_task_login(login_id) {
             return Ok(poll);

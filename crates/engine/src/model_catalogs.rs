@@ -1,4 +1,5 @@
 //! Persist only successful live catalogs, partitioned by credential/binary context.
+//! [`crate::model_discovery`] decides when the agent is asked for a new one.
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
@@ -9,6 +10,8 @@ use halterio_harness::{
     CatalogFailure, CatalogFailureCode, Harness, HarnessError, ModelCatalog, ModelContext,
 };
 use halterio_proto::Model;
+
+use crate::model_discovery::{self, Ask, Outcome, Plan};
 
 #[derive(Serialize, Deserialize)]
 struct Saved {
@@ -24,12 +27,21 @@ fn location(root: &Path, harness: &dyn Harness, context: &ModelContext) -> PathB
         .join(id.as_str().unwrap())
         .join(format!("{}.json", context.hash))
 }
-fn read(path: &Path, context: &ModelContext) -> Option<Vec<Model>> {
+impl Saved {
+    /// How long ago the agent gave this list. From the future (the clock was
+    /// set back): old.
+    fn age(&self) -> Duration {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH + Duration::from_secs(self.fetched_at))
+            .unwrap_or(Duration::MAX)
+    }
+}
+fn read(path: &Path, context: &ModelContext) -> Option<Saved> {
     let saved: Saved = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
     (saved.schema_version == 1
         && saved.binary_version == context.binary_version
         && !saved.catalog.is_empty())
-    .then_some(saved.catalog)
+    .then_some(saved)
 }
 fn save(path: &Path, context: &ModelContext, models: &[Model]) -> std::io::Result<()> {
     if models.is_empty() {
@@ -65,7 +77,7 @@ fn save(path: &Path, context: &ModelContext, models: &[Model]) -> std::io::Resul
     }
     result
 }
-fn unchanged(harness: &dyn Harness, context: &ModelContext) -> bool {
+pub(crate) fn unchanged(harness: &dyn Harness, context: &ModelContext) -> bool {
     harness
         .model_context()
         .ok()
@@ -80,18 +92,18 @@ const CONTEXT_CHANGED: &str = "model discovery context changed; retry";
 pub(crate) async fn list_with_lease(
     root: &Path,
     harness: Arc<dyn Harness>,
-    force: bool,
+    ask: Ask,
     lease: Option<Arc<tokio::sync::OwnedRwLockReadGuard<()>>>,
 ) -> Result<ModelCatalog, HarnessError> {
     let root = root.to_path_buf();
     tokio::spawn(async move {
         let _lease = lease.clone();
-        let listed = list_inner(&root, harness.clone(), force, lease.clone()).await;
+        let listed = list_inner(&root, harness.clone(), ask, lease.clone()).await;
         // An account not used for a while renews its login while it answers,
         // which reads like another account's: ask once more as who it is now.
         match listed {
             Err(HarnessError::Protocol(message)) if message == CONTEXT_CHANGED => {
-                list_inner(&root, harness, force, lease).await
+                list_inner(&root, harness, ask, lease).await
             }
             listed => listed,
         }
@@ -106,7 +118,8 @@ async fn list(
     harness: Arc<dyn Harness>,
     force: bool,
 ) -> Result<Vec<Model>, HarnessError> {
-    list_with_lease(root, harness, force, None)
+    let ask = if force { Ask::Refresh } else { Ask::Prefetch };
+    list_with_lease(root, harness, ask, None)
         .await
         .map(|catalog| catalog.models)
 }
@@ -114,7 +127,7 @@ async fn list(
 async fn list_inner(
     root: &Path,
     harness: Arc<dyn Harness>,
-    force: bool,
+    ask: Ask,
     lease: Option<Arc<tokio::sync::OwnedRwLockReadGuard<()>>>,
 ) -> Result<ModelCatalog, HarnessError> {
     let Some(context) = harness.model_context().map_err(|error| {
@@ -122,70 +135,53 @@ async fn list_inner(
         tracing::warn!(code = %failure.code, error = %failure, "Model discovery context unavailable");
         HarnessError::from(failure)
     })? else {
-        return harness.model_catalog(force).await;
+        return harness.model_catalog(ask == Ask::Refresh).await;
     };
     let path = location(root, harness.as_ref(), &context);
-    let disk = read(&path, &context);
-    // The refresh owns its lifetime; returning disk early must not cancel it.
-    let mut refresh = tokio::spawn({
-        let harness = harness.clone();
-        let context = context.clone();
-        let path = path.clone();
-        async move {
-            let _lease = lease;
-            let result = harness.model_catalog(force).await;
-            if !unchanged(harness.as_ref(), &context) {
-                return Err(HarnessError::Protocol(CONTEXT_CHANGED.into()));
-            }
-            if let Err(error) = &result {
-                let code = CatalogFailure::classify(error);
-                tracing::warn!(%code, %error, "Model discovery failed");
-                if !code.allows_stale() {
-                    // A revoked credential must not be resurrected from disk on
-                    // the next outage, even if its file contents did not change.
-                    if let Err(error) = std::fs::remove_file(&path)
-                        && error.kind() != std::io::ErrorKind::NotFound
-                    {
-                        tracing::warn!(%error, "Could not retire model catalog");
-                    }
-                }
-            }
-            if let Ok(catalog) = &result
-                && (catalog.source == "live"
-                    || (catalog.source == "cache" && read(&path, &context).is_none()))
-                && let Err(error) = save(&path, &context, &catalog.models)
-            {
-                tracing::warn!(%error, "Could not persist model catalog");
-            }
-            result
+    let saved = read(&path, &context);
+    let plan = model_discovery::plan(&path, harness.id(), ask, saved.as_ref().map(Saved::age));
+    let disk = saved.map(|saved| saved.catalog);
+    // `None`: the agent hasn't answered, or was left alone.
+    let result = match plan {
+        Plan::Saved => {
+            return Ok(ModelCatalog {
+                models: disk.unwrap_or_default(),
+                source: "cache",
+            });
         }
-    });
-    // A forced refresh waits for the agent (disk stands in when it fails):
-    // answering with the saved list would leave a client that asked for the
-    // new one a refresh behind.
-    let result = if disk.is_some() && !force {
-        tokio::time::timeout(Duration::from_millis(100), &mut refresh)
-            .await
-            .ok()
-    } else {
-        Some(refresh.await)
+        Plan::Failed(failure) => Some(Outcome::Failed(failure)),
+        Plan::Discover { wait } => {
+            let running =
+                model_discovery::discover(&path, harness.clone(), context.clone(), lease, {
+                    let (path, context) = (path.clone(), context.clone());
+                    move |outcome| store(&path, &context, outcome)
+                });
+            if wait {
+                Some(running.await)
+            } else {
+                // The list from last time answers; the agent goes on answering behind it.
+                tokio::time::timeout(Duration::from_millis(100), running)
+                    .await
+                    .ok()
+            }
+        }
     };
-    if !unchanged(harness.as_ref(), &context) {
+    if matches!(result, Some(Outcome::Changed)) || !unchanged(harness.as_ref(), &context) {
         return Err(HarnessError::Protocol(CONTEXT_CHANGED.into()));
     }
     let catalog = match result {
-        Some(Ok(Ok(catalog))) if !catalog.models.is_empty() => catalog,
-        Some(Ok(Err(error))) if !CatalogFailure::classify(&error).allows_stale() => {
+        Some(Outcome::Listed(catalog)) if !catalog.models.is_empty() => catalog,
+        Some(Outcome::Failed(failure)) if !failure.code.allows_stale() => {
             // Claude intentionally offers its manifest even while logged out.
             if harness.id() == halterio_proto::HarnessId::ClaudeCode
-                && CatalogFailure::classify(&error) == CatalogFailureCode::AuthRequired
+                && failure.code == CatalogFailureCode::AuthRequired
             {
                 ModelCatalog {
                     models: harness.fallback_models(),
                     source: "static",
                 }
             } else {
-                return Err(CatalogFailure::from(error).into());
+                return Err(failure.into());
             }
         }
         result => {
@@ -214,6 +210,33 @@ async fn list_inner(
     Ok(catalog)
 }
 
+/// Keep what the agent answered for the next time.
+fn store(path: &Path, context: &ModelContext, outcome: &Outcome) {
+    match outcome {
+        Outcome::Listed(catalog) => {
+            if (catalog.source == "live"
+                || (catalog.source == "cache" && read(path, context).is_none()))
+                && let Err(error) = save(path, context, &catalog.models)
+            {
+                tracing::warn!(%error, "Could not persist model catalog");
+            }
+        }
+        Outcome::Failed(failure) => {
+            tracing::warn!(code = %failure.code, error = %failure, "Model discovery failed");
+            if !failure.code.allows_stale() {
+                // A revoked credential must not be resurrected from disk on
+                // the next outage, even if its file contents did not change.
+                if let Err(error) = std::fs::remove_file(path)
+                    && error.kind() != std::io::ErrorKind::NotFound
+                {
+                    tracing::warn!(%error, "Could not retire model catalog");
+                }
+            }
+        }
+        Outcome::Changed => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,7 +256,21 @@ mod tests {
             options: vec![],
         }]
     }
+    fn saved(path: &Path, context: &ModelContext) -> Option<Vec<Model>> {
+        read(path, context).map(|saved| saved.catalog)
+    }
+    /// As if the agent had given it long ago.
+    fn age(root: &Path, probe: &Probe) {
+        let context = probe.model_context().unwrap().unwrap();
+        let path = location(root, probe, &context);
+        let mut saved = read(&path, &context).unwrap();
+        saved.fetched_at -= 2 * model_discovery::FRESH.as_secs();
+        std::fs::write(path, serde_json::to_vec(&saved).unwrap()).unwrap();
+    }
     struct Probe {
+        asked: std::sync::atomic::AtomicUsize,
+        /// Agents of one test answering now, and the most there were.
+        busy: Arc<[std::sync::atomic::AtomicUsize; 2]>,
         account: std::sync::atomic::AtomicUsize,
         fail: std::sync::atomic::AtomicBool,
         delay: std::sync::atomic::AtomicBool,
@@ -245,6 +282,8 @@ mod tests {
     impl Probe {
         fn new() -> Arc<Self> {
             Arc::new(Self {
+                asked: 0.into(),
+                busy: Arc::default(),
                 account: 1.into(),
                 fail: false.into(),
                 delay: false.into(),
@@ -286,9 +325,13 @@ mod tests {
         }
         async fn model_catalog(&self, force: bool) -> Result<ModelCatalog, HarnessError> {
             self.forced.store(force, SeqCst);
+            self.asked.fetch_add(1, SeqCst);
+            let busy = self.busy[0].fetch_add(1, SeqCst) + 1;
+            self.busy[1].fetch_max(busy, SeqCst);
             if self.delay.load(SeqCst) {
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
+            self.busy[0].fetch_sub(1, SeqCst);
             if self.fail.load(SeqCst) {
                 return Err(HarnessError::Protocol(self.failure.lock().unwrap().clone()));
             }
@@ -317,17 +360,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let probe = Probe::new();
         list(dir.path(), probe.clone(), false).await.unwrap();
+        age(dir.path(), &probe);
         probe.delay.store(true, SeqCst);
         let gate = Arc::new(tokio::sync::RwLock::new(()));
         let lease = Arc::new(gate.clone().read_owned().await);
-        list_with_lease(dir.path(), probe, false, Some(lease))
+        list_with_lease(dir.path(), probe, Ask::Prefetch, Some(lease))
             .await
             .unwrap();
         assert!(
             gate.try_write().is_err(),
             "background probe must block updates"
         );
-        let _writer = tokio::time::timeout(Duration::from_secs(2), gate.write())
+        let _writer = tokio::time::timeout(Duration::from_secs(10), gate.write())
             .await
             .unwrap();
     }
@@ -342,9 +386,9 @@ mod tests {
         let lease = Arc::new(gate.clone().read_owned().await);
         let task = tokio::spawn({
             let probe = probe.clone();
-            async move { list_with_lease(&root, probe, true, Some(lease)).await }
+            async move { list_with_lease(&root, probe, Ask::Refresh, Some(lease)).await }
         });
-        tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::time::timeout(Duration::from_secs(10), async {
             while !probe.forced.load(SeqCst) {
                 tokio::task::yield_now().await;
             }
@@ -357,7 +401,7 @@ mod tests {
             gate.try_write().is_err(),
             "cancelled RPC must not unlock a running probe"
         );
-        let _writer = tokio::time::timeout(Duration::from_secs(2), gate.write())
+        let _writer = tokio::time::timeout(Duration::from_secs(10), gate.write())
             .await
             .unwrap();
     }
@@ -398,7 +442,7 @@ mod tests {
         );
         let context = probe.model_context().unwrap().unwrap();
         assert_eq!(
-            read(&location(dir.path(), probe.as_ref(), &context), &context),
+            saved(&location(dir.path(), probe.as_ref(), &context), &context),
             Some(models())
         );
     }
@@ -414,6 +458,7 @@ mod tests {
         assert!(probe.forced.load(SeqCst));
         // A fresh harness instance represents an engine restart (no memory cache).
         let restarted = Probe::new();
+        age(dir.path(), &restarted);
         restarted.fail.store(true, SeqCst);
         assert_eq!(
             list(dir.path(), restarted.clone(), false).await.unwrap(),
@@ -435,10 +480,16 @@ mod tests {
         let mut old = models();
         old[0].id = "old-live".into();
         save(&path, &context, &old).unwrap();
+        age(dir.path(), &probe);
         probe.delay.store(true, SeqCst);
         assert_eq!(list(dir.path(), probe, false).await.unwrap(), old);
-        tokio::time::sleep(Duration::from_millis(250)).await;
-        assert_eq!(read(&path, &context), Some(models()));
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while saved(&path, &context) != Some(models()) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
     }
     #[tokio::test]
     async fn a_forced_refresh_answers_with_the_new_list_not_the_saved_one() {
@@ -460,11 +511,100 @@ mod tests {
         );
         // The agent can't be asked: the saved list, said to be a real one.
         probe.fail.store(true, SeqCst);
-        let kept = list_with_lease(dir.path(), probe, true, None)
+        let kept = list_with_lease(dir.path(), probe, Ask::Refresh, None)
             .await
             .unwrap();
         assert_eq!((kept.models, kept.source), (models(), "cache"));
     }
+    /// What the app does when it starts, comes to the front, opens the picker.
+    #[tokio::test]
+    async fn a_recent_list_is_not_asked_for_again_until_somebody_wants_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let probe = Probe::new();
+        for ask in [Ask::Prefetch, Ask::Prefetch, Ask::Opened, Ask::Prefetch] {
+            let listed = list_with_lease(dir.path(), probe.clone(), ask, None).await;
+            assert_eq!(listed.unwrap().models, models());
+        }
+        assert_eq!(probe.asked.load(SeqCst), 1);
+        list(dir.path(), probe.clone(), true).await.unwrap();
+        assert_eq!(probe.asked.load(SeqCst), 2);
+        // Another account, version or setting is another list.
+        probe.account.store(2, SeqCst);
+        list(dir.path(), probe.clone(), false).await.unwrap();
+        assert_eq!(probe.asked.load(SeqCst), 3);
+        // Old: opening the picker waits for the new one.
+        age(dir.path(), &probe);
+        probe.delay.store(true, SeqCst);
+        let opened = list_with_lease(dir.path(), probe.clone(), Ask::Opened, None).await;
+        assert_eq!(opened.unwrap().source, "live");
+        assert_eq!(probe.asked.load(SeqCst), 4);
+    }
+
+    #[tokio::test]
+    async fn requests_at_the_same_time_share_one_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let probe = Probe::new();
+        probe.delay.store(true, SeqCst);
+        let all = futures::future::join_all(
+            [false, true, false, true].map(|force| list(dir.path(), probe.clone(), force)),
+        );
+        for listed in all.await {
+            assert_eq!(listed.unwrap(), models());
+        }
+        assert_eq!(probe.asked.load(SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn two_agents_are_asked_at_a_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let busy: Arc<[std::sync::atomic::AtomicUsize; 2]> = Arc::default();
+        let probes = [1, 2, 3, 4, 5].map(|account| {
+            let mut probe = Probe::new();
+            Arc::get_mut(&mut probe).unwrap().busy = busy.clone();
+            probe.account.store(account, SeqCst);
+            probe.delay.store(true, SeqCst);
+            probe
+        });
+        let all = probes
+            .iter()
+            .map(|probe| list(dir.path(), probe.clone(), true));
+        for listed in futures::future::join_all(all).await {
+            assert_eq!(listed.unwrap(), models());
+        }
+        assert!(busy[1].load(SeqCst) <= 2);
+        assert!(probes.iter().all(|probe| probe.asked.load(SeqCst) == 1));
+    }
+
+    /// The only test that signs in as this agent: the count is the engine's.
+    #[tokio::test]
+    async fn a_signed_out_agent_is_left_alone_until_a_sign_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut probe = Probe::new();
+        Arc::get_mut(&mut probe).unwrap().harness = halterio_proto::HarnessId::Grok;
+        probe.fail.store(true, SeqCst);
+        *probe.failure.lock().unwrap() = "authentication required".into();
+        for _ in 0..5 {
+            let error = list(dir.path(), probe.clone(), false).await.unwrap_err();
+            assert_eq!(
+                CatalogFailure::classify(&error),
+                CatalogFailureCode::AuthRequired
+            );
+        }
+        assert_eq!(probe.asked.load(SeqCst), 1);
+
+        probe.fail.store(false, SeqCst);
+        model_discovery::credentials_changed(probe.harness);
+        assert_eq!(
+            list(dir.path(), probe.clone(), false).await.unwrap(),
+            models()
+        );
+        // The next sign-in may bring another plan's models, recent list or not.
+        model_discovery::credentials_changed(probe.harness);
+        list(dir.path(), probe.clone(), false).await.unwrap();
+        list(dir.path(), probe.clone(), false).await.unwrap();
+        assert_eq!(probe.asked.load(SeqCst), 3);
+    }
+
     #[tokio::test]
     async fn account_swap_during_probe_never_publishes_or_persists_old_account() {
         let dir = tempfile::tempdir().unwrap();
@@ -512,7 +652,7 @@ for line in sys.stdin:
             .with_executable(&binary)
             .for_account_home(&home)
             .unwrap();
-        let listed = list_with_lease(dir.path(), codex, false, None)
+        let listed = list_with_lease(dir.path(), codex, Ask::Prefetch, None)
             .await
             .unwrap();
         assert_eq!(
@@ -528,7 +668,7 @@ for line in sys.stdin:
         let context = context("first");
         assert!(read(&path, &context).is_none());
         save(&path, &context, &models()).unwrap();
-        assert_eq!(read(&path, &context), Some(models()));
+        assert_eq!(saved(&path, &context), Some(models()));
         let mut wrong = context.clone();
         wrong.binary_version = Some("2.0.0".into());
         assert!(read(&path, &wrong).is_none());
