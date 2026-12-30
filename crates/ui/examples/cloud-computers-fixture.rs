@@ -188,10 +188,14 @@ fn main() -> anyhow::Result<()> {
                                 vec![
                                     ("dev-cc-1".into(), "connected".into()),
                                     ("dev-cc-2".into(), "offline".into()),
+                                    ("dev-cc-3".into(), "connected".into()),
                                     ("dev-cc-4".into(), "offline".into()),
                                 ],
                                 cx,
                             );
+                            // The first has no Claude sign-in; the third does.
+                            page.fixture_claude_signed_in("dev-cc-1", false, cx);
+                            page.fixture_claude_signed_in("dev-cc-3", true, cx);
                             if open {
                                 page.fixture_open_sizes(cx);
                             }

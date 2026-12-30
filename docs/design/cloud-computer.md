@@ -194,7 +194,13 @@ send), not a trip through Settings → Cloud and Settings → Providers first.
   on this computer and kept by the vault, so every Cloud computer, now and later, runs Claude
   Code on it. When it lands, the draft the failed send handed back is sent again
   (`crates/ui/src/cloud_plan_connect.rs`). A sign-in that wants a pasted code says to finish in
-  Settings → Providers, whose dialog takes one.
+  Settings → Providers, whose dialog takes one. On Windows the engine has no pseudo-terminal
+  for `claude setup-token`, so the notice says to sign in on the Cloud computer instead and
+  its button opens Settings → Cloud (`cloud_plan_connect::RUNS_HERE`).
+- **Asked for only when it's missing.** A computer's row in Settings → Cloud says **Sign in to
+  Claude** when the computer answers that it has no Claude sign-in and the vault has none for
+  every machine; otherwise the same place is behind a quiet **Agent sign-ins**
+  (`settings/cloud/claude_sign_in.rs`).
 - **Why not copy the sign-in itself.** A Claude Code login (`.credentials.json`) holds a
   refresh token that rotates: two machines sharing it sign each other out, and Anthropic's
   terms name session tokens. The setup token is made for machines nobody sits at, lasts a

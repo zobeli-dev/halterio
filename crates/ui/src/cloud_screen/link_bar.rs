@@ -234,7 +234,14 @@ impl CloudScreen {
         self.link
             .input
             .update(cx, |input, cx| input.set_text(text.to_owned(), cx));
-        self.link.problem = problem.map(|problem| problem.to_owned().into());
-        cx.notify();
+        // After the edit above is heard, which clears it.
+        let problem = problem.map(|problem| SharedString::from(problem.to_owned()));
+        let this = cx.entity();
+        cx.defer(move |cx| {
+            this.update(cx, |this, cx| {
+                this.link.problem = problem;
+                cx.notify();
+            })
+        });
     }
 }

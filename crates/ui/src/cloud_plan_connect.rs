@@ -37,6 +37,25 @@ pub const WAITING: &str = "Approve in your browser. Your message sends once it\u
 pub const PASTE_IN_SETTINGS: &str = "Your browser couldn\u{2019}t finish the sign-in here. \
      Finish it in Settings \u{2192} Providers \u{2192} Claude Code \u{2192} Use my Claude plan, then send again.";
 
+/// Whether this computer's engine can run the plan sign-in: it needs a
+/// pseudo-terminal the engine has on macOS and Linux only
+/// (engine `agent_accounts/claude_plan_token.rs`).
+pub const RUNS_HERE: bool = cfg!(unix);
+
+/// The notice's message where it can't: Claude signs in on the Cloud computer.
+pub const SIGN_IN_THERE: &str = "Claude Code isn\u{2019}t signed in on your Cloud computer. \
+     Sign in there once in Settings \u{2192} Cloud, then send again.";
+
+/// What the notice says and offers at `step`. Without the plan sign-in
+/// (`runs_here` false) it leads to Settings → Cloud.
+pub fn offer(step: &PlanConnect, runs_here: bool) -> (SharedString, Option<&'static str>) {
+    if runs_here {
+        (step.message(), step.action_label())
+    } else {
+        (SIGN_IN_THERE.into(), Some("Open Settings"))
+    }
+}
+
 /// How long the browser may take before the sign-in is given up.
 pub const DEADLINE: Duration = Duration::from_secs(10 * 60);
 
@@ -141,5 +160,18 @@ mod tests {
         assert_eq!(failed.action_label(), Some("Try again"));
         assert!(!failed.is_busy());
         assert!(failed.message().contains("denied"));
+    }
+
+    /// Windows can't run the plan sign-in, so it never offers a button that
+    /// only fails.
+    #[test]
+    fn where_the_plan_sign_in_cant_run_the_notice_leads_to_the_computer() {
+        let (message, button) = offer(&PlanConnect::Idle, false);
+        assert!(message.contains("Sign in there once"));
+        assert_eq!(button, Some("Open Settings"));
+        assert_eq!(
+            offer(&PlanConnect::Idle, true),
+            (MESSAGE.into(), Some("Connect Claude plan"))
+        );
     }
 }
