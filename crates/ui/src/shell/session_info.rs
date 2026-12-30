@@ -515,6 +515,7 @@ impl Shell {
             None => self.release_session_git(),
         }
         rows.extend(self.session_info_pull_request_rows(&chat, theme, cx));
+        rows.extend(self.session_info_continued_rows(chat, theme, cx));
         rows
     }
 

@@ -894,6 +894,27 @@
   }
 }
 
+/* Where the work went on (ContinuedTray.tsx): it wraps rather than hide the computer's name. */
+.cmp-continued {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  width: calc(100% - 64px);
+  padding-left: 12px;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  line-height: 18px;
+}
+.cmp-continued > .icon,
+.cmp-continued > .btn {
+  flex: none;
+}
+.cmp-continued-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 /* The sandbox line (SandboxTray.tsx): one 26px row, the state in muted text; the accent only
    while a run goes, danger only for an error. Fixed height so a state change never moves it. */
 .cmp-sandbox {

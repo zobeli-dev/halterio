@@ -56,6 +56,11 @@ Halterio is a Rust (gpui) desktop app for running coding agents. Read
   its session): [docs/design/agent-terminals.md](docs/design/agent-terminals.md),
   `crates/engine/src/terminals/programs.rs`, `crates/engine/src/rpc/chat_programs.rs`,
   `crates/mcp/src/terminal_programs.rs`. Its "For the apps" section is the contract.
+- Continue on another computer (a session goes on as a new one elsewhere, on the same commit):
+  [docs/design/continue-on-another-computer.md](docs/design/continue-on-another-computer.md),
+  `crates/engine/src/chat_continuation/`, `crates/engine/src/rpc/chat_continuation.rs`,
+  `crates/ui/src/shell/continue_chat.rs`. Its refusals are sentences in
+  `crates/proto/src/chat_continuation.rs`. Agents can't start one.
 - Secret requests (`request_secret`): [docs/design/secret-requests.md](docs/design/secret-requests.md).
   A secret value never goes through a session doc, a journal or the account relay.
 

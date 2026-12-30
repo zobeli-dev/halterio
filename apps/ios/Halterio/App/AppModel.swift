@@ -249,6 +249,8 @@ final class AppModel {
         case "changes": openThread("fix-auth", showChanges: true)
         case "sideChats": push(.thread("settings-split", showSideChats: true))
         case "sideChat": openSideChat("settings-tests", parent: "settings-split")
+        case "continued": openThread("docs-search-air")
+        case "continuedOriginal": openThread("docs-search")
         case "pullRequest": push(.pullRequest(url: DemoData.pr54, hostID: "studio"))
         case "pullRequestReview": tab = .threads; push(.pullRequest(url: DemoData.pr214, hostID: "studio"))
         case "pullRequestBlocked": tab = .threads; push(.pullRequest(url: DemoData.pr219, hostID: "build-box"))

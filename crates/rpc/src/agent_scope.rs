@@ -277,11 +277,32 @@ mod tests {
         }
     }
 
+    /// Continuing a session copies the person's whole conversation to
+    /// another computer (DAN-130): theirs to decide, at every step of it.
+    #[test]
+    fn no_agent_continues_a_session_on_another_computer() {
+        for method in [
+            methods::CONTINUE_CHAT,
+            methods::PREPARE_CHAT_CONTINUATION,
+            methods::PREPARE_CONTINUATION_TARGET,
+            methods::START_CHAT_CONTINUATION,
+        ] {
+            assert!(!allowed(method, &json!({ "chatId": "c1" })), "{method}");
+        }
+    }
+
     #[test]
     fn mutate_and_goal_take_only_the_tools_verbs() {
         assert!(allowed(methods::MUTATE, &json!({ "op": "createChat" })));
         assert!(allowed(methods::MUTATE, &json!({ "op": "setHiveNeeds" })));
-        for op in ["setMesh", "deleteChat", "removeDevice", "setChatHost", "renameDevice"] {
+        for op in [
+            "setMesh",
+            "deleteChat",
+            "removeDevice",
+            "setChatHost",
+            "renameDevice",
+            "setChatContinuedTo",
+        ] {
             assert!(!allowed(methods::MUTATE, &json!({ "op": op })), "{op}");
         }
         assert!(!allowed(methods::MUTATE, &json!({})));

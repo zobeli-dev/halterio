@@ -298,6 +298,10 @@ The desktop's layout, in the browser:
   arrives with the tab closed, and Android Chrome, which allows notifications only from a
   service worker, shows none. Web push is a separate task: VAPID keys, an edge route and a
   deploy. Per-session notification levels (IM15) aren't read here yet.
+- **Continued sessions** ([design](continue-on-another-computer.md)). A session that went on
+  as a new one on another computer says so above its composer, with Dismiss, and the new one
+  has "Continued from {computer}" in its transcript. Each title opens the other session while
+  it is in this app. Continuing starts on the desktop.
 - **Offline states.** A session whose host is offline stays readable from what the app has
   loaded and says "{computer} is offline". With no computer online the list still loads and
   the app offers Cloud.

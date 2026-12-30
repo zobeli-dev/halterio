@@ -27,6 +27,7 @@ mod change_request_store;
 pub mod change_requests;
 pub mod chat2_host;
 mod chat_persistence;
+pub mod chat_continuation;
 pub mod chat_fork;
 mod cloud_accounts;
 pub mod cloud_client;
@@ -95,6 +96,7 @@ pub(crate) mod run_trust;
 pub mod secret_requests;
 /// Dialogs agents ask the person with (docs/design/agent-dialogs.md).
 pub mod agent_dialogs;
+mod git_command;
 pub mod goals;
 pub mod hive;
 /// A bug's rules edited by hand in its Overview (`WriteHiveFile`).
@@ -255,6 +257,10 @@ pub struct EngineCore {
     /// Tasks from Linear and GitHub through the Halterio bot
     /// (docs/design/halterio-bot.md §11).
     pub bot_tasks: bot_tasks::BotTasks,
+    /// Sessions of other computers that go on here (DAN-130).
+    pub continuation_target: chat_continuation::target::ContinuationTarget,
+    /// Sessions this engine is sending on to other computers.
+    continuation_attempts: Arc<chat_continuation::attempts::Attempts>,
     /// Customizations an agent wrote for this computer (Halterio).
     pub customizations: customizations::Customizations,
     pub previews: halterio_preview::PreviewService,
@@ -771,6 +777,18 @@ impl EngineCore {
             cloud_computer: bot_tasks::BotTasks::is_cloud_computer(data_dir),
         });
         bot_tasks.set_secret_requests(secret_requests.watch());
+        let continuation_target = chat_continuation::target::ContinuationTarget::new(
+            chat_continuation::target::TargetDeps {
+                workspace: workspace.clone(),
+                doc_host: doc_host.clone(),
+                sessions: sessions.clone(),
+                registry: registry.clone(),
+                repos: repos.clone(),
+                project_actions: project_actions.clone(),
+                terminals: terminals.clone(),
+            },
+        );
+        let continuation_attempts = chat_continuation::attempts::Attempts::open(data_dir);
         let customizations = customizations::Customizations::open(data_dir);
         // Send later (IM14): come back for scheduled messages, now that
         // everything a send needs is wired.
@@ -799,6 +817,8 @@ impl EngineCore {
             automations,
             secret_requests,
             bot_tasks,
+            continuation_target,
+            continuation_attempts,
             customizations,
             previews,
             change_requests,
@@ -1232,6 +1252,10 @@ impl EngineCore {
         .with_parent_wake(self.parent_wake.clone())
         .with_hive_outcomes(self.hive_outcomes.clone())
         .with_agent_dialogs(self.agent_dialogs.clone())
+        .with_continuations(
+            self.continuation_target.clone(),
+            self.continuation_attempts.clone(),
+        )
         .with_ui_settings(self.parent_wake.settings_path().to_path_buf());
         if let Some(links) = self.links() {
             rpc = rpc.with_links(links);

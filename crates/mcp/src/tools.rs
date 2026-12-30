@@ -1629,6 +1629,8 @@ impl Tools {
                 space_id: chat_space_id.clone(),
                 last_seen_at: None,
                 room_gen: None,
+                continued_from: None,
+                continued_to: None,
             };
             // O5: a side chat's first prompt carries the parent's routing
             // header too, which asks for report_result when it's done.

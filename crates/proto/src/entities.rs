@@ -324,6 +324,41 @@ pub struct Chat {
     /// deleted) is tolerated rather than cascaded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_chat_id: Option<String>,
+    /// The session this one continues, on another computer
+    /// ([`crate::chat_continuation`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continued_from: Option<ChatLink>,
+    /// Where this session's work last went on. Continuing again overwrites it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continued_to: Option<ChatLink>,
+}
+
+/// One end of a continuation (DAN-130). The name and the title are stored
+/// because the other session may be in another registry, unpaired or deleted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatLink {
+    pub chat_id: String,
+    pub device_id: String,
+    /// The computer's name as of the continuation.
+    #[serde(default)]
+    pub device_name: String,
+    /// The session's title as of the continuation.
+    #[serde(default)]
+    pub title: String,
+    pub at: DateTime<Utc>,
+    /// The person dismissed the line ([`Chat::continued_to`] only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dismissed_at: Option<DateTime<Utc>>,
+}
+
+impl Chat {
+    /// A copy of a session isn't the one that was continued, nor the one the
+    /// work went on in.
+    pub fn clear_continuation(&mut self) {
+        self.continued_from = None;
+        self.continued_to = None;
+    }
 }
 
 impl Chat {

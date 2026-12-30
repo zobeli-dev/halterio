@@ -49,6 +49,19 @@ Defaults that matter:
   once an agent works in it (its agent settings ask first, see Known limits). "Open with default app" on a transcript link asks
   before it runs a program or script, and a terminal’s OSC 8 link shows its target while
   the link key is held.
+- Continuing a session on another computer copies its conversation there, so only the
+  person’s own app on that computer starts it: no agent, paired device, phone or browser can.
+  The other computer runs the session with its own sign-ins, and the dialog says so for one
+  that isn’t on your Halterio account. Each half needs two scopes, not one: reading the
+  session to take along needs `workspace` and `observe`, and starting the new one needs
+  `workspace` and `drive` (`ALSO_NEEDS` in `crates/remote/src/policy.rs`). A session held to
+  a level stays held there, or is refused, and one with another agent or more access than
+  the dialog showed is refused too. The project’s address is cloned over git’s network
+  protocols only, so another computer can’t name a folder or a command. What came along
+  gives no permission: another device may read a file outside a session’s folder only when
+  the session’s transcript names it, and names from before the move don’t count, in forks of
+  it too
+  ([docs/design/continue-on-another-computer.md](docs/design/continue-on-another-computer.md)).
 - Inline pages run an agent’s scripts when a transcript row is first painted, on the
   device showing the chat. They can’t reach your files or the app, and the network is
   fenced off as the table says. A page stays in the host’s uploads folder after its chat

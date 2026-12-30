@@ -94,6 +94,7 @@ pub mod performance;
 pub mod pickers;
 pub mod popover;
 pub mod confirm_dialog;
+mod continued;
 pub mod project_removal;
 pub mod project_actions;
 pub mod prompt_library;

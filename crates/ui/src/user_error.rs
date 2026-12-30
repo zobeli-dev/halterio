@@ -168,6 +168,7 @@ pub fn sidebar_action(params: &serde_json::Value) -> &'static str {
         Some("linkChatPullRequest") => "link the pull request",
         Some("unlinkChatPullRequest") => "unlink the pull request",
         Some("changeSidebarPin") => "change the pin",
+        Some("setChatContinuedTo") => "dismiss the line",
         Some("setChatAutoFixCi") => "change “Fix failing checks”",
         _ => "update the sidebar",
     }
@@ -351,6 +352,10 @@ fn strip_prefixes(mut text: &str) -> &str {
 /// "Mac mini is offline (Direct Link)" → `Some(Some("Mac mini"))`; "peer
 /// abc: device is offline" → `Some(None)` (an id, not a name).
 fn offline_name(text: &str) -> Option<Option<String>> {
+    // Already a sentence ("Couldn’t … because Studio is offline."): kept.
+    if starts_like_failure(text) && is_readable(text) {
+        return None;
+    }
     let (name, _) = text.split_once(" is offline")?;
     let name = name.trim();
     let named = !name.is_empty()
@@ -442,6 +447,75 @@ mod tests {
         ] {
             assert_eq!(classify(text), Cause::Readable(text.into()));
         }
+    }
+
+    /// Every refusal to continue a session elsewhere (DAN-130) is shown as
+    /// it is, also when it comes back as an error.
+    #[test]
+    fn the_continuation_refusals_are_kept() {
+        use halterio_proto::chat_continuation::{
+            AGENT_CANT_PUSH, ContinuationRefusal as R, PushBy,
+        };
+        use halterio_proto::{HarnessId, SandboxLevel};
+        let (codex, studio) = (HarnessId::Codex, "Studio");
+        for refusal in [
+            R::same_computer(),
+            R::source_offline(studio),
+            R::source_too_old("iMac"),
+            R::not_its_own_session(),
+            R::waiting_for_answer(),
+            R::working(),
+            R::queued_message(),
+            R::watching("CI"),
+            R::active_goal(),
+            R::about_to_retry(),
+            R::fixing_checks(42),
+            R::side_chat_working(),
+            R::automation_messages("Nightly"),
+            R::nothing_yet(),
+            R::folder_gone(),
+            R::not_git(),
+            R::no_commits(),
+            R::git_in_progress("rebase"),
+            R::uncommitted(3, PushBy::Agent),
+            R::uncommitted_while_shared("Fix login"),
+            R::folder_not_committed(),
+            R::no_origin(),
+            R::origin_unreachable(studio),
+            R::not_pushed(Some("main"), 2, PushBy::Agent),
+            R::not_pushed(None, 2, PushBy::Agent),
+            R::checkout_unreadable("fatal: bad object HEAD"),
+            R::target_offline(studio),
+            R::target_too_old(studio),
+            R::not_allowed_there(studio),
+            R::agent_not_installed(HarnessId::Opencode, studio),
+            R::agent_turned_off(codex, studio),
+            R::agent_signed_out(codex, studio),
+            R::agent_unknown(codex, studio),
+            R::level_not_held(codex, SandboxLevel::ReadOnly, studio, false),
+            R::level_not_held(codex, SandboxLevel::ReadOnly, studio, true),
+            R::not_on_github("Cloud computer"),
+            R::clone_failed(studio, "fatal: repository not found"),
+            R::fetch_failed(studio, "fatal: repository not found"),
+            R::commit_not_found(studio, "a1b2c3d4"),
+            R::worktree_failed("a1b2c3d4", studio, "fatal: disk full"),
+            R::start_failed(studio, "disk full"),
+            R::unfinished(studio),
+            R::already_continuing(),
+            R::checkout_changed(),
+            R::run_changed(),
+            R::still_getting_project(studio),
+            R::newer_there(studio),
+        ] {
+            assert_eq!(
+                classify(&refusal.message),
+                Cause::Readable(refusal.message.clone())
+            );
+        }
+        assert_eq!(
+            classify(AGENT_CANT_PUSH),
+            Cause::Readable(AGENT_CANT_PUSH.into())
+        );
     }
 
     #[test]

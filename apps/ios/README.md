@@ -153,7 +153,7 @@ enroll Face ID (Features → Face ID → Enrolled, or
 
 The app uses your paired computers. Like the desktop's fixtures, `-screen` switches to
 the scripted demo and opens a screen (`-demo YES` for the demo without one):
-`-screen threads|snoozed|snoozeSheet|wslComputers|wslNewThread|wslThreads|thread|changes|sideChats|sideChat|pullRequest|pullRequestReview|pullRequestBlocked|newThread|review|computers|computer|settings|appearance|pair|voice|dictating|dictated`,
+`-screen threads|snoozed|snoozeSheet|wslComputers|wslNewThread|wslThreads|thread|changes|sideChats|sideChat|continued|continuedOriginal|pullRequest|pullRequestReview|pullRequestBlocked|newThread|review|computers|computer|settings|appearance|pair|voice|dictating|dictated`,
 the composer `modelPicker|modelPickerAgent|composerAttachments|slashCommands|attachmentMessage`
 (the model picker on the favorites tab and on an agent's, files picked, the "/" list, a sent message with files),
 New session's project screen `projectPicker|projectPickerCloud|projectPickerWsl|addProject|addProjectBlocked|projectFolders|projectClone|projectGithub`

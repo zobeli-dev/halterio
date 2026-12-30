@@ -147,6 +147,10 @@ export function createLiveBackend(options: LiveBackendOptions = {}): Backend {
       }
     },
     setSnooze: (chatId, until) => mutate(until === null ? ACTION.wakeSession : ACTION.snoozeSession, until === null ? { op: "setChatSnooze", chatId } : { op: "setChatSnooze", chatId, until }),
+    dismissContinuation: (chatId, link) => {
+      const at = (ms: number) => new Date(ms).toISOString();
+      return mutate(ACTION.dismissContinuation, { op: "setChatContinuedTo", chatId, to: { ...link, at: at(link.at), dismissedAt: at(core.clock.now()) } });
+    },
     markSeen(chatId) {
       const view = core.workspace.get().byId.get(chatId);
       if (!view || (!view.unseen && view.chat.lastSeenAt !== undefined)) return;

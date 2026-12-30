@@ -721,6 +721,13 @@ impl SessionsEngine {
             .is_some_and(|h| h.turn.background_live())
     }
 
+    /// Whether the person is in a voice call with the chat's agent.
+    pub(crate) fn voice_live(&self, chat_id: &str) -> bool {
+        lock(&self.inner.runs)
+            .get(chat_id)
+            .is_some_and(|run| run.voice_active.live())
+    }
+
     /// How many chats have a turn in flight (the Cloud runner heartbeat's
     /// `activeRuns`).
     pub fn active_count(&self) -> usize {
@@ -883,6 +890,13 @@ impl SessionsEngine {
             true,
         )
         .await
+    }
+
+    /// A voice call in `chat_id`'s running agent, until this is dropped.
+    #[cfg(test)]
+    pub(crate) fn test_voice_call(&self, chat_id: &str) -> Option<VoiceCall> {
+        let runs = lock(&self.inner.runs);
+        Some(runs.get(chat_id)?.voice_active.call())
     }
 
     pub(crate) fn take_voice_bridge(
@@ -3370,10 +3384,13 @@ impl Inner {
             return;
         };
         let before = pending.before.clone();
+        let origin = pending.origin.clone();
         let checkout = std::path::PathBuf::from(cwd);
-        let mut brief = tokio::task::spawn_blocking(move || handoff_brief::facts(&before, &checkout))
-            .await
-            .unwrap_or_default();
+        let mut brief = tokio::task::spawn_blocking(move || {
+            handoff_brief::facts(&before, &checkout, origin.as_ref())
+        })
+        .await
+        .unwrap_or_default();
         let from = pending.from_harness.as_deref().and_then(HarnessId::from_slug);
         if let (Some(from), Some(titles)) = (from, self.titles.get())
             && halterio_harness::supports_titles(from)
@@ -3458,9 +3475,11 @@ impl Inner {
         current: Option<&str>,
         provider: ProviderSession<'_>,
     ) -> Option<String> {
-        let side_chat = self
+        let chat = self
             .workspace()
-            .and_then(|ws| ws.chat(chat_id).ok().flatten())
+            .and_then(|ws| ws.chat(chat_id).ok().flatten());
+        let side_chat = chat
+            .as_ref()
             .is_some_and(|chat| chat.parent_chat_id.is_some());
         let switched = doc.provider_switched();
         // A fork or edit whose harness couldn't fork its own session (Q12).
@@ -3563,6 +3582,13 @@ impl Inner {
         } else {
             "Continue this conversation using the following prior conversation as context."
         };
+        // What ran on another computer (DAN-130) says so, and where. One
+        // coming back has worked here before.
+        let intro = watermark
+            .is_none()
+            .then(|| crate::chat_continuation::carried::intro(&entries, end, chat.as_ref(), intro))
+            .flatten()
+            .unwrap_or_else(|| intro.to_owned());
         let omitted_note = if omitted > 0 {
             format!("({omitted} earlier messages omitted for length.)\n")
         } else {

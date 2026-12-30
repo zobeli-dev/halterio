@@ -283,6 +283,20 @@ impl Book {
         })
     }
 
+    /// Whether `chat_id`'s stopped turn is sent again without the person: at
+    /// its reset time, or once the account says when that is.
+    pub fn pending(&self, chat_id: &str) -> bool {
+        lock(&self.entries).get(chat_id).is_some_and(|entry| {
+            entry.taken
+                || entry.resuming()
+                || match entry.state {
+                    LimitWaitState::Waiting => true,
+                    LimitWaitState::NoResetTime => !entry.looked_up,
+                    _ => false,
+                }
+        })
+    }
+
     /// Whether this device still keeps an entry for `chat_id`, shown or not.
     fn keeps(&self, chat_id: &str) -> bool {
         lock(&self.entries).contains_key(chat_id)

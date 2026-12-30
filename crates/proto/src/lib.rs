@@ -14,6 +14,8 @@ pub mod chat_mentions;
 pub mod chat_programs;
 pub mod change_request_assessment;
 pub mod change_request_merge;
+// Continue on another computer (DAN-130).
+pub mod chat_continuation;
 pub mod chat_fork;
 pub mod cloud;
 pub mod cloud_chats;

@@ -278,6 +278,8 @@ fn chat(id: &str, device_id: &str) -> Chat {
         space_id: None,
         last_seen_at: None,
         room_gen: None,
+        continued_from: None,
+        continued_to: None,
     }
 }
 
@@ -574,6 +576,93 @@ fn future_harness_chat_rows_stay_visible_without_their_config() {
     );
     // The well-formed sibling keeps its config untouched.
     assert!(chats.iter().any(|c| c.id == "chat-1" && c.config.is_some()));
+}
+
+fn chat_link(chat_id: &str) -> halterio_proto::ChatLink {
+    halterio_proto::ChatLink {
+        chat_id: chat_id.into(),
+        device_id: "dev-b".into(),
+        device_name: "Studio".into(),
+        title: "First chat".into(),
+        at: ts(4_000),
+        dismissed_at: None,
+    }
+}
+
+#[test]
+fn continuation_links_round_trip_and_clear() {
+    let mut doc = RegistryDoc::new("dev-a");
+    let mut row = chat("chat-1", "dev-a");
+    row.continued_from = Some(chat_link("before"));
+    row.continued_to = Some(chat_link("after").dismissed(ts(5_000)));
+    doc.upsert_chat(&row).unwrap();
+    assert_eq!(doc.chat("chat-1").unwrap().unwrap(), row);
+    assert!(
+        doc.set_chat_continued_to("chat-1", &chat_link("again"))
+            .unwrap()
+    );
+    row.continued_to = Some(chat_link("again"));
+    assert_eq!(doc.chat("chat-1").unwrap().unwrap(), row);
+    assert!(
+        !doc.set_chat_continued_to("nope", &chat_link("again"))
+            .unwrap()
+    );
+    row.clear_continuation();
+    doc.upsert_chat(&row).unwrap();
+    assert_eq!(doc.chat("chat-1").unwrap().unwrap(), row);
+}
+
+/// DAN-130 §3.3: a build from before the links writes the fields it knows,
+/// single ones and whole rows, and the links stay on every replica.
+#[test]
+fn an_older_builds_writes_leave_the_continuation_links() {
+    let mut newer = RegistryDoc::new("dev-a");
+    let mut older = RegistryDoc::new("dev-b");
+    let (mut server, mut seq) = (HashMap::new(), 0);
+    let mut row = chat("chat-1", "dev-a");
+    row.continued_from = Some(chat_link("before"));
+    row.continued_to = Some(chat_link("after"));
+    newer.upsert_chat(&row).unwrap();
+    server_round(&mut server, &mut seq, &mut [&mut newer, &mut older]);
+
+    older.rename_chat("chat-1", "Renamed").unwrap();
+    // Its whole-row upsert: every field but the two it doesn't have.
+    let mut whole: std::collections::BTreeMap<String, Value> = newer
+        .overlay_row(KIND_CHATS, "chat-1")
+        .unwrap()
+        .fields
+        .into_iter()
+        .filter(|(field, _)| !matches!(field.as_str(), "continuedFrom" | "continuedTo"))
+        .collect();
+    assert!(whole.len() > 5, "{whole:?}");
+    whole.insert("title".into(), json!("Upserted"));
+    older.write(KIND_CHATS, "chat-1", OpKind::Upsert, whole);
+    server_round(&mut server, &mut seq, &mut [&mut newer, &mut older]);
+
+    row.title = Some("Upserted".into());
+    for doc in [&newer, &older] {
+        assert_eq!(doc.chat("chat-1").unwrap().unwrap(), row);
+    }
+}
+
+/// A link this build can't read costs the link, not the session.
+#[test]
+fn an_unreadable_continuation_link_keeps_the_row() {
+    let mut doc = RegistryDoc::new("dev-a");
+    doc.upsert_chat(&chat("chat-1", "dev-a")).unwrap();
+    doc.write(
+        KIND_CHATS,
+        "chat-1",
+        OpKind::Update,
+        fields([
+            ("continuedTo", json!({ "chatId": 7 })),
+            ("continuedFrom", json!("?")),
+        ]),
+    );
+    assert_eq!(
+        doc.chat("chat-1").unwrap().unwrap(),
+        chat("chat-1", "dev-a")
+    );
 }
 
 #[test]

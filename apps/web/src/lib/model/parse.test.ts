@@ -64,6 +64,18 @@ describe("parse", () => {
     expect(parseChat({ deviceId: "d" })).toBeUndefined();
   });
 
+  test("a continuation's links: RFC 3339 on both routes, and an unreadable one costs only the link", () => {
+    const link = { chatId: "c2", deviceId: "box", deviceName: "Studio", title: "Fix login", at: AT };
+    expect(parseChat({ id: "c1", deviceId: "mac", continuedFrom: link, continuedTo: { ...link, dismissedAt: AT } })).toMatchObject({
+      continuedFrom: { chatId: "c2", deviceId: "box", deviceName: "Studio", title: "Fix login", at: MS, dismissedAt: undefined },
+      continuedTo: { chatId: "c2", at: MS, dismissedAt: MS },
+    });
+    expect(parseChat({ id: "c1", deviceId: "mac", continuedFrom: { chatId: "c2", deviceId: "box", at: AT } })?.continuedFrom).toMatchObject({ deviceName: "", title: "" });
+    for (const bad of [null, "c2", { chatId: "c2", deviceId: "box" }, { deviceId: "box", at: AT }]) {
+      expect(parseChat({ id: "c1", deviceId: "mac", continuedTo: bad })).toMatchObject({ id: "c1", continuedTo: undefined });
+    }
+  });
+
   test("an undecodable config degrades to no config and keeps the row", () => {
     expect(parseChatConfig({ harness: "claude-code", model: "m", reasoning: null, sandbox: "read-only", account: "acct" })).toEqual({
       harness: "claude-code",

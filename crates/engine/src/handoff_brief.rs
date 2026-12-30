@@ -14,11 +14,14 @@
 use std::path::Path;
 use std::time::Duration;
 
+use halterio_doc::fork::ContinuedOrigin;
 use halterio_doc::{
     HANDOFF_DIFF_CHARS, HANDOFF_FILES, HANDOFF_GOAL_CHARS, HANDOFF_SUMMARY_CHARS, HandoffBrief,
     MessagePart, MessageRole, SessionMessageEntry, clip_brief_text, open_questions,
 };
 use halterio_proto::{HarnessId, ToolCall};
+
+use crate::chat_continuation::carried;
 
 /// Longest the new harness's first turn waits for the outgoing harness's
 /// summary.
@@ -35,20 +38,30 @@ pub const HANDOFF_INSTRUCTIONS: &str = "You hand a coding session over to anothe
 
 /// The brief's facts from the conversation before the handoff and the
 /// checkout at `cwd`. No summary: see [`summary_prompt`]. Blocking (runs
-/// `git`).
-pub fn facts(entries: &[SessionMessageEntry], cwd: &Path) -> HandoffBrief {
+/// `git`). `origin`: the other computer `entries` ran on last, when the
+/// handoff is from there; its files are named by where they are here.
+pub fn facts(
+    entries: &[SessionMessageEntry],
+    cwd: &Path,
+    origin: Option<&ContinuedOrigin>,
+) -> HandoffBrief {
     let goal = entries
         .iter()
         .find(|e| e.role == MessageRole::User)
         .map(|e| clip_brief_text(&entry_text(e), HANDOFF_GOAL_CHARS))
         .unwrap_or_default();
     let mut files: Vec<String> = Vec::new();
-    for part in entries
+    let origins = carried::origins(entries, origin);
+    for (part, origin) in entries
         .iter()
-        .filter(|e| e.role == MessageRole::Assistant)
-        .flat_map(|e| &e.parts)
+        .zip(origins)
+        .filter(|(e, _)| e.role == MessageRole::Assistant)
+        .flat_map(|(e, origin)| e.parts.iter().map(move |part| (part, origin)))
     {
         for path in written_paths(part) {
+            let path = origin
+                .and_then(|origin| carried::moved(&path, origin, cwd))
+                .unwrap_or(path);
             let path = relative(&path, cwd);
             if !path.is_empty() && !files.contains(&path) {
                 files.push(path);
@@ -230,6 +243,8 @@ pub(crate) struct PendingHandoff {
     pub from_harness: Option<String>,
     pub to_harness: Option<String>,
     pub before: Vec<SessionMessageEntry>,
+    /// The other computer `before` comes from, when the seam says so.
+    pub origin: Option<ContinuedOrigin>,
 }
 
 pub(crate) fn pending(
@@ -267,6 +282,7 @@ pub(crate) fn pending(
                         from_harness: Some(slug),
                         to_harness: Some(harness.as_str().to_owned()),
                         before: entries[..ix].to_vec(),
+                        origin: seam.origin.clone(),
                     });
                 }
                 MessagePart::Fork { .. } => return None,
@@ -300,6 +316,7 @@ pub(crate) fn pending(
                         from_harness: from_harness.clone(),
                         to_harness: to_harness.clone(),
                         before: entries[..ix].to_vec(),
+                        origin: None,
                     });
                 }
                 _ => {}
@@ -454,7 +471,7 @@ mod tests {
         run(&["commit", "-qm", "init"]);
         std::fs::write(dir.path().join("notes.txt"), "one\ntwo\n").unwrap();
 
-        let brief = facts(&conversation(dir.path()), dir.path());
+        let brief = facts(&conversation(dir.path()), dir.path(), None);
         assert_eq!(brief.goal, "Add a notes file");
         // Relative inside the checkout; the failed edit isn't a write.
         assert_eq!(brief.files, ["notes.txt", "src/lib.rs"]);
@@ -468,7 +485,7 @@ mod tests {
 
         // Outside a repository: no diff, the rest stands.
         let plain = tempfile::tempdir().unwrap();
-        let brief = facts(&conversation(plain.path()), plain.path());
+        let brief = facts(&conversation(plain.path()), plain.path(), None);
         assert!(brief.diff_stat.is_none() && brief.last_diff.is_none());
         assert_eq!(brief.goal, "Add a notes file");
     }

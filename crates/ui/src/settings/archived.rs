@@ -586,6 +586,8 @@ mod tests {
             space_id: None,
             last_seen_at: None,
             room_gen: None,
+            continued_from: None,
+            continued_to: None,
         }
     }
 

@@ -12,9 +12,9 @@ describe("DemoBackend", () => {
     const b = createDemoBackend({ speed: 0 });
     const ws = b.workspace.get();
     const top = ws.sessions.filter((s) => s.topLevel);
-    // 15 sessions, nine bugs (the Hive, five of them for the states of an outcome) and
+    // 16 sessions, nine bugs (the Hive, five of them for the states of an outcome) and
     // Checkout's second conversation (H13).
-    expect(top.length).toBe(25);
+    expect(top.length).toBe(26);
     expect(ws.projects.map((p) => p.name)).toEqual(["kestrel", "tidepool-app", "Docs site"]);
     expect(ws.devices.filter((d) => d.canHost).map((d) => d.presence).sort()).toEqual(["offline", "online", "online"]);
     const label = (id: string) => ws.byId.get(id)?.statusLabel;

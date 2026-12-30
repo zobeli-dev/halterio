@@ -244,6 +244,7 @@ async fn confirm_first_waits_and_a_decline_fails_the_task() {
     );
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(pc.ran().is_empty(), "nothing runs before the answer");
+    assert!(pc.core.bot_tasks.at_work_in(&chat));
 
     // Answered the way a phone answers a card: a queued RespondInput.
     pc.core
@@ -260,6 +261,7 @@ async fn confirm_first_waits_and_a_decline_fails_the_task() {
         )
         .unwrap();
     let failed = pc.edge.wait_event(&id(8), "failed").await;
+    assert!(!pc.core.bot_tasks.at_work_in(&chat), "it is over");
     assert_eq!(failed["text"], "Declined");
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(pc.ran().is_empty(), "a declined task never runs");

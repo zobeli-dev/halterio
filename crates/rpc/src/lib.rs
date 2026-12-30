@@ -303,7 +303,7 @@ pub mod methods {
     /// setHiveBug|removeHiveBug|setHivePullRequestNews|setHivePaused|setHivePurpose|snoozeHiveNeed|saveHiveTemplate|removeHiveTemplate|adoptIntoCrew|releaseFromCrew|
     /// setSettleOnMerge|setChatSettleOnMerge|setSettleIdleDays|setAutoFixCi|
     /// setChatAutoFixCi|setLimitResume|
-    /// setChatLimitResume|linkChatPullRequest|unlinkChatPullRequest|setMesh, …}`.
+    /// setChatLimitResume|linkChatPullRequest|unlinkChatPullRequest|setChatContinuedTo|setMesh, …}`.
     /// A call an agent makes through the MCP server carries
     /// `agentOrigin: {deviceId?, chatId?}`; the engine refuses one that would
     /// start work on another device when the Mesh switches say so.
@@ -454,6 +454,22 @@ pub mod methods {
     /// `{spaceId, sourceDeviceId?, targetDeviceId, parent, files}` →
     /// `ProjectCopyResult`: the whole copy, run by this device's engine.
     pub const COPY_PROJECT: &str = "CopyProject";
+    // Continue on another computer (DAN-130,
+    // `halterio_proto::chat_continuation`). Each answers its result or
+    // `{refusal}`.
+    /// `{chatId, toDeviceId?, toComputerId?, startOver?}` → `{chat, linked}`:
+    /// the whole continuation, run by this device's engine.
+    pub const CONTINUE_CHAT: &str = "ContinueChat";
+    /// `{chatId, expectedCommit?, history}` → `{plan, entries?, omitted}`,
+    /// on the session's computer.
+    pub const PREPARE_CHAT_CONTINUATION: &str = "PrepareChatContinuation";
+    /// `{originUrl, githubRepo?, subfolder?, commit}` → `{spaceId,
+    /// repoPath}`: the project with that commit, cloned when it isn't there,
+    /// on the target computer.
+    pub const PREPARE_CONTINUATION_TARGET: &str = "PrepareContinuationTarget";
+    /// `StartChatContinuationRequest` → `{chat?}`: the new session, on the
+    /// target computer. The same id again answers with the same session.
+    pub const START_CHAT_CONTINUATION: &str = "StartChatContinuation";
     // Terminals (ControlRpc, relay-forwardable; SubscribeTerminal streams).
     pub const OPEN_TERMINAL: &str = "OpenTerminal";
     pub const SUBSCRIBE_TERMINAL: &str = "SubscribeTerminal";

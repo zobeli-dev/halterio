@@ -42,6 +42,7 @@ import type {
   ChangeRequestDetail,
   ChatCheckout,
   ChatConfig,
+  ChatLink,
   CheckoutChangeRequestStatus,
   CheckoutDiff,
   CheckoutDiffStat,
@@ -766,6 +767,12 @@ export interface Backend extends SurfaceApis {
   setSettled(chatId: string, settled: boolean): Promise<void>;
   /** Snooze until an epoch-ms time; null wakes now. RPC: `Mutate setChatSnooze {chatId, until?}`. */
   setSnooze(chatId: string, until: number | null): Promise<void>;
+  /**
+   * Put away "This work went on in …" on a session, for good: `link` is written with the
+   * time, also when it was only worked out (`wentOn`), so that can't bring the line back.
+   * RPC: `Mutate setChatContinuedTo {chatId, to}`.
+   */
+  dismissContinuation(chatId: string, link: ChatLink): Promise<void>;
   /** Clears "Done" on every device. Call when a session is opened. A direct registry op (`chats.lastSeenAt`): never wakes anything. */
   markSeen(chatId: string): void;
   /** Save the agent, model, effort and options. RPC: `Mutate setChatConfig {chatId, config}`. */

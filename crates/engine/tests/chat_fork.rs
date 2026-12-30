@@ -85,6 +85,71 @@ impl Harness for Forker {
     }
 }
 
+/// `main` was continued from another computer and went on on a third
+/// (DAN-130).
+fn link(s: &Setup) -> (halterio_proto::ChatLink, halterio_proto::ChatLink) {
+    let link = |chat_id: &str| halterio_proto::ChatLink {
+        chat_id: chat_id.into(),
+        device_id: "elsewhere".into(),
+        device_name: "Studio".into(),
+        title: "Main".into(),
+        at: chrono::DateTime::from_timestamp(1, 0).unwrap(),
+        dismissed_at: None,
+    };
+    let mut chat = s.core.workspace.chat("main").unwrap().unwrap();
+    chat.continued_from = Some(link("before"));
+    chat.continued_to = Some(link("after"));
+    s.core.workspace.import_chat_row(&chat).unwrap();
+    (link("before"), link("after"))
+}
+
+/// The links say which session was continued: a copy isn't it, and an edited
+/// session, which keeps its id, still is.
+#[tokio::test]
+async fn copies_drop_the_continuation_links_and_an_edited_session_keeps_them() {
+    let s = setup(true);
+    let (from, to) = link(&s);
+    let fork: Chat = s
+        .client
+        .call_as(
+            methods::FORK_CHAT_AT,
+            serde_json::json!({ "chatId": "fork", "sourceChatId": "main", "messageId": "u2" }),
+        )
+        .await
+        .unwrap();
+    let side: Chat = s
+        .client
+        .call_as(
+            methods::FORK_SIDE_CHAT,
+            serde_json::json!({ "chatId": "side", "sourceChatId": "main" }),
+        )
+        .await
+        .unwrap();
+    let edited: EditChatMessageResponse = s
+        .client
+        .call_as(
+            methods::EDIT_CHAT_MESSAGE,
+            serde_json::json!({ "chatId": "main", "messageId": "u2", "keptChatId": "kept" }),
+        )
+        .await
+        .unwrap();
+    for copy in [&fork, &side, &edited.kept] {
+        let stored = s.core.workspace.chat(&copy.id).unwrap().unwrap();
+        assert_eq!(
+            (stored.continued_from, stored.continued_to),
+            (None, None),
+            "{}",
+            copy.id
+        );
+    }
+    let main = s.core.workspace.chat("main").unwrap().unwrap();
+    assert_eq!(
+        (main.continued_from, main.continued_to),
+        (Some(from), Some(to))
+    );
+    s.core.shutdown().await;
+}
+
 fn message(id: &str, role: MessageRole, text: &str) -> SessionMessageEntry {
     SessionMessageEntry {
         duration_ms: None,

@@ -261,6 +261,7 @@ fn fixture_session() -> Vec<SessionMessageEntry> {
                     message_id: Some("m3".into()),
                     resume: ForkResume::Summary,
                     harness: Some("codex".into()),
+                    origin: None,
                 }),
             }],
         ),

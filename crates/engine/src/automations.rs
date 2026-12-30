@@ -1318,6 +1318,27 @@ impl Automations {
         repo
     }
 
+    /// The automations that would send `chat_id` a message, watchers too: the
+    /// enabled ones, and one that fired and whose message still waits its
+    /// turn.
+    pub fn messaging(&self, chat_id: &str) -> Result<Vec<Automation>, EngineError> {
+        let mut to: Vec<Automation> = self.inner.store.read(|d| {
+            d.automations
+                .iter()
+                .filter(|a| {
+                    a.action.kind == ActionKind::MessageChat
+                        && a.action.chat.as_deref() == Some(chat_id)
+                })
+                .cloned()
+                .collect()
+        });
+        if to.iter().any(|a| !a.enabled) {
+            let queued = self.inner.store.runs_with_status(&[RunStatus::Queued])?;
+            to.retain(|a| a.enabled || queued.iter().any(|run| run.automation_id == a.id));
+        }
+        Ok(to)
+    }
+
     /// Enabled, not paused, and not waiting for the person's choice.
     fn active(&self) -> Vec<Automation> {
         let enabled: Vec<Automation> = self.inner.store.read(|d| {

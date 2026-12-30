@@ -3,10 +3,14 @@
 
 import { useId, useState, type ReactNode } from "react";
 import type { ErrorPart, ForkPart, HandoffPart, HarnessId, HtmlPagePart, ImagePart, InputPart, ResultPart, SwitchPart, VisualPart } from "../../lib/model/types";
+import { useWorkspace } from "../../app/hooks";
+import { continuedSeam } from "../../lib/model/continuation";
 import { agentName } from "../../lib/model/view";
+import { shallowEqual } from "../../lib/store";
 import { AgentMark, Dialog, Icon, Spinner, type IconName } from "../primitives";
 import { safeHref } from "./markdown/parse";
 import { errorLabel } from "./rows";
+import { SessionLink } from "./SessionLink";
 import { CopyButton, useAttachment } from "./shared";
 
 /** A question the agent asked. The controls are in the composer; this marks the spot. */
@@ -221,8 +225,9 @@ function Seam({ caption, children, note }: { caption: string; children?: ReactNo
 
 /** Where this session was forked from another (crates/ui/src/fork_marker.rs). */
 export function ForkMarker({ part }: { part: ForkPart }) {
-  const source = part.sourceTitle || "another session";
   const seam = part.seam;
+  if (seam?.kind === "continued") return <ContinuedMarker part={part} />;
+  const source = part.sourceTitle || "another session";
   const caption = seam?.kind === "edited" ? "Edited" : seam?.kind === "kept" ? "Kept before an edit" : "Forked from";
   const title = seam?.kind === "edited" ? `The earlier version continues in “${source}”` : source;
   const agent = seam?.harness && seam.harness !== "mock" ? agentName(seam.harness) : "This agent";
@@ -231,6 +236,21 @@ export function ForkMarker({ part }: { part: ForkPart }) {
     <Seam caption={caption} note={note}>
       <Icon name="fork" size={13} />
       <span className="truncate">{title}</span>
+    </Seam>
+  );
+}
+
+/** Where a session from another computer goes on (DAN-130): its original is a link while it is in this app. */
+function ContinuedMarker({ part }: { part: ForkPart }) {
+  const copy = useWorkspace((ws) => continuedSeam(ws, part), shallowEqual);
+  return (
+    <Seam caption={`Continued from ${copy.computer}`} note={copy.note}>
+      <Icon name="fork" size={13} />
+      <span className="truncate">
+        <SessionLink chatId={part.sourceChatId} known={copy.known}>
+          {copy.title}
+        </SessionLink>
+      </span>
     </Seam>
   );
 }

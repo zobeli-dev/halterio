@@ -392,6 +392,13 @@ pub const RULES: &[(&str, Rule)] = &[
     (methods::CLONE_PROJECT_COPY, Remote(Workspace)),
     (methods::WRITE_PROJECT_COPY_FILE, Remote(Workspace)),
     (methods::COPY_PROJECT, LocalOnly),
+    // Continue on another computer (DAN-130): reading the session and making
+    // the new one need a second scope each ([`ALSO_NEEDS`]). The person's own
+    // app runs the whole of it.
+    (methods::CONTINUE_CHAT, LocalOnly),
+    (methods::PREPARE_CHAT_CONTINUATION, Remote(Workspace)),
+    (methods::PREPARE_CONTINUATION_TARGET, Remote(Workspace)),
+    (methods::START_CHAT_CONTINUATION, Remote(Workspace)),
     (methods::OPEN_TERMINAL, Remote(Terminal)),
     (methods::SUBSCRIBE_TERMINAL, Remote(Terminal)),
     (methods::WRITE_TERMINAL, Remote(Terminal)),
@@ -691,6 +698,15 @@ pub const RULES: &[(&str, Rule)] = &[
     (methods::WATCH_NEARBY_HOSTS, LocalOnly),
 ];
 
+/// Methods that need a second scope besides the one in [`RULES`]: they do
+/// two things the scopes keep apart.
+pub const ALSO_NEEDS: &[(&str, Scope)] = &[
+    // The conversation goes along with the checkout's state.
+    (methods::PREPARE_CHAT_CONTINUATION, Observe),
+    // Makes a session in a project, as `createChat` with a folder does.
+    (methods::START_CHAT_CONTINUATION, Drive),
+];
+
 /// What each `Mutate` op needs on top of `drive` (design §5.3), keyed by its
 /// `op` tag (`engine::rpc::MutateParams`). An op missing here is denied.
 pub const MUTATE_OPS: &[(&str, Rule)] = &[
@@ -724,6 +740,8 @@ pub const MUTATE_OPS: &[(&str, Rule)] = &[
     ("setChatLimitResume", Remote(Drive)),
     ("linkChatPullRequest", Remote(Drive)),
     ("unlinkChatPullRequest", Remote(Drive)),
+    // "This work went on in …" (DAN-130), written and dismissed.
+    ("setChatContinuedTo", Remote(Drive)),
     // The composer's model and reasoning picks, and the branch label.
     ("setChatConfig", Remote(Drive)),
     ("setChatBranch", Remote(Drive)),
@@ -877,6 +895,15 @@ pub fn check_relayed(
             });
         }
         Remote(_) => {}
+    }
+    if let Some((_, scope)) = ALSO_NEEDS
+        .iter()
+        .find(|(also, scope)| *also == method && !scopes.contains(*scope))
+    {
+        return Err(Denied::MissingScope {
+            method: method.to_string(),
+            scope: *scope,
+        });
     }
     // A parameter that turns a remote method into an account-wide one.
     if let Some(param) = LOCAL_ONLY_PARAMS
@@ -1089,6 +1116,31 @@ mod tests {
         assert!(stale.is_empty(), "not RPC methods: {stale:?}");
     }
 
+    /// Continuing a session moves its conversation and starts another one:
+    /// neither half alone lets a device do it (DAN-130).
+    #[test]
+    fn a_continuation_needs_both_of_its_scopes() {
+        for (method, first, second) in [
+            (methods::PREPARE_CHAT_CONTINUATION, Workspace, Observe),
+            (methods::START_CHAT_CONTINUATION, Workspace, Drive),
+        ] {
+            let ask = |scopes| check(scopes, "host", method, &json!({}));
+            for (held, missing) in [(first, second), (second, first)] {
+                assert_eq!(
+                    ask(Scopes::NONE.with(held)),
+                    Err(Denied::MissingScope {
+                        method: method.into(),
+                        scope: missing
+                    })
+                );
+            }
+            assert_eq!(ask(Scopes::NONE.with(first).with(second)), Ok(()));
+        }
+        for (method, _) in ALSO_NEEDS {
+            assert!(matches!(rule(method), Remote(_)), "{method}");
+        }
+    }
+
     /// The design's "local only" list (§5.2, §5.3 and the engine's own
     /// relay refusals) must never become reachable by adding a scope.
     #[test]
@@ -1126,6 +1178,8 @@ mod tests {
             methods::SET_REMOTE_ACCESS,
             methods::SET_ALLOW_OLDER_APPS,
             methods::SET_WSL_DISTRO_ENABLED,
+            // A whole conversation goes to another computer.
+            methods::CONTINUE_CHAT,
             // H15: a paired device can't inject an outside call.
             methods::DELIVER_AUTOMATION_WEBHOOK,
             // A paired device can't inject a bot task either.
@@ -1219,6 +1273,7 @@ mod tests {
             "removeHiveTemplate",
             "adoptIntoCrew",
             "releaseFromCrew",
+            "setChatContinuedTo",
             "setChatSettleOnMerge",
             "setChatLimitResume",
             "linkChatPullRequest",

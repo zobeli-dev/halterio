@@ -29,6 +29,7 @@ use halterio_proto::chat_fork::{
 };
 use halterio_proto::{Chat, HarnessId, RunRequest};
 
+use crate::chat_continuation::carried;
 use crate::{DocHost, EngineError, HarnessRegistry, Repos, SessionsEngine, WorkspaceHost};
 
 /// Longest a harness may take to fork its session.
@@ -169,7 +170,7 @@ pub fn cut(entries: &[SessionMessageEntry], at: CutAt<'_>) -> Result<Cut, String
 
 /// Copy `entries` into `target` (skipping ids it already holds), their
 /// questions resolved: they belong to the source's runtime.
-fn copy_entries(
+pub(crate) fn copy_entries(
     target: &halterio_doc::SessionDoc,
     entries: &[SessionMessageEntry],
 ) -> Result<(), EngineError> {
@@ -178,25 +179,29 @@ fn copy_entries(
         .iter()
         .filter(|entry| !existing.iter().any(|e| e.id == entry.id))
     {
-        let mut entry = entry.clone();
-        // A segment copied while parked on a question (IM40) has no writer
-        // in the copy: it ends where it stands.
-        if entry.status == Some(MessageStatus::Streaming) {
-            entry.status = Some(MessageStatus::Complete);
-        }
-        for part in &mut entry.parts {
-            if let MessagePart::Input { resolved, .. } = part {
-                *resolved = true;
-            }
-        }
-        target.push_message(&entry)?;
+        target.push_message(&settled(entry.clone()))?;
     }
     Ok(())
 }
 
-fn seam_message(
+/// `entry` as a copy holds it: a segment copied while parked on a question
+/// (IM40) has no writer there, so it ends where it stands, its questions
+/// resolved.
+pub(crate) fn settled(mut entry: SessionMessageEntry) -> SessionMessageEntry {
+    if entry.status == Some(MessageStatus::Streaming) {
+        entry.status = Some(MessageStatus::Complete);
+    }
+    for part in &mut entry.parts {
+        if let MessagePart::Input { resolved, .. } = part {
+            *resolved = true;
+        }
+    }
+    entry
+}
+
+pub(crate) fn seam_message(
     id: String,
-    source: &Chat,
+    source_chat_id: &str,
     source_title: String,
     seam: ForkSeam,
     device_id: &str,
@@ -207,7 +212,7 @@ fn seam_message(
         role: MessageRole::System,
         parts: vec![MessagePart::Fork {
             id,
-            source_chat_id: source.id.clone(),
+            source_chat_id: source_chat_id.to_owned(),
             source_title,
             seam: Some(seam),
         }],
@@ -218,7 +223,7 @@ fn seam_message(
     }
 }
 
-fn title_of(chat: &Chat) -> String {
+pub(crate) fn title_of(chat: &Chat) -> String {
     chat.title
         .clone()
         .or_else(|| chat.last_message_preview.clone())
@@ -399,6 +404,7 @@ impl ChatForks<'_> {
         chat.harness_session_cwd = None;
         chat.harness_session_harness = None;
         chat.room_gen = Some(2);
+        chat.clear_continuation();
         if req.worktree {
             let worktree = self.worktree_for(&source).await?;
             chat.cwd = Some(worktree.path.clone());
@@ -421,18 +427,19 @@ impl ChatForks<'_> {
             (None, false) => ForkResume::Empty,
         };
         let target = self.doc_host.open(&chat.id)?;
-        copy_entries(target.doc(), &entries[..cut.keep])?;
+        copy_entries(target.doc(), &carried::kept(&entries, cut.keep))?;
         let marker = format!("fork:{}", chat.id);
         if !target.doc().read_entries()?.iter().any(|e| e.id == marker) {
             target.doc().push_message(&seam_message(
                 marker,
-                &source,
+                &source.id,
                 title_of(&source),
                 ForkSeam {
                     kind: ForkKind::At,
                     message_id: Some(req.message_id.clone()),
                     resume,
                     harness: Some(harness.as_str().to_owned()),
+                    origin: None,
                 },
                 self.doc_host.device_id(),
             ))?;
@@ -487,6 +494,8 @@ impl ChatForks<'_> {
         kept.created_at = chrono::Utc::now();
         kept.last_seen_at = kept.last_message_at;
         kept.room_gen = Some(2);
+        // The edited chat keeps its id, and its links with it.
+        kept.clear_continuation();
         kept.harness_session_id = stored.as_ref().map(|s| s.session_id.clone());
         kept.harness_session_cwd = stored.as_ref().and_then(|s| s.cwd.clone());
         kept.harness_session_harness = stored
@@ -497,13 +506,14 @@ impl ChatForks<'_> {
         copy_entries(kept_doc.doc(), &entries)?;
         kept_doc.doc().push_message(&seam_message(
             format!("fork:{}", kept.id),
-            &chat,
+            &chat.id,
             title_of(&chat),
             ForkSeam {
                 kind: ForkKind::Kept,
                 message_id: Some(req.message_id.clone()),
                 resume: ForkResume::Native,
                 harness: Some(harness.as_str().to_owned()),
+                origin: None,
             },
             self.doc_host.device_id(),
         ))?;
@@ -550,15 +560,19 @@ impl ChatForks<'_> {
             (None, false) => ForkResume::Empty,
         };
         doc.doc().truncate_from(&req.message_id)?;
+        if let Some(seam) = carried::cut_seam(&entries, cut.keep) {
+            doc.doc().push_message(&seam)?;
+        }
         doc.doc().push_message(&seam_message(
             format!("edit:{}", kept.id),
-            &kept,
+            &kept.id,
             kept.title.clone().unwrap_or_default(),
             ForkSeam {
                 kind: ForkKind::Edited,
                 message_id: Some(req.message_id.clone()),
                 resume,
                 harness: Some(harness.as_str().to_owned()),
+                origin: None,
             },
             self.doc_host.device_id(),
         ))?;
@@ -723,6 +737,7 @@ mod tests {
                         message_id: Some("u1".into()),
                         resume,
                         harness: Some("codex".into()),
+                        origin: None,
                     }),
                 ),
             );

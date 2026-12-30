@@ -222,7 +222,7 @@ The app uses your paired computers. Debug builds also open the scripted demo fro
 the counterpart of the iOS `-screen` argument:
 `halterio://demo?screen=<name>&effect=<effect>&speed=0&prTab=Activity`, with
 `screen` one of
-`threads|thread|changes|pullRequest|pullRequestReview|pullRequestBlocked|newThread|review|computers|computer|settings|appearance|pair|parentThread|sideChats|sideChat`,
+`threads|thread|changes|pullRequest|pullRequestReview|pullRequestBlocked|newThread|review|computers|computer|settings|appearance|pair|parentThread|sideChats|sideChat|continued|continuedOriginal`,
 voice mode `voice|dictating|dictated` (Settings → Voice with a computer chosen, a recording,
 words added to a draft; scripted, no microphone),
 or for Cloud through a computer that relays it (MC1)

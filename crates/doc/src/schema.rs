@@ -3029,6 +3029,7 @@ mod tests {
                 message_id: Some("u2".into()),
                 resume: crate::ForkResume::Summary,
                 harness: Some("cursor".into()),
+                origin: None,
             }),
         };
         let mut entry = user_entry("fork:edit", "");
@@ -3042,6 +3043,36 @@ mod tests {
         assert!(!doc.history_owed());
         doc.mark_history_owed().unwrap();
         assert!(doc.history_owed());
+    }
+
+    #[test]
+    fn a_continued_seam_round_trips_through_the_doc() {
+        let doc = SessionDoc::init("new").unwrap();
+        let seam = MessagePart::Fork {
+            id: "fork:new".into(),
+            source_chat_id: "original".into(),
+            source_title: "Fix login".into(),
+            seam: Some(crate::ForkSeam {
+                kind: crate::ForkKind::Continued,
+                message_id: None,
+                resume: crate::ForkResume::Summary,
+                harness: Some("codex".into()),
+                origin: Some(crate::ContinuedOrigin {
+                    device_id: "dev-a".into(),
+                    device_name: "Mac mini".into(),
+                    root: r"C:\work\app".into(),
+                    cwd: r"C:\work\app\web".into(),
+                    branch: Some("feat/x".into()),
+                    commit: "a".repeat(40),
+                    omitted: 12,
+                }),
+            }),
+        };
+        let mut entry = user_entry("fork:new", "");
+        entry.role = MessageRole::System;
+        entry.parts = vec![seam.clone()];
+        doc.push_message(&entry).unwrap();
+        assert_eq!(doc.read_entries().unwrap()[0].parts, vec![seam]);
     }
 
     #[test]

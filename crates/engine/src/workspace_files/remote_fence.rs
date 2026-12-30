@@ -11,7 +11,9 @@
 //!   `repos`), or one of the [`HOME_DENIED`] config folders.
 //! - **An absolute path outside the folder** is read only when this chat's
 //!   transcript names it (an agent's link or a file its tools read or wrote),
-//!   and never inside a denied place ([`RemoteFence::denied`]).
+//!   and never inside a denied place ([`RemoteFence::denied`]). What came
+//!   along from a session on another computer names nothing here
+//!   ([`own_entries`]).
 //! - Inside the folder, the readers already refuse symlinks, so a relative
 //!   path can't leave it.
 //!
@@ -24,6 +26,7 @@ use std::sync::Arc;
 use halterio_doc::{MessagePart, MessageRole, SessionMessageEntry};
 
 use super::WorkspaceFilesError;
+use crate::chat_continuation::carried::own_entries;
 
 /// What under the home folder no remote caller reads or writes: credentials
 /// and the configuration that runs code as the user.
@@ -183,7 +186,7 @@ impl RemoteFence {
                 "That file can only be opened on its own computer".into(),
             ));
         }
-        let named = transcript.is_some_and(|entries| {
+        let named = transcript.map(own_entries).is_some_and(|entries| {
             transcript_names(entries, wire)
                 || canonical
                     .to_str()
@@ -646,6 +649,61 @@ mod files_tests {
                 );
             }
         }
+    }
+
+    /// DAN-130: a conversation from another computer names that computer's
+    /// files. Only what the agent linked here, after the seam, counts.
+    #[test]
+    fn what_came_from_another_computer_names_nothing_here() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(dir.path()).unwrap();
+        let fence = RemoteFence::new(&home.join(".halterio"), Some(home.clone()));
+        let file = home.join("notes.md");
+        std::fs::write(&file, "notes").unwrap();
+        let path = file.to_string_lossy().into_owned();
+        let said = |id: &str, role, part| SessionMessageEntry {
+            id: id.into(),
+            role,
+            parts: vec![part],
+            created_at: 0,
+            device_id: "host".into(),
+            status: None,
+            continuation_of: None,
+            duration_ms: None,
+        };
+        let link = |id: &str| {
+            let text = MessagePart::Text {
+                id: "t".into(),
+                text: format!("See {path}."),
+            };
+            said(id, MessageRole::Assistant, text)
+        };
+        let seam: MessagePart = serde_json::from_value(serde_json::json!({
+            "kind": "fork",
+            "id": "seam",
+            "sourceChatId": "there",
+            "sourceTitle": "There",
+            "seam": {
+                "kind": "continued",
+                "resume": "summary",
+                "origin": {
+                    "deviceId": "mini",
+                    "deviceName": "Mac mini",
+                    "root": "/w",
+                    "cwd": "/w",
+                    "commit": "0",
+                },
+            },
+        }))
+        .unwrap();
+        let mut entries = vec![link("a1"), said("seam", MessageRole::System, seam)];
+        let check = |entries: &[SessionMessageEntry]| {
+            fence.check_outside_read(&file, &path, Some(entries)).is_ok()
+        };
+        assert!(check(&entries[..1]), "an ordinary link does");
+        assert!(!check(&entries));
+        entries.push(link("a2"));
+        assert!(check(&entries));
     }
 
     #[tokio::test]

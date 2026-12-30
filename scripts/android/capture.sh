@@ -4,7 +4,7 @@
 #   scripts/android/capture.sh [out-dir] [screen ...]
 # Screens: threads thread changes pullRequest pullRequestReview pullRequestBlocked
 #          newThread computers computer settings appearance pair
-#          parentThread sideChats sideChat (Phase 7 O4)
+#          parentThread sideChats sideChat (Phase 7 O4) continued continuedOriginal (DAN-130)
 #          cloudNewThread cloudMissing cloudThread cloudAsleep cloudWaking (MC1)
 #          accountComputers accountSettings accountCloudComputer accountComputer
 #          accountThread (signed in to the demo's Halterio account, MC2)

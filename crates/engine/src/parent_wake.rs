@@ -605,6 +605,14 @@ impl ParentWake {
         }
     }
 
+    /// Whether `chat_id` is about to hear from a side chat.
+    pub fn owes(&self, chat_id: &str) -> bool {
+        lock(&self.inner.tracker)
+            .pending
+            .iter()
+            .any(|report| report.parent == chat_id)
+    }
+
     /// `create_chat { report }`: whether this child reports back.
     pub fn set_report(&self, child: &str, report: bool) {
         let changed = lock(&self.inner.tracker).set_report(child, report);

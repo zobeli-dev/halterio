@@ -18,6 +18,7 @@ import type {
   ChangeRequestSummary,
   Chat,
   ChatConfig,
+  ChatLink,
   Device,
   HarnessId,
   ProgramStatus,
@@ -141,6 +142,16 @@ function parseSourceContext(raw: unknown): SourceContext | undefined {
   };
 }
 
+/** Nested, so its times are RFC 3339 on both routes. A link that doesn't parse costs the link, not the row. */
+function parseChatLink(raw: unknown): ChatLink | undefined {
+  if (!isObj(raw)) return undefined;
+  const chatId = text(raw.chatId);
+  const deviceId = text(raw.deviceId);
+  const at = toMs(raw.at);
+  if (chatId === undefined || deviceId === undefined || at === undefined) return undefined;
+  return { chatId, deviceId, deviceName: str(raw.deviceName) ?? "", title: str(raw.title) ?? "", at, dismissedAt: toMs(raw.dismissedAt) };
+}
+
 export function parseChat(raw: unknown): Chat | undefined {
   if (!isObj(raw)) return undefined;
   const id = text(raw.id);
@@ -161,6 +172,8 @@ export function parseChat(raw: unknown): Chat | undefined {
     createdAt: toMs(raw.createdAt) ?? 0,
     spaceId: text(raw.spaceId),
     parentChatId: text(raw.parentChatId),
+    continuedFrom: parseChatLink(raw.continuedFrom),
+    continuedTo: parseChatLink(raw.continuedTo),
     lastSeenAt: toMs(raw.lastSeenAt),
     roomGen: num(raw.roomGen),
   };

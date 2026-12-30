@@ -784,6 +784,8 @@ async fn legacy_workspace_doc_migrates_instantly_on_first_boot() {
                 harness_session_harness: None,
                 space_id: Some("space-legacy".into()),
                 last_seen_at: Some(now),
+                continued_from: None,
+                continued_to: None,
             })
             .unwrap();
         legacy

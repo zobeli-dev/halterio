@@ -274,6 +274,7 @@ is already in Halterio; this phase builds on it.
 | Q13a | Design doc for multi-repo tasks ✅ ([design/multi-repo.md](design/multi-repo.md), PR #342): a task folder of worktrees on one branch as every agent's cwd; the chat row gains `taskRoot` + checkouts, mirrored to the legacy fields. Owner review pending before Q13 | S | — |
 | Q13 | Multi-repo tasks: one session across worktrees in several repos, per-repo diffs and PRs | L | Q13a, Q9 |
 | Q14 | Multiple windows | L | — |
+| — | Continue on another computer (DAN-130, [design](design/continue-on-another-computer.md)): an idle session whose commit is on origin goes on as a new one on an account, paired or Cloud computer, and the two link to each other. Desktop starts it; the web app and the phones show the links. Left: starting it from those, a run on two real computers and a real Cloud computer, uncommitted changes | L | Q10, Q12 |
 
 Q3–Q6 are independent and can land in any order. Q1 comes before any large feature
 in this phase, so Q10–Q14 are measured against the budget. Out of scope (built-in

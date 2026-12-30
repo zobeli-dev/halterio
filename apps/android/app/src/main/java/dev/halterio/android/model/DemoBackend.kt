@@ -8,6 +8,7 @@ import dev.halterio.android.link.ffi.CloudDisconnect
 import dev.halterio.android.link.ffi.CloudMachineUse
 import dev.halterio.android.link.ffi.CloudProviderSignIn
 import dev.halterio.android.link.ffi.CloudProviderSignInStep
+import dev.halterio.android.link.ffi.ContinuationLink
 import dev.halterio.android.link.ffi.HiveFileContent
 import dev.halterio.android.link.ffi.HiveFileKind
 import dev.halterio.android.link.ffi.HiveHome
@@ -1004,6 +1005,13 @@ object DemoData {
             ThreadSummary(
                 "docs-search", "studio", docs, "Search results page layout", "main", 0, 0,
                 ModelChoice(Harness.Pi, "Default", "medium"), AccessMode.AcceptEdits, ChatIndicator.Idle, null, ago(3 * 86400),
+                continuedTo = ContinuationLink("docs-search-air", "Air", "Search results page layout (continued)", ago(2 * 86400).toEpochMilli(), false),
+            ),
+            // The same work, continued on Air (DAN-130).
+            ThreadSummary(
+                "docs-search-air", "air", docs, "Search results page layout (continued)", "halterio/still-lark", 0, 0,
+                ModelChoice(Harness.Pi, "Default", "medium"), AccessMode.AcceptEdits, ChatIndicator.Idle, null, ago(2 * 86400),
+                continuedFrom = ContinuationLink("docs-search", "Studio", "Search results page layout", ago(2 * 86400).toEpochMilli(), false),
             ),
             // Side chats the iOS app session started (Phase 7 O4): one asks, one runs, one is done.
             ThreadSummary(
@@ -1125,6 +1133,12 @@ object DemoData {
             "docs-search" to listOf(
                 user("u1", "Why does the search results page jump when results load?"),
                 assistant("a1", "The skeleton rows are 48pt and real rows are 56pt. Matching the heights removes the jump."),
+            ),
+            "docs-search-air" to listOf(
+                user("u1", "Why does the search results page jump when results load?"),
+                assistant("a1", "The skeleton rows are 48pt and real rows are 56pt. Matching the heights removes the jump."),
+                user("u2", "Check it on the small laptop screen too."),
+                assistant("a2", "At 1280 points wide the rows are the same height, so nothing jumps there either."),
             ),
         )
         hive(workspace, now, webApp, halterio, docs, opus, codex)

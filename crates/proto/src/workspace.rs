@@ -114,6 +114,11 @@ pub mod capabilities {
     /// Those tunnels also reach any loopback port, not only the servers
     /// listed.
     pub const HOST_PORTS_V1: &str = "host-ports-v1";
+    /// The engine lets its sessions go on elsewhere and takes those of other
+    /// computers: `PrepareChatContinuation`, `PrepareContinuationTarget`,
+    /// `StartChatContinuation`, `ContinueChat` and the `setChatContinuedTo`
+    /// op (DAN-130, docs/design/continue-on-another-computer.md).
+    pub const CONTINUE_CHAT_V1: &str = "continue-chat-v1";
 
     pub const CURRENT: &[&str] = &[
         COMPOSER_REFERENCES_V1,
@@ -139,6 +144,7 @@ pub mod capabilities {
         CHAT_PROGRAMS_V1,
         HOST_PREVIEWS_V1,
         HOST_PORTS_V1,
+        CONTINUE_CHAT_V1,
     ];
 
     pub fn current() -> Vec<String> {
@@ -271,7 +277,8 @@ mod tests {
                     "signed-rows-v2",
                     "chat-programs-v1",
                     "host-previews-v1",
-                    "host-ports-v1"
+                    "host-ports-v1",
+                    "continue-chat-v1"
                 ],
                 "version": "0.7.1",
             })
