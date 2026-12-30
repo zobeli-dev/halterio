@@ -54,7 +54,9 @@ pub(crate) fn copy(source_title: &str, seam: Option<&ForkSeam>) -> MarkerCopy {
             format!("The earlier version continues in “{source_title}”"),
         ),
         ForkKind::Kept => ("Kept before an edit", source_title.to_owned()),
-        ForkKind::At | ForkKind::Unknown => ("Forked from", source_title.to_owned()),
+        ForkKind::At | ForkKind::Continued | ForkKind::Unknown => {
+            ("Forked from", source_title.to_owned())
+        }
     };
     let note = (seam.resume == ForkResume::Summary).then(|| {
         let name = harness_name(seam.harness.as_deref());
@@ -232,6 +234,7 @@ mod tests {
             message_id: Some("u2".into()),
             resume,
             harness: Some("cursor".into()),
+            origin: None,
         }
     }
 

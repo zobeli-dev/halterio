@@ -1796,6 +1796,8 @@ impl WorkspaceHost {
                 space_id: space.as_ref().map(|s| s.id.clone()),
                 last_seen_at: None,
                 parent_chat_id: parent_chat_id.filter(|p| !p.trim().is_empty()),
+                continued_from: None,
+                continued_to: None,
             })
         })?;
         Ok(())
@@ -2187,6 +2189,15 @@ impl WorkspaceHost {
         context: &halterio_proto::ConversationSourceContext,
     ) -> Result<bool, EngineError> {
         Ok(self.mutate(|doc| doc.set_chat_source_context(chat_id, context))?)
+    }
+
+    /// Where the chat's work went on (DAN-130).
+    pub fn set_chat_continued_to(
+        &self,
+        chat_id: &str,
+        link: &halterio_proto::ChatLink,
+    ) -> Result<bool, EngineError> {
+        Ok(self.mutate(|doc| doc.set_chat_continued_to(chat_id, link))?)
     }
 
     /// Retarget a chat onto another folder (mid-session switch to an existing

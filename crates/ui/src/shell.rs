@@ -16208,6 +16208,8 @@ mod tests {
             last_seen_at: None,
             room_gen: None,
             parent_chat_id: None,
+            continued_from: None,
+            continued_to: None,
         }
     }
 
@@ -19441,6 +19443,8 @@ mod exit_regressions {
                         space_id: Some("other".into()),
                         last_seen_at: None,
                         room_gen: None,
+                        continued_from: None,
+                        continued_to: None,
                     }]);
                     state.select_space(Some("mine".into()), cx);
                 });

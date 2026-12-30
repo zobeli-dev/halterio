@@ -399,6 +399,7 @@ impl ChatForks<'_> {
         chat.harness_session_cwd = None;
         chat.harness_session_harness = None;
         chat.room_gen = Some(2);
+        chat.clear_continuation();
         if req.worktree {
             let worktree = self.worktree_for(&source).await?;
             chat.cwd = Some(worktree.path.clone());
@@ -433,6 +434,7 @@ impl ChatForks<'_> {
                     message_id: Some(req.message_id.clone()),
                     resume,
                     harness: Some(harness.as_str().to_owned()),
+                    origin: None,
                 },
                 self.doc_host.device_id(),
             ))?;
@@ -487,6 +489,8 @@ impl ChatForks<'_> {
         kept.created_at = chrono::Utc::now();
         kept.last_seen_at = kept.last_message_at;
         kept.room_gen = Some(2);
+        // The edited chat keeps its id, and its links with it.
+        kept.clear_continuation();
         kept.harness_session_id = stored.as_ref().map(|s| s.session_id.clone());
         kept.harness_session_cwd = stored.as_ref().and_then(|s| s.cwd.clone());
         kept.harness_session_harness = stored
@@ -504,6 +508,7 @@ impl ChatForks<'_> {
                 message_id: Some(req.message_id.clone()),
                 resume: ForkResume::Native,
                 harness: Some(harness.as_str().to_owned()),
+                origin: None,
             },
             self.doc_host.device_id(),
         ))?;
@@ -559,6 +564,7 @@ impl ChatForks<'_> {
                 message_id: Some(req.message_id.clone()),
                 resume,
                 harness: Some(harness.as_str().to_owned()),
+                origin: None,
             },
             self.doc_host.device_id(),
         ))?;
@@ -723,6 +729,7 @@ mod tests {
                         message_id: Some("u1".into()),
                         resume,
                         harness: Some("codex".into()),
+                        origin: None,
                     }),
                 ),
             );

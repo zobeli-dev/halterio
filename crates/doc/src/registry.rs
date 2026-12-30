@@ -1503,6 +1503,8 @@ impl RegistryDoc {
                 chat.room_gen.map(|g| json!(g)).unwrap_or(Value::Null),
             ),
             ("parentChatId", opt_str(chat.parent_chat_id.as_deref())),
+            ("continuedFrom", opt_link(chat.continued_from.as_ref())?),
+            ("continuedTo", opt_link(chat.continued_to.as_ref())?),
         ]);
         self.write(KIND_CHATS, &chat.id.clone(), OpKind::Upsert, set);
         Ok(())
@@ -1648,6 +1650,24 @@ impl RegistryDoc {
                 ("branch", json!(context.branch)),
                 ("checkoutId", json!(context.checkout_id)),
             ]),
+        );
+        Ok(true)
+    }
+
+    /// Where the chat's work went on (DAN-130), from any device.
+    pub fn set_chat_continued_to(
+        &mut self,
+        chat_id: &str,
+        link: &halterio_proto::ChatLink,
+    ) -> Result<bool, DocError> {
+        if !self.row_exists(KIND_CHATS, chat_id) {
+            return Ok(false);
+        }
+        self.write(
+            KIND_CHATS,
+            chat_id,
+            OpKind::Update,
+            fields([("continuedTo", opt_link(Some(link))?)]),
         );
         Ok(true)
     }
@@ -2021,6 +2041,13 @@ fn opt_str(value: Option<&str>) -> Value {
         Some(v) => json!(v),
         None => Value::Null,
     }
+}
+
+fn opt_link(value: Option<&halterio_proto::ChatLink>) -> Result<Value, DocError> {
+    Ok(match value {
+        Some(link) => serde_json::to_value(link)?,
+        None => Value::Null,
+    })
 }
 
 fn opt_ms(value: Option<DateTime<Utc>>) -> Value {
