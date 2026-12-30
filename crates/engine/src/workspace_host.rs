@@ -75,6 +75,11 @@ const RELAY_PROBE_INTERVAL_MS: u64 = 30_000;
 const RELAY_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 /// Debounce window for local snapshot saves after a change.
 const SNAPSHOT_DEBOUNCE_MS: u64 = 1_000;
+/// How long session keepalives alone may stay unsaved
+/// ([`RegistryDoc::changes`]). A save writes the whole registry, over a
+/// megabyte with a few hundred sessions, and every working session has a
+/// keepalive each 10 to 15 seconds.
+const KEEPALIVE_SAVE_MS: u64 = 5 * 60 * 1_000;
 
 /// Initial-join retry backoff (base, cap). A first registry-room join that
 /// fails must not strand the device offline until an app restart — retry until
@@ -243,6 +248,11 @@ struct WorkspaceHostInner {
     /// Bumped on every registry change (local mutation or applied server
     /// frame) — drives republish + the snapshot debounce in `workspace_task`.
     changed_tx: watch::Sender<u64>,
+    /// The registry's [`RegistryDoc::generation`] and
+    /// [`RegistryDoc::changes`] in the last snapshot saved.
+    saved: Mutex<(u64, u64)>,
+    #[cfg(test)]
+    saves: Mutex<Vec<usize>>,
     /// Freshest presence heartbeat (ms) we have EVER observed per device. The
     /// room's presence map forgets entries after its 30s TTL and starts empty
     /// on a (re)join, so without this cache a receive-side hiccup snaps a
@@ -441,6 +451,9 @@ impl WorkspaceHost {
                 mesh_tx,
                 room: Mutex::new(None),
                 changed_tx,
+                saved: Mutex::new((0, 0)),
+                #[cfg(test)]
+                saves: Mutex::new(Vec::new()),
                 presence_seen: Mutex::new(std::collections::HashMap::new()),
                 peer_alive: Mutex::new(None),
                 presence_watch: Mutex::new(PresenceWatch::default()),
@@ -2430,7 +2443,25 @@ impl WorkspaceHostInner {
             .map_err(|error| {
                 EngineError::Other(format!("registry snapshot save failed: {error}"))
             })?;
+        *lock(&self.saved) = (doc.generation(), doc.changes());
+        #[cfg(test)]
+        lock(&self.saves).push(bytes.len());
         Ok(bytes.len())
+    }
+
+    /// How long what the last snapshot misses may wait; `None` if that is
+    /// nothing.
+    fn save_within(&self) -> Option<std::time::Duration> {
+        let doc = lock(&self.reg);
+        let (generation, changes) = *lock(&self.saved);
+        let ms = if doc.changes() != changes {
+            SNAPSHOT_DEBOUNCE_MS
+        } else if doc.generation() != generation {
+            KEEPALIVE_SAVE_MS
+        } else {
+            return None;
+        };
+        Some(std::time::Duration::from_millis(ms))
     }
 
     /// Presence heartbeat — a memory-only frame on the room, never a row write.
@@ -2567,7 +2598,8 @@ async fn relay_probe_task(weak: Weak<WorkspaceHostInner>) {
 }
 
 /// Background task: reacts to registry changes (local mutations and applied
-/// server frames) by re-publishing the watch channels and debouncing snapshots,
+/// server frames) by re-publishing the watch channels and debouncing snapshots
+/// (session keepalives alone wait for the next change, [`KEEPALIVE_SAVE_MS`]),
 /// and refreshes presence every [`PRESENCE_INTERVAL_MS`]. Holds only a weak
 /// handle so a dropped host tears the task down.
 async fn workspace_task(weak: Weak<WorkspaceHostInner>, mut changed_rx: watch::Receiver<u64>) {
@@ -2585,16 +2617,19 @@ async fn workspace_task(weak: Weak<WorkspaceHostInner>, mut changed_rx: watch::R
                 }
                 let Some(inner) = weak.upgrade() else { break };
                 inner.publish();
-                if save_deadline.is_none() {
-                    save_deadline = Some(
-                        tokio::time::Instant::now()
-                            + std::time::Duration::from_millis(SNAPSHOT_DEBOUNCE_MS),
-                    );
+                // The first change sets the time; a later one only ever
+                // brings it forward.
+                if let Some(within) = inner.save_within() {
+                    let due = tokio::time::Instant::now() + within;
+                    save_deadline = Some(save_deadline.map_or(due, |set| set.min(due)));
                 }
             }
             _ = tokio::time::sleep_until(sleep_until), if save_deadline.is_some() => {
                 save_deadline = None;
                 let Some(inner) = weak.upgrade() else { break };
+                if inner.save_within().is_none() {
+                    continue; // a flush came first
+                }
                 if let Err(error) = tokio::task::spawn_blocking(move || inner.save_snapshot()).await {
                     tracing::warn!(%error, "registry snapshot worker failed");
                 }
@@ -3141,6 +3176,224 @@ mod tests {
             running_subagents: 0,
             open_dialogs: Vec::new(),
         }
+    }
+
+    /// A registry with `chats` sessions on `device`, about as large as real
+    /// ones are.
+    fn save_large_registry(store: &halterio_sync::DocsStore, device: &str, chats: usize) -> usize {
+        use super::*;
+
+        let mut doc = RegistryDoc::new(device);
+        doc.set_local_only(true);
+        for i in 0..chats {
+            let chat: Chat = serde_json::from_value(serde_json::json!({
+                "id": format!("chat-{i}"),
+                "deviceId": device,
+                "title": format!("What session number {i} was about"),
+                "archived": false,
+                "cwd": format!("/home/someone/{}session-{i}", "projects/".repeat(90)),
+                "branch": format!("halterio/session-{i}"),
+                "checkoutId": "c".repeat(64),
+                "spaceId": "s".repeat(36),
+                "createdAt": "2026-01-01T00:00:00Z",
+                "lastMessageAt": "2026-01-01T00:00:00Z",
+                "lastMessagePreview": "word ".repeat(24),
+            }))
+            .unwrap();
+            doc.upsert_chat(&chat).unwrap();
+            let mut session = session_row(device, i, Utc::now());
+            session.status = halterio_proto::SessionStatus::Idle;
+            doc.upsert_session(&session).unwrap();
+        }
+        let bytes = doc.to_bytes().unwrap();
+        store.save_snapshot(REGISTRY_DOC_ID, &bytes).unwrap();
+        bytes.len()
+    }
+
+    fn session_row(
+        device: &str,
+        chat: usize,
+        at: chrono::DateTime<chrono::Utc>,
+    ) -> halterio_proto::Session {
+        halterio_proto::Session {
+            chat_id: format!("chat-{chat}"),
+            device_id: device.into(),
+            ..running_session(at)
+        }
+    }
+
+    fn plain_config(device: &str, local_only: bool) -> super::WorkspaceHostConfig {
+        super::WorkspaceHostConfig {
+            device_id: device.into(),
+            device_name: device.into(),
+            platform: "macos".into(),
+            org_id: "test-org".into(),
+            user_id: "test-user".into(),
+            edge: None,
+            local_only,
+        }
+    }
+
+    /// DAN-161: ten minutes with four sessions working, in a registry of 419.
+    #[tokio::test(start_paused = true)]
+    async fn keepalives_do_not_rewrite_the_registry() {
+        use super::*;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(DocsStore::open(dir.path()).unwrap());
+        let size = save_large_registry(&store, "dev-a", 419);
+        assert!(size > 1_100_000, "{size}");
+        let host = WorkspaceHost::open(store.clone(), plain_config("dev-a", true)).unwrap();
+        let saves = || lock(&host.inner.saves).clone();
+        let on_disk = |chat: usize| {
+            let bytes = store.load_snapshot(REGISTRY_DOC_ID).unwrap().unwrap();
+            let doc = RegistryDoc::from_bytes(&bytes, "dev-a").unwrap();
+            let id = format!("chat-{chat}");
+            doc.read_sessions()
+                .unwrap()
+                .into_iter()
+                .find(|s| s.chat_id == id)
+                .unwrap()
+        };
+        let sleep = |ms| tokio::time::sleep(std::time::Duration::from_millis(ms));
+
+        let start = Utc::now();
+        for chat in 0..4 {
+            host.record_session(&session_row("dev-a", chat, start));
+        }
+        sleep(2_000).await;
+        let started = saves();
+        assert_eq!(
+            started.len(),
+            2,
+            "the boot save, and one for the four that start"
+        );
+        assert_eq!(on_disk(3).status, halterio_proto::SessionStatus::Working);
+
+        let mut at = start;
+        for _ in 0..40 {
+            for chat in 0..4 {
+                sleep(3_750).await;
+                at += chrono::Duration::milliseconds(3_750);
+                host.record_session(&session_row("dev-a", chat, at));
+                let id = format!("chat-{chat}");
+                let shown = |rows: &Vec<Session>| {
+                    rows.iter().any(|s| {
+                        s.chat_id == id && s.updated_at.timestamp_millis() == at.timestamp_millis()
+                    })
+                };
+                let second = std::time::Duration::from_secs(1);
+                tokio::time::timeout(second, host.watch_session_rows().wait_for(shown))
+                    .await
+                    .expect("published at once")
+                    .unwrap();
+            }
+        }
+        let after = saves();
+        let written: usize = after[started.len()..].iter().sum();
+        println!(
+            "registry of {size} bytes, 160 keepalives in 10 minutes: {} saves, {written} bytes",
+            after.len() - started.len(),
+        );
+        assert!(
+            (1..=2).contains(&(after.len() - started.len())),
+            "{after:?}"
+        );
+
+        // A change is on disk within the usual second, with everything since.
+        let mut idle = session_row("dev-a", 0, at);
+        idle.status = halterio_proto::SessionStatus::Idle;
+        host.record_session(&idle);
+        sleep(1_100).await;
+        tokio::task::yield_now().await;
+        assert_eq!(on_disk(0).status, halterio_proto::SessionStatus::Idle);
+        assert_eq!(
+            on_disk(3).updated_at.timestamp_millis(),
+            at.timestamp_millis()
+        );
+        host.rename_chat("chat-9", "Renamed").unwrap();
+        sleep(1_100).await;
+        assert_eq!(saves().len(), after.len() + 2);
+
+        // Nothing new, nothing written; and shutdown saves a lone keepalive.
+        let settled = saves().len();
+        host.inner.bump_changed();
+        sleep(KEEPALIVE_SAVE_MS + 1_000).await;
+        assert_eq!(saves().len(), settled);
+        at += chrono::Duration::seconds(15);
+        host.record_session(&session_row("dev-a", 1, at));
+        host.shutdown();
+        assert_eq!(
+            on_disk(1).updated_at.timestamp_millis(),
+            at.timestamp_millis()
+        );
+    }
+
+    /// The same between two devices of one account: a keepalive reaches the
+    /// other one at once, and neither it nor its acknowledgement is saved.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn synced_keepalives_arrive_and_are_not_saved() {
+        use super::*;
+
+        async fn until(what: &str, mut check: impl FnMut() -> bool) {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !check() {
+                assert!(std::time::Instant::now() < deadline, "{what}");
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        }
+
+        let server = halterio_sync::registry::mock_server::MockRegistryServer::start().await;
+        let open = |device: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(DocsStore::open(dir.path()).unwrap());
+            let host = WorkspaceHost::open(store, plain_config(device, false)).unwrap();
+            host.connect_registry_url(&server.url());
+            (dir, host)
+        };
+        let (_a, a) = open("dev-a");
+        let (_b, b) = open("dev-b");
+        until("both joined", || a.connected() && b.connected()).await;
+        a.create_chat("chat-0", None, Some("dev-a"), None, None)
+            .unwrap();
+        let start = Utc::now();
+        a.record_session(&session_row("dev-a", 0, start));
+        let seen = |host: &WorkspaceHost| {
+            let rows = host.watch_session_rows();
+            let rows = rows.borrow();
+            rows.first().map(|row| row.updated_at.timestamp_millis())
+        };
+        until("the session on B", || seen(&b).is_some()).await;
+        tokio::time::sleep(std::time::Duration::from_millis(2_500)).await;
+        let saves = |host: &WorkspaceHost| lock(&host.inner.saves).len();
+        let before = (saves(&a), saves(&b));
+
+        let mut at = start;
+        for _ in 0..12 {
+            at += chrono::Duration::seconds(15);
+            a.record_session(&session_row("dev-a", 0, at));
+            until("the keepalive on B", || {
+                seen(&b) == Some(at.timestamp_millis())
+            })
+            .await;
+            until("its acknowledgement", || {
+                a.read(|doc| doc.pending_len()) == 0
+            })
+            .await;
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+        println!(
+            "12 synced keepalives: {} saves on the sender, {} on the receiver",
+            saves(&a) - before.0,
+            saves(&b) - before.1,
+        );
+        assert_eq!((saves(&a), saves(&b)), before);
+
+        b.rename_chat("chat-0", "Renamed").unwrap();
+        until("both save a rename", || {
+            saves(&a) > before.0 && saves(&b) > before.1
+        })
+        .await;
     }
 
     #[tokio::test]

@@ -105,7 +105,10 @@ When Windows disables **Animation effects**, Halterio's **Reduce motion: System*
 setting skips transitions and gives activity grids a gentle 2.4-second brightness
 pulse. **Reduce motion: On** keeps those indicators still; **Off** restores the
 usual travelling wave. **Pause animations in background** also pauses activity
-grids when the main window loses focus.
+grids when the main window loses focus. With it off, a window that isn't the
+active one moves its indicators about three times a second and draws at most ten
+times a second: Windows doesn't say when a window is covered, only when it is
+minimized or on another virtual desktop, where nothing is drawn.
 
 ## Verification
 

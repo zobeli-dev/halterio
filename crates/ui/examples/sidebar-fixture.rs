@@ -20,6 +20,7 @@
 //! HALTERIO_SIDEBAR_BACKGROUND_SEND (with CANVAS) shows the canvas after ⌘↩: an empty composer and the new session running in the sidebar.
 //! HALTERIO_SIDEBAR_REGENERATE dims a row waiting for its new title and shows the toast that undoes one.
 //! HALTERIO_FIXTURE_WRITING=custom|default (with HALTERIO_OPEN_QOL=general) seeds Settings → General → Commit and PR writing.
+//! HALTERIO_SIDEBAR_REPORT=empty|issue|email|logs|opened opens "Report a problem" in that state.
 //! HALTERIO_SIDEBAR_COMMIT=drafting|drafted|running|error|partial|detached opens the Changes pane's commit dialog (Q9) in that state.
 //! HALTERIO_SIDEBAR_MENU=<chat id> opens that session's menu.
 //! HALTERIO_SIDEBAR_EXPORT=dialog|zip|done|missing opens the open session's Export dialog (Markdown or ZIP picked) or shows the toast an export ends with (IM7).
@@ -452,6 +453,7 @@ fn main() -> anyhow::Result<()> {
             match projects.as_deref() { Some("menu") => shell.fixture_open_project_menu("backend".into(), gpui::point(px(230.0), px(470.0)), cx), Some("view-menu" | "sessions-menu") => shell.fixture_open_sidebar_view_menu(0, window, cx), _ => {} }
             if std::env::var_os("HALTERIO_SIDEBAR_UNDO").is_some() { shell.fixture_offer_undo("chat-2".into(), cx); }
             if std::env::var_os("HALTERIO_SIDEBAR_REGENERATE").is_some() { shell.fixture_regenerate_title("chat-3".into(), "chat-2".into(), cx); }
+            if let Ok(what) = std::env::var("HALTERIO_SIDEBAR_REPORT") { shell.fixture_report_problem(&what, window, cx); }
             if let Ok(state) = std::env::var("HALTERIO_SIDEBAR_COMMIT") { shell.fixture_commit_dialog(&state, cx); }
             if std::env::var_os("HALTERIO_SIDEBAR_PULL_REQUESTS").is_some() { shell.fixture_session_pull_requests(cx); }
             if let Ok(what) = std::env::var("HALTERIO_SIDEBAR_AUTO_FIX") { shell.fixture_session_pull_requests(cx); shell.fixture_auto_fix_ci(&what, cx); }

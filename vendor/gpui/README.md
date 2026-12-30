@@ -13,6 +13,9 @@ license. `NOTICE` must stay with it.
   and rounded image masks.
 - Bounded GPU memory, and `ImageSource::evict` to free an image's atlas tiles.
 - Content above native macOS and Windows views (the embedded browser).
+- A window that is open but not worked in animates in slow steps and draws at most ten times a
+  second (`window/background_motion.rs`). GPUI kept such a window at 30 frames a second or more
+  for as long as anything in it moved, and only the frame loop can hold back every source.
 - Fixes for transparent windows, line wrapping around closing punctuation, macOS 26 window
   blur, and drags that start only after 4 px.
 

@@ -122,6 +122,11 @@ fn reconcile(inner: &Arc<SpacesSyncInner>, spaces: &[Space]) {
         .map(|s| (s.id.as_str(), s))
         .collect();
 
+    inner
+        .repos
+        .workspace_search()
+        .set_projects(owned.values().map(|space| space.path.as_str()));
+
     let mut entries = lock(&inner.entries);
     entries.retain(|id, _| owned.contains_key(id.as_str()));
     for (id, space) in owned {

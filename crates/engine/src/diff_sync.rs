@@ -22,12 +22,15 @@
 //! Fast recursive watches on the process-wide [`FsWatchHub`] (one watcher thread
 //! for every checkout; debounced [`WATCH_DEBOUNCE`]) are backed by a slow
 //! 2-minute repair tick because native watchers may coalesce or drop events.
+//! Neither means that anything in the diff changed, so each kick first asks
+//! [`unchanged`] whether the checkout still is what the last capture showed.
 //! Snapshots carry a sha256 checksum; an unchanged checksum publishes nothing.
 //!
 //! Reconcile is deliberately damped, because it runs on *every* workspace chat
 //! row change — including the `checkoutId` writes reconcile itself makes.
 //! Checkout identities are memoized per cwd (chat-watch reconciles spawn
-//! no git; the repair tick revalidates), and an entry whose chats vanish is torn
+//! no git; the repair tick revalidates), folders that are no checkout are
+//! remembered by [`Repos`], and an entry whose chats vanish is torn
 //! down only after [`REPAIR_INTERVAL`] of continuous absence rather than on the
 //! first pass that misses it. See [`resolve_identity`] for the incident this
 //! guards against.
@@ -63,6 +66,7 @@ use crate::workspace_host::WorkspaceHost;
 
 mod git_status;
 mod turn_snapshot;
+mod unchanged;
 
 pub use turn_snapshot::{TreeSnapshot, snapshot_tree};
 
@@ -136,6 +140,12 @@ struct CheckoutEntry {
     chats: Mutex<Vec<Chat>>,
     /// Last published checksum — unchanged snapshots publish nothing.
     checksum: Mutex<Option<String>>,
+    /// What [`unchanged::look`] saw when the last capture was taken; `None`
+    /// captures on the next kick whatever it sees.
+    captured: Mutex<Option<[u8; 32]>>,
+    /// One look, capture and publication at a time: a slower, older one must
+    /// not land behind a newer one's `captured`.
+    syncing: tokio::sync::Mutex<()>,
     /// Set when a reconcile pass finds no chats for this checkout; cleared the
     /// moment chats reappear. The entry (watchers, checksum state, published
     /// diff) is only torn down after `orphan_grace` of *continuous* absence:
@@ -526,7 +536,7 @@ impl CheckoutDiffSync {
             // Publish immediately instead of waiting for the watcher debounce.
             // The watcher kick remains useful if an external writer races this
             // operation after the final capture.
-            sync_entry(&inner, &entry).await;
+            sync_entry(&inner, &entry, Pass::Capture).await;
             let _ = entry.kick_tx.send(());
             result
         })
@@ -540,7 +550,7 @@ impl CheckoutDiffSync {
     pub async fn refresh(&self, checkout_id: &str) {
         let entry = lock(&self.inner.entries).get(checkout_id).cloned();
         if let Some(entry) = entry {
-            sync_entry(&self.inner, &entry).await;
+            sync_entry(&self.inner, &entry, Pass::Capture).await;
             let _ = entry.kick_tx.send(());
         }
     }
@@ -566,7 +576,7 @@ impl CheckoutDiffSync {
 ///
 /// So: chat-watch reconciles reuse the memo (no git at all), the repair tick
 /// revalidates (`fresh`), and a failed fresh resolve keeps the memo unless the
-/// directory is actually gone.
+/// directory, or the repository in it, is actually gone.
 async fn resolve_identity(
     inner: &Arc<DiffSyncInner>,
     cwd: &str,
@@ -581,9 +591,9 @@ async fn resolve_identity(
             Some(identity)
         }
         Err(err) => {
-            if !Path::new(cwd).exists() {
+            if !Path::new(cwd).exists() || inner.repos.is_plain_folder(Path::new(cwd)).await {
                 lock(&inner.identities).remove(cwd);
-                tracing::debug!(cwd = %cwd, error = %err, "diff-sync: checkout gone");
+                tracing::debug!(cwd = %cwd, error = %err, "diff-sync: no checkout here");
                 return None;
             }
             let cached = lock(&inner.identities).get(cwd).cloned();
@@ -791,6 +801,8 @@ fn add_entry(inner: &Arc<DiffSyncInner>, identity: CheckoutIdentity, chats: Vec<
         identity,
         chats: Mutex::new(chats),
         checksum: Mutex::new(None),
+        captured: Mutex::new(None),
+        syncing: tokio::sync::Mutex::new(()),
         orphaned_since: Mutex::new(None),
         skipped_while_orphaned: AtomicBool::new(false),
         kick_tx: kick_tx.clone(),
@@ -886,7 +898,7 @@ async fn entry_task(
         // so an in-flight sidecar POST is dropped, not completed.
         tokio::select! {
             _ = cancel.cancelled() => return,
-            _ = sync_entry(&inner, &entry) => {}
+            _ = sync_entry(&inner, &entry, Pass::IfChanged) => {}
         }
     }
 }
@@ -895,8 +907,37 @@ async fn entry_task(
 // Snapshot + publish
 // ---------------------------------------------------------------------------
 
-async fn sync_entry(inner: &Arc<DiffSyncInner>, entry: &Arc<CheckoutEntry>) {
-    let snapshot = match capture_diff(&inner.repos, &entry.identity.root).await {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    /// A kick: only if the checkout isn't what the last capture showed.
+    IfChanged,
+    /// Someone changed it or asked: in any case.
+    Capture,
+}
+
+async fn sync_entry(inner: &Arc<DiffSyncInner>, entry: &Arc<CheckoutEntry>, pass: Pass) {
+    let syncing = entry.syncing.lock().await;
+    let CheckoutIdentity { root, git_dir, .. } = &entry.identity;
+    let before = Box::pin(unchanged::look(root, git_dir, None)).await;
+    if pass == Pass::IfChanged
+        && let Some(before) = &before
+        && *lock(&entry.captured) == Some(before.fingerprint)
+    {
+        return;
+    }
+    *lock(&entry.captured) = None;
+    let captured = match &before {
+        Some(look) => {
+            let known = Known {
+                head: look.head.clone(),
+                branch: look.branch.clone(),
+                status: Some(look.status.clone()),
+            };
+            Box::pin(capture_known(root, None, known)).await
+        }
+        None => Box::pin(capture_diff(&inner.repos, root)).await,
+    };
+    let snapshot = match captured {
         Ok(snapshot) => snapshot,
         Err(err) => {
             tracing::debug!(checkout = %entry.identity.root.display(), error = %err,
@@ -909,30 +950,38 @@ async fn sync_entry(inner: &Arc<DiffSyncInner>, entry: &Arc<CheckoutEntry>) {
     if let Some((files, complete)) = &snapshot.git_status {
         git_status::publish(inner, entry, files.clone(), *complete);
     }
-    if lock(&entry.checksum).as_deref() == Some(snapshot.checksum.as_str()) {
-        return; // unchanged — publish nothing
-    }
-    *lock(&entry.checksum) = Some(snapshot.checksum.clone());
-
-    let diff = CheckoutDiff {
-        checkout_id: entry.identity.id.clone(),
-        device_id: inner.device_id.clone(),
-        cwd: entry.identity.root.to_string_lossy().to_string(),
-        patch: snapshot.patch.clone(),
-        files: snapshot.files.clone(),
-        additions: snapshot.additions,
-        deletions: snapshot.deletions,
-        truncated: snapshot.truncated,
-        checksum: snapshot.checksum.clone(),
-        updated_at: chrono::Utc::now(),
-    };
-    {
-        let entries = lock(&inner.entries);
-        if !entries.contains_key(&entry.identity.id) {
+    let changed = lock(&entry.checksum).as_deref() != Some(snapshot.checksum.as_str());
+    if changed {
+        *lock(&entry.checksum) = Some(snapshot.checksum.clone());
+        let diff = CheckoutDiff {
+            checkout_id: entry.identity.id.clone(),
+            device_id: inner.device_id.clone(),
+            cwd: entry.identity.root.to_string_lossy().to_string(),
+            patch: snapshot.patch.clone(),
+            files: snapshot.files.clone(),
+            additions: snapshot.additions,
+            deletions: snapshot.deletions,
+            truncated: snapshot.truncated,
+            checksum: snapshot.checksum.clone(),
+            updated_at: chrono::Utc::now(),
+        };
+        if !lock(&inner.entries).contains_key(&entry.identity.id) {
             return; // closed while computing
         }
+        publish_watch_with(inner, Some(diff));
     }
-    publish_watch_with(inner, Some(diff));
+    // The next kick may skip its capture only if this one showed a state the
+    // checkout was in before and after.
+    if let Some(before) = &before
+        && let Some(after) = Box::pin(unchanged::look_again(root, git_dir, before)).await
+        && before.explains(&snapshot, &after)
+    {
+        *lock(&entry.captured) = Some(before.fingerprint);
+    }
+    drop(syncing);
+    if !changed {
+        return; // the sidecars have it
+    }
 
     // Latest-only sidecar to every syncing chat's session DO slot.
     let chats = lock(&entry.chats).clone();
@@ -1500,15 +1549,43 @@ pub async fn capture_diff_against(
         .await
         .map(|c| String::from_utf8_lossy(&c.stdout).trim().to_string())
         .unwrap_or_default();
+    let branch = repos
+        .current_branch(root)
+        .await
+        .unwrap_or_else(|_| "HEAD".into());
+    let known = Known {
+        head,
+        branch,
+        status: None,
+    };
+    capture_known(root, base_override, known).await
+}
+
+/// What a capture's caller already asked git.
+struct Known {
+    /// Empty before the first commit.
+    head: String,
+    /// `HEAD` when detached.
+    branch: String,
+    /// `status --porcelain=v1 -z --untracked-files=all`, all of it.
+    status: Option<Vec<u8>>,
+}
+
+async fn capture_known(
+    root: &Path,
+    base_override: Option<&str>,
+    known: Known,
+) -> Result<DiffSnapshot, EngineError> {
+    let Known {
+        head,
+        branch,
+        status,
+    } = known;
     let base: &str = match base_override {
         Some(base) => base,
         None if head.is_empty() => EMPTY_TREE_SHA,
         None => &head,
     };
-    let branch = repos
-        .current_branch(root)
-        .await
-        .unwrap_or_else(|_| "HEAD".into());
 
     let names = capture_git(
         root,
@@ -1538,18 +1615,26 @@ pub async fn capture_diff_against(
     .await?;
     // Untracked listing via porcelain status; `--no-optional-locks` keeps this
     // read-only (a status-triggered index refresh would re-kick our own watcher).
-    let status = capture_git(
-        root,
-        &[
-            "--no-optional-locks",
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--untracked-files=all",
-        ],
-        2 * 1024 * 1024,
-    )
-    .await?;
+    let status = match status {
+        Some(stdout) => Capture {
+            stdout,
+            truncated: false,
+        },
+        None => {
+            capture_git(
+                root,
+                &[
+                    "--no-optional-locks",
+                    "status",
+                    "--porcelain=v1",
+                    "-z",
+                    "--untracked-files=all",
+                ],
+                2 * 1024 * 1024,
+            )
+            .await?
+        }
+    };
 
     let mut files = parse_name_status(&names.stdout);
     apply_numstat(&mut files, &nums.stdout);

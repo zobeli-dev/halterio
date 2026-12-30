@@ -266,6 +266,20 @@ impl HarnessRegistry {
     ) -> Result<Vec<halterio_proto::Model>, HarnessError> {
         // A text-only run goes on the account in use.
         let harness = self.resolve_as(id, None)?;
+        // The engine's data dir, where the lists are saved.
+        let root = self
+            .prefs_path
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf);
+        if let Some(root) = root {
+            let ask = crate::model_discovery::Ask::Prefetch;
+            return crate::model_catalogs::list_with_lease(&root, harness, ask, Some(lease))
+                .await
+                .map(|catalog| catalog.models);
+        }
         tokio::spawn(async move {
             // An RPC cancellation must not drop the gate before the probe's
             // own deadline and child cleanup finish.

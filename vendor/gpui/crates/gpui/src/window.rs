@@ -60,6 +60,7 @@ use std::{
 use uuid::Uuid;
 
 pub(crate) mod a11y;
+mod background_motion;
 mod prompts;
 
 pub use a11y::A11ySubtreeBuilder;
@@ -71,6 +72,7 @@ use crate::util::{
     atomic_incr_if_not_zero, ceil_to_device_pixel, floor_to_device_pixel, round_half_toward_zero,
     round_half_toward_zero_f64, round_stroke_to_device_pixel, round_to_device_pixel,
 };
+pub use background_motion::BACKGROUND_ANIMATION_STEP;
 pub use prompts::*;
 
 /// Default window size used when no explicit size is provided.
@@ -1110,6 +1112,8 @@ pub struct Window {
     pub(crate) appearance_observers: SubscriberSet<(), AnyObserver>,
     pub(crate) button_layout_observers: SubscriberSet<(), AnyObserver>,
     active: Rc<Cell<bool>>,
+    attention: background_motion::Attention,
+    animation_steps: background_motion::AnimationSteps,
     hovered: Rc<Cell<bool>>,
     pub(crate) needs_present: Rc<Cell<bool>>,
     /// Tracks recent input event timestamps to determine if input is arriving at a high rate.
@@ -1393,6 +1397,7 @@ impl Window {
             .and_then(|titlebar| titlebar.title.clone());
 
         let window_bounds = window_bounds.unwrap_or_else(|| default_bounds(display_id, cx));
+        let attention_kind = kind.clone();
         let mut platform_window = cx.platform.open_window(
             handle,
             WindowParams {
@@ -1432,6 +1437,11 @@ impl Window {
         let invalidator = WindowInvalidator::new();
         invalidator.inner.borrow_mut().frame_requester = platform_window.frame_requester();
         let active = Rc::new(Cell::new(platform_window.is_active()));
+        let attention = background_motion::Attention::new(
+            &attention_kind,
+            active.clone(),
+            cx.background_executor().now(),
+        );
         let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
         let needs_present = Rc::new(Cell::new(false));
         let next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>> = Default::default();
@@ -1546,6 +1556,8 @@ impl Window {
             let mut cx = cx.to_async();
             let invalidator = invalidator.clone();
             let active = active.clone();
+            let attention = attention.clone();
+            let executor = cx.background_executor().clone();
             let needs_present = needs_present.clone();
             let next_frame_callbacks = next_frame_callbacks.clone();
             let input_rate_tracker = input_rate_tracker.clone();
@@ -1556,21 +1568,21 @@ impl Window {
 
                 // Throttle frame rate based on conditions:
                 // - Thermal pressure (Serious/Critical): cap to ~60fps
-                // - Inactive window (not focused): cap to ~30fps to save energy
-                let min_frame_interval = if !request_frame_options.force_render
-                    && !request_frame_options.require_presentation
-                    && next_frame_callbacks.borrow().is_empty()
-                {
+                // - Inactive window (not focused): see `background_motion`
+                let now = executor.now();
+                let forced = request_frame_options.force_render
+                    || request_frame_options.require_presentation;
+                let requested = forced || !next_frame_callbacks.borrow().is_empty();
+                let min_frame_interval = if !active.get() {
+                    attention.inactive_interval(now, requested, forced, invalidator.is_dirty())
+                } else if !requested {
                     None
-                } else if !active.get() {
-                    Some(Duration::from_micros(33333))
                 } else if let Some(ThermalState::Critical | ThermalState::Serious) = thermal_state {
                     Some(Duration::from_micros(16667))
                 } else {
                     None
                 };
 
-                let now = Instant::now();
                 if let Some(min_interval) = min_frame_interval {
                     if let Some(last_frame) = last_frame_time.get()
                         && now.duration_since(last_frame) < min_interval
@@ -1645,7 +1657,12 @@ impl Window {
             let mut cx = cx.to_async();
             move |_, _| {
                 handle
-                    .update(&mut cx, |_, window, cx| window.bounds_changed(cx))
+                    .update(&mut cx, |_, window, cx| {
+                        window
+                            .attention
+                            .record_input(cx.background_executor().now());
+                        window.bounds_changed(cx)
+                    })
                     .log_err();
             }
         }));
@@ -1679,6 +1696,7 @@ impl Window {
                 handle
                     .update(&mut cx, |_, window, cx| {
                         window.active.set(active);
+                        window.forget_animation_steps();
                         window.modifiers = window.platform_window.modifiers();
                         window.capslock = window.platform_window.capslock();
                         window
@@ -1831,6 +1849,8 @@ impl Window {
             appearance_observers: SubscriberSet::new(),
             button_layout_observers: SubscriberSet::new(),
             active,
+            attention,
+            animation_steps: Default::default(),
             hovered,
             needs_present,
             input_rate_tracker,
@@ -2316,8 +2336,14 @@ impl Window {
     /// which automatically respects [`App::reduce_motion`]. When using this
     /// method directly for decorative motion, check [`App::reduce_motion`]
     /// and skip the frame request when it is set.
+    ///
+    /// In a window nobody is working in the view is notified at the next slow step instead
+    /// ([`BACKGROUND_ANIMATION_STEP`]).
     pub fn request_animation_frame(&self) {
         let entity = self.current_view();
+        if self.step_animation(entity) {
+            return;
+        }
         self.on_next_frame(move |_, cx| cx.notify(entity));
     }
 
@@ -2799,9 +2825,11 @@ impl Window {
                 self.rendered_frame.input_handlers.push(Some(input_handler));
             }
         }
+        self.begin_background_draw(cx);
         if !cx.mode.skip_drawing() {
             self.draw_roots(cx);
         }
+        self.end_background_draw(cx);
         self.dirty_views.clear();
         self.next_frame.window_active = self.active.get();
 
@@ -5212,6 +5240,7 @@ impl Window {
         #[cfg(feature = "input-latency-histogram")]
         let dispatch_time = Instant::now();
         let update_count_before = self.invalidator.update_count();
+        self.attention.record_input(cx.background_executor().now());
         // Track input modality for focus-visible styling and hover suppression.
         // Hover is suppressed during keyboard modality so that keyboard navigation
         // doesn't show hover highlights on the item under the mouse cursor.
