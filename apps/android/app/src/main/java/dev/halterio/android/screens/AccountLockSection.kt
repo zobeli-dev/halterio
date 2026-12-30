@@ -60,8 +60,8 @@ import dev.halterio.android.account.AccountLockState
 import dev.halterio.android.account.LockConfirmCard
 import dev.halterio.android.account.AccountMember
 import dev.halterio.android.account.JoinRequest
-import dev.halterio.android.account.approverNames
 import dev.halterio.android.account.joinCodeGroups
+import dev.halterio.android.account.waitingCopy
 import dev.halterio.android.app.LocalApp
 import dev.halterio.android.design.ButtonKind
 import dev.halterio.android.design.CapsuleButton
@@ -251,7 +251,7 @@ fun WaitingCard(code: String, approvers: List<AccountMember>) {
     var typed by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
-    val names = approverNames(approvers)
+    val alone = approvers.isEmpty()
     fun recover() {
         val entered = typed
         if (busy || entered.isBlank()) return
@@ -267,13 +267,9 @@ fun WaitingCard(code: String, approvers: List<AccountMember>) {
 
     AttentionCard {
         DeviceHeading(Icons.Outlined.Smartphone, "Approve this phone", "Account lock is on for your account")
-        Text(
-            names?.let { "Open Halterio on $it and approve this phone under Account lock. Check that it shows this code. If you’d rather not approve new devices, turn account lock off there instead." }
-                ?: "None of your devices that could approve this phone is signed in. Use your recovery code.",
-            style = ui(13.5f), color = Palette.muted,
-        )
-        if (names != null) JoinCodeView(code)
-        if (recovering || names == null) {
+        Text(waitingCopy(approvers), style = ui(13.5f), color = Palette.muted)
+        if (!alone) JoinCodeView(code)
+        if (recovering || alone) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(
                     Modifier.fillMaxWidth().heightIn(min = 46.dp)

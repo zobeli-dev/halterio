@@ -783,8 +783,14 @@ Signed in, the phone reads the lock every 15 s while in front
   its kind and 16-digit code, Deny (confirmed: "It can’t ask again") and Approve, signed
   with the phone's signing key. Each new request also raises a local notification (the
   Needs you channel on Android) that opens Settings.
-- **This phone waits**: "Approve this sign-in on another device" with its code, and a
-  recovery code field.
+- **This phone waits**: "Approve this phone" with its code, where to approve it, and a
+  recovery code field. A computer the account lists as not connected can't show the request
+  (off, or signed in and still to be restarted): it isn't named when another device can, and
+  alone it comes with "open it, or restart it". For any other device the phone can't know, so
+  the card says to restart Halterio there if nothing is waiting.
+- **Pairing refused by the lock**: a computer with the lock on answers a QR or code pairing
+  with `rejected` and the reason `accountLock`, and Pair says the same. Hosts up to 0.14.0
+  give no reason, and apps up to 0.14.0 skip it: both say the computer rejected the pairing.
 - **Turn on** approves every device listed then and shows the recovery code once (Copy, I
   saved it). **Turn off**, in the group and under a request to join, asks first; it lets
   the waiting devices in.
@@ -795,7 +801,7 @@ Signed in, the phone reads the lock every 15 s while in front
 
 The card state, copy and "announce each request once" are plain models with unit tests
 (`AccountLockTests` on both). Demo screens: `accountLockRequests`, `accountLockWaiting`,
-`accountLockCode`.
+`accountLockOffline`, `accountLockCode`.
 
 ### 4.11 Voice
 

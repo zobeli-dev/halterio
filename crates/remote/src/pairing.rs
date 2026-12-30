@@ -84,9 +84,25 @@ pub enum PairResult {
         host_name: String,
         granted_scopes: Scopes,
     },
-    Rejected,
+    /// Hosts up to 0.14.0 never say why, and clients up to 0.14.0 skip `reason`.
+    Rejected {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<RejectReason>,
+    },
     /// Nobody answered in time.
     Expired,
+}
+
+/// Why a host turned a request down, when the person there didn't.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RejectReason {
+    /// Its account lock hasn't approved the client's key. Nothing more: the
+    /// client may be a stranger.
+    AccountLock,
+    /// One a newer host added.
+    #[serde(other)]
+    Unknown,
 }
 
 /// What `BeginPairing` shows: the QR link, the code, and when they expire.
@@ -342,7 +358,20 @@ impl PairingHost {
     /// Reject the waiting request and burn the offer.
     pub fn reject(&mut self, request_id: &str, now: u64) -> Result<PairResult, PairingError> {
         self.take_pending(request_id, now)?;
-        Ok(PairResult::Rejected)
+        Ok(PairResult::Rejected { reason: None })
+    }
+
+    /// [`Self::reject`] for a key the account lock holds back
+    /// ([`PairingError::LockRefused`]): the client is told so.
+    pub fn refuse_by_lock(
+        &mut self,
+        request_id: &str,
+        now: u64,
+    ) -> Result<PairResult, PairingError> {
+        self.take_pending(request_id, now)?;
+        Ok(PairResult::Rejected {
+            reason: Some(RejectReason::AccountLock),
+        })
     }
 
     fn take_pending(
@@ -491,6 +520,9 @@ impl PairingClient {
         else {
             return Err(match result {
                 PairResult::Expired => PairingError::Expired.into(),
+                PairResult::Rejected {
+                    reason: Some(RejectReason::AccountLock),
+                } => PairingError::LockRefused.into(),
                 _ => RemoteError::Offer("the host rejected the pairing".into()),
             });
         };
@@ -535,6 +567,54 @@ mod tests {
             store: PairedDevices::load(dir.path()).unwrap(),
             _dir: dir,
         }
+    }
+
+    // What 0.14.0 and older hosts and clients send and read is unchanged.
+    #[test]
+    fn a_refusal_says_why_and_older_clients_still_read_it() {
+        let json = |result: &PairResult| serde_json::to_string(result).unwrap();
+        let read = |text: &str| serde_json::from_str::<PairResult>(text).unwrap();
+        let lock = PairResult::Rejected {
+            reason: Some(RejectReason::AccountLock),
+        };
+        let plain = PairResult::Rejected { reason: None };
+        assert_eq!(json(&plain), r#"{"status":"rejected"}"#);
+        assert_eq!(
+            json(&lock),
+            r#"{"status":"rejected","reason":"accountLock"}"#
+        );
+        assert_eq!(read(&json(&lock)), lock);
+        assert_eq!(read(r#"{"status":"rejected"}"#), plain);
+        // A reason only a newer host knows is a plain refusal.
+        let newer = read(r#"{"status":"rejected","reason":"moonPhase"}"#);
+
+        /// `PairResult` as it was up to 0.14.0.
+        #[derive(Debug, PartialEq, Deserialize)]
+        #[serde(tag = "status", rename_all = "camelCase")]
+        enum Old {
+            Rejected,
+            Expired,
+        }
+        assert_eq!(
+            serde_json::from_str::<Old>(&json(&lock)).unwrap(),
+            Old::Rejected
+        );
+        assert_eq!(
+            serde_json::from_str::<Old>(&json(&PairResult::Expired)).unwrap(),
+            Old::Expired
+        );
+
+        let finish = |result| {
+            PairingClient::Code(PairingCode::generate().unwrap())
+                .finish([1; KEY_LEN], "h:1", result)
+                .unwrap_err()
+        };
+        assert!(matches!(
+            finish(lock),
+            RemoteError::Pairing(PairingError::LockRefused)
+        ));
+        assert!(matches!(finish(plain), RemoteError::Offer(_)));
+        assert!(matches!(finish(newer), RemoteError::Offer(_)));
     }
 
     fn request() -> PairRequest {
@@ -736,12 +816,16 @@ mod tests {
         );
         assert_eq!(
             host.pairing.reject(&pending.request_id, NOW),
-            Ok(PairResult::Rejected)
+            Ok(PairResult::Rejected { reason: None })
         );
         assert!(host.store.list().is_empty());
         assert!(host.pairing.pending(NOW).is_none());
         assert!(!host.pairing.is_open(NOW));
-        assert!(client.finish([0; 32], "x:1", PairResult::Rejected).is_err());
+        assert!(
+            client
+                .finish([0; 32], "x:1", PairResult::Rejected { reason: None })
+                .is_err()
+        );
     }
 
     #[test]
@@ -949,7 +1033,7 @@ mod tests {
             })
         );
         assert_eq!(
-            serde_json::to_value(PairResult::Rejected).unwrap(),
+            serde_json::to_value(PairResult::Rejected { reason: None }).unwrap(),
             serde_json::json!({"status": "rejected"})
         );
         let request: PairRequest = serde_json::from_value(serde_json::json!({

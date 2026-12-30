@@ -24,8 +24,10 @@ use crate::theme::Theme;
 
 mod account_lock;
 mod delete_account;
+mod finish_sync;
 mod hosts;
 pub use account_lock::LockConfirm;
+pub use finish_sync::FinishSync;
 pub use hosts::{Attempt, NearbyHost};
 
 /// Audit rows shown at once; the engine keeps the last 500.
@@ -1989,6 +1991,9 @@ impl Render for RemoteAccessPage {
             .map(|lock| widgets::section(&theme, "Account lock", lock));
         if lock_first && let Some(lock) = lock.take() {
             column = column.child(lock);
+        }
+        if let Some(finish) = self.render_finish_sync(&theme, cx) {
+            column = column.child(widgets::section(&theme, "Account lock", finish));
         }
         if !supported {
             column = column.child(widgets::warning_strip(

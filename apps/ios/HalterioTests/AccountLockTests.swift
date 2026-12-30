@@ -60,6 +60,20 @@ final class AccountLockTests: XCTestCase {
         XCTAssertEqual(unnamed.displayName, "A phone")
     }
 
+    func testAComputerThatCantShowTheRequestIsntWhereToGo() {
+        let laptop = AccountMember(id: "a", name: "Laptop", kind: "computer", platform: "windows", status: .approved, offline: true)
+        let pixel = AccountMember(id: "c", name: "Pixel 9", kind: "phone", platform: "android", status: .approved)
+        let both = waitingCopy([laptop, pixel])
+        XCTAssertTrue(both.hasPrefix("Open Halterio on Pixel 9 and approve"), both)
+        XCTAssertTrue(both.contains("If nothing is waiting there, restart Halterio on it."), both)
+        XCTAssertFalse(both.contains("Laptop"), both)
+        let alone = waitingCopy([laptop])
+        XCTAssertTrue(alone.hasPrefix("Laptop can approve this phone, but Halterio isn’t connected there now."), alone)
+        XCTAssertTrue(alone.contains("restart it"), alone)
+        XCTAssertTrue(waitingCopy([]).contains("recovery code"))
+        XCTAssertFalse((both + alone).contains("'"))
+    }
+
     func testTheSettingsBadgeCountsWhatNeedsYou() {
         XCTAssertEqual(AccountLockState(available: true).attentionCount, 0)
         XCTAssertEqual(AccountLockState(available: true, enabled: true, joinCode: "1").attentionCount, 1)

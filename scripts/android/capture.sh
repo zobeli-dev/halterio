@@ -19,7 +19,7 @@
 #          hiveBug hiveSettingUp hiveOverview (the Hive, H5) hivePaused hiveAway hiveProposal (H6–H17) snoozed snoozeSheet (T21) wslComputers wslNewThread wslThreads (W7c)
 #          notifications notificationsDenied (Settings → Notifications, §4.9)
 #          lock lockSettings lockUnavailable (Settings → Security, the app lock)
-#          accountLockRequests accountLockWaiting accountLockCode (account lock, P5)
+#          accountLockRequests accountLockWaiting accountLockOffline accountLockCode (account lock, P5)
 #          modelPicker newModelPicker codexPicker attachments newAttachments slashCommands (the phone composer)
 #          sandboxLine sandboxCreating sandboxStarting sandboxSyncing sandboxReady sandboxStopped sandboxError
 #          sandboxHeld sandboxKeyboard sandboxSheet sandboxSheetHeld sandboxSheetAsleep sandboxSheetError

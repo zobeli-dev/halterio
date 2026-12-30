@@ -456,6 +456,13 @@ class AppModel(
                 )
                 tab = Tab.Settings
             }
+            "accountLockOffline" -> {
+                account.lock = AccountLockState(
+                    available = true, enabled = true, joinCode = "9061-4046-3567-8594", devices = 4,
+                    approvers = DemoData.accountMembers(waiting = false).filter { it.id == "studio" }.map { it.copy(offline = true) },
+                )
+                tab = Tab.Settings
+            }
             "accountLockCode" -> {
                 account.lock = AccountLockState(
                     available = true, enabled = true, approved = true, hasRecoveryCode = true, devices = 4,

@@ -1347,6 +1347,10 @@ fn pairing_message(err: &RemoteError) -> String {
             "The pairing code expired or was already used. Start pairing again on the other computer."
                 .into()
         }
+        RemoteError::Pairing(P::LockRefused) => {
+            "Account lock hasn’t approved this computer yet. On a device you already use, open Halterio and approve this computer under Account lock. If nothing is waiting there, restart Halterio on it. Then pair again."
+                .into()
+        }
         RemoteError::HostKeyMismatch => {
             "The computer at that address isn't the one in the link.".into()
         }

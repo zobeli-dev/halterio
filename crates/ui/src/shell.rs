@@ -48,6 +48,7 @@ use crate::settings::devices::DevicesPage;
 use crate::settings::files::{FilesSettingsEvent, FilesSettingsPage};
 use crate::settings::computer_use::ComputerUsePage;
 use crate::settings::projects::ProjectsPage;
+use crate::settings::remote_access::FinishSync;
 use crate::settings::harnesses::HarnessesPage;
 use crate::settings::notifications::{NotificationsEvent, NotificationsPage};
 use crate::settings::shortcuts::{ShortcutsEvent, ShortcutsPage};
@@ -6460,7 +6461,14 @@ impl Shell {
         let (state, model) = (self.state.clone(), self.remote_access.clone());
         self.remote_access_page
             .get_or_insert_with(|| {
-                cx.new(|cx| crate::settings::remote_access::RemoteAccessPage::new(state, model, cx))
+                let page = cx.new(|cx| {
+                    crate::settings::remote_access::RemoteAccessPage::new(state, model, cx)
+                });
+                cx.subscribe(&page, |shell, _, _: &FinishSync, cx| {
+                    shell.reopen_sync_notice(cx)
+                })
+                .detach();
+                page
             })
             .clone()
     }

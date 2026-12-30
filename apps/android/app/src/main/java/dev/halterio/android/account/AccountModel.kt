@@ -425,4 +425,5 @@ private fun accountMember(device: dev.halterio.android.link.ffi.DirectoryDevice)
         "waiting" -> AccountMember.Status.Waiting
         else -> AccountMember.Status.Open
     },
+    offline = device.offline,
 )

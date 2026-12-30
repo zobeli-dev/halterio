@@ -18,7 +18,7 @@
 #          projectPicker projectPickerCloud projectPickerWsl addProject addProjectBlocked projectFolders
 #          projectClone projectGithub (New session's project screen and adding a project).
 #          lock lockSettings lockUnavailable (Settings → Security, the app lock).
-#          accountLockRequests accountLockWaiting accountLockCode (account lock, P5).
+#          accountLockRequests accountLockWaiting accountLockOffline accountLockCode (account lock, P5).
 #          sandboxLine sandboxCreating sandboxStarting sandboxSyncing sandboxReady sandboxStopped sandboxError
 #          sandboxHeld sandboxKeyboard sandboxSheet sandboxSheetHeld sandboxSheetAsleep sandboxSheetError
 #          sandboxOutput sandboxOutputEnded sandboxTranscript sandboxComputers sandboxComputer sandboxComputerBusy
