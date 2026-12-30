@@ -24,6 +24,7 @@
 //!
 //! `lock-waiting-offline`: the only computer that could approve this one isn't connected.
 //! `finish-sync`: signed in, and still on the local workspace until a restart.
+//! `stay-local`: the same, for someone who chose to stay in Local.
 //!
 //! `account`: signed in, with "Delete account" at the end of the page (scroll
 //! down to it).
@@ -198,7 +199,7 @@ fn main() -> anyhow::Result<()> {
             composer::init(cx, settings.composer_send_behavior);
             let state = cx.new(|_| {
                 let mut state = state::AppState::new();
-                state.auth = matches!(what.as_str(), "account" | "finish-sync").then(|| halterio_proto::AuthState::SignedIn {
+                state.auth = matches!(what.as_str(), "account" | "finish-sync" | "stay-local").then(|| halterio_proto::AuthState::SignedIn {
                     user: halterio_proto::UserProfile {
                         id: "user_1".into(),
                         email: "ada@example.com".into(),
@@ -207,7 +208,7 @@ fn main() -> anyhow::Result<()> {
                     org_id: Some("org_1".into()),
                 });
                 state.workspace_scope =
-                    (what == "finish-sync").then_some(halterio_proto::WorkspaceScope::Local);
+                    matches!(what.as_str(), "finish-sync" | "stay-local").then_some(halterio_proto::WorkspaceScope::Local);
                 state
             });
 
@@ -311,6 +312,7 @@ fn main() -> anyhow::Result<()> {
                                 cx,
                             );
                             page.fixture_show(&shown, cx);
+                            page.set_local_by_choice(shown == "stay-local", cx);
                             match shown.as_str() {
                                 "lock-turn-on" => page.fixture_lock_confirm("on", cx),
                                 "lock-turn-off" => page.fixture_lock_confirm("off", cx),

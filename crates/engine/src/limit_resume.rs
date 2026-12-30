@@ -678,6 +678,13 @@ impl LimitResume {
             if self.shutdown.is_cancelled() {
                 return;
             }
+            // A held boot (`boot_hold`) leaves the wait as it is.
+            // So does a workspace the session isn’t in.
+            if self.workspace.boot_hold().holds(&chat_id)
+                || self.workspace.chat_is_elsewhere(&chat_id)
+            {
+                continue;
+            }
             let Some(entry) = self.book.entry(&chat_id).filter(|entry| !entry.taken) else {
                 continue;
             };

@@ -408,7 +408,7 @@ pub(super) fn home_line(state: &AppState, plan: &BugPlan) -> String {
                     .unwrap_or("that computer")
                     .to_owned()
             };
-            let reach = if state.signed_in() {
+            let reach = if state.synced() {
                 " Your other computers reach it while that one is on."
             } else {
                 ""
@@ -449,7 +449,7 @@ pub(super) fn group_label(theme: &Theme, label: &'static str) -> gpui::Div {
 }
 
 /// A check box, ticked or not.
-pub(super) fn check_box(theme: &Theme, ticked: bool) -> gpui::Div {
+pub(in crate::shell) fn check_box(theme: &Theme, ticked: bool) -> gpui::Div {
     let on_accent = gpui::hsla(0.66, 0.6, 0.14, 1.0);
     div()
         .flex_none()

@@ -46,6 +46,7 @@ pub(crate) use limit_wait::Resend;
 pub(crate) use unheld::{Decision, Decisions, unheld_child_refusal, unheld_falls_back};
 use unheld::unenforced_refusal;
 
+use crate::boot_hold::BootHold;
 use crate::doc_host::{ChatDocHandle, DocHost};
 
 #[path = "session_activity.rs"]
@@ -553,7 +554,21 @@ impl SessionsEngine {
         else {
             return Vec::new();
         };
-        crate::hive::forget_gone(&data_dir, |chat_id| workspace.chat_gone_for_good(chat_id))
+        // Local and the synced workspace read a bug's one home, and each may
+        // have its own copy of the bug: the home goes with the last of them.
+        let others = std::cell::OnceCell::new();
+        crate::hive::forget_gone(&data_dir, |chat_id| {
+            workspace.chat_gone_for_good(chat_id)
+                && !others
+                    .get_or_init(|| {
+                        crate::other_workspaces::sessions(
+                            &data_dir,
+                            self.inner.journal.dir().parent(),
+                            &self.inner.device_id,
+                        )
+                    })
+                    .has(chat_id)
+        })
     }
 
     /// Wire the doc host (called once at engine assembly; the two services are mutually
@@ -956,6 +971,9 @@ impl SessionsEngine {
             if stops_seen.is_none() {
                 lock(&self.inner.stops_at_send)
                     .insert(chat_id.to_owned(), self.inner.user_stop_count(chat_id));
+            }
+            if let Some(host) = self.inner.doc_host() {
+                host.boot_hold().wake(chat_id);
             }
             let _taken = self.inner.take_limit_wait(chat_id, message_id.as_deref());
             let _retry_taken = self.inner.take_turn_retry(chat_id, message_id.as_deref());
@@ -2005,9 +2023,17 @@ impl SessionsEngine {
     /// carry on), a turn parked on an unanswered question, a turn that had
     /// already finished, and one the user had stopped (its run had not
     /// settled yet when the engine died).
+    ///
+    /// On a held boot ([`crate::boot_hold`]) nothing is revived: every turn
+    /// reads as interrupted, and a message continues it.
     pub fn recover_stale(&self) -> Result<usize, EngineError> {
         const MAX_AUTO_RESUME: u32 = 3;
         const RESUME_FRESH_MS: i64 = 12 * 60 * 60 * 1000;
+        let hold = self
+            .inner
+            .doc_host()
+            .map(|host| host.boot_hold())
+            .unwrap_or_else(BootHold::none);
 
         // chat → `Some(shutdown time)` for a shutdown's mark, `None` for a
         // crash. A stale journal wins: the engine died before its shutdown
@@ -2113,6 +2139,8 @@ impl SessionsEngine {
                         Pickup::AwaitingAnswer
                     } else if attempts >= MAX_AUTO_RESUME {
                         Pickup::Exhausted
+                    } else if hold.held() {
+                        Pickup::Held
                     } else {
                         Pickup::Resume
                     }
@@ -2129,6 +2157,9 @@ impl SessionsEngine {
                     "Run interrupted by engine restart — not resumed automatically after \
                      {MAX_AUTO_RESUME} tries in a row; send a message to continue"
                 ),
+                Pickup::Held => "Run interrupted by engine restart — Halterio opened without \
+                                 resuming; send a message to continue"
+                    .to_owned(),
                 Pickup::Skip => "Run interrupted by engine restart".to_owned(),
             };
             if crashed {
@@ -2160,6 +2191,9 @@ impl SessionsEngine {
                 "recovered interrupted session"
             );
             recovered += 1;
+            if pickup == Pickup::Held {
+                hold.note_interrupted(&chat_id);
+            }
 
             let (Pickup::Resume, Some((user_id, prompt_text)), Some((mut request, harness_id))) =
                 (pickup, prompt, request)
@@ -2188,6 +2222,7 @@ impl SessionsEngine {
             request.resume = None; // dispatch re-injects the remembered session
             request.attachments = Vec::new();
             let sessions = self.clone();
+            let hold = hold.clone();
             tokio::spawn(async move {
                 let Some(host) = sessions.inner.doc_host() else {
                     return;
@@ -2213,6 +2248,7 @@ impl SessionsEngine {
                     // Empty: dispatch found the chat had moved on.
                     Ok(run_id) if run_id.is_empty() => {}
                     Ok(_) => {
+                        hold.note_resumed(&chat_id);
                         tracing::info!(chat = %chat_id, attempt, "auto-resumed interrupted run")
                     }
                     Err(err) => {
@@ -3591,6 +3627,8 @@ enum Pickup {
     AwaitingAnswer,
     /// Revived too many times in a row (a crash loop must not spend forever).
     Exhausted,
+    /// Would be re-dispatched, but this boot starts nothing by itself.
+    Held,
     /// Stale, a native command, already finished, or nothing to send.
     Skip,
 }

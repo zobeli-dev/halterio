@@ -330,6 +330,10 @@ pub const RULES: &[(&str, Rule)] = &[
     (methods::SELECT_ORG, LocalOnly),
     (methods::LOCAL_IMPORT_STATUS, LocalOnly),
     (methods::IMPORT_LOCAL_WORKSPACE, LocalOnly),
+    (methods::DISMISS_LOCAL_WORK, LocalOnly),
+    // Whose data directory this is, is said at the computer.
+    (methods::BOOT_STATUS, LocalOnly),
+    (methods::BOOT_ACT, LocalOnly),
     // Repos, refs and folders.
     (methods::LIST_REPOS, Remote(Observe)),
     (methods::ADD_REPO, Remote(Workspace)),

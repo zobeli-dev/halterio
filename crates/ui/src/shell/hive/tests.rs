@@ -394,6 +394,8 @@ fn repo(name: &str) -> Pick {
 /// project covers.
 pub(super) fn turn_cloud_on(shell: &Shell, cx: &mut Context<Shell>) {
     shell.state.update(cx, |state, _| {
+        // Cloud is only there in the synced workspace.
+        state.workspace_scope = Some(halterio_proto::WorkspaceScope::Synced);
         state.auth = Some(halterio_proto::AuthState::SignedIn {
             user: halterio_proto::UserProfile {
                 id: "u".into(),

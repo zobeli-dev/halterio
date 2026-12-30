@@ -42,6 +42,12 @@
 
 - **“Sign in to Claude” only when you need to.** Settings → Cloud asked for it on every running Cloud computer, even one where Claude was already signed in. Now that computer shows “Agent sign-ins” instead. And on Windows, where “Connect Claude plan” could never work, the composer now says to sign in on the Cloud computer and takes you there.
 
+- **Work you did in Local no longer drops out of sight after you sign in.** The synced workspace now says in the sidebar when Local has sessions or projects it doesn’t, even if you imported before. “Import…” lets you pick sessions and says what comes along and what stays: Hive bugs come with their crew, automations and goals stay. “Open Local” takes you back without signing out or uploading anything, and Halterio stays there until you open the synced workspace. Before the first switch, the account menu says what the next start opens, and you can choose “Stay in Local”.
+
+- **A copy of your Halterio folder doesn’t start your agents.** Copy the data folder or move it, and Halterio opens without picking up cut-off turns, scheduled messages, goals or automations. It says why, and “This is my Halterio now” starts them. For a copy you made before this version, open it with `halterio --no-resume`.
+
+- **Start Halterio without resuming anything.** Use Settings → General → Restart without resuming, or `--no-resume` on the command line. Sessions that were cut off show as interrupted, and everything else waits until you start it. When Halterio does pick sessions back up, the sidebar now says which.
+
 - **Back no longer closes the Android app.** Going back from a computer, a setting or a session while its screen was still sliding could close Halterio. Quick taps back and forth, another tab while a screen slides and unfolding the phone are safe now too.
 
 - **The Android app no longer closes by itself after it opens.** It could happen when your computers sent their sessions just as the list was being drawn.

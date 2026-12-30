@@ -272,6 +272,8 @@ struct WorkspaceHostInner {
     /// Bumped when the registry room says the account device directory
     /// changed, and on every (re)join: `account_devices` reads it again.
     account_devices_tx: watch::Sender<u64>,
+    /// Whether this boot starts anything by itself; unset, it does.
+    boot_hold: std::sync::OnceLock<crate::boot_hold::BootHold>,
 }
 
 /// "This peer is alive" callback (device id) — see `WorkspaceHost::set_peer_alive_hook`.
@@ -459,6 +461,7 @@ impl WorkspaceHost {
                 presence_watch: Mutex::new(PresenceWatch::default()),
                 room_joined_at: std::sync::atomic::AtomicI64::new(0),
                 account_devices_tx: watch::channel(0u64).0,
+                boot_hold: std::sync::OnceLock::new(),
             }),
         };
         // Persist immediately: after this boot the migration source is never
@@ -1439,6 +1442,19 @@ impl WorkspaceHost {
         self.read(|doc| doc.session_pull_requests())
     }
 
+    /// Engine assembly, before anything can start work.
+    pub fn set_boot_hold(&self, hold: crate::boot_hold::BootHold) {
+        let _ = self.inner.boot_hold.set(hold);
+    }
+
+    pub fn boot_hold(&self) -> crate::boot_hold::BootHold {
+        self.inner
+            .boot_hold
+            .get()
+            .cloned()
+            .unwrap_or_else(crate::boot_hold::BootHold::none)
+    }
+
     /// Mutation acknowledgements and watches share the same ordered revision.
     pub fn sidebar_preferences_snapshot(&self) -> SidebarPreferencesState {
         let synced = self.sync_status().is_some_and(|status| status.synced);
@@ -2038,6 +2054,29 @@ impl WorkspaceHost {
     /// and pushes like any other; the caller fixes `room_gen` beforehand.
     pub fn import_chat_row(&self, chat: &Chat) -> Result<(), EngineError> {
         Ok(self.mutate(|doc| doc.upsert_chat(chat))?)
+    }
+
+    /// A session's place in the Hive, copied from another profile with its
+    /// row (local→synced import).
+    pub fn import_hive_rows(&self, rows: &halterio_doc::HiveRows) -> Result<(), EngineError> {
+        Ok(self.mutate(|doc| doc.import_hive_rows(rows))?)
+    }
+
+    /// Whether `chat_id` was never here: a session of another workspace on
+    /// this computer (Local beside the synced one). Books in the data
+    /// directory hold both workspaces', and only a deleted one's go.
+    pub(crate) fn chat_is_elsewhere(&self, chat_id: &str) -> bool {
+        matches!(self.chat(chat_id), Ok(None)) && !self.chat_was_deleted(chat_id)
+    }
+
+    /// Whether a session or project was deleted in this workspace: an import
+    /// doesn't bring it back.
+    pub fn chat_was_deleted(&self, chat_id: &str) -> bool {
+        self.read(|doc| doc.chat_was_deleted(chat_id))
+    }
+
+    pub fn space_was_deleted(&self, space_id: &str) -> bool {
+        self.read(|doc| doc.space_was_deleted(space_id))
     }
 
     /// Upsert a space row copied verbatim from another profile (local→synced

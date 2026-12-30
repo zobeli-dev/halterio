@@ -97,11 +97,14 @@ The engine never re-resolves an open store because `AuthState` changed. This pre
 | Startup condition | `WorkspaceScope` | Online transports |
 | --- | --- | --- |
 | WorkOS enabled, no parseable saved `session.json` | `Local` | Disabled |
+| The same session, and `{data_dir}/workspace-choice.json` says Local | `Local` | Disabled |
 | Parseable saved WorkOS session | `Synced` | Enabled when a bearer is available; organization onboarding completes before opening the store when needed |
 | WorkOS disabled without a dev bearer | `Development` | Disabled |
 | Explicit non-empty dev bearer | `Development` | Enabled |
 
 `halterio login` and `halterio logout` operate on `session.json` while the engine is stopped. Login selects `Synced` for the next start; logout selects `Local` for the next start. The UI may update live authentication status, but the active `WorkspaceScope` still changes only after restart.
+
+A person can be signed in and stay in Local: “Open Local” in the synced workspace, or “Stay in Local” before the first switch, writes `workspace-choice.json` (`crates/engine/src/workspace_choice.rs`), and every start opens Local until “Open synced workspace”, `halterio login` or a sign-out removes it. What the two share in the data directory (the limit, retry and scheduled-message books, a bug’s home in the Hive) is kept for the other: neither drops an entry for a session it never had. In that state the engine is an ordinary `Local` one: no relay, account directory, Cloud or push, and nothing is uploaded.
 
 The resolved profile selects the session snapshots, registry snapshot, run journals, and attachment cache that may contain workspace data:
 
@@ -119,7 +122,7 @@ Device identity and machine resources remain device-scoped under the common data
 
 #### Privacy boundary and follow-ups
 
-This first local-first change does not upload, import, link, or delete local sessions when a user signs in. Local attachments remain jailed under the local upload root and are not readable through the synced attachment cache. Returning to local-only mode reopens the same local identity and data.
+Signing in does not upload, import, link, or delete local sessions by itself. A synced start that finds sessions or projects only Local has says so in the sidebar, whether or not an import ran before, until the person imports them or puts the card away; it comes back when Local has something newer (`crates/engine/src/local_import.rs`, which also lists what an import brings and what stays). Local attachments remain jailed under the local upload root and are not readable through the synced attachment cache. Returning to local-only mode reopens the same local identity and data.
 
 ##### Remote workspace file trust boundary
 
@@ -272,6 +275,16 @@ feature spec `docs/research/feature-inventory.md` §1.
   file/package compilation and imported/linked custom families retain last-known-good
   persistence. Colors remain paint-only; hairline borders and bundled Geist/Geist Mono remain
   shared presentation foundations.
+
+## Starts that resume nothing
+
+A start normally picks work back up: turns the last engine cut off, waits for a usage limit, retries, scheduled messages, goals, automations, watchers and the Hive. Three starts leave all of it waiting (`crates/engine/src/boot_hold.rs`), show cut-off sessions as interrupted, and say why in the app:
+
+- **A copied or moved data directory.** `{data_dir}/installation.json` records the directory’s canonical path and, on file systems with lasting ids (APFS, ext4, NTFS and the like), its id and that of `engine.lock` (`crates/engine/src/installation.rs`). A start whose record doesn’t match resumes nothing until “This is my Halterio now” writes a new one. A directory without a record is adopted silently, so the first start after an update is an ordinary one. That is also the limit: a copy made from a version before the record can’t be told apart, and neither can a clone of a whole disk or virtual machine. Open those with `--no-resume`.
+- **A start that was asked to**: `--no-resume`, `HALTERIO_NO_RESUME=1`, or Settings → General → Restart without resuming. The app hands the first two to the background engine it starts; the last is kept in `{data_dir}/boot-hold.json`.
+- **Local opened from the synced workspace** (kept the same way; it holds Local only, also after signing out there).
+
+The kept ones last over restarts until “Start waiting work” (`halterio resume`). A message the person sends starts its session as always, and that session’s own goal, retries and side chats go on. A copy has the original’s device id, so other devices see one computer; while it is held it carries out nothing that is sent to that computer from elsewhere, not even a Stop, which the original must get. Cloud computers are never held.
 
 ## 5. Engine plan
 

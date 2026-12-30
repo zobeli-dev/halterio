@@ -56,6 +56,8 @@ pub struct RemoteAccessPage {
     address_input: Entity<ComposerInput>,
     /// "One address" picked but not applied yet.
     custom_bind: bool,
+    /// The person chose to stay in Local ([`Self::set_local_by_choice`]).
+    local_by_choice: bool,
     /// The "All interfaces" confirmation is open.
     pub(crate) confirm_all: bool,
     pub(crate) offer: Option<OfferTicket>,
@@ -179,6 +181,7 @@ impl RemoteAccessPage {
             port_input,
             address_input,
             custom_bind: false,
+            local_by_choice: false,
             confirm_all: false,
             offer: None,
             pairing: PairingView::default(),

@@ -20,6 +20,7 @@ pub(crate) mod agent_gate;
 pub mod auth;
 pub mod auth_relay;
 pub mod automations;
+pub mod boot_hold;
 /// The Halterio bot's tasks (docs/design/halterio-bot.md §11).
 pub mod bot_tasks;
 mod change_request_store;
@@ -52,6 +53,7 @@ pub mod harness_updates;
 pub(crate) mod home_index;
 mod http_error;
 mod idle_hold;
+pub mod installation;
 pub mod instance_lock;
 pub mod local_import;
 pub mod managed;
@@ -62,10 +64,12 @@ mod model_catalogs;
 mod model_discovery;
 pub mod process_usage;
 pub mod machine_usage;
+mod other_workspaces;
 pub mod profile;
 pub mod project_actions;
 pub mod project_copy;
 pub(crate) mod project_trust;
+pub mod workspace_choice;
 pub mod worktree_env;
 pub mod registry;
 pub mod remote_host;
@@ -261,6 +265,8 @@ pub struct EngineCore {
     pub session_trash: session_trash::SessionTrash,
     journal_trim: tokio_util::sync::CancellationToken,
     pub limit_resume: limit_resume::LimitResume,
+    /// Whether this boot starts anything by itself.
+    pub boot_hold: boot_hold::BootHold,
     /// IM20: retries after transient provider errors.
     pub turn_retries: turn_retry::TurnRetries,
     /// IM2: the keep-awake setting and the sleep hold it drives.
@@ -426,6 +432,10 @@ impl EngineCore {
                 local_only: matches!(profile.scope(), WorkspaceScope::Local),
             },
         )?;
+        // A copied folder, or a boot asked to resume nothing: decided once,
+        // before anything below can start work.
+        let boot_hold = boot_hold::BootHold::at_boot(data_dir, profile.scope());
+        workspace.set_boot_hold(boot_hold.clone());
         workspace.adopt_rows();
         doc_host.set_workspace(workspace.clone());
         doc_host.set_sessions(sessions.clone());
@@ -765,6 +775,11 @@ impl EngineCore {
         // Send later (IM14): come back for scheduled messages, now that
         // everything a send needs is wired.
         doc_host.start_send_later(data_dir);
+        // Messages a held boot left unsent, in the chats that are open.
+        if boot_hold.held() {
+            let host = doc_host.clone();
+            boot_hold.when_released(move || host.kick_drains());
+        }
         let cloud_link = cloud_computer_link::CloudLink::new(
             &device_id,
             remote.clone(),
@@ -793,6 +808,7 @@ impl EngineCore {
             journal_trim,
             limit_resume,
             turn_retries,
+            boot_hold,
             keep_awake,
             cloud_sandboxes,
             sandbox_side,
@@ -842,7 +858,16 @@ impl EngineCore {
                 auth: Some(self.auth()),
                 data_dir: self.remote.data_dir().to_path_buf(),
             }));
-        self.cloud_sandboxes.start(self.workspace.clone());
+        // Local has no edge, and the synced workspace's sessions, whose
+        // sandboxes these are, are unknown there, not deleted.
+        if self.workspace_scope == WorkspaceScope::Local
+            && computer_vault::load(self.remote.data_dir()).is_none()
+        {
+            return;
+        }
+        let (sandboxes, workspace) = (self.cloud_sandboxes.clone(), self.workspace.clone());
+        self.boot_hold
+            .when_released(move || sandboxes.start(workspace));
     }
 
     /// Start taking Halterio bot tasks: session links name this engine's
@@ -853,7 +878,8 @@ impl EngineCore {
             self.workspace_scope,
             Arc::new(move || auth.state().to_proto()),
         );
-        self.bot_tasks.start();
+        let bot_tasks = self.bot_tasks.clone();
+        self.boot_hold.when_released(move || bot_tasks.start());
     }
 
     /// Attach the auth service (before building the RPC service / relays).
@@ -1270,6 +1296,8 @@ impl EngineCore {
     }
 
     pub async fn shutdown(&self) {
+        // Nor what a held boot left waiting.
+        self.boot_hold.close();
         // No paired device may start anything while the engine winds down.
         self.remote.stop().await;
         // The account directory's watcher holds the remote host and peers.
@@ -1665,7 +1693,9 @@ impl Engine {
             WorkspaceScope::Synced
         } else if !auth.workos_enabled() {
             WorkspaceScope::Development
-        } else if auth.loaded_workos_session() {
+        } else if auth.loaded_workos_session()
+            && !workspace_choice::stays_local(auth.data_dir())
+        {
             WorkspaceScope::Synced
         } else {
             WorkspaceScope::Local
@@ -1969,13 +1999,17 @@ impl Engine {
         // Automations run on the device that owns them: every device,
         // the Cloud computer included, but never a per-chat Cloud runner.
         if automations::runs_on_platform(&runner::device_platform()) {
-            core.automations.start();
+            // A held boot starts them once the person says so (`boot_hold`).
+            let automations = core.automations.clone();
+            core.boot_hold.when_released(move || automations.start());
             // Halterio bot tasks run where automations do.
             core.start_bot_tasks();
             // H14: a bug's notes are tidied on its host, like its timers.
-            core.hive_upkeep.start();
+            let upkeep = core.hive_upkeep.clone();
+            core.boot_hold.when_released(move || upkeep.start());
             // H20: and so is its outcome measured.
-            core.hive_outcomes.start();
+            let outcomes = core.hive_outcomes.clone();
+            core.boot_hold.when_released(move || outcomes.start());
         }
         // Cloud sandboxes: the person's sign-in for the edge, runs a restart
         // left live, and deletes with archived sessions.
@@ -1984,7 +2018,8 @@ impl Engine {
         core.start_remote_access().await;
         // WSL distros the user turned on: their engines pair as hosts of
         // `peers`, which start_remote_access just started.
-        core.wsl.start(&config.edge_url);
+        let (wsl, edge_url) = (core.wsl.clone(), config.edge_url.clone());
+        core.boot_hold.when_released(move || wsl.start(&edge_url));
         Ok(EngineRuntime {
             core,
             host_relay: std::sync::Mutex::new(host_relay),

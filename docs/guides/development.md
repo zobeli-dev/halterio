@@ -198,6 +198,7 @@ UI work: extend or add a fixture under `crates/ui/examples/` (for example
 | `HALTERIO_DATA_DIR` | `%LOCALAPPDATA%\Halterio` / `~/.halterio` | profile, logs, journals, settings |
 | `HALTERIO_IPC_PORT` | `28654` | engine IPC port (`0` = in-process engine, no port) |
 | `HALTERIO_EMBED_ENGINE` | unset | `1` forces the in-process engine |
+| `HALTERIO_NO_RESUME` | unset | `1` starts nothing by itself (the same as `--no-resume`, [cli.md](cli.md)) |
 | `HALTERIO_HARNESS` | `claude-code` | default harness for new chats (`mock`, `codex`, `cursor`, `devin`, `grok`, `hermes`, `pi`, `antigravity`) |
 | `HALTERIO_EDGE_URL` | `https://api.halterio.com` | edge for optional sync and relay ([self-hosting-edge.md](self-hosting-edge.md)) |
 | `HALTERIO_WORKOS_CLIENT_ID` | placeholder | WorkOS client id. Empty string means dev-mode auth |

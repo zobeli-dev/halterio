@@ -516,8 +516,11 @@ impl Shell {
         };
         let has_rules = matches!(&dialog.rules,
             Rules::Read { rules, crew } if !rules.is_empty() || !crew.is_empty());
-        let reach = if self.state.read(cx).signed_in() {
+        let state = self.state.read(cx);
+        let reach = if state.synced() {
             "The template is on all your devices."
+        } else if state.signed_in() {
+            "The template stays in Local, on this computer."
         } else {
             "Once you sign in, the template is on all your devices."
         };

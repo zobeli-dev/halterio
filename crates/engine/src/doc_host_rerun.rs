@@ -129,6 +129,7 @@ impl DocHost {
             );
             SealedBody { body, seal }
         });
+        self.boot_hold().sent_here(&attempt.id);
         handle.doc.queue_command_sealed(&attempt, sealed.as_ref())?;
         let transfers = command_transfers(&attempt);
         self.spawn_command_delivery(chat_id, attempt, transfers);

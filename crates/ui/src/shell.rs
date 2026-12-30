@@ -82,6 +82,7 @@ mod command_palette;
 mod commit_dialog;
 mod copy_project;
 mod import_sessions;
+mod local_work;
 mod message_forks;
 mod question_forks;
 #[cfg(test)]
@@ -2667,6 +2668,8 @@ pub struct Shell {
     report_problem: Option<report_problem::ReportDialog>,
     /// Import a CLI session (Q10).
     import_sessions: Option<import_sessions::ImportSessionsDialog>,
+    /// Local's own work beside the synced workspace, and what waits.
+    local_work: local_work::LocalWork,
     /// Space-row context menu (dropdown rows): (space id, window position).
     space_menu: popover::Popup<(String, Point<Pixels>)>,
     /// Session tabs in the titlebar (`shell/session_tabs.rs`).
@@ -3360,6 +3363,7 @@ impl Shell {
             copy_project: None,
             report_problem: None,
             import_sessions: None,
+            local_work: Self::new_local_work(&boot.data_dir),
             space_menu: popover::Popup::default(),
             session_tabs: session_tabs::SessionTabs::restore(&settings),
             rename_space_dialog: None,
@@ -3531,8 +3535,9 @@ impl Shell {
         }
         let next_sync_flow = {
             let state = state.read(cx);
-            sync_flow_after_auth(self.sync_flow, state.workspace_scope, state.auth.as_ref())
+            self.next_sync_flow(state.workspace_scope, state.auth.as_ref())
         };
+        self.follow_local_work(cx);
         if next_sync_flow != self.sync_flow {
             self.sync_flow = next_sync_flow;
             if matches!(
@@ -6459,7 +6464,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Entity<crate::settings::remote_access::RemoteAccessPage> {
         let (state, model) = (self.state.clone(), self.remote_access.clone());
-        self.remote_access_page
+        let local_by_choice = self.chose_local();
+        let page = self
+            .remote_access_page
             .get_or_insert_with(|| {
                 let page = cx.new(|cx| {
                     crate::settings::remote_access::RemoteAccessPage::new(state, model, cx)
@@ -6470,7 +6477,9 @@ impl Shell {
                 .detach();
                 page
             })
-            .clone()
+            .clone();
+        page.update(cx, |page, cx| page.set_local_by_choice(local_by_choice, cx));
+        page
     }
 
     pub(crate) fn open_settings(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
@@ -6987,6 +6996,12 @@ impl Shell {
                                 ShortcutsEvent::ComposerSendBehaviorChanged(behavior) => {
                                     this.settings.composer_send_behavior = *behavior;
                                 }
+                                ShortcutsEvent::RestartWithoutResuming => {
+                                    return this.restart_without_resuming(cx);
+                                }
+                                ShortcutsEvent::StartWaitingWork => {
+                                    return this.release_held_work(cx);
+                                }
                             }
                             apply_keymap(
                                 cx,
@@ -7001,7 +7016,9 @@ impl Shell {
                 }
                 match &self.shortcuts_page {
                     Some(page) => {
+                        let held = self.held_work();
                         page.update(cx, |page, _| {
+                            page.held = held;
                             page.show_section(section == SettingsSection::General)
                         });
                         page.clone().into_any_element()
@@ -7853,6 +7870,7 @@ impl Shell {
             SyncFlow::RestartPending { .. } => {
                 self.sync_flow = SyncFlow::RestartPending { notice_open: false };
             }
+            SyncFlow::SwitchOffer { .. } if self.chose_local() => self.sync_flow = SyncFlow::Idle,
             SyncFlow::SwitchOffer { .. } => {
                 self.sync_flow = SyncFlow::SwitchOffer { notice_open: false };
             }
@@ -7876,6 +7894,8 @@ impl Shell {
             SyncFlow::ImportFailed { .. } => {
                 self.sync_flow = SyncFlow::ImportFailed { notice_open: true };
             }
+            // Local by choice has no switch waiting: this asks for it.
+            _ if self.staying_in_local(cx) => return self.open_synced_workspace(cx),
             _ => return,
         }
         cx.notify();
@@ -7896,6 +7916,9 @@ impl Shell {
             cx.notify();
             return;
         };
+        if !self.leave_local(import, cx) {
+            return;
+        }
         self.sync_flow = SyncFlow::Switching { import };
         self.runtime_change_error = None;
         self.import_current = None;
@@ -7998,10 +8021,11 @@ impl Shell {
         self.sync_flow = SyncFlow::Importing { done: 0, total: 0 };
         self.runtime_change_error = None;
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
+        let params = self.local_import_params();
         let stream = Tokio::spawn(cx, async move {
             let mut items = engine
                 .client()
-                .subscribe(methods::IMPORT_LOCAL_WORKSPACE, serde_json::json!({}))
+                .subscribe(methods::IMPORT_LOCAL_WORKSPACE, params)
                 .await
                 .map_err(|error| error.to_string())?;
             while let Some(item) = items.recv().await {
@@ -8068,6 +8092,7 @@ impl Shell {
             }
             Some("summary") => {
                 self.import_current = None;
+                self.load_local_work(cx);
                 // A summary with errors is a FAILED import, however normally
                 // the stream ended — never present a partial migration as
                 // complete (the engine keeps collecting per-item failures
@@ -8335,7 +8360,9 @@ impl Shell {
             SyncFlow::SwitchOffer { notice_open: true } => {
                 let subtitle: SharedString = match &work_phrase {
                     Some(phrase) => format!(
-                        "Bring {phrase} from this device into your synced workspace, or start it fresh."
+                        "Bring {phrase} from this device into your synced workspace, or start it \
+                         fresh. Whatever you don’t bring stays in Local, on this computer. With \
+                         “Later”, the next start opens the synced workspace."
                     )
                     .into(),
                     None => "Halterio can switch to your synced workspace now.".into(),
@@ -11447,6 +11474,8 @@ impl Shell {
             .when_some(self.render_connection_pill(theme, cx), |el, pill| {
                 el.child(pill)
             })
+            // What only Local has, what waits, what was picked back up.
+            .children(self.render_local_work_card(theme, cx))
             // Update strip: above the user menu, below the lists.
             .when_some(update_strip, |el, strip| el.child(strip))
             .child(
@@ -11809,7 +11838,8 @@ impl Shell {
     ) -> AnyElement {
         let theme = &theme.for_popup();
         let open = self.user_menu.is_open();
-        let action = account_menu_action(self.state.read(cx).workspace_scope, self.sync_flow);
+        let action = account_menu_action(self.state.read(cx).workspace_scope, self.sync_flow)
+            .filter(|_| !self.staying_in_local(cx));
         // The profile pill hugs avatar + name (shrinking so long names fade
         // out); the gap between it and the settings button is not interactive.
         let initial: SharedString = user_line
@@ -11920,6 +11950,15 @@ impl Shell {
                         .truncate()
                         .child(menu_identity),
                 )
+                .children(self.local_work_menu_note(cx).map(|note| {
+                    div()
+                        .px(px(8.0))
+                        .pb(px(6.0))
+                        .text_size(crate::typography::ui_rems(11.5))
+                        .line_height(crate::typography::ui_rems(16.0))
+                        .text_color(theme.text_muted)
+                        .child(note)
+                }))
                 .when_some(action, |menu, action| {
                     let row = match action {
                         AccountMenuAction::EnableSync => {
@@ -11973,6 +12012,7 @@ impl Shell {
                     };
                     menu.child(row)
                 })
+                .children(self.local_work_menu_rows(theme, cx))
                 .child(
                     popover::menu_row(theme, false, "user-menu-report-problem")
                         .id("user-menu-report-problem")
@@ -12237,6 +12277,9 @@ impl Shell {
         }
         if self.import_sessions.is_some() {
             self.close_import_sessions(cx);
+            return true;
+        }
+        if self.close_local_import(cx) {
             return true;
         }
         if self.dismiss_agent_dialog(cx) {
@@ -12711,6 +12754,7 @@ impl Shell {
         overlays.extend(self.render_copy_project(viewport, cx));
         overlays.extend(self.render_report_problem(viewport, window, cx));
         overlays.extend(self.render_import_sessions(viewport, cx));
+        overlays.extend(self.render_local_import(viewport, cx));
 
         if let Some(sync) = self.render_sync_overlay(viewport, cx) {
             overlays.push(sync);
@@ -15196,7 +15240,7 @@ impl Render for Shell {
             let state = self.state.read(cx);
             (state.workspace_scope, state.auth.clone())
         };
-        self.sync_flow = sync_flow_after_auth(self.sync_flow, workspace_scope, auth.as_ref());
+        self.sync_flow = self.next_sync_flow(workspace_scope, auth.as_ref());
         let restart_required = self.sync_flow == SyncFlow::SignedOutRestartRequired;
         let gate = self
             .debug_gate
