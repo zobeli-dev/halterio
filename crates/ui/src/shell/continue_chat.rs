@@ -661,14 +661,62 @@ impl Shell {
 
     /// Open the new session. Its row may be on its way still.
     fn show_continuation(&mut self, continued: ContinuedChat, cx: &mut Context<Self>) {
-        if !continued.linked {
-            let message = not_linked(&self.continuation_computer(&continued, cx));
-            crate::toast::error(cx, message);
-        }
+        self.tell_if_not_linked(&continued, cx);
         let chat_id = continued.chat.id.clone();
         self.state
             .update(cx, |state, cx| state.select_new_chat(continued.chat, cx));
         self.open_chat(chat_id, cx);
+    }
+
+    /// The original couldn't be marked: said with a button that tries only
+    /// that again (`ContinueChat` finds the session it already made).
+    fn tell_if_not_linked(&mut self, continued: &ContinuedChat, cx: &mut Context<Self>) {
+        use crate::toast::{self, ToastKind};
+        if continued.linked {
+            return;
+        }
+        let message = not_linked(&self.continuation_computer(continued, cx));
+        let Some(original) = continued.chat.continued_from.clone() else {
+            return toast::error(cx, message);
+        };
+        let shell = cx.weak_entity();
+        toast::show_with_action(cx, ToastKind::Error, message, "Try again", move |_, cx| {
+            shell
+                .update(cx, |shell, cx| shell.mark_original(&original.chat_id, cx))
+                .ok();
+        });
+    }
+
+    fn mark_original(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        let Some(engine) = self.state.read(cx).engine().cloned() else {
+            crate::user_error::toast_engine_unavailable(&self.state, cx);
+            return;
+        };
+        let params = serde_json::json!(ContinueChatRequest {
+            chat_id: chat_id.to_owned(),
+            ..Default::default()
+        });
+        cx.spawn(async move |this, cx| {
+            let answer: Answered<ContinuedChat> = engine
+                .client()
+                .call_as(methods::CONTINUE_CHAT, params)
+                .await;
+            this.update(cx, |shell, cx| match answer {
+                Ok(ContinuationAnswer::Done(continued)) => shell.tell_if_not_linked(&continued, cx),
+                // Nothing is open any more: it was marked meanwhile.
+                Ok(ContinuationAnswer::Refused { refusal })
+                    if refusal.code == RefusalCode::SameComputer => {}
+                Ok(ContinuationAnswer::Refused { refusal }) => {
+                    crate::toast::error(cx, refusal.message)
+                }
+                Err(error) => {
+                    let message = crate::user_error::rpc("mark the original session", &error);
+                    crate::toast::error(cx, message)
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn help_continue_chat(&mut self, help: Help, cx: &mut Context<Self>) {

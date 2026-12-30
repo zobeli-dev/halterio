@@ -43,6 +43,10 @@ fn done(linked: bool) -> serde_json::Value {
     serde_json::json!({
         "chat": chat(serde_json::json!({
             "id": "there", "deviceId": "studio", "title": "Fix login (continued)",
+            "continuedFrom": {
+                "chatId": "main", "deviceId": "here", "deviceName": "Mac mini",
+                "title": "Fix login", "at": "2026-12-02T00:00:00Z",
+            },
         })),
         "linked": linked,
     })
@@ -410,6 +414,18 @@ fn an_attempt_that_had_finished_just_opens(cx: &mut gpui::TestAppContext) {
             assert_eq!(crate::toast::messages(cx), [not_linked("studio")]);
         })
         .unwrap();
+    // Try again only marks the original, and says nothing once it did.
+    let (label, run) = cx.update(|cx| crate::toast::last_action(cx).unwrap());
+    assert_eq!(label, "Try again");
+    cx.update_window(window.into(), |_, window, cx| run(window, cx))
+        .unwrap();
+    let again = engine.take(methods::CONTINUE_CHAT, cx);
+    assert_eq!(again.len(), 1);
+    assert_eq!(again[0]["params"]["chatId"], "main");
+    assert!(again[0]["params"].get("toDeviceId").is_none());
+    engine.reply(&again[0], done(true));
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(crate::toast::messages(cx).len(), 1, "no second toast"));
 }
 
 #[gpui::test]
