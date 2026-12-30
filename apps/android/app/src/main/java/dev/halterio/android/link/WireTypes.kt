@@ -1,5 +1,6 @@
 package dev.halterio.android.link
 
+import dev.halterio.android.link.ffi.ContinuationLink
 import dev.halterio.android.link.ffi.SandboxToolInput
 import dev.halterio.android.model.AgentAccountRow
 import dev.halterio.android.model.CloudComputer
@@ -60,6 +61,8 @@ data class WireChat(
     val lastSeenAt: Instant?,
     val spaceId: String?,
     val parentChatId: String?,
+    val continuedFrom: ContinuationLink?,
+    val continuedTo: ContinuationLink?,
 ) {
     companion object {
         fun decode(o: JsonObject): WireChat? = o.str("id")?.let {
@@ -69,7 +72,15 @@ data class WireChat(
                 config = o.obj("config")?.let(WireChatConfig::decode), lastMessagePreview = o.str("lastMessagePreview"),
                 lastMessageAt = o.date("lastMessageAt"), createdAt = o.date("createdAt"), lastSeenAt = o.date("lastSeenAt"),
                 spaceId = o.str("spaceId"), parentChatId = o.str("parentChatId"),
+                continuedFrom = link(o.obj("continuedFrom")), continuedTo = link(o.obj("continuedTo")),
             )
+        }
+
+        /** One end of a continuation (`ChatLink`, crates/proto/src/entities.rs). One that can't be read costs the link, not the session. */
+        private fun link(o: JsonObject?): ContinuationLink? {
+            val chatId = o?.str("chatId") ?: return null
+            val at = o.date("at") ?: return null
+            return ContinuationLink(chatId, o.str("deviceName", ""), o.str("title", ""), at.toEpochMilli(), dismissed = o.str("dismissedAt") != null)
         }
     }
 }

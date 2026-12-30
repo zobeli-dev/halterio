@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the iOS app, run it in a simulator on demo data, and capture screens.
 #   scripts/ios/capture.sh [out-dir] [screen ...]
-# Screens: threads thread changes sideChats sideChat newThread computers computer settings
+# Screens: threads thread changes sideChats sideChat continued continuedOriginal newThread computers computer settings
 #          appearance pair cloudThread cloudNewThread cloudMissing cloudAsleep cloudWaking
 #          accountComputers accountSettings accountCloudComputer accountComputer accountThread
 #          accountComputersNone accountComputersReconnect accountProviders accountProvidersNone accountProvidersReconnect

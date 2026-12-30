@@ -395,6 +395,8 @@ class AppModel(
             "parentThread" -> openThread("ios-app")
             "sideChats" -> push(Route.Thread("ios-app", showSideChats = true))
             "sideChat" -> openSideChat("ios-snapshots", "ios-app")
+            "continued" -> openThread("docs-search-air")
+            "continuedOriginal" -> openThread("docs-search")
             "pullRequest" -> push(Route.PullRequest(DemoData.PR54, "studio"))
             "pullRequestReview" -> { tab = Tab.Threads; push(Route.PullRequest(DemoData.PR214, "studio")) }
             "pullRequestBlocked" -> { tab = Tab.Threads; push(Route.PullRequest(DemoData.PR219, "build-box")) }
