@@ -1,6 +1,6 @@
 # Continue on another computer (DAN-130)
 
-Status: built on the desktop. The web app and the phones will show the links. Not yet run
+Status: built. The desktop starts it; the web app and the phones show the links. Not yet run
 between two real computers (see [Before a release](#10-before-a-release)).
 
 An idle session goes on as a **new session** on another computer, with the conversation so
@@ -40,9 +40,9 @@ whichever computer is picked now.
 
 | The earlier target says | What happens |
 | --- | --- |
-| The session exists | Only step 6 runs, and that session is the answer |
+| The session exists | Only step 6 runs, and that session is the answer. The attempt ends once the link is there, or its computer refused it |
 | It doesn't | The id is spent, and a new attempt starts |
-| Nothing | Refused as unfinished. `Continue anyway` (`startOver`) gives up on it |
+| Nothing, or something else | Refused as unfinished. `Continue anyway` (`startOver`) gives up on it |
 
 Without a computer picked, `ContinueChat` does step 0 alone and then answers
 `sameComputer`. The dialog asks that when it opens. Nothing finishes an attempt at boot.
@@ -71,7 +71,7 @@ An older app reads the seam as "Forked from X" and shows no line. An older engin
 
 | Method | Runs on | Scopes |
 | --- | --- | --- |
-| `ContinueChat {chatId, toDeviceId?, toComputerId?, startOver?}` | the person's engine | local app only |
+| `ContinueChat {chatId, toDeviceId?, toComputerId?, startOver?, shown?}` | the person's engine | local app only |
 | `PrepareChatContinuation {chatId, expectedCommit?, history}` | source | `workspace` and `observe` |
 | `PrepareContinuationTarget {originUrl, githubRepo?, subfolder?, commit}` | target | `workspace` |
 | `StartChatContinuation {chatId, spaceId, commit, config, heldAt?, title, from, entries, existingOnly?}` | target | `workspace` and `drive` |
@@ -83,6 +83,15 @@ An older app reads the seam as "Forked from X" and shows no line. An older engin
   without `drive` could start a Full access session with a past it made up.
 - **No agent may start it.** It copies the person's whole conversation. No MCP tool has it.
 - Both computers need the capability `continue-chat-v1`.
+- `shown` is the agent and the level the dialog named. The session's computer is asked again
+  after the click, and another agent or more access refuses (`runChanged`).
+- **An error is read from its words** (`CallFailure`). One that came through another computer
+  has only those left. Before step 5 it becomes one of the sentences. In step 5 only an error
+  that says the call never started ends the attempt; after any other the session may exist.
+- **Answers are checked.** The plan has to be about the session, computer and commit that were
+  asked for, and the new session has to be the one that was asked for. An agent only a newer
+  computer knows is passed over in its list; any other answer that can't be read says that the
+  computer's Halterio is newer.
 - `toComputerId` names a Cloud computer that this engine hasn't paired with yet.
 
 ## 4. What is checked
@@ -98,11 +107,12 @@ go on with the same work. The person turns those off; the original stays unchang
 
 **The checkout** (`checkout.rs`). A git checkout with a commit, no merge, rebase or bisect in
 progress, clean with new files counted, and an `origin`. A git command that fails refuses:
-it never reads as clean. Files git is told to ignore changes in, and submodules, only warn.
+it never reads as clean. Work in a submodule counts, also when git is told to ignore it. That
+a project has submodules, and files git is told to ignore changes in, only warn.
 
 **Pushed** is asked of `origin` itself (`git ls-remote`), because tracking refs can name
 branches that are gone. The commit has to be reachable from a branch there. Looking moves no
-ref. A commit that is only on another remote counts as not pushed.
+ref and leaves `FETCH_HEAD` alone. A commit that is only on another remote counts as not pushed.
 
 **The target** (`target.rs`, `rpc/computer_agents.rs`). Online (it answered), new enough, and
 this computer may work there; the agent installed, turned on and signed in. An agent whose
@@ -112,7 +122,8 @@ GitHub only, which is checked before it is started.
 
 **The project.** Found by its GitHub name or its remote's address, preferring the same
 subfolder, then a main checkout, then the oldest. When there is none it is cloned into the
-default folder and added. Credentials in the source's address are never sent. The commit has
+default folder and added, over git's network protocols only (`GIT_PROTOCOL_FROM_USER=0`): an
+address from another computer never names a folder here or runs a command. Credentials in the source's address are never sent. The commit has
 to be there after a fetch.
 
 ## 5. The new session
@@ -145,9 +156,11 @@ to be there after a fetch.
 | --- | --- |
 | The session starts working, or its commit moves, between the checks | Step 4 refuses |
 | It starts working after step 4 | Both go on. The window is as long as making a worktree |
+| The agent or its access changes after the dialog showed them | Refused |
 | The target goes away before step 5 | Refused as offline |
+| The clone takes longer than step 3 may | Refused as still getting the project. The clone goes on, and the next try finds it |
 | The answer to step 5 is lost, or the engine restarts | Step 0 settles it at the next try |
-| Step 6 fails | The new session stands and `linked` is false. A toast offers Try again, which only marks the original |
+| Step 6 fails | The new session stands and `linked` is false. While that can still work (`linkAgain`), a toast offers Try again, which only marks the original |
 | The continuation is deleted | The original keeps its line, as text, until dismissed |
 
 ## 8. Desktop
@@ -155,14 +168,15 @@ to be there after a fetch.
 **The dialog** (`crates/ui/src/shell/continue_chat.rs`), from the session menu and the command
 palette, for ordinary sessions. A working one has it too: the dialog says why it has to wait.
 It checks the session first, then lists the computers. It names the agent, the level and the
-computer, and warns when that computer isn't on the Halterio account. When it ends the new
+computer, and warns when that computer isn't on the Halterio account. With no other computer it says only that,
+and has only Close. In a low window the text scrolls and the buttons stay. When it ends the new
 session opens, or a toast offers to open it if the dialog was closed.
 
 | Refusal | Button |
 | --- | --- |
-| Uncommitted or not pushed | Ask the agent to commit and push. None for a Read only or held session, which can't |
+| Uncommitted or not pushed | Ask the agent to commit and push. For a Read only or held session, which can't, Try again |
 | Agent signed out | Sign in on {computer}, when this computer holds `admin` there |
-| Working | Stop the session, then the check runs again |
+| Working | Stop the session. The check then runs again, for up to ten seconds while the agent ends |
 | An unfinished attempt | Continue anyway, and Try again |
 | Anything else | Try again |
 
@@ -174,7 +188,13 @@ account computer offers Try again.
 **The links.** The seam (`fork_marker.rs`), a line above the original's composer
 (`crates/ui/src/continued.rs`), and a row on the session card on both sides
 (`shell/session_continued.rs`), which stays when the line is dismissed. They show the live
-title. A session this app doesn't have is text with a tooltip, not a link.
+title, in the accent color where it opens the session. A session this app doesn't have is text
+with a tooltip, not a link.
+
+**Web app and phones** show the same links and don't start a continuation. The web app has the
+seam and the line above the composer, with Dismiss (`apps/web/src/lib/model/continuation.ts`).
+The phones say "Continued from …" in the new session's header and have a row in the ⋯ menu on
+both sides while they have the other session (`crates/mobile-link/src/continuation.rs`).
 
 `continue-chat-fixture` shows every state.
 

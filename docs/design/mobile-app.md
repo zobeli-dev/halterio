@@ -300,6 +300,11 @@ the computer a row switch goes to is `crates/mobile-link/src/hive_route.rs` (`hi
 - Offline host: the composer is replaced by "Studio is offline · last seen 2 h ago ·
   Retry". The transcript stays readable from the cache.
 
+- **Continued sessions** ([design](continue-on-another-computer.md)): the
+  header of a session continued on this computer from another starts with "Continued from
+  {computer}", and on both sides the ⋯ menu opens the session at the other end, while the
+  phone has it. Continuing starts on the desktop.
+
 #### Composer: files, slash commands, model picker
 
 Both phones, the same feature for feature; the web app (`apps/web`) is the reference and

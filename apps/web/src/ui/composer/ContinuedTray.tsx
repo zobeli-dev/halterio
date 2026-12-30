@@ -1,5 +1,5 @@
 // The line above the composer of a session whose work went on as a new session on another
-// computer (DAN-130, docs/design/continue-on-another-computer.md §9). The title opens that
+// computer (DAN-130, docs/design/continue-on-another-computer.md §8). The title opens that
 // session while it is in this app. Messages can still be sent here. Dismiss is for good, on
 // every device.
 

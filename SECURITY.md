@@ -55,9 +55,12 @@ Defaults that matter:
   that isn’t on your Halterio account. Each half needs two scopes, not one: reading the
   session to take along needs `workspace` and `observe`, and starting the new one needs
   `workspace` and `drive` (`ALSO_NEEDS` in `crates/remote/src/policy.rs`). A session held to
-  a level stays held there, or is refused. What came along gives no permission: another
-  device may read a file outside a session’s folder only when the session’s transcript names
-  it, and names from before the move don’t count, in forks of it too
+  a level stays held there, or is refused, and one with another agent or more access than
+  the dialog showed is refused too. The project’s address is cloned over git’s network
+  protocols only, so another computer can’t name a folder or a command. What came along
+  gives no permission: another device may read a file outside a session’s folder only when
+  the session’s transcript names it, and names from before the move don’t count, in forks of
+  it too
   ([docs/design/continue-on-another-computer.md](docs/design/continue-on-another-computer.md)).
 - Inline pages run an agent’s scripts when a transcript row is first painted, on the
   device showing the chat. They can’t reach your files or the app, and the network is

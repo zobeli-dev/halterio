@@ -7,7 +7,7 @@
 //! refusal with each kind of button), and the links on both sides: the line
 //! above the original's composer and the seam in the new session, each with
 //! its row on the session card, and both without the other session in this
-//! app.
+//! app. Last the dialog with all it can say in the smallest window.
 //!
 //! `HALTERIO_PALETTE_LIGHT` shows the light appearance. `--capture <dir>`
 //! saves `<name>-<dark|light>.png` there (outside the checkout) and quits.
@@ -472,6 +472,27 @@ fn main() -> anyhow::Result<()> {
                     });
                     wait(1500).await;
                     shot(name, cx);
+                }
+
+                if wanted("low-window") {
+                    let _ = any.update(cx, |_, window, _| window.resize(size(px(640.), px(480.))));
+                    state.update(cx, |state, cx| {
+                        state.chats = vec![original(), continued()];
+                        cx.notify();
+                    });
+                    shell.update(cx, |shell, cx| {
+                        let plan = Some(plan(true));
+                        shell.fixture_continue_chat(
+                            ORIGINAL,
+                            plan,
+                            Some("studio"),
+                            None,
+                            false,
+                            cx,
+                        );
+                    });
+                    wait(1500).await;
+                    shot("low-window", cx);
                 }
 
                 if capturing {

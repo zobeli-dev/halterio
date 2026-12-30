@@ -1,5 +1,5 @@
 //! A session that went on as a new one on another computer (DAN-130,
-//! docs/design/continue-on-another-computer.md §9): what the phones' session
+//! docs/design/continue-on-another-computer.md §8): what the phones' session
 //! screen says about the two. They show the links; they don't start a
 //! continuation.
 //!
