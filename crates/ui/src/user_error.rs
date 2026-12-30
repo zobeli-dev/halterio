@@ -503,6 +503,9 @@ mod tests {
             R::unfinished(studio),
             R::already_continuing(),
             R::checkout_changed(),
+            R::run_changed(),
+            R::still_getting_project(studio),
+            R::newer_there(studio),
         ] {
             assert_eq!(
                 classify(&refusal.message),

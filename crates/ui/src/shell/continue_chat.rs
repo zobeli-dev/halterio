@@ -322,6 +322,12 @@ impl ContinueDialog {
         )
     }
 
+    /// What happens or went wrong is the last of the text, which a low
+    /// window scrolls.
+    fn show_status(&self) {
+        self.body_scroll.scroll_to_bottom();
+    }
+
     /// The buttons besides Cancel, the main one last. Empty while Continue
     /// itself is the button, and when nothing here would help.
     fn help(&self) -> Vec<Help> {
@@ -470,8 +476,7 @@ impl Shell {
         cx.notify();
         dialog.plan = None;
         if let Some(phase) = unavailable {
-            dialog.phase = phase;
-            return;
+            return self.set_continue_phase(phase, cx);
         }
         let Some(engine) = engine else { return };
         dialog.phase = match dialog.rechecks {
@@ -522,7 +527,6 @@ impl Shell {
                     Ok(prepared) => {
                         if let Some(dialog) = shell.continue_chat.as_mut() {
                             dialog.plan = Some(prepared.plan);
-                            dialog.rechecks = 0;
                         }
                         shell.set_continue_phase(Phase::Picking, cx);
                     }
@@ -543,14 +547,10 @@ impl Shell {
         let Some(dialog) = self.continue_chat.as_mut() else {
             return;
         };
-        if refusal.code != RefusalCode::Working || dialog.rechecks == 0 {
-            dialog.rechecks = 0;
+        if refusal.code != RefusalCode::Working || dialog.rechecks <= 1 {
             return self.set_continue_phase(Phase::Refused(refusal), cx);
         }
         dialog.rechecks -= 1;
-        if dialog.rechecks == 0 {
-            return self.set_continue_phase(Phase::Refused(refusal), cx);
-        }
         dialog.task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(STOP_RECHECK_AFTER).await;
             this.update(cx, |shell, cx| shell.check_continue_chat(false, cx))
@@ -560,6 +560,10 @@ impl Shell {
 
     fn set_continue_phase(&mut self, phase: Phase, cx: &mut Context<Self>) {
         if let Some(dialog) = self.continue_chat.as_mut() {
+            // However the looks after a stop ended, they are over.
+            if phase != Phase::Stopping {
+                dialog.rechecks = 0;
+            }
             dialog.phase = phase;
         }
         cx.notify();
@@ -629,6 +633,7 @@ impl Shell {
             return;
         }
         dialog.phase = Phase::Continuing;
+        dialog.show_status();
         let (chat_id, title) = (dialog.chat_id.clone(), dialog.title.clone());
         let params = serde_json::json!(ContinueChatRequest {
             chat_id: chat_id.clone(),
@@ -713,6 +718,7 @@ impl Shell {
             }
             dialog.may_sign_in = may_sign_in;
             dialog.phase = phase;
+            dialog.show_status();
             cx.notify();
             return;
         }
@@ -859,9 +865,6 @@ impl Shell {
                         shell.recheck_stopped_chat(cx);
                     }
                     Err(error) => {
-                        if let Some(dialog) = shell.continue_chat.as_mut() {
-                            dialog.rechecks = 0;
-                        }
                         let message = crate::user_error::rpc("stop the session", &error);
                         shell.set_continue_phase(Phase::Failed(message.into()), cx);
                     }
@@ -1090,7 +1093,8 @@ impl Shell {
                     .px(px(8.0))
                     .flex()
                     .flex_col()
-                    .child(div().flex_none().mt(px(6.0)).child(body))
+                    // Not a margin, which isn't counted in what scrolls.
+                    .child(div().flex_none().pt(px(6.0)).child(body))
                     .children(computers)
                     .children(details.map(|details| details.flex_none()))
                     .children(status.map(|status| div().flex_none().mt(px(12.0)).child(status))),

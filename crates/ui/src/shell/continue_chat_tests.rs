@@ -916,6 +916,39 @@ fn stop_looks_again_while_the_agent_ends(cx: &mut gpui::TestAppContext) {
     assert!(engine.take(methods::CONTINUE_CHAT, cx).is_empty());
 }
 
+/// A look after a stop that ends any other way ends the looking too: the
+/// next one says what it does, and offers Stop again at once.
+#[gpui::test]
+fn a_look_that_fails_after_a_stop_is_the_last(cx: &mut gpui::TestAppContext) {
+    let (window, _dir, mut engine) = shell(cx);
+    open(window, serde_json::json!({}), cx);
+    for settle_refuses in [false, true] {
+        window
+            .update(cx, |shell, _, cx| {
+                let dialog = shell.continue_chat.as_mut().unwrap();
+                dialog.rechecks = STOP_RECHECKS;
+                shell.check_continue_chat(false, cx);
+            })
+            .unwrap();
+        // The latest: a check that was replaced is asked for as well.
+        let settle = engine.take(methods::CONTINUE_CHAT, cx).pop().unwrap();
+        if settle_refuses {
+            engine.reply(&settle, refused(RefusalCode::Unfinished));
+        } else {
+            engine.reply(&settle, refused(RefusalCode::SameComputer));
+            let look = engine.take(methods::PREPARE_CHAT_CONTINUATION, cx);
+            // Nothing the dialog can read, as any call that fails.
+            engine.reply(&look[0], serde_json::json!("no"));
+        }
+        cx.run_until_parked();
+        dialog(window, cx, |dialog| {
+            let dialog = dialog.unwrap();
+            assert!(!dialog.busy(), "{:?}", dialog.phase);
+            assert_eq!(dialog.rechecks, 0);
+        });
+    }
+}
+
 /// The two ways in, as the person takes them.
 #[gpui::test]
 fn the_menu_row_and_the_palette_open_it(cx: &mut gpui::TestAppContext) {
@@ -1007,6 +1040,29 @@ fn a_low_window_keeps_the_buttons_and_the_picked_row(cx: &mut gpui::TestAppConte
         let button = cx.debug_bounds("continue-chat-submit").unwrap();
         assert!(button.bottom() <= px(480.0), "{button:?}");
         assert!(button.top() >= body.bottom());
+    }
+
+    // Why it was refused shows without scrolling, also the second time.
+    for again in [false, true] {
+        window
+            .update(&mut cx, |shell, _, cx| match again {
+                false => shell.submit_continue_chat(false, cx),
+                true => {
+                    let dialog = shell.continue_chat.as_ref().unwrap();
+                    dialog.body_scroll.set_offset(gpui::Point::default());
+                    shell.help_continue_chat(Help::TryAgain, cx)
+                }
+            })
+            .unwrap();
+        let asked = engine.take(methods::CONTINUE_CHAT, &mut cx);
+        engine.reply(&asked[0], refused(RefusalCode::CloneFailed));
+        cx.run_until_parked();
+        let why = cx.debug_bounds("continue-chat-refusal").unwrap();
+        let body = cx.debug_bounds("continue-chat-body").unwrap();
+        assert!(
+            why.top() >= body.top() && why.bottom() <= body.bottom(),
+            "{why:?} is outside {body:?}"
+        );
     }
 }
 
