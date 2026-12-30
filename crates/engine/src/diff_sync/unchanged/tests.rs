@@ -206,6 +206,12 @@ async fn a_submodule_that_moves_shows() {
     std::fs::write(inside.join("loose"), "").unwrap();
     repo.changed(&mut last, "an untracked file in the submodule")
         .await;
+
+    // Drawn with what changed inside, which git's status doesn't tell apart.
+    git(&repo.root, &["config", "diff.submodule", "diff"]).await;
+    assert!(look(&repo.root, &repo.git_dir, None).await.is_none());
+    git(&repo.root, &["config", "diff.submodule", "short"]).await;
+    assert!(look(&repo.root, &repo.git_dir, None).await.is_some());
 }
 
 #[tokio::test]

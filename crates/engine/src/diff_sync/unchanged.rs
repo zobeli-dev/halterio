@@ -37,7 +37,7 @@ const MAX_MOVED_SUBMODULES: usize = 8;
 pub(super) struct Look {
     /// Everything a capture is made from.
     pub(super) fingerprint: [u8; 32],
-    /// The changed files' times and sizes. Not part of the fingerprint (a
+    /// The changed files' times (and inodes). Not part of the fingerprint (a
     /// touched file is no change); they show an edit that was undone between
     /// two looks.
     times: [u8; 32],
@@ -89,7 +89,8 @@ struct Changed {
     /// The file in the tree differs from the index, whose object id the
     /// record has.
     read: bool,
-    /// A submodule with another commit checked out than the index names.
+    submodule: bool,
+    /// One with another commit checked out than the index names.
     moved_submodule: bool,
 }
 
@@ -131,6 +132,7 @@ fn parse(bytes: &[u8]) -> Option<Status> {
                     path: rest.to_vec(),
                     untracked: true,
                     read: true,
+                    submodule: false,
                     moved_submodule: false,
                 });
                 continue;
@@ -165,6 +167,7 @@ fn parse(bytes: &[u8]) -> Option<Status> {
             path: path.to_vec(),
             untracked: false,
             read: !is_submodule && xy[1] != b'.',
+            submodule: is_submodule,
             moved_submodule: is_submodule && submodule.get(1) == Some(&b'C'),
         });
     }
@@ -204,6 +207,12 @@ pub(super) async fn look(root: &Path, git_dir: &Path, config: Option<&[u8]>) -> 
                 .stdout
         }
     };
+
+    // What changed inside a submodule can be drawn, too, and the status only
+    // says that something did.
+    if status.changed.iter().any(|c| c.submodule) && draws_inside_submodules(&config) {
+        return None;
+    }
 
     let mut fingerprint = Sha256::new();
     // Branch headers carry more than a capture shows (the upstream).
@@ -269,6 +278,15 @@ pub(super) async fn look(root: &Path, git_dir: &Path, config: Option<&[u8]>) -> 
 /// [`look`] again right after a capture.
 pub(super) async fn look_again(root: &Path, git_dir: &Path, before: &Look) -> Option<Look> {
     look(root, git_dir, Some(&before.config)).await
+}
+
+/// `diff.submodule` is set to anything but git's default.
+fn draws_inside_submodules(config: &[u8]) -> bool {
+    config
+        .split(|b| *b == 0)
+        .filter_map(|entry| entry.strip_prefix(b"diff.submodule\n"))
+        .next_back()
+        .is_some_and(|format| format != b"short")
 }
 
 /// `part` with its length, so two parts never read as another two.

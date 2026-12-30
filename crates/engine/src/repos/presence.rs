@@ -136,8 +136,12 @@ struct InLane<'a> {
 impl Drop for InLane<'_> {
     fn drop(&mut self) {
         let mut lanes = lock(&self.presence.lanes);
-        // The map's and this one's.
-        if Arc::strong_count(&self.lane) == 2 {
+        // Let go of it under the lock: of two leaving at once, one is last.
+        drop(std::mem::take(&mut self.lane));
+        if lanes
+            .get(&self.key)
+            .is_some_and(|lane| Arc::strong_count(lane) == 1)
+        {
             lanes.remove(&self.key);
         }
     }
