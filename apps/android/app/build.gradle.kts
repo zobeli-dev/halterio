@@ -77,7 +77,11 @@ android {
         }
     }
 
-    testOptions { unitTests.isReturnDefaultValues = true }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+        // Robolectric draws the screens under test (`NavigationTests`).
+        unitTests.isIncludeAndroidResources = true
+    }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
 
@@ -155,4 +159,9 @@ dependencies {
     // JNA's desktop natives, for the host build of mobile-link in JVM tests.
     testImplementation("net.java.dev.jna:jna:5.17.0")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    // Screens on the JVM: navigation, saved state and what recomposes together.
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation(composeBom)
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

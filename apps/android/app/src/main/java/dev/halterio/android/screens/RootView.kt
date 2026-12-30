@@ -1,17 +1,11 @@
 package dev.halterio.android.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -38,10 +32,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.movableContentOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.SaveableStateHolder
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,14 +58,7 @@ import dev.halterio.android.design.ui
 @Composable
 fun RootView() {
     val app = LocalApp.current
-    val holder = rememberSaveableStateHolder()
-    // Each tab's root (its list) can move: on a phone it's the pane's first screen, in split view
-    // the sidebar. Movable, so a fold or a resize across the line keeps its scroll and search.
-    val roots = remember(holder) {
-        AppModel.Tab.entries.associateWith { tab ->
-            movableContentOf { holder.SaveableStateProvider("$tab/root") { TabRoot(tab) } }
-        }
-    }
+    val panes = rememberTabPanes { tab -> TabRoot(tab) }
     BoxWithConstraints(Modifier.fillMaxSize().background(Palette.canvas)) {
         val layout = Adaptive.layout(maxWidth.value)
         val split = layout is Adaptive.Layout.Split
@@ -84,12 +67,12 @@ fun RootView() {
             // Split view (tablets, unfolded phones): the tab's root and its tab bar as a sidebar.
             if (layout is Adaptive.Layout.Split) {
                 Box(Modifier.width(layout.sidebarDp.dp).fillMaxHeight()) {
-                    Crossfade(app.tab, animationSpec = tween(160), label = "sidebar") { tab -> roots.getValue(tab)() }
+                    panes.Sidebar(app.tab)
                     Box(Modifier.align(Alignment.BottomCenter)) { FloatingTabBar() }
                 }
                 Box(Modifier.width(1.dp).fillMaxHeight().background(Palette.hairline))
             }
-            Box(Modifier.weight(1f).fillMaxHeight()) { Pane(split, holder, roots) }
+            Box(Modifier.weight(1f).fillMaxHeight()) { Pane(split, panes) }
         }
     }
     // Snooze (T21): the presets for the session asked about, and the one
@@ -108,46 +91,10 @@ fun RootView() {
  * layouts, so the open session keeps its draft and scroll when the layout changes.
  */
 @Composable
-private fun BoxScope.Pane(
-    split: Boolean,
-    holder: SaveableStateHolder,
-    roots: Map<AppModel.Tab, @Composable () -> Unit>,
-) {
+private fun BoxScope.Pane(split: Boolean, panes: TabPanes) {
     val app = LocalApp.current
-    val stack = app.path(app.tab)
-    val key = app.tab to stack.size
-    // A screen popped off a stack drops its saved state (scroll, sheets): the
-    // provider key below names a place in a stack, which another route may
-    // take next. Drafts live in AppModel, by session.
-    val live = AppModel.Tab.entries.flatMap { tab -> app.path(tab).mapIndexed { index, route -> "$tab/${index + 1}/$route" } }.toSet()
-    val saved = remember(holder) { mutableSetOf<String>() }
-    SideEffect {
-        for (gone in saved - live) holder.removeState(gone)
-        saved.clear()
-        saved += live
-    }
-    AnimatedContent(
-        targetState = key,
-        transitionSpec = {
-            val (fromTab, fromDepth) = initialState
-            val (toTab, toDepth) = targetState
-            when {
-                fromTab != toTab -> fadeIn(tween(160)) togetherWith fadeOut(tween(160))
-                toDepth > fromDepth -> slideInHorizontally(tween(260)) { it } togetherWith slideOutHorizontally(tween(260)) { -it / 4 }
-                else -> slideInHorizontally(tween(260)) { -it / 4 } togetherWith slideOutHorizontally(tween(260)) { it }
-            }
-        },
-        label = "navigation",
-    ) { (tab, depth) ->
-        val route = app.path(tab).getOrNull(depth - 1)
-        when {
-            // Every tab keeps its stack's state, so switching back restores it.
-            route != null -> holder.SaveableStateProvider("$tab/$depth/$route") {
-                CompositionLocalProvider(LocalPaneRoot provides (split && depth == 1)) { Destination(route) }
-            }
-            split -> EmptyDetail(tab)
-            else -> roots.getValue(tab)()
-        }
+    panes.Pane(app, split, empty = { tab -> EmptyDetail(tab) }) { route, depth ->
+        CompositionLocalProvider(LocalPaneRoot provides (split && depth == 1)) { Destination(route) }
     }
 
     AnimatedVisibility(

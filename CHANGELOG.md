@@ -36,6 +36,8 @@
 
 - **“Sign in to Claude” only when you need to.** Settings → Cloud asked for it on every running Cloud computer, even one where Claude was already signed in. Now that computer shows “Agent sign-ins” instead. And on Windows, where “Connect Claude plan” could never work, the composer now says to sign in on the Cloud computer and takes you there.
 
+- **Back no longer closes the Android app.** Going back from a computer, a setting or a session while its screen was still sliding could close Halterio. Quick taps back and forth, another tab while a screen slides and unfolding the phone are safe now too.
+
 - **The Android app no longer closes by itself after it opens.** It could happen when your computers sent their sessions just as the list was being drawn.
 
 ## 0.14.0
