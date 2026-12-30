@@ -18,7 +18,7 @@ use halterio_doc::{
 };
 use halterio_engine::boot_hold::{self, BootStatus, HoldReason};
 use halterio_engine::{
-    Engine, EngineConfig, EngineCore, HarnessRegistry, RunJournal, WorkspaceScope,
+    Engine, EngineConfig, EngineCore, EngineProfile, HarnessRegistry, RunJournal, WorkspaceScope,
 };
 use halterio_harness::{Harness, HarnessError, RunControls};
 use halterio_proto::goals::{GoalPause, GoalStatus};
@@ -460,6 +460,36 @@ async fn asked_not_to_resume_the_original_starts_nothing_either() {
     boot_hold::forget_ask(&dir);
 }
 
+/// The limit, retry and scheduled-message books are the computer's, and Local
+/// doesn't know the synced workspace's sessions: a visit there loses none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_visit_to_local_keeps_what_waits_in_the_synced_workspace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("original");
+    let agent = unfinished(&dir).await;
+    let registry = HarnessRegistry::new();
+    registry.register(Arc::new(agent.clone()));
+    let local = EngineCore::assemble_with_profile(
+        EngineProfile::local(&dir).unwrap(),
+        Arc::new(registry),
+        HarnessId::Mock,
+        None,
+    )
+    .unwrap();
+    settle().await;
+    hours_later(&local).await;
+    assert_eq!(agent.prompts(), Vec::<String>::new());
+    local.shutdown().await;
+    drop(local);
+
+    let core = assemble(&dir, &agent);
+    hours_later(&core).await;
+    for work in ["limit work", "flaky work", "scheduled work"] {
+        wait_for(work, || agent.prompts().iter().any(|p| p == work)).await;
+    }
+    core.shutdown().await;
+}
+
 /// A session somebody speaks to is awake: its own retry comes, the others'
 /// don't.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -518,6 +548,13 @@ async fn a_message_that_waited_or_came_from_elsewhere_stays_unsent() {
         agent: None,
     };
     let doc = SessionDoc::init("chat").unwrap();
+    // A Stop for the original's turn: the copy, with nothing to stop, must
+    // not be the one that calls it done.
+    doc.queue_command(&SessionCommandEntry {
+        payload: SessionCommandPayload::Interrupt {},
+        ..pending("stop", "", Utc::now().timestamp_millis() - 1_000)
+    })
+    .unwrap();
     doc.queue_command(&pending(
         "old",
         "waited",
@@ -549,9 +586,10 @@ async fn a_message_that_waited_or_came_from_elsewhere_stays_unsent() {
             .filter(|c| c.status == SessionCommandStatus::Pending)
             .count()
     };
-    assert_eq!(open(), 2, "left for whoever may send them");
+    assert_eq!(open(), 3, "left for whoever may send them");
     boot_act(&core, "release").await;
     wait_for("both to go", || agent.prompts().len() == 2).await;
+    wait_for("the Stop to be answered", || open() == 0).await;
     core.shutdown().await;
 }
 
@@ -644,7 +682,10 @@ async fn the_engine_starts_its_loops_on_release() {
     assert!(halterio_engine::workspace_choice::stays_local(
         &config.data_dir
     ));
-    assert!(!halterio_engine::boot_hold::BootHold::at_boot(&config.data_dir).held());
+    assert!(
+        !halterio_engine::boot_hold::BootHold::at_boot(&config.data_dir, WorkspaceScope::Local)
+            .held()
+    );
 }
 
 /// “Open Local” keeps the sign-in: the next start is Local, nothing goes to
@@ -721,6 +762,11 @@ async fn staying_in_local_while_signed_in_reaches_no_edge() {
     assert!(!halterio_engine::workspace_choice::stays_local(
         &config.data_dir
     ));
+    // What waited in Local waits on, signed out.
+    assert_eq!(
+        boot_hold::kept_for(&config.data_dir, WorkspaceScope::Local),
+        Some(HoldReason::Local)
+    );
     runtime.shutdown().await;
     edge.abort();
 }

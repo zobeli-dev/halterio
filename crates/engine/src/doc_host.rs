@@ -4562,12 +4562,12 @@ impl DocHost {
             let Some(at) = commands.iter().position(|c| c.id == stop_id) else {
                 return;
             };
+            // One a held boot leaves unsent isn't on its way.
+            let hold = self.boot_hold();
             let earlier_prompt = commands[..at].iter().any(|c| {
                 c.status == SessionCommandStatus::Pending
-                    && matches!(
-                        c.payload,
-                        SessionCommandPayload::Run { .. } | SessionCommandPayload::Steer { .. }
-                    )
+                    && is_prompt(&c.payload)
+                    && !hold.leaves(&c.id, c.issued_at)
             });
             if !earlier_prompt {
                 return;
@@ -5157,7 +5157,11 @@ impl DocHost {
         mut entry: SessionCommandEntry,
         sealed: Option<SealedBody>,
     ) -> Result<&'static str, EngineError> {
-        if self.boot_hold().leaves(&entry.id, entry.issued_at) {
+        let prompt = is_prompt(&entry.payload);
+        if self
+            .boot_hold()
+            .leaves_command(&entry.id, entry.issued_at, prompt)
+        {
             return Err(EngineError::Other(
                 "this computer isn’t starting work yet".into(),
             ));
@@ -5591,7 +5595,8 @@ impl DocHost {
         } else {
             handle.command_drain_lock.try_lock().ok()
         };
-        // A held boot (`boot_hold`) leaves earlier prompts unsent, `Pending`.
+        // A held boot (`boot_hold`) leaves earlier prompts unsent, `Pending`,
+        // and a copy whatever it hears from elsewhere.
         let hold = self.boot_hold();
         // Entries this pass decided to leave alone (processed dedupe hits).
         let mut skipped: HashSet<String> = HashSet::new();
@@ -5643,7 +5648,7 @@ impl DocHost {
                     c.status == SessionCommandStatus::Pending
                         && !skipped.contains(&c.id)
                         && !is_processed(&c.id)
-                        && !(is_prompt(&c.payload) && hold.leaves(&c.id, c.issued_at))
+                        && !hold.leaves_command(&c.id, c.issued_at, is_prompt(&c.payload))
                         && (prompt_guard.is_some()
                             || !matches!(
                                 c.payload,

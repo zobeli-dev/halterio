@@ -576,6 +576,30 @@ async fn local_work_after_an_import_is_never_hidden() {
         "both workspaces read the bug's one home"
     );
 
+    // Deleted here for good, the bug is still in Local, with its files; they
+    // go once Local has deleted it too.
+    synced
+        .sessions
+        .set_ipc_token_file(dir.path().join("agent-token"));
+    synced.workspace.trash_chat("lead", None, 1).unwrap();
+    synced.workspace.forget_trashed("lead");
+    assert!(synced.sessions.forget_hive_homes().is_empty());
+    assert!(home.join("NOTES.md").is_file());
+    synced.shutdown().await;
+    drop(synced);
+    let local = assemble(EngineProfile::local(dir.path()).expect("local profile"));
+    local
+        .sessions
+        .set_ipc_token_file(dir.path().join("agent-token"));
+    local.workspace.trash_chat("lead", None, 1).unwrap();
+    local.workspace.forget_trashed("lead");
+    assert_eq!(local.sessions.forget_hive_homes(), ["lead"]);
+    assert!(!home.exists());
+    local.shutdown().await;
+    drop(local);
+    let synced = assemble(EngineProfile::synced(dir.path(), "org1", "user1"));
+    let row = |chat: &str| synced.workspace.chat(chat).unwrap();
+
     // Deleted here is deleted, not missing.
     run_import(&synced);
     assert_eq!(missing(&synced).available_chats, 0);

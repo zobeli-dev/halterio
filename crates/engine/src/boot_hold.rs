@@ -12,7 +12,8 @@
 //!
 //! The app's choices are kept in `{data_dir}/boot-hold.json` ([`keep`]), so
 //! they hold however the engine is started, a service manager included, and
-//! over every restart until the release.
+//! over every restart until the release. The one Local came with is Local's
+//! alone: a synced boot doesn't look at it.
 //!
 //! Such a boot shows its cut-off sessions as interrupted and leaves the rest
 //! where it is. What the person starts works as always, and wakes its
@@ -30,6 +31,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use halterio_proto::WorkspaceScope;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
@@ -123,6 +125,11 @@ pub fn kept(data_dir: &Path) -> Option<HoldReason> {
         .map(|kept| kept.reason)
 }
 
+/// [`kept`], for a start in `scope`.
+pub fn kept_for(data_dir: &Path, scope: WorkspaceScope) -> Option<HoldReason> {
+    kept(data_dir).filter(|reason| *reason != HoldReason::Local || scope == WorkspaceScope::Local)
+}
+
 /// End [`keep`]; fine when there was none.
 pub fn let_go(data_dir: &Path) -> std::io::Result<()> {
     match std::fs::remove_file(data_dir.join(FILE)) {
@@ -205,10 +212,11 @@ struct Inner {
 }
 
 impl BootHold {
-    /// What `data_dir`'s boot is, asking its installation record. Never held
+    /// What a boot of `data_dir` in `scope` is, asking its installation
+    /// record. Never held
     /// on a Cloud machine: the edge moves its disk about, and nobody sits
     /// there to say it is theirs.
-    pub fn at_boot(data_dir: &Path) -> Self {
+    pub fn at_boot(data_dir: &Path, scope: WorkspaceScope) -> Self {
         let ours_to_move = crate::runner::session().is_some()
             || crate::runner::is_cloud_platform()
             || crate::computer_vault::load(data_dir).is_some();
@@ -217,7 +225,7 @@ impl BootHold {
         } else if crate::installation::check(data_dir) == crate::installation::Standing::Elsewhere {
             Some(HoldReason::Copy)
         } else {
-            kept(data_dir).or_else(|| asked(data_dir).then_some(HoldReason::Asked))
+            kept_for(data_dir, scope).or_else(|| asked(data_dir).then_some(HoldReason::Asked))
         };
         if let Some(reason) = reason {
             tracing::warn!(?reason, "this boot starts nothing by itself");
@@ -292,6 +300,13 @@ impl BootHold {
         self.held()
             && (self.copy() || at < self.inner.since)
             && !lock(&self.inner.sent_here).contains(id)
+    }
+
+    /// [`Self::leaves`], for a command: a Stop or an answer that waited does
+    /// no harm on a held boot, but in a copy even that is the original's to
+    /// carry out. Done here first, it would read as done, and never reach it.
+    pub fn leaves_command(&self, id: &str, at: i64, prompt: bool) -> bool {
+        (prompt || self.copy()) && self.leaves(id, at)
     }
 
     /// [`Self::leaves`], for a queue row the person let go again (the queue
@@ -398,7 +413,7 @@ mod tests {
         };
         ask(dir.path());
         assert_eq!(env(dir.path()), Some(Some("1".into())));
-        let hold = BootHold::at_boot(dir.path());
+        let hold = BootHold::at_boot(dir.path(), WorkspaceScope::Synced);
         assert!(hold.held());
         hold.release().unwrap();
         assert!(!hold.held());
@@ -410,15 +425,18 @@ mod tests {
     fn a_kept_hold_lasts_over_restarts_until_the_release() {
         let dir = tempfile::tempdir().unwrap();
         keep(dir.path(), HoldReason::Local).unwrap();
-        assert!(BootHold::at_boot(dir.path()).held());
-        let hold = BootHold::at_boot(dir.path());
+        let boot = |scope| BootHold::at_boot(dir.path(), scope);
+        assert!(boot(WorkspaceScope::Local).held());
+        // The synced workspace's own work is not what was left waiting.
+        assert!(!boot(WorkspaceScope::Synced).held());
+        let hold = boot(WorkspaceScope::Local);
         assert_eq!(hold.status(|_| None).held, Some(HoldReason::Local));
         hold.release().unwrap();
-        assert!(!BootHold::at_boot(dir.path()).held());
+        assert!(!boot(WorkspaceScope::Local).held());
         // Opening the synced workspace ends only the hold Local came with.
         keep(dir.path(), HoldReason::Asked).unwrap();
         leave_local(dir.path()).unwrap();
-        assert!(BootHold::at_boot(dir.path()).held());
+        assert!(boot(WorkspaceScope::Synced).held());
     }
 
     #[test]
@@ -445,6 +463,10 @@ mod tests {
         assert!(copy.leaves("phone", since + 1_000));
         copy.sent_here("mine");
         assert!(!copy.leaves("mine", since + 1_000));
+        // A Stop from a phone is the original's too.
+        assert!(copy.leaves_command("stop", since + 1_000, false));
+        assert!(!asked.leaves_command("stop", since - 1, false));
+        assert!(asked.leaves_command("old", since - 1, true));
         assert!(copy.leaves_row("phone", since + 1_000, false));
         assert!(!copy.leaves_row("old", since - 1_000, false));
     }

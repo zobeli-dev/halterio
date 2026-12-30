@@ -679,7 +679,7 @@ impl Auth {
         self.retry_refresh();
         self.persist::<&StoredSession>(None);
         // Staying in Local belonged to this sign-in.
-        if let Err(error) = crate::workspace_choice::forget(self.data_dir()) {
+        if let Err(error) = crate::workspace_choice::signed_out(self.data_dir()) {
             tracing::warn!(%error, "couldn't forget the workspace choice");
         }
         self.inner.state_tx.send_replace(AuthState::SignedOut);

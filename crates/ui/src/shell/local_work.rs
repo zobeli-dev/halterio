@@ -514,8 +514,8 @@ impl Shell {
                                     .id("local-work-open")
                                     .debug_selector(|| "local-work-open".into())
                                     .tooltip(widgets::text_tooltip(
-                                        "Restarts Halterio into Local. You stay signed in and \
-                                         nothing is uploaded.",
+                                        "Restarts Halterio into Local. Anything running now is \
+                                         interrupted. You stay signed in and nothing is uploaded.",
                                     ))
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.open_local_workspace(cx)),

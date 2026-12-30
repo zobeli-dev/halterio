@@ -2049,6 +2049,13 @@ impl WorkspaceHost {
         Ok(self.mutate(|doc| doc.import_hive_rows(rows))?)
     }
 
+    /// Whether `chat_id` was never here: a session of another workspace on
+    /// this computer (Local beside the synced one). Books in the data
+    /// directory hold both workspaces', and only a deleted one's go.
+    pub(crate) fn chat_is_elsewhere(&self, chat_id: &str) -> bool {
+        matches!(self.chat(chat_id), Ok(None)) && !self.chat_was_deleted(chat_id)
+    }
+
     /// Whether a session or project was deleted in this workspace: an import
     /// doesn't bring it back.
     pub fn chat_was_deleted(&self, chat_id: &str) -> bool {

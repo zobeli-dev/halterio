@@ -554,7 +554,21 @@ impl SessionsEngine {
         else {
             return Vec::new();
         };
-        crate::hive::forget_gone(&data_dir, |chat_id| workspace.chat_gone_for_good(chat_id))
+        // Local and the synced workspace read a bug's one home, and each may
+        // have its own copy of the bug: the home goes with the last of them.
+        let others = std::cell::OnceCell::new();
+        crate::hive::forget_gone(&data_dir, |chat_id| {
+            workspace.chat_gone_for_good(chat_id)
+                && !others
+                    .get_or_init(|| {
+                        crate::other_workspaces::sessions(
+                            &data_dir,
+                            self.inner.journal.dir().parent(),
+                            &self.inner.device_id,
+                        )
+                    })
+                    .has(chat_id)
+        })
     }
 
     /// Wire the doc host (called once at engine assembly; the two services are mutually

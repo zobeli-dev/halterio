@@ -67,7 +67,14 @@ impl DocHost {
             return;
         };
         // Gone, or now another device's: nothing to come back for. A chat
-        // the registry doesn't know yet (still loading at boot) stays.
+        // the registry doesn't know yet (still loading at boot) stays, and so
+        // does one of this computer's other workspace.
+        if self
+            .workspace()
+            .is_some_and(|workspace| workspace.chat_is_elsewhere(chat_id))
+        {
+            return;
+        }
         match self.workspace().map(|workspace| workspace.chat(chat_id)) {
             Some(Ok(None)) => {
                 book.forget(chat_id);

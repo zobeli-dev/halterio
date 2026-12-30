@@ -214,7 +214,7 @@ pub async fn status(config: EngineConfig) -> anyhow::Result<()> {
     println!("Auth:     {}", account.auth);
     let held = match live_boot_status(config.ipc_port, &config.data_dir).await {
         Some(live) => live.held,
-        None => boot_hold::kept(&config.data_dir),
+        None => boot_hold::kept_for(&config.data_dir, next_scope),
     };
     if let Some(reason) = held {
         println!("Work:     {}", held_line(reason));

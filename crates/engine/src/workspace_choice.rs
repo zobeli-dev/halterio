@@ -46,7 +46,10 @@ pub fn stays_local(data_dir: &Path) -> bool {
 /// Local had under way back then waits until the person starts it
 /// ([`crate::boot_hold`]).
 pub fn open_local(data_dir: &Path) -> std::io::Result<()> {
-    crate::boot_hold::keep(data_dir, crate::boot_hold::HoldReason::Local)?;
+    // A hold the person asked for covers both workspaces, and lasts.
+    if crate::boot_hold::kept(data_dir).is_none() {
+        crate::boot_hold::keep(data_dir, crate::boot_hold::HoldReason::Local)?;
+    }
     stay_local(data_dir)
 }
 
@@ -58,10 +61,15 @@ pub fn stay_local(data_dir: &Path) -> std::io::Result<()> {
     halterio_rpc::private_fs::write_private_atomic(&path(data_dir), &bytes)
 }
 
-/// “Open synced workspace”, or a sign-out: a saved sign-in opens the synced
-/// workspace again.
+/// “Open synced workspace”: a saved sign-in opens it again.
 pub fn forget(data_dir: &Path) -> std::io::Result<()> {
     crate::boot_hold::leave_local(data_dir)?;
+    signed_out(data_dir)
+}
+
+/// [`forget`] for a sign-out, which goes on in Local: what waits there since
+/// “Open Local” still waits until the person starts it.
+pub(crate) fn signed_out(data_dir: &Path) -> std::io::Result<()> {
     match std::fs::remove_file(path(data_dir)) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
@@ -91,6 +99,23 @@ mod tests {
         forget(dir.path()).unwrap();
         assert_eq!(crate::boot_hold::kept(dir.path()), None);
         forget(dir.path()).expect("nothing to forget is fine");
+
+        // Signing out in Local starts nothing there on the next start.
+        open_local(dir.path()).unwrap();
+        signed_out(dir.path()).unwrap();
+        assert!(!stays_local(dir.path()));
+        assert_eq!(
+            crate::boot_hold::kept(dir.path()),
+            Some(crate::boot_hold::HoldReason::Local)
+        );
+        // “Restart without resuming” outlasts a visit to Local.
+        crate::boot_hold::keep(dir.path(), crate::boot_hold::HoldReason::Asked).unwrap();
+        open_local(dir.path()).unwrap();
+        forget(dir.path()).unwrap();
+        assert_eq!(
+            crate::boot_hold::kept(dir.path()),
+            Some(crate::boot_hold::HoldReason::Asked)
+        );
     }
 
     #[test]

@@ -63,6 +63,7 @@ pub mod message_index;
 mod model_catalogs;
 pub mod process_usage;
 pub mod machine_usage;
+mod other_workspaces;
 pub mod profile;
 pub mod project_actions;
 pub mod project_copy;
@@ -432,7 +433,7 @@ impl EngineCore {
         )?;
         // A copied folder, or a boot asked to resume nothing: decided once,
         // before anything below can start work.
-        let boot_hold = boot_hold::BootHold::at_boot(data_dir);
+        let boot_hold = boot_hold::BootHold::at_boot(data_dir, profile.scope());
         workspace.set_boot_hold(boot_hold.clone());
         workspace.adopt_rows();
         doc_host.set_workspace(workspace.clone());
@@ -856,6 +857,13 @@ impl EngineCore {
                 auth: Some(self.auth()),
                 data_dir: self.remote.data_dir().to_path_buf(),
             }));
+        // Local has no edge, and the synced workspace's sessions, whose
+        // sandboxes these are, are unknown there, not deleted.
+        if self.workspace_scope == WorkspaceScope::Local
+            && computer_vault::load(self.remote.data_dir()).is_none()
+        {
+            return;
+        }
         let (sandboxes, workspace) = (self.cloud_sandboxes.clone(), self.workspace.clone());
         self.boot_hold
             .when_released(move || sandboxes.start(workspace));
