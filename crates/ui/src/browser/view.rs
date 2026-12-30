@@ -289,6 +289,9 @@ impl BrowserSurface {
         if self.embedded {
             return div().into_any_element();
         }
+        if let Some(body) = self.lookup_body(theme, cx) {
+            return body;
+        }
         if self.page.url.is_none() && self.previews_task.is_some() {
             return self.preview_body(theme, cx);
         }
@@ -798,6 +801,8 @@ impl Render for BrowserSurface {
                 .into_any_element();
         }
         let remote_loopback = self.remote
+            && self.lookup.is_none()
+            && !self.other_computer.shares_ports
             && self
                 .page
                 .url
@@ -828,7 +833,7 @@ impl Render for BrowserSurface {
             .when_some(self.validation.clone(), |el, message| el.child(div().px(px(12.0)).py(px(8.0)).text_size(crate::typography::ui_rems(11.0)).text_color(theme.danger).child(message)))
             .when(remote_loopback, |el| el.child(div().px(px(12.0)).py(px(8.0)).border_b_1().border_color(theme.border)
                 .text_size(crate::typography::ui_rems(11.0)).text_color(theme.text_muted)
-                .child("This is localhost on this computer. Halterio found no page at that port on the computer this session runs on.")))
+                .child("This is localhost on this computer, not on the one this session runs on.")))
             .child(body)
             .children(self.render_comment_box(window, cx))
             .when(external, |el| el.child(div().h(px(26.0)).px(px(10.0)).flex().items_center().gap(px(5.0)).border_t_1().border_color(theme.border)

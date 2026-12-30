@@ -13,7 +13,9 @@ mod windows_webview;
 use windows_webview as native;
 pub mod annotate;
 pub mod model;
+mod other_computer;
 mod page_context;
+pub use other_computer::OtherComputer;
 pub(crate) mod profile;
 mod view;
 
@@ -72,6 +74,8 @@ pub enum BrowserEvent {
     Changed,
     NewTab(Option<String>),
     Close,
+    /// Open this address in the Cloud browser of the session's computer.
+    CloudBrowser(String),
     /// A comment on the page, to stage on the tab's chat composer.
     Comment(crate::comments::ReviewComment),
 }
@@ -110,6 +114,10 @@ pub struct BrowserSurface {
     address_edited: bool,
     validation: Option<String>,
     remote: bool,
+    /// The computer a `remote` tab's session runs on.
+    other_computer: other_computer::OtherComputer,
+    /// The `localhost` page of that computer the tab waits for.
+    lookup: Option<other_computer::Lookup>,
     /// Hosted inside another surface that draws its own toolbar and states
     /// (`crate::cloud_screen`): the page alone, with nothing to navigate.
     embedded: bool,
@@ -197,6 +205,8 @@ impl BrowserSurface {
             address_edited: false,
             validation: None,
             remote,
+            other_computer: Default::default(),
+            lookup: None,
             embedded: false,
             previews: halterio_proto::PreviewSnapshot::default(),
             previews_loading: true,
@@ -230,10 +240,6 @@ impl BrowserSurface {
     pub fn title(&self) -> gpui::SharedString {
         self.page.label().into()
     }
-    pub fn set_remote(&mut self, remote: bool) {
-        self.remote = remote;
-    }
-
     /// Show only the page: no address bar, history, tabs or comments. The
     /// host loads one address with [`Self::navigate`] and draws everything
     /// around it, including what shows while there is no page.
@@ -386,11 +392,14 @@ impl BrowserSurface {
             }
         };
         // In a session on another computer, localhost is that computer's.
-        let url = if self.remote {
-            model::preview_address(&url, &self.previews).unwrap_or(url)
-        } else {
-            url
-        };
+        if let Some(url) = self.reachable(url, window, cx) {
+            self.open_page(url, window, cx);
+        }
+    }
+
+    /// Load `url` as it is.
+    fn open_page(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.lookup = None;
         self.validation = None;
         self.address
             .update(cx, |input, cx| input.set_text(url.clone(), cx));
@@ -461,6 +470,10 @@ impl BrowserSurface {
     }
 
     fn open_external(&self, cx: &mut Context<Self>) {
+        // Another computer's address means something else in any browser here.
+        if self.lookup.is_some() {
+            return;
+        }
         if let Some(url) = self
             .page
             .url
@@ -488,8 +501,14 @@ impl BrowserSurface {
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
-        self.set_commenting(false, cx);
         self.set_presentation(Presentation::Hidden, cx);
+        self.lookup = None;
+        self.leave_page(cx);
+    }
+
+    /// Let go of the native page; the next address gets a new one.
+    fn leave_page(&mut self, cx: &mut Context<Self>) {
+        self.set_commenting(false, cx);
         self.clear_favicon(cx);
         #[cfg(target_os = "linux")]
         {

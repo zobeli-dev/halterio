@@ -290,7 +290,12 @@ impl Shell {
         .collect();
         drop(titles);
         for (service, kind, detail) in &ordered {
-            let url = service.url(snapshot.proxy_port);
+            // Without the proxy the pane opens the port itself, or says why
+            // it can't when the server is on another computer.
+            let url = match &snapshot.error {
+                None => service.url(snapshot.proxy_port),
+                Some(_) => format!("http://localhost:{}/", service.port),
+            };
             let address = SharedString::from(format!("localhost:{}", service.port));
             let detail = SharedString::from(detail.clone());
             let kind = SharedString::from(kind.clone());

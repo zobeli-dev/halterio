@@ -10,8 +10,9 @@
 //!   servers it discovered, `OpenPreviewTunnel` streams what they answer and
 //!   `SendPreviewTunnel` takes what the viewer sends. For a device paired over
 //!   Direct Link and holding `terminal`, which can already reach those servers
-//!   from a shell. Refused over the account relay: page bytes never cross
-//!   Halterio's servers through it.
+//!   from a shell. Refused over the account relay
+//!   ([`halterio_remote::policy::DIRECT_ONLY`]): page bytes never cross
+//!   Halterio's servers.
 //! - **On the viewer** ([`spawn`]): follows each connected host that serves
 //!   them, so its servers join this engine's previews and open through the
 //!   same local address as any other (`<device>.<server>.localhost:7331`).
@@ -32,7 +33,7 @@ use serde_json::json;
 
 use crate::remote_peers::RemotePeers;
 
-/// How often a host that refused its list is asked again.
+/// How soon a host whose list ended or was refused is asked again.
 const ASK_AGAIN: std::time::Duration = std::time::Duration::from_secs(60);
 
 pub fn handles(method: &str) -> bool {
@@ -220,7 +221,6 @@ impl Follow {
     fn start(host: String, client: Arc<RpcClient>, previews: PreviewService) -> Follow {
         let (id, listed) = (host.clone(), previews.clone());
         let task = tokio::spawn(async move {
-            let mut linked = false;
             // Ends at once while this device lacks the scope; the host may
             // give it later on the same link. A dead link aborts this task.
             loop {
@@ -230,6 +230,7 @@ impl Follow {
                 else {
                     return;
                 };
+                let mut linked = false;
                 while let Some(item) = updates.recv().await {
                     let Ok(found) = serde_json::from_value::<HostPreviews>(item) else {
                         continue;
@@ -241,6 +242,10 @@ impl Follow {
                     if let Err(error) = listed.catalog().set_linked(&id, found.services) {
                         tracing::warn!(host = %id, %error, "previews: refused a paired computer's list");
                     }
+                }
+                // What it listed is out of date from here.
+                if linked {
+                    listed.unlink(&id);
                 }
                 tokio::time::sleep(ASK_AGAIN).await;
             }

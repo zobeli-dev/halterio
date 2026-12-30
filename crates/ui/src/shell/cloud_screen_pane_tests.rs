@@ -44,6 +44,7 @@ fn seed(
                 serde_json::from_value(json!({
                     "id": "cloud", "name": "Cloud computer", "platform": "linux",
                     "lastSeenAt": Utc::now(),
+                    "capabilities": [halterio_proto::capabilities::HOST_PREVIEWS_V1],
                 }))
                 .unwrap(),
             );
@@ -457,6 +458,70 @@ fn a_localhost_link_opens_the_page_on_the_computer_it_names(cx: &mut TestAppCont
         Some("http://cloud.site.localhost:7331/a?b=1")
     );
     assert!(tabs(&shell, cx).is_empty(), "no Cloud browser was needed");
+}
+
+/// The computer's Halterio is too old to list its pages: nothing to wait for.
+#[gpui::test]
+fn an_older_cloud_computer_opens_the_page_itself(cx: &mut TestAppContext) {
+    let runtime = runtime();
+    let _guard = runtime.enter();
+    let (_dir, shell, cx) = setup(cx);
+    let (engine, mut requests, _replies) = fake_engine();
+    seed(&shell, cx, Some(engine));
+    shell.update(cx, |shell, cx| {
+        shell.state.update(cx, |state, _| {
+            state.local_device_id = Some("local".into());
+            state.devices.last_mut().unwrap().capabilities.clear();
+        })
+    });
+    open_session(&shell, cx, "b");
+    sent(&mut requests, "");
+    click_link(&shell, cx, "b", "http://localhost:5173/a");
+    assert_eq!(cx.opened_url(), None);
+    assert_eq!(tabs(&shell, cx), ["Cloud browser"]);
+    assert!(sent(&mut requests, methods::WATCH_PREVIEWS).0.is_empty());
+}
+
+/// A paired computer with no such page: the pane says so. The address never
+/// opens here, where the port is something else.
+#[gpui::test]
+fn a_missing_page_never_opens_on_the_wrong_computer(cx: &mut TestAppContext) {
+    let runtime = runtime();
+    let _guard = runtime.enter();
+    let (_dir, shell, cx) = setup(cx);
+    let (engine, mut requests, replies) = fake_engine();
+    seed(&shell, cx, Some(engine));
+    shell.update(cx, |shell, cx| {
+        shell.state.update(cx, |state, _| {
+            state.local_device_id = Some("local".into());
+            state.cloud_computer_devices.clear();
+            state.devices.last_mut().unwrap().name = "Studio".into();
+        })
+    });
+    open_session(&shell, cx, "b");
+    sent(&mut requests, "");
+    click_link(&shell, cx, "b", "http://localhost:5173/a");
+    let (watches, _) = sent(&mut requests, methods::WATCH_PREVIEWS);
+    reply(
+        &runtime,
+        &replies,
+        cx,
+        json!({ "id": watches[0]["id"], "err": "Preview discovery unavailable" }),
+    );
+    settled(&shell, cx);
+    assert_eq!(cx.opened_url(), None);
+    let looking = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, cx| {
+            let browser = shell.browsers.values().next().expect("a browser tab");
+            let (url, missing) = browser.read(cx).looking_for().expect("no page is loaded");
+            (url.to_owned(), missing)
+        })
+    };
+    assert_eq!(looking(cx), ("http://localhost:5173/a".into(), false));
+    cx.executor().advance_clock(std::time::Duration::from_secs(10));
+    settled(&shell, cx);
+    assert_eq!(looking(cx), ("http://localhost:5173/a".into(), true));
+    assert_eq!(cx.opened_url(), None);
 }
 
 #[gpui::test]

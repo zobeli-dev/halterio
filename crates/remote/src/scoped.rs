@@ -52,6 +52,8 @@ pub struct ScopedService {
     grant: Grant,
     audit: Option<Arc<Audit>>,
     relay: Option<Relay>,
+    /// The session comes through the account relay.
+    relayed: bool,
 }
 
 impl ScopedService {
@@ -72,7 +74,15 @@ impl ScopedService {
             grant,
             audit: None,
             relay: None,
+            relayed: false,
         }
+    }
+
+    /// The session comes through the account relay
+    /// ([`policy::DIRECT_ONLY`]).
+    pub fn over_account_relay(mut self, relayed: bool) -> ScopedService {
+        self.relayed = relayed;
+        self
     }
 
     /// Let calls also name the devices `relay` says the host passes calls on
@@ -165,9 +175,14 @@ impl RpcService for ScopedService {
             .map(str::to_string);
         let relays = |id: &str| self.relay.as_ref().and_then(|relay| relay(id));
         let scopes = self.grant.scopes();
-        if let Err(denied) =
+        let allowed = if self.relayed && policy::DIRECT_ONLY.contains(&method) {
+            Err(policy::Denied::DirectOnly {
+                method: method.to_string(),
+            })
+        } else {
             policy::check_relayed(scopes, &self.host_device_id, &relays, method, &params)
-        {
+        };
+        if let Err(denied) = allowed {
             let why = denied.to_string();
             tracing::info!(device = %self.device_id, method = clip(method), denied = clip(&why), "remote: call denied");
             self.record(method, chat_id, target.as_deref(), Outcome::Denied);
@@ -234,6 +249,22 @@ mod tests {
             .await
             .map(|_| ())
             .map_err(|e| e.to_string())
+    }
+
+    /// Pages never go through Halterio's servers, whatever the scopes; the
+    /// rest of the session does.
+    #[tokio::test]
+    async fn the_account_relay_carries_no_pages() {
+        let scopes = Scopes::computer().with(Scope::Terminal);
+        for method in policy::DIRECT_ONLY {
+            let (inner, _, service) = scoped(scopes);
+            call(&service, method, json!({})).await.unwrap();
+            let service = service.over_account_relay(true);
+            let refused = call(&service, method, json!({})).await.unwrap_err();
+            assert!(refused.contains("direct connection"), "{refused}");
+            call(&service, methods::WATCH_CHATS, json!({})).await.unwrap();
+            assert_eq!(*inner.0.lock().unwrap(), [method, methods::WATCH_CHATS]);
+        }
     }
 
     #[tokio::test]

@@ -180,7 +180,7 @@ impl BrowserSurface {
 
     /// Turn Comment mode on or off (off also drops an open box).
     pub fn set_commenting(&mut self, on: bool, cx: &mut Context<Self>) {
-        let on = on && supported() && self.page.url.is_some();
+        let on = on && supported() && self.page.url.is_some() && self.lookup.is_none();
         if self.annotations.commenting == on {
             return;
         }
@@ -326,7 +326,7 @@ impl BrowserSurface {
         if !supported() {
             return None;
         }
-        let enabled = self.page.url.is_some() && self.page.error.is_none();
+        let enabled = self.page.url.is_some() && self.page.error.is_none() && self.lookup.is_none();
         let on = self.annotations.commenting;
         let label = if on {
             "Stop commenting"

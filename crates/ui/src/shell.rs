@@ -4759,16 +4759,15 @@ impl Shell {
     ) {
         self.sync_browser_profile(cx);
         let key = self.panel_key(cx);
-        let remote = {
-            let state = self.state.read(cx);
-            state.selected_chat_row().is_some_and(|chat| {
-                Some(chat.device_id.as_str()) != state.local_device_id.as_deref()
-            })
-        };
+        let computer = self.other_computer(cx);
         self.browser_seq += 1;
         let id = self.browser_seq;
         let browser = cx.new(|cx| {
-            crate::browser::BrowserSurface::new(self.browser_context.clone(), remote, window, cx)
+            let context = self.browser_context.clone();
+            let mut browser =
+                crate::browser::BrowserSurface::new(context, computer.is_some(), window, cx);
+            browser.set_other_computer(computer);
+            browser
         });
         // Previews are a chat's dev servers; the canvas has none yet.
         if !self.active_chat.is_empty()
@@ -4793,6 +4792,9 @@ impl Shell {
                 }
                 crate::browser::BrowserEvent::Close => {
                     this.close_right_surface(RightSurface::Browser(id), window, cx)
+                }
+                crate::browser::BrowserEvent::CloudBrowser(url) => {
+                    this.open_in_cloud_browser(url, window, cx)
                 }
                 // Staged on the session the tab belongs to, like design comments.
                 crate::browser::BrowserEvent::Comment(comment) => {
