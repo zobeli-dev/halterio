@@ -144,6 +144,9 @@ struct ListModelsParams {
     harness: HarnessId,
     #[serde(default)]
     force: bool,
+    /// The picker was opened: see [`crate::model_discovery::Ask::Opened`].
+    #[serde(default)]
+    revalidate: bool,
     /// Whose list, and in which shape: [`halterio_proto::model_list`].
     #[serde(default)]
     account: Option<String>,
@@ -167,7 +170,12 @@ async fn update_harness_enabled(
 ) -> Result<(), RpcError> {
     registry
         .set_enabled(harness, enabled)
-        .map_err(RpcError::Failed)
+        .map_err(RpcError::Failed)?;
+    // Turned on, often right after setting it up: ask it anew.
+    if enabled {
+        crate::model_discovery::credentials_changed(harness);
+    }
+    Ok(())
 }
 
 #[derive(Debug, Deserialize)]
@@ -4339,7 +4347,11 @@ impl RpcService for EngineRpc {
                 let catalog = crate::model_catalogs::list_with_lease(
                     self.repos.data_dir(),
                     harness,
-                    p.force,
+                    match (p.force, p.revalidate) {
+                        (true, _) => crate::model_discovery::Ask::Refresh,
+                        (false, true) => crate::model_discovery::Ask::Opened,
+                        (false, false) => crate::model_discovery::Ask::Prefetch,
+                    },
                     Some(lease),
                 )
                 .await
@@ -6591,6 +6603,7 @@ impl RpcService for EngineRpc {
                     .forget(p.harness, &p.account_id)
                     .await
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
+                crate::model_discovery::credentials_changed(p.harness);
                 self.registry.add_accounts(&mut snapshot.accounts).await;
                 RpcReply::value(&snapshot)
             }

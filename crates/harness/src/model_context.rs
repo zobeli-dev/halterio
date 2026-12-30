@@ -124,6 +124,15 @@ pub(crate) fn context_in(
         );
     }
     hash_files(&mut hash, files.iter().chain(extra))?;
+    if id == HarnessId::ClaudeCode {
+        // On a Mac its login is in the Keychain. Who it is signed in as is in
+        // `.claude.json`, among much that changes all the time.
+        let file = match account {
+            Some(dir) => dir.join(".claude.json"),
+            None => root("CLAUDE_CONFIG_DIR", home.clone()).join(".claude.json"),
+        };
+        field(&mut hash, claude_login(&file).as_bytes());
+    }
     let prefixes: &[&str] = match id {
         HarnessId::Codex => &["CODEX_", "OPENAI_"],
         HarnessId::ClaudeCode => &["CLAUDE_", "ANTHROPIC_", "AWS_"],
@@ -154,6 +163,32 @@ pub(crate) fn context_in(
         hash: format!("{:x}", hash.finalize()),
         binary_path: binary,
         binary_version: version,
+    })
+}
+
+/// The account and organization a `.claude.json` names; empty when signed out.
+fn claude_login(file: &Path) -> String {
+    #[derive(serde::Deserialize, Default)]
+    #[serde(rename_all = "camelCase", default)]
+    struct Config {
+        oauth_account: Option<Login>,
+    }
+    #[derive(serde::Deserialize, Default)]
+    #[serde(rename_all = "camelCase", default)]
+    struct Login {
+        account_uuid: Option<String>,
+        organization_uuid: Option<String>,
+    }
+    let config: Config = std::fs::read(file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    config.oauth_account.map_or_else(String::new, |login| {
+        format!(
+            "{} {}",
+            login.account_uuid.unwrap_or_default(),
+            login.organization_uuid.unwrap_or_default()
+        )
     })
 }
 
@@ -191,6 +226,25 @@ impl ModelContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_claude_login_is_told_by_its_account_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(".claude.json");
+        assert_eq!(claude_login(&file), "");
+        let login = |account: &str, started: u32| {
+            let config = serde_json::json!({
+                "numStartups": started,
+                "oauthAccount": {"accountUuid": account, "organizationUuid": "team"},
+            });
+            std::fs::write(&file, config.to_string()).unwrap();
+            claude_login(&file)
+        };
+        let first = login("one", 1);
+        assert_eq!(login("one", 2), first);
+        assert_ne!(login("two", 2), first);
+    }
+
     #[test]
     fn content_changes_and_missing_files_invalidate_without_exposing_secrets() {
         let dir = tempfile::tempdir().unwrap();

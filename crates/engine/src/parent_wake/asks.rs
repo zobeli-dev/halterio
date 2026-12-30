@@ -564,6 +564,15 @@ your digest."
                 ends.push(gone("a day went by"));
                 continue;
             }
+            // `chats` is published a moment after the registry changes: a bug
+            // made just now isn't in it yet, and isn't gone.
+            let unpublished = |id: &str| {
+                !chats.contains_key(id) && !matches!(self.inner.workspace.chat(id), Ok(None))
+            };
+            if unpublished(&ask.bug) || unpublished(&ask.asker) {
+                again = true;
+                continue;
+            }
             let Some(chat) = chats.get(ask.bug.as_str()).copied() else {
                 ends.push(gone("it was deleted"));
                 continue;

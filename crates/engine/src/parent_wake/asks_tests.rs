@@ -188,3 +188,41 @@ fn an_ask_whose_turn_was_stopped_doesnt_get_the_next_reply() {
     let end = ended(&ask(), &commands, &entries, Some(&session("idle")), Utc::now());
     assert_eq!(end, Some(AskEnd::None("its turn stopped before it answered".into())));
 }
+
+/// The loop reads a published copy of the sessions, which is a moment behind:
+/// a question about a bug made just now waits, and isn't dropped.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bug_not_published_yet_isnt_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = crate::EngineCore::assemble(
+        dir.path(),
+        Arc::new(crate::HarnessRegistry::new()),
+        halterio_proto::HarnessId::Mock,
+        None,
+    )
+    .unwrap();
+    let wake = &core.parent_wake;
+    // Its loop would take the question first.
+    wake.shutdown();
+    let folder = dir.path().to_str().unwrap();
+    core.workspace
+        .create_space("work", &core.device_id, folder, None, false)
+        .unwrap();
+    for id in ["shop", "api"] {
+        core.workspace
+            .create_chat(id, Some("work"), None, None, None)
+            .unwrap();
+    }
+    lock(&wake.inner.tracker).stored.asks.push(ask());
+
+    let (ends, _, again) = wake.look_at_asks(&[], &HashMap::new(), Utc::now());
+    assert!(ends.is_empty(), "{ends:?}");
+    assert!(again, "it looks again");
+
+    core.workspace.delete_chat("api").unwrap();
+    let chats = core.workspace.read_chats().unwrap();
+    let (ends, ..) = wake.look_at_asks(&[], &index(&chats), Utc::now());
+    assert_eq!(ends.len(), 1);
+    assert_eq!(ends[0].1, AskEnd::None("it was deleted".into()));
+    core.shutdown().await;
+}

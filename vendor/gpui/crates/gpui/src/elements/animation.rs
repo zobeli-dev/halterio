@@ -132,6 +132,7 @@ impl<E: IntoElement + 'static> IntoElement for AnimationElement<E> {
 struct AnimationState {
     start: Instant,
     animation_ix: usize,
+    skipped: bool,
 }
 
 impl<E: IntoElement + 'static> Element for AnimationElement<E> {
@@ -157,8 +158,12 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
             let mut state = state.unwrap_or_else(|| AnimationState {
                 start: Instant::now(),
                 animation_ix: 0,
+                skipped: false,
             });
-            let (animation_ix, delta, done) = if cx.reduce_motion() {
+            // One-time motion nobody watches is over at once, and stays over.
+            state.skipped |= window.draws_in_background()
+                && self.animations.iter().all(|animation| animation.oneshot);
+            let (animation_ix, delta, done) = if cx.reduce_motion() || state.skipped {
                 let animation_ix = self.animations.len() - 1;
                 let delta = if self.animations[animation_ix].oneshot {
                     1.0

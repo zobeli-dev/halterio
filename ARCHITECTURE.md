@@ -153,7 +153,7 @@ Two persistent doc kinds. When sync is enabled, session docs ride the chat2 row 
    run journal), tail/diff sidecars. Constants carried over (`STREAM_COMMIT_MS=120`,
    `DO_FLUSH_MS=5s`, compaction at 8MB, retain 30d, tail 64).
 
-2. **Workspace registry doc** (per profile) — the `registry1` snapshot stores spaces (id, deviceId, path, name?, gitDetected, checkoutId, repositoryId), the chats index (id, deviceId, title, archived, cwd, branch, checkoutId, spaceId, lastSeenAt, lastMessagePreview/At, config), devices, session-status rows, and checkout-diff summary pointers. A space is a device+folder pair in the active profile; the owning device's `SpacesSync` stamps git presence so branch pickers and the diff sidebar can gate without another RPC, plus a repository identity (the trunk's root commit, so renames, transfers and remote spellings don't split a repository; a shallow or empty history falls back to the normalized origin remote, then a device-scoped common-git-dir hash) that groups clones and worktrees of one repository in the sidebar's project mode. Local scope keeps the registry entirely in its profile store. Synced and development scopes join `/registry/{orgId}/ws`, backed by the private per-user room `reg1/{orgId}/{userId}`; rows are never visible to every member of an organization.
+2. **Workspace registry doc** (per profile) — the `registry1` snapshot stores spaces (id, deviceId, path, name?, gitDetected, checkoutId, repositoryId), the chats index (id, deviceId, title, archived, cwd, branch, checkoutId, spaceId, lastSeenAt, lastMessagePreview/At, config), devices, session-status rows, and checkout-diff summary pointers. A space is a device+folder pair in the active profile; the owning device's `SpacesSync` stamps git presence so branch pickers and the diff sidebar can gate without another RPC, plus a repository identity (the trunk's root commit, so renames, transfers and remote spellings don't split a repository; a shallow or empty history falls back to the normalized origin remote, then a device-scoped common-git-dir hash) that groups clones and worktrees of one repository in the sidebar's project mode. It is saved whole a second after a change; keepalives of working sessions wait for the next one ([docs/registry-sync.md](docs/registry-sync.md)). Local scope keeps the registry entirely in its profile store. Synced and development scopes join `/registry/{orgId}/ws`, backed by the private per-user room `reg1/{orgId}/{userId}`; rows are never visible to every member of an organization.
 
    Writer discipline: each device writes its own device and session-status rows, rows for chats it hosts, and git stamps for spaces it owns. Creates, renames, archives, and seen marks are LWW sets accepted from any device. `deleteSpace` tombstones the space and every chat/session row in it in one commit. Presence uses ephemeral room frames rather than durable heartbeat writes.
 
@@ -264,7 +264,10 @@ feature spec `docs/research/feature-inventory.md` §1.
   rows, the transcript's working line + rotating flavour word, the boot splash), `menu-in`/`dialog-in` scale-fades, 200ms
   ease-out width/height transitions for sidebar/panes, sidebar-resort **slide animation**
   (we own the list, so animate row positions directly — the View Transitions equivalent, 260ms
-  cubic-bezier(0.22,1,0.36,1)), reduced-motion switch.
+  cubic-bezier(0.22,1,0.36,1)), reduced-motion switch. A window nobody is working in moves its
+  loaders three times a second, draws one-time motion at its end and everything else at most
+  ten times a second (`vendor/gpui`, `window/background_motion.rs`), so a covered window costs
+  little on platforms that can't tell it is covered.
 - **Theme**: independent light/dark resolved variants, theme-owned semantic/syntax/terminal
   palettes, optional interaction-accent overlays, and a device-local surface preference that
   resolves each variant's recommended frost/opaque treatment without changing theme selection.
@@ -286,6 +289,11 @@ The kept ones last over restarts until “Start waiting work” (`halterio resum
 ## 5. Engine plan
 
 Direct ports of the TypeScript original's behaviors (spec: feature-inventory §3):
+- **Model lists** (`model_catalogs`, `model_discovery`): an agent's list is saved per binary,
+  version, account and settings, and reused for 30 minutes. A client asks ahead of time
+  (nothing), on opening the picker (`revalidate`) or for a new list (`force`). At most two
+  agents are asked at once, requests for one list share the answer, a signed-out agent is only
+  asked again after a sign-in, a turn it finished or on request, and other failures wait longer each time.
 - **Sessions engine**: per-session broadcast hub; on-disk run journal (resumable `seq` replay,
   crash auto-resume); persistent steerable sessions (steering mailbox at step/turn boundary; idle
   reaper; 10min stall watchdog); recovery stamps `aborted`.

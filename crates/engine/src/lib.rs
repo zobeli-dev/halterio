@@ -61,6 +61,7 @@ pub mod managed_tray;
 /// IM5: search message text across sessions.
 pub mod message_index;
 mod model_catalogs;
+mod model_discovery;
 pub mod process_usage;
 pub mod machine_usage;
 mod other_workspaces;

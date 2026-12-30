@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Report a problem from the app.** Open the account menu, Settings → About or the command palette, write what happened, and choose where it goes: a public issue on GitHub, or a private email to Halterio. It opens filled in with your version and system in your browser or email app, and nothing is sent until you send it there. No sessions or files are included. With the email you can turn on Add logs: Halterio puts its recent logs in one file for you to attach, with tokens, email addresses and your home folder taken out. Desktop only for now.
+
 - **Computer Use on Windows works in the background like on a Mac.** Agents can now right-click and pick from the menu, drag, draw, double-click, select several items with Ctrl or Shift, use any of an app’s shortcuts and type into web pages, all in a window behind yours, even one that is fully covered, while your pointer and keyboard stay with you. The agent decides which way fits each step and takes your pointer only when an app leaves no other. Apps it opens go below the window you’re in, minimized windows open again behind your others, and if you’re busy in the same app it waits for a pause. Dragging files from one place to another still needs your pointer, and so do the custom-drawn parts of some apps, such as those built with WPF.
 
 - **A hidden desktop for your agents (experimental, Windows).** Turn on Hidden desktop in Settings → Computer Use, and the apps an agent opens start on a desktop of their own that you don’t see, so nothing appears over your work. You can watch in the side pane. Apps you already have open are used where they are, and Store apps still open on your desktop. Turning it off closes everything on it, without saving.
@@ -34,6 +36,10 @@
 
 - **Settings → Storage counts the agents Halterio installed.** They were missing from the list, and can be the largest thing on it. Clean up now also removes their old versions and leftover install files.
 
+- **Quieter while nothing changes.** Halterio kept asking Git about projects and sessions in folders that aren’t repositories, several times a second on some computers. It now asks once, and again when the folder becomes one. And while a build writes files Git ignores, or nothing happens at all, it checks whether a repository changed before it computes the whole diff again.
+
+- **Less writing to disk while agents work.** Every few seconds, each working session made Halterio save its whole list of sessions again just to note that it was still working. That now waits for the next real change, or five minutes. Other devices still see right away that a session is working.
+
 - **“Sign in to Claude” only when you need to.** Settings → Cloud asked for it on every running Cloud computer, even one where Claude was already signed in. Now that computer shows “Agent sign-ins” instead. And on Windows, where “Connect Claude plan” could never work, the composer now says to sign in on the Cloud computer and takes you there.
 
 - **Work you did in Local no longer drops out of sight after you sign in.** The synced workspace now says in the sidebar when Local has sessions or projects it doesn’t, even if you imported before. “Import…” lets you pick sessions and says what comes along and what stays: Hive bugs come with their crew, automations and goals stay. “Open Local” takes you back without signing out or uploading anything, and Halterio stays there until you open the synced workspace. Before the first switch, the account menu says what the next start opens, and you can choose “Stay in Local”.
@@ -41,6 +47,12 @@
 - **A copy of your Halterio folder doesn’t start your agents.** Copy the data folder or move it, and Halterio opens without picking up cut-off turns, scheduled messages, goals or automations. It says why, and “This is my Halterio now” starts them. For a copy you made before this version, open it with `halterio --no-resume`.
 
 - **Start Halterio without resuming anything.** Use Settings → General → Restart without resuming, or `--no-resume` on the command line. Sessions that were cut off show as interrupted, and everything else waits until you start it. When Halterio does pick sessions back up, the sidebar now says which.
+
+- **Halterio uses much less of your computer while you work in another app.** A window you aren’t working in kept drawing its indicators at full speed, even behind other windows on Windows. They now move a few times a second there, new text and status still show up, and everything runs at full speed again as soon as you come back. “Pause animations in background” still keeps them completely still.
+
+- **Fewer agents start by themselves.** Halterio started every agent to ask for its models whenever the app opened or came to the front. It now reuses each list for half an hour, asks two agents at a time at most, and doesn’t keep asking an agent you aren’t signed in to. After you sign in, switch accounts or install an update, the list is new at once. Retry in the model picker always asks again.
+
+- **Searching your home folder reads the disk far less.** While a session or project used your home folder, Halterio went through all of it every minute. It now waits at least ten minutes, and up to an hour when nothing changes. Files you just created still turn up: it checks the folders near the top every minute, and looks again when a search finds nothing.
 
 ## 0.14.0
 

@@ -66,9 +66,18 @@ names-only walk instead (`crates/engine/src/home_index.rs`):
   `SF_DATALESS`).
 - At most 250,000 paths, ranked by case-insensitive substring: exact name,
   name prefix, name, then path; shallower paths first.
-- No watcher: an index older than 60 s is rewalked in the background while
-  searches keep answering from the old one. Idle eviction and
-  `release_unless_warmed` work as for fff indexes.
+- No watcher. It is walked again in the background, on use, 10 minutes after
+  the last walk, or 120 times as long as that walk took; twice as long each
+  time nothing had changed, up to an hour
+  (`crates/engine/src/home_index/refresh.rs`). Searches keep answering from
+  the old one, and two walks never run at once.
+- New files are found before that: once a minute while the index is used, up
+  to 2,000 folders at most three levels down are checked for a newer
+  modification time and listed again if they have one. A search that finds
+  nothing walks home again, at most every 2 minutes or 100 times the last
+  walk. Files that are gone are left out of the answer.
+- Idle eviction and `release_unless_warmed` work as for fff indexes, except
+  while home is one of the computer's projects: then the index stays.
 - No content search: `SearchWorkspaceContent` on home answers no matches.
 
 New projectless chats don't run in home at all: each gets its own folder,
