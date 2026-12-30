@@ -3048,6 +3048,11 @@ mod tests {
             tmp.path().join("worktrees"),
         );
         repos.git(&["init", "-b", "main"], Some(&repo)).await.unwrap();
+        // Maintenance the commit leaves running would prune the half-made one.
+        repos
+            .git(&["config", "maintenance.auto", "false"], Some(&repo))
+            .await
+            .unwrap();
         repos
             .git(
                 &[
@@ -3064,10 +3069,7 @@ mod tests {
             )
             .await
             .unwrap();
-        // Made aside and moved into place whole. The commit above leaves git's
-        // maintenance running in the background, and newer versions of it (seen
-        // with 2.55) delete a worktree without a `gitdir` file on sight. Git's
-        // own are `locked` while they are made.
+        // Made aside and moved into place whole.
         let half = tmp.path().join("half");
         std::fs::create_dir_all(&half).unwrap();
         let gitdir = tmp.path().join("other").join(".git");
