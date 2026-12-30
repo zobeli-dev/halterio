@@ -1,24 +1,78 @@
 # Contributing to Halterio
 
-Thanks for helping! Halterio is early. The roadmap lives in
-[docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md), and each task there
-(`S4`, `RC1b`, …) is meant to become one pull request.
+Thanks for helping! Halterio is early, and bug reports, ideas, documentation and code are
+all welcome.
 
-## Workflow
+## Report a bug or suggest something
 
-1. Open or claim an issue that names a plan task, or describe the change if it's a fix.
-2. Branch from `main`: `feat/<task>-<slug>`, `fix/<slug>` or `docs/<slug>`.
-3. Keep PRs small and focused. Put new features in new modules where possible, so open
-   PRs don't conflict in the large shared files.
-4. Before pushing:
+[Open an issue](https://github.com/zobeli-dev/halterio/issues/new/choose) and pick a form.
+For a bug, include your Halterio version and the agent you used. `halterio triage` collects
+the logs; remove tokens, paths and anything private before you post them.
+
+Found a security problem? Please don't open an issue. Report it privately, as described in
+[SECURITY.md](SECURITY.md).
+
+## Find something to work on
+
+- Issues labelled
+  [good first issue](https://github.com/zobeli-dev/halterio/labels/good%20first%20issue) or
+  [help wanted](https://github.com/zobeli-dev/halterio/labels/help%20wanted).
+- The [implementation plan](docs/IMPLEMENTATION_PLAN.md) is the roadmap. Each open task there
+  (`S4`, `RC1b`, …) is meant to become one pull request.
+
+A small fix can go straight to a pull request. For anything larger, open an issue first, or
+comment on the one that's there, so we can agree on the approach before you put time into it.
+
+## Set up
+
+You need the latest stable Rust, Git and your platform's build tools. The
+[development guide](docs/guides/development.md) lists them, along with the code layout and
+the settings.
+
+1. [Fork the repository](https://github.com/zobeli-dev/halterio/fork) and clone your fork:
+   ```bash
+   git clone https://github.com/<you>/halterio
+   cd halterio
+   ```
+2. Build and run it with its own data folder and port. Without them, your build shares the
+   sessions and settings of a Halterio you have installed.
+   ```bash
+   # macOS
+   scripts/run-macos-dev.sh
+   # Linux
+   HALTERIO_DATA_DIR="$PWD/target/dev-data" HALTERIO_IPC_PORT=49777 cargo run -p halterio --bin halterio
+   ```
+   ```powershell
+   # Windows
+   ./scripts/run-windows-dev.ps1 -Isolated
+   ```
+
+The first build compiles the UI engine and takes a while. To try the app without an agent
+CLI, set `HALTERIO_HARNESS=mock`, which runs a scripted agent.
+
+## Make a pull request
+
+1. Branch from `main`: `feat/<slug>`, `fix/<slug>` or `docs/<slug>`.
+2. Keep it small and about one thing. Put new features in new modules where possible, so
+   open pull requests don't conflict in the large shared files.
+3. Before pushing, run the checks for what you touched:
    ```bash
    cargo fmt --all
    cargo check --workspace
    cargo test -p <crates you touched>
-   (cd edge && npm test)            # if edge/ changed
+   (cd edge && npm ci && npm test)  # if edge/ changed
+   (cd site && bun test)            # if site/ changed
    ```
-5. In the PR description, include what changed and why, how you tested it, and a
-   fixture screenshot for UI changes (`crates/ui/examples/*-fixture.rs`).
+   The [development guide](docs/guides/development.md#tests) has the commands for the other
+   parts, and what differs on Windows.
+4. Say what changed and why, and how you tested it. For a UI change, add a screenshot of a
+   fixture (`crates/ui/examples/*-fixture.rs`).
+
+If you're new here, a maintainer has to approve the CI run on your pull request, so the
+checks may wait a little before they start.
+
+Using a coding agent is fine; Halterio is built with them. Point it at
+[AGENTS.md](AGENTS.md), and read and test what it wrote before you ask for a review.
 
 ## Commit messages
 
