@@ -50,6 +50,7 @@
 #                  `hive_ask` is H22: a bug's question answered once by another bug's turn, and the refusals.
 #                  `run_recovery` is what a restart picks back up; `boot_hold` is the boots that
 #                  pick nothing up: a copied folder, `--no-resume`, Local opened again.
+#                  `local_import` is Local’s work beside the synced workspace: found, imported, put away.
 #                  `agent_dialogs` is `ask_with_dialog`: an answer starts the next turn, a restart keeps it open, and the refusals.
 #   halterio-customize, halterio-visual   lib + `reference`. The customization API's
 #                  contract (crates/customize/src/api.rs): a pull request that
@@ -77,7 +78,7 @@ tests=()
 for f in crates/harness/tests/*.rs crates/preview/tests/*.rs crates/remote/tests/*.rs; do
   tests+=(--test "$(basename "$f" .rs)")
 done
-for t in reference session_publication restart_resume codex_subagents local_profiles message_queue pi_resume attachments_roundtrip osc7501 remote_link orchestration_waits parent_wake side_chats cloud_side_chats cloud_delegates run_retention goals chat_waiting session_trash worktree_env turn_retry send_later hive hive_wake hive_pause hive_schedule hive_threads hive_fresh hive_template remote_worktree_on_run subagent_controls question_fork notify_hook storage skills_manager project_copy connectors message_index hive_edit hive_upkeep automation_webhook hive_proposal hive_outcome hive_ask agent_dialogs run_recovery boot_hold; do
+for t in reference session_publication restart_resume codex_subagents local_profiles message_queue pi_resume attachments_roundtrip osc7501 remote_link orchestration_waits parent_wake side_chats cloud_side_chats cloud_delegates run_retention goals chat_waiting session_trash worktree_env turn_retry send_later hive hive_wake hive_pause hive_schedule hive_threads hive_fresh hive_template remote_worktree_on_run subagent_controls question_fork notify_hook storage skills_manager project_copy connectors message_index hive_edit hive_upkeep automation_webhook hive_proposal hive_outcome hive_ask agent_dialogs run_recovery boot_hold local_import; do
   tests+=(--test "$t")
 done
 

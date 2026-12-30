@@ -47,6 +47,7 @@ pub(crate) mod shifted_keys;
 pub mod limit_resume;
 pub mod prompt_suggestions;
 pub mod turn_retry;
+pub mod unfinished_work;
 pub mod side_chats;
 pub mod session_settling;
 pub mod terminal_shell;

@@ -384,6 +384,10 @@ name = "import-sessions-fixture"
 required-features = ["ui-fixture"]
 
 [[example]]
+name = "local-work-fixture"
+required-features = ["ui-fixture"]
+
+[[example]]
 name = "q12-fork-fixture"
 required-features = ["ui-fixture"]
 

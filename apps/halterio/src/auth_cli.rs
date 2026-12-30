@@ -12,7 +12,7 @@ use std::io::IsTerminal;
 
 use halterio_engine::boot_hold::{self, BootAction, BootStatus, HoldReason};
 use halterio_engine::{
-    AuthState, Engine, EngineConfig, InstanceLock, WorkspaceScope, installation,
+    AuthState, Engine, EngineConfig, InstanceLock, WorkspaceScope, installation, workspace_choice,
 };
 use halterio_rpc::methods;
 
@@ -23,7 +23,9 @@ struct AccountStatus {
     healthy: bool,
 }
 
-fn account_status(scope: WorkspaceScope, auth: &AuthState) -> AccountStatus {
+/// `stays_local`: the person chose Local over the synced workspace their
+/// sign-in opens ([`halterio_engine::workspace_choice`]).
+fn account_status(scope: WorkspaceScope, auth: &AuthState, stays_local: bool) -> AccountStatus {
     match scope {
         WorkspaceScope::Local => match auth {
             AuthState::SignedOut => AccountStatus {
@@ -41,7 +43,18 @@ fn account_status(scope: WorkspaceScope, auth: &AuthState) -> AccountStatus {
             },
             AuthState::SignedIn { user, .. } => AccountStatus {
                 mode: "local only",
-                auth: format!("signed in as {}; sync is ready after restart", user.email),
+                auth: if stays_local {
+                    format!(
+                        "signed in as {}; staying in Local until you open the synced workspace",
+                        user.email
+                    )
+                } else {
+                    format!(
+                        "signed in as {}; the next start opens the synced workspace, and \
+                         Local sessions stay on this computer",
+                        user.email
+                    )
+                },
                 healthy: true,
             },
         },
@@ -106,6 +119,8 @@ pub async fn login(config: EngineConfig) -> anyhow::Result<()> {
                 .unwrap_or_default()
         );
         println!("Run `halterio logout` first to switch accounts.");
+        // Asking for sync is choosing it over Local.
+        workspace_choice::forget(&config.data_dir)?;
         println!("The next engine start will use the synced workspace.");
         return Ok(());
     }
@@ -122,6 +137,7 @@ pub async fn login(config: EngineConfig) -> anyhow::Result<()> {
                     .map(|org| format!(" (workspace {org})"))
                     .unwrap_or_default()
             );
+            workspace_choice::forget(&config.data_dir)?;
             println!(
                 "Sync is ready. Start or restart Halterio to open the synced workspace; existing local sessions will stay local."
             );
@@ -182,7 +198,8 @@ pub async fn status(config: EngineConfig) -> anyhow::Result<()> {
     let scope = live_engine_scope(config.ipc_port, &config.data_dir)
         .await
         .unwrap_or(next_scope);
-    let account = account_status(scope, &auth.state());
+    let stays_local = workspace_choice::stays_local(&config.data_dir);
+    let account = account_status(scope, &auth.state(), stays_local);
     println!("Data dir: {}", config.data_dir.display());
     println!("Edge:     {}", config.edge_url);
     if let Some(runner) = auth.runner_identity() {
@@ -323,7 +340,7 @@ mod tests {
 
     #[test]
     fn signed_out_local_status_is_healthy() {
-        let status = account_status(WorkspaceScope::Local, &AuthState::SignedOut);
+        let status = account_status(WorkspaceScope::Local, &AuthState::SignedOut, false);
         assert_eq!(status.mode, "local only");
         assert_eq!(status.auth, "signed out (optional in local-only mode)");
         assert!(status.healthy);
@@ -340,6 +357,7 @@ mod tests {
             !account_status(
                 WorkspaceScope::Synced,
                 &AuthState::NeedsOrganization { user: user.clone() },
+                false,
             )
             .healthy
         );
@@ -350,9 +368,36 @@ mod tests {
                     user,
                     org_id: Some("org-1".into()),
                 },
+                false,
             )
             .healthy
         );
+    }
+
+    const SESSION: &str = r#"{"refreshToken":"refresh-1","user":{"id":"user-1","email":"user@example.com"},"orgId":"org-1"}"#;
+
+    #[tokio::test]
+    async fn status_tells_a_pending_switch_from_staying_in_local() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = config(dir.path());
+        std::fs::write(dir.path().join("session.json"), SESSION).unwrap();
+        let auth = Engine::build_auth(&config).await;
+        let line = |stays| account_status(WorkspaceScope::Local, &auth.state(), stays).auth;
+        assert!(line(false).contains("the next start opens the synced workspace"));
+        assert!(line(false).contains("Local sessions stay on this computer"));
+        assert!(line(true).contains("staying in Local"));
+
+        // The choice decides the next start, until a login or logout.
+        workspace_choice::open_local(dir.path()).unwrap();
+        assert_eq!(Engine::initial_workspace_scope(&auth), WorkspaceScope::Local);
+        login(config.clone()).await.unwrap();
+        assert_eq!(
+            Engine::initial_workspace_scope(&auth),
+            WorkspaceScope::Synced
+        );
+        workspace_choice::open_local(dir.path()).unwrap();
+        logout(config.clone()).await.unwrap();
+        assert!(!workspace_choice::stays_local(dir.path()));
     }
 
     #[tokio::test]

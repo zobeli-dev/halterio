@@ -11,6 +11,7 @@ mod away;
 mod crew;
 mod crew_menu;
 mod dialog;
+pub(super) use dialog::check_box;
 mod done;
 #[cfg(test)]
 mod done_tests;

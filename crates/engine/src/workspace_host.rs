@@ -2043,6 +2043,22 @@ impl WorkspaceHost {
         Ok(self.mutate(|doc| doc.upsert_chat(chat))?)
     }
 
+    /// A session's place in the Hive, copied from another profile with its
+    /// row (local→synced import).
+    pub fn import_hive_rows(&self, rows: &halterio_doc::HiveRows) -> Result<(), EngineError> {
+        Ok(self.mutate(|doc| doc.import_hive_rows(rows))?)
+    }
+
+    /// Whether a session or project was deleted in this workspace: an import
+    /// doesn't bring it back.
+    pub fn chat_was_deleted(&self, chat_id: &str) -> bool {
+        self.read(|doc| doc.chat_was_deleted(chat_id))
+    }
+
+    pub fn space_was_deleted(&self, space_id: &str) -> bool {
+        self.read(|doc| doc.space_was_deleted(space_id))
+    }
+
     /// Upsert a space row copied verbatim from another profile (local→synced
     /// import).
     pub fn import_space_row(&self, space: &Space) -> Result<(), EngineError> {

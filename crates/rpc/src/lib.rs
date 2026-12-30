@@ -360,7 +360,11 @@ pub mod methods {
     /// One-time local→synced profile import: what's importable (unary).
     pub const LOCAL_IMPORT_STATUS: &str = "LocalImportStatus";
     /// One-time local→synced profile import: run it (stream of progress items).
+    /// `chatIds` picks sessions; without it, everything missing. An engine
+    /// from before `chatIds` imports everything missing.
     pub const IMPORT_LOCAL_WORKSPACE: &str = "ImportLocalWorkspace";
+    /// Say nothing more about Local work until there is newer (unary).
+    pub const DISMISS_LOCAL_WORK: &str = "DismissLocalWork";
     /// What this boot did about unfinished work: the sessions it picked back
     /// up, or why it starts nothing (`halterio_engine::boot_hold`; unary).
     pub const BOOT_STATUS: &str = "BootStatus";

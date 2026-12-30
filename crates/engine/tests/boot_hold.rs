@@ -634,11 +634,93 @@ async fn the_engine_starts_its_loops_on_release() {
     runtime.shutdown().await;
     drop(runtime);
 
-    boot_hold::keep(&config.data_dir, HoldReason::Local).unwrap();
+    halterio_engine::workspace_choice::open_local(&config.data_dir).unwrap();
     let runtime = boot(auth).await;
     assert!(!runtime.core().automations.is_running());
     boot_act(runtime.core(), "release").await;
     wait_for("the loops", || runtime.core().automations.is_running()).await;
     runtime.shutdown().await;
+    // Local stays; the hold doesn't.
+    assert!(halterio_engine::workspace_choice::stays_local(
+        &config.data_dir
+    ));
     assert!(!halterio_engine::boot_hold::BootHold::at_boot(&config.data_dir).held());
+}
+
+/// “Open Local” keeps the sign-in: the next start is Local, nothing goes to
+/// the edge from there, and what needs the account says it isn't here.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn staying_in_local_while_signed_in_reaches_no_edge() {
+    let tmp = tempfile::tempdir().unwrap();
+    let edge = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let config = EngineConfig {
+        data_dir: tmp.path().join("data"),
+        edge_url: format!("http://{}", edge.local_addr().unwrap()),
+        edge_token: None,
+        ipc_port: 0,
+        default_harness: HarnessId::Mock,
+        org_id: None,
+        workos_client_id: Some("client_test".into()),
+    };
+    let calls = Arc::new(Mutex::new(0));
+    let count = calls.clone();
+    let edge = tokio::spawn(async move {
+        while edge.accept().await.is_ok() {
+            *count.lock().unwrap() += 1;
+        }
+    });
+    std::fs::create_dir_all(&config.data_dir).unwrap();
+    let session = config.data_dir.join("session.json");
+    std::fs::write(
+        &session,
+        r#"{"refreshToken":"r","user":{"id":"user-1","email":"user@example.com"},"orgId":"org-1"}"#,
+    )
+    .unwrap();
+    let auth = Engine::build_auth(&config).await;
+    assert_eq!(
+        Engine::initial_workspace_scope(&auth),
+        WorkspaceScope::Synced
+    );
+    halterio_engine::workspace_choice::open_local(&config.data_dir).unwrap();
+    assert_eq!(
+        Engine::initial_workspace_scope(&auth),
+        WorkspaceScope::Local
+    );
+    let profile = Engine::resolve_profile(&config, &auth, WorkspaceScope::Local)
+        .unwrap()
+        .unwrap();
+    let runtime = Engine::assemble_runtime(&config, auth.clone(), profile)
+        .await
+        .unwrap();
+    let client = memory_client(runtime.core().rpc_service());
+    let held: BootStatus = serde_json::from_value(
+        client
+            .call(methods::BOOT_STATUS, serde_json::json!({}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(held.held, Some(HoldReason::Local));
+    let cloud = client
+        .call(methods::CLOUD_STATUS, serde_json::json!({}))
+        .await;
+    assert_eq!(cloud.unwrap()["available"], false);
+    create(runtime.core(), "local");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(
+        *calls.lock().unwrap(),
+        0,
+        "nothing goes to the edge from Local"
+    );
+    // A sign-out ends the choice with the sign-in.
+    client
+        .call(methods::SIGN_OUT, serde_json::json!({}))
+        .await
+        .unwrap();
+    assert!(!session.exists());
+    assert!(!halterio_engine::workspace_choice::stays_local(
+        &config.data_dir
+    ));
+    runtime.shutdown().await;
+    edge.abort();
 }

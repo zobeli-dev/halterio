@@ -67,6 +67,7 @@ pub mod profile;
 pub mod project_actions;
 pub mod project_copy;
 pub(crate) mod project_trust;
+pub mod workspace_choice;
 pub mod worktree_env;
 pub mod registry;
 pub mod remote_host;
@@ -1683,7 +1684,9 @@ impl Engine {
             WorkspaceScope::Synced
         } else if !auth.workos_enabled() {
             WorkspaceScope::Development
-        } else if auth.loaded_workos_session() {
+        } else if auth.loaded_workos_session()
+            && !workspace_choice::stays_local(auth.data_dir())
+        {
             WorkspaceScope::Synced
         } else {
             WorkspaceScope::Local

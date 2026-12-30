@@ -61,7 +61,8 @@ of a whole disk. The flag doesn’t change an engine that is already running: qu
 first, or use Settings → General → Restart without resuming.
 
 `halterio resume` is “Start waiting work” in the app. It also makes a copied or moved
-data folder this computer’s own. `halterio status` says when work is waiting.
+data folder this computer’s own. `halterio status` says when work is waiting, and which
+workspace the next start opens.
 
 ## Triage
 

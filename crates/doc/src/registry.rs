@@ -56,6 +56,8 @@ mod mesh;
 mod notify_level;
 mod pull_requests;
 mod limit_resume;
+mod local_import;
+pub use local_import::HiveRows;
 mod prompt_suggestions;
 mod settle;
 mod sidebar_pins;

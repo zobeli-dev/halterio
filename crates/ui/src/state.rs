@@ -2037,6 +2037,12 @@ impl AppState {
         matches!(self.auth, Some(AuthState::SignedIn { .. }))
     }
 
+    /// Signed in, and not in Local all the same (a sign-in the next start
+    /// opens, or Local by choice): what is made here reaches other devices.
+    pub fn synced(&self) -> bool {
+        self.signed_in() && self.workspace_scope != Some(WorkspaceScope::Local)
+    }
+
     /// The signed-in user, if the engine reports one.
     pub fn auth_user(&self) -> Option<&halterio_proto::UserProfile> {
         match self.auth.as_ref()? {

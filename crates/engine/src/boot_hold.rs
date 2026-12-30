@@ -7,7 +7,8 @@
 //! - the data directory is a copy, or was moved ([`crate::installation`]);
 //! - the person asked for it, with `--no-resume`, [`ENV`], or “Restart
 //!   without resuming” in the app;
-//! - they came back to Local from the synced workspace.
+//! - they came back to Local from the synced workspace
+//!   ([`crate::workspace_choice`]).
 //!
 //! The app's choices are kept in `{data_dir}/boot-hold.json` ([`keep`]), so
 //! they hold however the engine is started, a service manager included, and
@@ -128,6 +129,14 @@ pub fn let_go(data_dir: &Path) -> std::io::Result<()> {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
     }
+}
+
+/// [`let_go`] of a [`HoldReason::Local`]: the synced workspace opens.
+pub(crate) fn leave_local(data_dir: &Path) -> std::io::Result<()> {
+    if kept(data_dir) == Some(HoldReason::Local) {
+        let_go(data_dir)?;
+    }
+    Ok(())
 }
 
 // ── one boot ────────────────────────────────────────────────────────────────
@@ -406,6 +415,10 @@ mod tests {
         assert_eq!(hold.status(|_| None).held, Some(HoldReason::Local));
         hold.release().unwrap();
         assert!(!BootHold::at_boot(dir.path()).held());
+        // Opening the synced workspace ends only the hold Local came with.
+        keep(dir.path(), HoldReason::Asked).unwrap();
+        leave_local(dir.path()).unwrap();
+        assert!(BootHold::at_boot(dir.path()).held());
     }
 
     #[test]

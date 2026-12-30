@@ -97,11 +97,14 @@ The engine never re-resolves an open store because `AuthState` changed. This pre
 | Startup condition | `WorkspaceScope` | Online transports |
 | --- | --- | --- |
 | WorkOS enabled, no parseable saved `session.json` | `Local` | Disabled |
+| The same session, and `{data_dir}/workspace-choice.json` says Local | `Local` | Disabled |
 | Parseable saved WorkOS session | `Synced` | Enabled when a bearer is available; organization onboarding completes before opening the store when needed |
 | WorkOS disabled without a dev bearer | `Development` | Disabled |
 | Explicit non-empty dev bearer | `Development` | Enabled |
 
 `halterio login` and `halterio logout` operate on `session.json` while the engine is stopped. Login selects `Synced` for the next start; logout selects `Local` for the next start. The UI may update live authentication status, but the active `WorkspaceScope` still changes only after restart.
+
+A person can be signed in and stay in Local: “Open Local” in the synced workspace, or “Stay in Local” before the first switch, writes `workspace-choice.json` (`crates/engine/src/workspace_choice.rs`), and every start opens Local until “Open synced workspace”, `halterio login` or a sign-out removes it. In that state the engine is an ordinary `Local` one: no relay, account directory, Cloud or push, and nothing is uploaded.
 
 The resolved profile selects the session snapshots, registry snapshot, run journals, and attachment cache that may contain workspace data:
 
@@ -119,7 +122,7 @@ Device identity and machine resources remain device-scoped under the common data
 
 #### Privacy boundary and follow-ups
 
-This first local-first change does not upload, import, link, or delete local sessions when a user signs in. Local attachments remain jailed under the local upload root and are not readable through the synced attachment cache. Returning to local-only mode reopens the same local identity and data.
+Signing in does not upload, import, link, or delete local sessions by itself. A synced start that finds sessions or projects only Local has says so in the sidebar, whether or not an import ran before, until the person imports them or puts the card away; it comes back when Local has something newer (`crates/engine/src/local_import.rs`, which also lists what an import brings and what stays). Local attachments remain jailed under the local upload root and are not readable through the synced attachment cache. Returning to local-only mode reopens the same local identity and data.
 
 ##### Remote workspace file trust boundary
 
