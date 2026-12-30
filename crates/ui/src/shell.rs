@@ -80,6 +80,7 @@ mod chat_pull_requests;
 mod chat_rename_tests;
 mod command_palette;
 mod commit_dialog;
+mod session_continued;
 mod continue_chat;
 mod copy_project;
 mod import_sessions;

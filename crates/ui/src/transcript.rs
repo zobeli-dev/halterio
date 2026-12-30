@@ -8023,7 +8023,25 @@ impl Transcript {
                 source_title,
                 seam,
             } => {
-                let open = (seam.is_some() && !source_chat_id.is_empty()).then(|| {
+                // One continued from another computer (DAN-130) is named as it
+                // is now, and is no link when this app doesn't have it.
+                let mut seam = seam.clone();
+                let mut title = source_title.clone();
+                let mut missing = false;
+                if let Some(origin) = seam.as_mut().and_then(|seam| seam.origin.as_mut()) {
+                    let other = crate::continued::other_session(
+                        self.state.read(cx),
+                        source_chat_id,
+                        &origin.device_id,
+                        &origin.device_name,
+                        source_title,
+                    );
+                    title = other.title.into();
+                    origin.device_name = other.computer;
+                    missing = !other.known;
+                }
+                let linked = seam.is_some() && !source_chat_id.is_empty() && !missing;
+                let open = linked.then(|| {
                     let chat_id = source_chat_id.to_string();
                     let handler: Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App)> =
                         Box::new(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
@@ -8035,9 +8053,10 @@ impl Transcript {
                 });
                 crate::fork_marker::fork_marker(
                     row.id.clone(),
-                    source_title.clone(),
+                    title,
                     seam.as_ref(),
                     open,
+                    missing,
                     &theme,
                 )
             }

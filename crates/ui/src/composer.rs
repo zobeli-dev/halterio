@@ -6600,7 +6600,7 @@ pub struct Composer {
     /// connected"). Chat-scoped failures survive navigation and render only
     /// under their own chat — a blanket clear-on-switch erased the one
     /// visible trace of a failed send (2026-08-19).
-    failure_key: Option<String>,
+    pub(crate) failure_key: Option<String>,
     /// The Claude plan sign-in a Cloud send's refusal offers
     /// ([`crate::cloud_plan_connect`]), and its task (dropping it stops the
     /// polling).
@@ -12425,6 +12425,10 @@ impl Render for Composer {
             || self.has_limit_strip(cx)
             || self.has_retry_strip(cx)
             || self.has_goal_strip(cx);
+        // Where the work went on (DAN-130), above what the agent waits on.
+        let container = container.when_some(self.render_continued_line(cx), |el, line| {
+            el.child(motion::fade_quick("composer-continued-line", div().child(line)))
+        });
         // What the agent waits on (docs/design/waiting.md): a centered line
         // under the conversation, above every tray.
         let container = container.when_some(self.render_waiting_line(window, cx), |el, line| {

@@ -168,6 +168,7 @@ pub fn sidebar_action(params: &serde_json::Value) -> &'static str {
         Some("linkChatPullRequest") => "link the pull request",
         Some("unlinkChatPullRequest") => "unlink the pull request",
         Some("changeSidebarPin") => "change the pin",
+        Some("setChatContinuedTo") => "dismiss the line",
         Some("setChatAutoFixCi") => "change “Fix failing checks”",
         _ => "update the sidebar",
     }
