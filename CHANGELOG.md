@@ -36,6 +36,8 @@
 
 - **Quieter while nothing changes.** Halterio kept asking Git about projects and sessions in folders that aren’t repositories, several times a second on some computers. It now asks once, and again when the folder becomes one. And while a build writes files Git ignores, or nothing happens at all, it checks whether a repository changed before it computes the whole diff again.
 
+- **Less writing to disk while agents work.** Every few seconds, each working session made Halterio save its whole list of sessions again just to note that it was still working. That now waits for the next real change, or five minutes. Other devices still see right away that a session is working.
+
 - **“Sign in to Claude” only when you need to.** Settings → Cloud asked for it on every running Cloud computer, even one where Claude was already signed in. Now that computer shows “Agent sign-ins” instead. And on Windows, where “Connect Claude plan” could never work, the composer now says to sign in on the Cloud computer and takes you there.
 
 ## 0.14.0

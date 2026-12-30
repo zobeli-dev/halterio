@@ -2473,10 +2473,215 @@ fn a_field_no_op_can_carry_is_left_out_and_the_queue_goes_on() {
             batch: "b-old".into(),
             ops: vec![giant],
             in_flight: false,
+            keepalive: false,
         },
     );
     let mut loaded = RegistryDoc::from_bytes(&doc.to_bytes().unwrap(), "dev-a").unwrap();
     let sent = loaded.take_pushable();
     assert_eq!(sent.len(), 1);
     assert!(sent[0].ops.iter().all(fits_op_budget));
+}
+
+// ── keepalives (DAN-161) ────────────────────────────────────────────────────
+
+fn keepalive(doc: &mut RegistryDoc, chat_id: &str, at: i64) {
+    let mut row = session(
+        chat_id,
+        doc.device_id().to_owned().as_str(),
+        SessionStatus::Working,
+    );
+    row.updated_at = ts(at);
+    doc.upsert_session(&row).unwrap();
+}
+
+/// What the room makes of `doc`'s queue: the merged rows, as it sends them.
+fn through_room(
+    doc: &mut RegistryDoc,
+    room: &mut HashMap<String, RegistryRow>,
+) -> (Vec<String>, Vec<RegistryRow>) {
+    let mut acks = Vec::new();
+    let mut rows = Vec::new();
+    for batch in doc.take_pushable() {
+        for op in &batch.ops {
+            let key = format!("{}/{}", op.kind, op.id);
+            if let (Some(row), true) = apply_op(room.get(&key), op) {
+                room.insert(key, row.clone());
+                rows.push(row);
+            }
+        }
+        acks.push(batch.batch);
+    }
+    (acks, rows)
+}
+
+#[test]
+fn a_session_kept_alive_is_no_change_and_a_status_is() {
+    for local_only in [true, false] {
+        let mut doc = RegistryDoc::new("dev-a");
+        doc.set_local_only(local_only);
+        keepalive(&mut doc, "c1", 1_000);
+        let started = doc.changes();
+        assert!(started > 0, "a session that starts is a change");
+
+        let before = doc.generation();
+        for i in 0..20 {
+            keepalive(&mut doc, "c1", 2_000 + i);
+        }
+        assert_eq!(doc.changes(), started);
+        assert!(doc.generation() > before, "it still publishes");
+        assert_eq!(doc.read_sessions().unwrap()[0].updated_at, ts(2_019));
+
+        let mut row = session("c1", "dev-a", SessionStatus::AwaitingInput);
+        row.updated_at = ts(3_000);
+        doc.upsert_session(&row).unwrap();
+        assert_eq!(doc.changes(), started + 1);
+        row.running_subagents = 2;
+        doc.upsert_session(&row).unwrap();
+        assert_eq!(doc.changes(), started + 2);
+        doc.delete_chat("c1").unwrap();
+        assert_eq!(doc.changes(), started + 3);
+        keepalive(&mut doc, "c1", 4_000);
+        assert_eq!(
+            doc.changes(),
+            started + 4,
+            "a row that comes back is one too"
+        );
+    }
+}
+
+#[test]
+fn a_synced_keepalive_is_no_change_on_either_side() {
+    let mut a = RegistryDoc::new("dev-a");
+    let mut b = RegistryDoc::new("dev-b");
+    let mut room = HashMap::new();
+    let mut seq = 0;
+    let mut round = |a: &mut RegistryDoc, b: &mut RegistryDoc| {
+        let (acks, rows) = through_room(a, &mut room);
+        seq += 1;
+        assert!(a.apply_rows(seq, rows.clone()));
+        assert!(b.apply_rows(seq, rows));
+        for ack in acks {
+            assert!(a.ack_batch(&ack, seq));
+        }
+    };
+    a.upsert_chat(&chat("c1", "dev-a")).unwrap();
+    keepalive(&mut a, "c1", 1_000);
+    round(&mut a, &mut b);
+    let (changes_a, changes_b) = (a.changes(), b.changes());
+
+    for i in 0..5 {
+        keepalive(&mut a, "c1", 2_000 + i);
+        round(&mut a, &mut b);
+    }
+    assert_eq!((a.changes(), b.changes()), (changes_a, changes_b));
+    assert_eq!(
+        b.read_sessions().unwrap()[0].updated_at,
+        ts(2_004),
+        "it arrived"
+    );
+
+    // A status queued behind a keepalive, and one with a keepalive behind it.
+    keepalive(&mut a, "c1", 3_000);
+    let mut row = session("c1", "dev-a", SessionStatus::Idle);
+    row.updated_at = ts(3_001);
+    a.upsert_session(&row).unwrap();
+    row.updated_at = ts(3_002);
+    a.upsert_session(&row).unwrap();
+    row.updated_at = ts(3_003);
+    a.upsert_session(&row).unwrap();
+    assert_eq!(a.changes(), changes_a + 1);
+    round(&mut a, &mut b);
+    assert!(
+        a.changes() > changes_a + 1,
+        "its acknowledgement empties the queue"
+    );
+    assert_eq!(b.changes(), changes_b + 1);
+
+    // A rename elsewhere, and a pull that brings nothing.
+    let settled = b.changes();
+    b.rename_chat("c1", "renamed").unwrap();
+    assert_eq!(b.changes(), settled + 1);
+    let settled = a.changes();
+    let cursor = a.cursor();
+    a.apply_state(cursor, false, 0, Vec::new());
+    assert_eq!(a.changes(), settled);
+    a.apply_state(cursor, true, 0, Vec::new());
+    assert!(
+        a.changes() > settled,
+        "a full state is one, whatever is in it"
+    );
+}
+
+/// The snapshot on disk is older than the last keepalives when the engine
+/// dies. Its clock is, too, and the wall clock may have been set back.
+#[test]
+fn a_crash_between_keepalives_never_lets_an_older_write_win() {
+    let mut doc = RegistryDoc::new("dev-a");
+    let mut room = HashMap::new();
+    doc.upsert_chat(&chat("c1", "dev-a")).unwrap();
+    keepalive(&mut doc, "c1", 1_000);
+    let (acks, rows) = through_room(&mut doc, &mut room);
+    assert!(doc.apply_rows(1, rows));
+    for ack in acks {
+        doc.ack_batch(&ack, 1);
+    }
+    let saved = doc.to_bytes().unwrap();
+
+    // Keepalives the disk never saw, stamped an hour ahead of what the wall
+    // clock will say after the restart.
+    let ahead = RegistryDoc::now_ms() + 60 * 60 * 1000;
+    doc.clock
+        .catch_up(&encode_hlc(ahead, 7, "dev-a"), RegistryDoc::now_ms());
+    keepalive(&mut doc, "c1", 2_000);
+    let (_, missed) = through_room(&mut doc, &mut room);
+
+    let mut doc = RegistryDoc::from_bytes(&saved, "dev-a").unwrap();
+    assert_eq!(doc.cursor(), 1, "so the missed row is fetched again");
+    assert!(doc.clock.last_ms < ahead);
+    doc.apply_state(2, false, 0, missed);
+    let mut idle = session("c1", "dev-a", SessionStatus::Idle);
+    idle.updated_at = ts(2_500);
+    doc.upsert_session(&idle).unwrap();
+    let (_, rows) = through_room(&mut doc, &mut room);
+    assert_eq!(rows.len(), 1, "the room takes it");
+    assert_eq!(room["sessions/c1"].fields["status"], json!("idle"));
+
+    // Someone else's clock, or one from next week, isn't followed.
+    let clock = doc.clock.clone();
+    let mut row = room["sessions/c1"].clone();
+    row.clocks
+        .insert("status".into(), encode_hlc(ahead + 1_000, 0, "dev-b"));
+    row.clocks.insert(
+        "updatedAt".into(),
+        encode_hlc(ahead + 7 * 86_400_000, 0, "dev-a"),
+    );
+    assert!(doc.apply_rows(3, vec![row]));
+    assert_eq!(
+        (doc.clock.last_ms, doc.clock.counter),
+        (clock.last_ms, clock.counter)
+    );
+}
+
+/// What was queued when the snapshot was saved goes out again after a crash,
+/// and loses to what the room took since.
+#[test]
+fn a_replayed_keepalive_changes_nothing() {
+    let mut doc = RegistryDoc::new("dev-a");
+    let mut room = HashMap::new();
+    keepalive(&mut doc, "c1", 1_000);
+    let saved = doc.to_bytes().unwrap();
+    keepalive(&mut doc, "c1", 2_000);
+    through_room(&mut doc, &mut room);
+
+    let mut doc = RegistryDoc::from_bytes(&saved, "dev-a").unwrap();
+    let changes = doc.changes();
+    let (acks, rows) = through_room(&mut doc, &mut room);
+    assert!(rows.is_empty());
+    assert!(doc.ack_batch(&acks[0], 1));
+    assert_eq!(
+        doc.changes(),
+        changes + 1,
+        "read from disk, so its removal is saved"
+    );
+    assert_eq!(room["sessions/c1"].fields["updatedAt"], json!(2_000));
 }
