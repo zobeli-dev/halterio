@@ -8,6 +8,7 @@ import dev.halterio.android.link.WireSpace
 import dev.halterio.android.link.WireTranscript
 import dev.halterio.android.link.WireTranscriptFrame
 import dev.halterio.android.link.WireHarness
+import dev.halterio.android.link.ffi.ContinuationLink
 import dev.halterio.android.link.objects
 import dev.halterio.android.link.parseJson
 import dev.halterio.android.model.AccessMode
@@ -21,6 +22,7 @@ import dev.halterio.android.model.TranscriptEntry
 import dev.halterio.android.model.Workspace
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -159,6 +161,22 @@ class LiveMappingTests {
         assertEquals("Allow", LiveMapping.label(Workspace.Decision.Allow, pending.options))
         assertEquals("Allow for this session", LiveMapping.label(Workspace.Decision.AllowForThread, pending.options))
         assertEquals("Deny", LiveMapping.label(Workspace.Decision.Deny, pending.options))
+    }
+
+    @Test fun aContinuationsLinksAreReadAndAnUnreadableOneCostsOnlyTheLink() {
+        val chat = WireChat.decode(
+            obj(
+                """
+                {"id":"c","continuedFrom":{"chatId":"old","deviceId":"d","deviceName":"Mac mini","title":"Fix login","at":"2026-12-30T10:00:00.250Z"},
+                 "continuedTo":{"chatId":"new","deviceId":"d","at":"2026-12-30T10:00:00Z","dismissedAt":"2026-12-30T11:00:00Z"}}
+                """,
+            ),
+        )!!
+        assertEquals(ContinuationLink("old", "Mac mini", "Fix login", 1_798_624_800_250, false), chat.continuedFrom)
+        assertEquals(ContinuationLink("new", "", "", 1_798_624_800_000, true), chat.continuedTo)
+        val odd = WireChat.decode(obj("""{"id":"c","continuedFrom":"?","continuedTo":{"chatId":"new","at":"soon"}}"""))!!
+        assertNull(odd.continuedFrom)
+        assertNull(odd.continuedTo)
     }
 
     @Test fun unreadFinishedTurnsNeedYou() {

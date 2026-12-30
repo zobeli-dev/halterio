@@ -45,6 +45,7 @@ import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Difference
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Edit
@@ -94,6 +95,7 @@ import dev.halterio.android.design.uiMono
 import dev.halterio.android.model.ChatIndicator
 import dev.halterio.android.model.ToolLine
 import dev.halterio.android.model.TranscriptEntry
+import dev.halterio.android.model.continuation
 import dev.halterio.android.model.placeName
 
 @Composable
@@ -149,14 +151,16 @@ fun ThreadScreen(threadId: String, showChangesOnAppear: Boolean = false, showSid
     val context = LocalContext.current
     val family = workspace.family(threadId)
     val parent = thread.parentId?.let(workspace::thread)
+    val continuation = workspace.continuation(threadId)
     val blocked = family?.blocked?.let(workspace::thread)
     // The Hive (H5): in the Hive (not settled), its crew is in its Overview.
     val bug = workspace.bug(threadId)
     val hiveRow = workspace.hiveRow(threadId)
     val greeting = workspace.hiveGreeting(threadId)
-    fun openParent(parent: dev.halterio.android.model.ThreadSummary) {
+    // Its parent, or the other end of a continuation: Back when that is the screen below this one.
+    fun openOther(id: String) {
         val path = app.path(app.tab)
-        if ((path.getOrNull(path.size - 2) as? AppModel.Route.Thread)?.id == parent.id) app.pop() else app.openThread(parent.id)
+        if ((path.getOrNull(path.size - 2) as? AppModel.Route.Thread)?.id == id) app.pop() else app.openThread(id)
     }
 
     androidx.compose.runtime.CompositionLocalProvider(LocalOpenSandbox provides { sandboxSheet = it }) {
@@ -169,7 +173,7 @@ fun ThreadScreen(threadId: String, showChangesOnAppear: Boolean = false, showSid
                 // On a Cloud computer, its name before the (long, generated) branch, so it isn't cut off.
                 val place = workspace.placeName(thread)
                 val parts = if (thread.onCloudComputer) listOf(thread.project.name, place, thread.branch) else listOf(thread.project.name, thread.branch, place)
-                parts.filterNotNull().joinToString(" · ")
+                (listOf(continuation?.from) + parts).filterNotNull().joinToString(" · ")
             },
             onBack = { app.pop() },
         ) {
@@ -212,7 +216,10 @@ fun ThreadScreen(threadId: String, showChangesOnAppear: Boolean = false, showSid
                         MenuItem("Side chats", Icons.Rounded.Forum) { menu = false; showSideChats = true }
                     }
                     if (parent != null) {
-                        MenuItem("Open ${parent.title}", Icons.Rounded.Forum) { menu = false; openParent(parent) }
+                        MenuItem("Open ${parent.title}", Icons.Rounded.Forum) { menu = false; openOther(parent.id) }
+                    }
+                    continuation?.open?.forEach { other ->
+                        MenuItem(other.label, Icons.Rounded.Devices) { menu = false; openOther(other.chatId) }
                     }
                     if (number != null && url != null) {
                         MenuItem("Pull request #$number", Icons.AutoMirrored.Rounded.CallSplit) {

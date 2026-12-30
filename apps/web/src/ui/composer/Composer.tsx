@@ -24,6 +24,7 @@ import { QuestionPanel } from "./QuestionPanel";
 import { QueueTray } from "./QueueTray";
 import { TodoTray } from "./TodoTray";
 import { SandboxTray } from "./SandboxTray";
+import { ContinuedTray } from "./ContinuedTray";
 import { NothingToHand, handOff } from "../hive/handoff";
 import { talksTo } from "../hive/logic";
 import "./composer.css";
@@ -158,6 +159,7 @@ export function Composer({ chatId, autoFocus }: { chatId: string; /** Focus the 
   return (
     <div className="cmp">
       <div className="cmp-trays">
+        <ContinuedTray chatId={chatId} />
         {view?.sandbox ? <SandboxTray chatId={chatId} record={view.sandbox} hostOnline={view.devicePresence === "online" || view.devicePresence === "unknown"} /> : null}
         {todo ? <TodoTray chatId={chatId} items={todo} live={activity.busy} /> : null}
         {queue.items.length > 0 ? <QueueTray items={queue.items} handle={handle} canSteer={activity.canSteer} /> : null}

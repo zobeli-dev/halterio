@@ -121,6 +121,18 @@ struct LiveMappingTests {
         #expect(LiveMapping.label(for: .deny, options: pending.options) == "Deny")
     }
 
+    @Test func aContinuationsLinksAreReadAndAnUnreadableOneCostsOnlyTheLink() throws {
+        let json = #"""
+        {"id":"c","continuedFrom":{"chatId":"old","deviceId":"d","deviceName":"Mac mini","title":"Fix login","at":"2026-12-30T10:00:00.250Z"},
+         "continuedTo":{"chatId":"new","deviceId":"d","at":"2026-12-30T10:00:00Z","dismissedAt":"2026-12-30T11:00:00Z"}}
+        """#
+        let chat = try Wire.decode(WireChat.self, json)
+        #expect(chat.continuedFrom == ContinuationLink(chatId: "old", deviceName: "Mac mini", title: "Fix login", atMs: 1_798_624_800_250, dismissed: false))
+        #expect(chat.continuedTo == ContinuationLink(chatId: "new", deviceName: "", title: "", atMs: 1_798_624_800_000, dismissed: true))
+        let odd = try Wire.decode(WireChat.self, #"{"id":"c","continuedFrom":"?","continuedTo":{"chatId":"new","at":"soon"}}"#)
+        #expect(odd.id == "c" && odd.continuedFrom == nil && odd.continuedTo == nil)
+    }
+
     @Test func unreadFinishedTurnsNeedYou() throws {
         let chat = try Wire.decode(WireChat.self, #"{"id":"c","lastSeenAt":"2026-10-28T10:00:00Z"}"#)
         let later = try Wire.decode(WireSession.self, #"{"chatId":"c","status":"idle","lastTurnOutcome":{"status":"completed","finishedAt":"2026-10-28T11:00:00.5Z"}}"#)

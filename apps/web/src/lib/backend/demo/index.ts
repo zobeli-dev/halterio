@@ -1573,6 +1573,7 @@ export function createDemoBackend(options: DemoOptions = {}): Backend {
         if (until === null || until <= 0) snoozes.delete(chatId);
         else snoozes.set(chatId, until);
       }, until === null ? ACTION.wakeSession : ACTION.snoozeSession),
+    dismissContinuation: (chatId, link) => mutate(() => patchChat(chatId, { continuedTo: { ...link, dismissedAt: now() } }), ACTION.dismissContinuation),
     markSeen(chatId) {
       const chat = chats.get(chatId);
       if (!chat || (chat.lastSeenAt !== undefined && chat.lastSeenAt >= (chat.lastMessageAt ?? 0))) return;
