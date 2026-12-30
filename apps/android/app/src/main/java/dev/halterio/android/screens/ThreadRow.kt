@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,7 +85,8 @@ fun ThreadRow(
     val host = workspace.host(thread.hostId)
     var menu by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(Metrics.rowRadius)
-    val family = workspace.family(thread.id)
+    // Every session's change makes the families anew; the row only follows its own.
+    val family = remember(workspace, thread.id) { derivedStateOf { workspace.family(thread.id) } }.value
     val blocked = family?.blocked?.takeIf { !thread.archived }?.let(workspace::thread)
     Box(
         Modifier.padding(horizontal = 12.dp).fillMaxWidth()
