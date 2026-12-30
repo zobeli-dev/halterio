@@ -114,7 +114,8 @@ const say = (name, ok) => { const li = document.createElement('li'); li.textCont
                         "port": proxy.port, "username": USERNAME, "password": proxy.password,
                     });
                     let held = (proxy.lease(), restarted);
-                    let open = futures::stream::unfold(held, |(_lease, mut restarted)| async move {
+                    let open = futures::stream::unfold(held, |(lease, mut restarted)| async move {
+                        let _held = lease;
                         let _ = restarted.changed().await;
                         None::<(serde_json::Value, _)>
                     });
