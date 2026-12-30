@@ -48,6 +48,7 @@ use crate::settings::devices::DevicesPage;
 use crate::settings::files::{FilesSettingsEvent, FilesSettingsPage};
 use crate::settings::computer_use::ComputerUsePage;
 use crate::settings::projects::ProjectsPage;
+use crate::settings::remote_access::FinishSync;
 use crate::settings::harnesses::HarnessesPage;
 use crate::settings::notifications::{NotificationsEvent, NotificationsPage};
 use crate::settings::shortcuts::{ShortcutsEvent, ShortcutsPage};
@@ -6463,11 +6464,22 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Entity<crate::settings::remote_access::RemoteAccessPage> {
         let (state, model) = (self.state.clone(), self.remote_access.clone());
-        self.remote_access_page
+        let local_by_choice = self.chose_local();
+        let page = self
+            .remote_access_page
             .get_or_insert_with(|| {
-                cx.new(|cx| crate::settings::remote_access::RemoteAccessPage::new(state, model, cx))
+                let page = cx.new(|cx| {
+                    crate::settings::remote_access::RemoteAccessPage::new(state, model, cx)
+                });
+                cx.subscribe(&page, |shell, _, _: &FinishSync, cx| {
+                    shell.reopen_sync_notice(cx)
+                })
+                .detach();
+                page
             })
-            .clone()
+            .clone();
+        page.update(cx, |page, cx| page.set_local_by_choice(local_by_choice, cx));
+        page
     }
 
     pub(crate) fn open_settings(&mut self, section: SettingsSection, cx: &mut Context<Self>) {

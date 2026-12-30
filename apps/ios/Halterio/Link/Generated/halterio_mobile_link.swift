@@ -5040,6 +5040,12 @@ public struct DirectoryDevice: Equatable, Hashable {
      * joins).
      */
     public var status: String
+    /**
+     * A computer that isn't connected to the account now, as the phone last
+     * read it: off, or signed in and still to be restarted. It can't show a
+     * join request. False when the phone doesn't know.
+     */
+    public var offline: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5054,13 +5060,19 @@ public struct DirectoryDevice: Equatable, Hashable {
          * `approved` (the lock approves it), `waiting` (the lock is on and it
          * isn't approved yet) or `open` (the lock is off: any signed-in device
          * joins).
-         */status: String) {
+         */status: String, 
+        /**
+         * A computer that isn't connected to the account now, as the phone last
+         * read it: off, or signed in and still to be restarted. It can't show a
+         * join request. False when the phone doesn't know.
+         */offline: Bool) {
         self.deviceId = deviceId
         self.name = name
         self.kind = kind
         self.platform = platform
         self.thisDevice = thisDevice
         self.status = status
+        self.offline = offline
     }
 
     
@@ -5084,7 +5096,8 @@ public struct FfiConverterTypeDirectoryDevice: FfiConverterRustBuffer {
                 kind: FfiConverterString.read(from: &buf), 
                 platform: FfiConverterString.read(from: &buf), 
                 thisDevice: FfiConverterBool.read(from: &buf), 
-                status: FfiConverterString.read(from: &buf)
+                status: FfiConverterString.read(from: &buf), 
+                offline: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -5095,6 +5108,7 @@ public struct FfiConverterTypeDirectoryDevice: FfiConverterRustBuffer {
         FfiConverterString.write(value.platform, into: &buf)
         FfiConverterBool.write(value.thisDevice, into: &buf)
         FfiConverterString.write(value.status, into: &buf)
+        FfiConverterBool.write(value.offline, into: &buf)
     }
 }
 

@@ -1063,6 +1063,9 @@ mod tests {
             assert!(!shell.staying_in_local(cx));
             shell.postpone_sync_restart(cx);
             assert!(shell.staying_in_local(cx));
+            // Remote access says so, instead of asking to finish the setup.
+            let page = shell.remote_access_page(cx);
+            assert!(page.read(cx).local_by_choice());
             // So does whatever else asks to finish the sync setup.
             shell.reopen_sync_notice(cx);
             assert_eq!(shell.sync_flow, SyncFlow::SwitchOffer { notice_open: true });

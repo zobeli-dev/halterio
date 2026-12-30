@@ -62,7 +62,16 @@ pub struct DirectoryDevice {
     /// isn't approved yet) or `open` (the lock is off: any signed-in device
     /// joins).
     pub status: String,
+    /// A computer that isn't connected to the account now, as the phone last
+    /// read it: off, or signed in and still to be restarted. It can't show a
+    /// join request. False when the phone doesn't know.
+    pub offline: bool,
 }
+
+/// What pairing says when the computer's account lock refused this phone.
+pub(crate) const PAIRING_REFUSED: &str = "Account lock hasn\u{2019}t approved this phone yet. On a device you \
+     already use, open Halterio and approve this phone under Account lock. If nothing is waiting there, \
+     restart Halterio on it. Then pair again.";
 
 /// The account lock as this phone sees it.
 #[derive(Debug, Clone, PartialEq, Eq, Default, uniffi::Record)]
@@ -286,6 +295,13 @@ pub(crate) fn view(listing: &Listing, own_id: &str) -> AccountLock {
     }
 }
 
+/// Mark the approvers that are computers known not to be connected.
+fn mark_offline(lock: &mut AccountLock, disconnected: &std::collections::HashSet<String>) {
+    for device in &mut lock.approvers {
+        device.offline = device.kind == "computer" && disconnected.contains(&device.device_id);
+    }
+}
+
 fn device_list(
     listing: &Listing,
     own_id: &str,
@@ -310,6 +326,7 @@ fn device_list(
                 "waiting"
             }
             .to_string(),
+            offline: false,
         })
         .collect();
     let rank = |d: &DirectoryDevice| (!d.this_device, d.status == "waiting");
@@ -394,7 +411,11 @@ impl Account {
         on_runtime(async move {
             let own = account_device_id(private_key)?;
             match inner.directory().await {
-                Ok(listing) => Ok(view(&listing, &own)),
+                Ok(listing) => {
+                    let mut lock = view(&listing, &own);
+                    mark_offline(&mut lock, &inner.disconnected_computers());
+                    Ok(lock)
+                }
                 Err(LinkError::Refused { code, .. }) if code == "not_found" => {
                     Ok(AccountLock::default())
                 }
@@ -707,7 +728,7 @@ pub fn phone_join_code(private_key: Vec<u8>, signing_seed: Vec<u8>) -> Result<St
 
 #[cfg(test)]
 mod tests {
-    use halterio_remote::Identity;
+    use halterio_remote::{Identity, PairingError, RemoteError};
 
     use super::*;
 
@@ -729,6 +750,21 @@ mod tests {
             }),
             key,
         }
+    }
+
+    /// Pair's error screen says what to do about the lock; a refusal without a
+    /// reason (the person's, or a computer on 0.14.0) stays the plain one.
+    #[test]
+    fn a_pairing_the_lock_refused_says_so() {
+        let said = |err: RemoteError| crate::LinkError::from(err).to_string();
+        let lock = said(PairingError::LockRefused.into());
+        assert_eq!(lock, PAIRING_REFUSED);
+        assert!(
+            lock.contains("Account lock") && lock.contains("restart Halterio"),
+            "{lock}"
+        );
+        let plain = said(RemoteError::Offer("the host rejected the pairing".into()));
+        assert!(!plain.contains("Account lock"), "{plain}");
     }
 
     fn approve(by: &Dev, by_id: &str, target: &mut Dev) {
@@ -783,6 +819,18 @@ mod tests {
             .collect();
         approvers.sort();
         assert_eq!(approvers, ["mac", "phone-1"]);
+        // Known not to be connected, the mac can't show the request; a
+        // phone's connection is never known.
+        let offline = |disconnected: &[&str]| {
+            let mut lock = waiting.clone();
+            let disconnected = disconnected.iter().map(|id| id.to_string()).collect();
+            mark_offline(&mut lock, &disconnected);
+            let mut ids: Vec<_> = lock.approvers.iter().filter(|d| d.offline).collect();
+            ids.sort_by(|a, b| a.device_id.cmp(&b.device_id));
+            ids.iter().map(|d| d.device_id.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(offline(&["mac", "phone-1"]), ["mac"]);
+        assert!(offline(&[]).is_empty());
         // The list: this device first, then approved, then waiting.
         let list: Vec<_> = state
             .device_list

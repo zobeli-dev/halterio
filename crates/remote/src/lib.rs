@@ -61,7 +61,7 @@ pub use noise::{Handshake, Session, pair_psk};
 pub use offer::{Offer, PairingCode};
 pub use pairing::{
     OfferTicket, PairRequest, PairResult, PairedHost, PairingClient, PairingError, PairingHost,
-    PairingKey, PendingPairing,
+    PairingKey, PendingPairing, RejectReason,
 };
 pub use policy::{Denied, Relay, Relayed, Rule, Scope, Scopes};
 pub use scoped::{Grant, ScopedService};

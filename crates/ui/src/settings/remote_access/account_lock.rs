@@ -219,7 +219,17 @@ impl RemoteAccessPage {
                 .mt(px(0.0))
                 .child(self.render_reset_here(theme, true, al::OFF_ELSEWHERE_COPY, cx))
                 .into_any_element(),
-            LockView::Waiting { code } => self.render_waiting(theme, code, &status.approvers, cx),
+            LockView::Waiting { code } => {
+                // What the account's device list says of each computer now.
+                let state = self.state.read(cx);
+                let now = chrono::Utc::now();
+                let mut approvers = status.approvers.clone();
+                for device in &mut approvers {
+                    device.offline |=
+                        device.kind == "computer" && !state.device_online(&device.device_id, now);
+                }
+                self.render_waiting(theme, code, &approvers, cx)
+            }
             LockView::On { pending } => self.render_on(theme, &status, pending, cx),
         };
         column = column.child(card);

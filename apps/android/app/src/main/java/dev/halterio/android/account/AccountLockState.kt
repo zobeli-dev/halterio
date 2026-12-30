@@ -34,6 +34,8 @@ data class AccountMember(
     val platform: String,
     val isThisDevice: Boolean = false,
     val status: Status = Status.Open,
+    /** A computer known not to be connected to the account now: it can't show a join request. */
+    val offline: Boolean = false,
 ) {
     enum class Status {
         /** The lock approves it. */
@@ -102,6 +104,25 @@ fun approverNames(approvers: List<AccountMember>): String? {
         2, 3 -> names.dropLast(1).joinToString(", ") + " or " + names.last()
         else -> names.take(3).joinToString(", ") + " or another of your devices"
     }
+}
+
+/**
+ * What the waiting card says: where to approve this phone; with only computers that aren't
+ * connected, that they have to be first; with no device left that can, the recovery code.
+ * Whether a connected device shows the request can't be known here, so it says what to do
+ * when it doesn't. The desktop says the same (`waiting_copy`).
+ */
+fun waitingCopy(approvers: List<AccountMember>): String {
+    val (offline, ready) = approvers.partition { it.offline }
+    approverNames(ready)?.let {
+        return "Open Halterio on $it and approve this phone under Account lock. Check that it shows this code. " +
+            "If nothing is waiting there, restart Halterio on it. If you’d rather not approve new devices, turn account lock off there instead."
+    }
+    approverNames(offline)?.let {
+        return "$it can approve this phone, but Halterio isn’t connected there now. Open it there, or restart it if it’s already open, " +
+            "then approve this phone under Account lock. Check that it shows this code."
+    }
+    return "None of your devices that could approve this phone is signed in. Use your recovery code."
 }
 
 /** The account lock as this phone sees it (`AccountLock` from mobile-link). Port of the iOS `AccountLockState`. */

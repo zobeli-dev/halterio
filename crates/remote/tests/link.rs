@@ -1017,7 +1017,11 @@ async fn the_account_lock_guard_refuses_and_revokes_held_back_keys() {
         );
     };
     let (paired, ()) = tokio::join!(pairing, approving);
-    assert!(paired.is_err(), "the stranger isn't paired");
+    // The stranger isn't paired, and hears why.
+    assert!(
+        matches!(paired, Err(RemoteError::Pairing(PairingError::LockRefused))),
+        "{paired:?}"
+    );
     assert!(
         setup
             .host

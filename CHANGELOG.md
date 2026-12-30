@@ -48,6 +48,14 @@
 
 - **Start Halterio without resuming anything.** Use Settings → General → Restart without resuming, or `--no-resume` on the command line. Sessions that were cut off show as interrupted, and everything else waits until you start it. When Halterio does pick sessions back up, the sidebar now says which.
 
+- **Back no longer closes the Android app.** Going back from a computer, a setting or a session while its screen was still sliding could close Halterio. Quick taps back and forth, another tab while a screen slides and unfolding the phone are safe now too.
+
+- **The Android app no longer closes by itself after it opens.** It could happen when your computers sent their sessions just as the list was being drawn.
+
+- **A phone that can’t pair says why.** When a computer’s account lock refuses a phone, the phone now says that the lock hasn’t approved it yet and where to do that, instead of that the computer rejected the pairing. That needs this version on both.
+
+- **“Restart Halterio to finish sync” is in Settings.** A computer you signed in on but didn’t restart yet isn’t connected to your account, so no request to approve a device ever showed there. Settings → Remote access now says so, with a button to restart. A device that waits for approval also stops sending you to a computer that isn’t connected, or tells you to open or restart Halterio there first. Desktop, iPhone and Android.
+
 - **Halterio uses much less of your computer while you work in another app.** A window you aren’t working in kept drawing its indicators at full speed, even behind other windows on Windows. They now move a few times a second there, new text and status still show up, and everything runs at full speed again as soon as you come back. “Pause animations in background” still keeps them completely still.
 
 - **Fewer agents start by themselves.** Halterio started every agent to ask for its models whenever the app opened or came to the front. It now reuses each list for half an hour, asks two agents at a time at most, and doesn’t keep asking an agent you aren’t signed in to. After you sign in, switch accounts or install an update, the list is new at once. Retry in the model picker always asks again.

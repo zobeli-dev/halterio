@@ -645,6 +645,15 @@ Each phase ships on its own and leaves everything working.
       can't read the directory. The guard is built from the saved pin at engine start
       (F3-9). On desktops only held-back keys (listed, unapproved) are refused; a QR
       pairing of a key the account never listed still works without the account.
+      The refused device is told why and no more: `{"status": "rejected", "reason":
+      "accountLock"}` after its handshake. A client up to 0.14.0 skips the reason and says
+      the computer rejected the pairing; a host up to 0.14.0 gives none. A reason a client
+      doesn't know reads as a plain refusal.
+    - **A computer that can't show a request isn't where to go.** Waiting for approval, a
+      device leaves out a computer it knows isn't connected to the account, or, when no
+      other device can approve, says to open or restart Halterio there. A computer signed
+      in but still on its local workspace is one of them: Settings → Remote access says
+      "Restart Halterio to finish sync" there, with the restart.
     - **Approve signs what was compared (MB-3).** Desktop (`ChangeAccountLock {action:
       "approve", joinCode}`) and phones (`approve_join(device_id, join_code, …)`) refuse
       when the keys listed at the tap don't give the join code the person saw.

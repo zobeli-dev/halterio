@@ -323,6 +323,16 @@ final class AppModel {
                 approvers: DemoData.accountMembers(waiting: false).filter { !$0.isThisDevice && $0.kind != "cloud" }
             )
             tab = .settings
+        case "accountLockOffline":
+            account.lock = AccountLockState(
+                available: true, enabled: true, joinCode: "9061-4046-3567-8594", devices: 4,
+                approvers: DemoData.accountMembers(waiting: false).filter { $0.id == "studio" }.map {
+                    var member = $0
+                    member.offline = true
+                    return member
+                }
+            )
+            tab = .settings
         case "accountLockCode":
             account.lock = AccountLockState(available: true, enabled: true, approved: true, hasRecoveryCode: true, devices: 4,
                                             members: DemoData.accountMembers(waiting: false))

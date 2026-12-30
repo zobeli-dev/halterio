@@ -1,6 +1,5 @@
 package dev.halterio.android.model
 
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -202,10 +201,10 @@ class Workspace(val isDemo: Boolean) {
     fun host(id: String): Host? = hosts.firstOrNull { it.id == id }
     fun thread(id: String): ThreadSummary? = threads.firstOrNull { it.id == id }
 
-    private val familiesState = derivedStateOf { SideChats.families(threads) }
+    private val familiesKept = Kept({ listOf(threads) }) { SideChats.families(threads) }
 
     /** Side chats, by chat (`SideChats`): rollups, attention, Stop all. */
-    val families: Map<String, ChatFamily> get() = familiesState.value
+    val families: Map<String, ChatFamily> get() = familiesKept.value
 
     fun family(id: String): ChatFamily? = families[id]
 
@@ -218,23 +217,23 @@ class Workspace(val isDemo: Boolean) {
         }
     private val hiveState = mutableStateOf(listOf<HiveMember>())
 
-    private val hiveRowsState = derivedStateOf { Hive.rows(hive, threads) }
+    private val hiveRowsKept = Kept({ listOf(hive, threads) }) { Hive.rows(hive, threads) }
 
     /**
      * The Hive section: each bug whose session this phone knows, with its
      * line and crew (`crates/mobile-link`'s `hiveRows`, as on the desktop).
      */
-    val hiveRows: List<HiveBugRow> get() = hiveRowsState.value
+    val hiveRows: List<HiveBugRow> get() = hiveRowsKept.value
 
-    private val hiveIdsState = derivedStateOf { hiveRows.map { it.id }.toSet() }
+    private val hiveIdsKept = Kept({ listOf(hiveRows) }) { hiveRows.map { it.id }.toSet() }
 
     /** Bugs leave the Sessions list: they have one place, the Hive. */
-    val hiveIds: Set<String> get() = hiveIdsState.value
+    val hiveIds: Set<String> get() = hiveIdsKept.value
 
-    private val hiveThreadIdsState = derivedStateOf { hiveRows.flatMap { it.threadIds }.toSet() }
+    private val hiveThreadIdsKept = Kept({ listOf(hiveRows) }) { hiveRows.flatMap { it.threadIds }.toSet() }
 
     /** So do the other conversations of a bug with a row (H13). */
-    val hiveThreadIds: Set<String> get() = hiveThreadIdsState.value
+    val hiveThreadIds: Set<String> get() = hiveThreadIdsKept.value
 
     /** What a bug's Overview read from its home (`HiveFiles`), by session id. */
     var hiveHomes by mutableStateOf(mapOf<String, HiveHome>())
