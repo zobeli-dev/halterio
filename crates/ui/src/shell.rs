@@ -136,6 +136,7 @@ mod remote_page;
 // DAN-113: following a session's programs.
 mod chat_programs;
 mod regenerate_title;
+mod report_problem;
 mod session_limit_resume;
 mod session_auto_fix_ci;
 mod session_pull_requests;
@@ -226,6 +227,7 @@ actions!(
         PrevModel,
         NewSession,
         OpenSettings,
+        ReportProblem,
         NextSession,
         PrevSession,
         ArchiveSession,
@@ -2661,6 +2663,7 @@ pub struct Shell {
     commit_dialog: Option<commit_dialog::CommitDialog>,
     /// Settings → Projects' copy to another computer (T14).
     copy_project: Option<copy_project::CopyDialog>,
+    report_problem: Option<report_problem::ReportDialog>,
     /// Import a CLI session (Q10).
     import_sessions: Option<import_sessions::ImportSessionsDialog>,
     /// Space-row context menu (dropdown rows): (space id, window position).
@@ -3354,6 +3357,7 @@ impl Shell {
             discard_working_tree_task: None,
             commit_dialog: None,
             copy_project: None,
+            report_problem: None,
             import_sessions: None,
             space_menu: popover::Popup::default(),
             session_tabs: session_tabs::SessionTabs::restore(&settings),
@@ -11961,6 +11965,21 @@ impl Shell {
                     };
                     menu.child(row)
                 })
+                .child(
+                    popover::menu_row(theme, false, "user-menu-report-problem")
+                        .id("user-menu-report-problem")
+                        .debug_selector(|| "user-menu-report-problem".into())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.close_user_menu(cx);
+                            this.open_report_problem(window, cx);
+                        }))
+                        .child(
+                            icon(icons::DANGER_TRIANGLE)
+                                .size(px(16.0))
+                                .text_color(theme.text_muted),
+                        )
+                        .child(SharedString::from("Report a problem")),
+                )
                 // macOS keeps "Check for Updates…" in the app menu under
                 // About; elsewhere there is no app menu, so it lives here.
                 .when(!cfg!(target_os = "macos"), |menu| {
@@ -12203,6 +12222,9 @@ impl Shell {
         }
         if self.copy_project.is_some() {
             self.close_copy_project(cx);
+            return true;
+        }
+        if self.close_report_problem(cx) {
             return true;
         }
         if self.import_sessions.is_some() {
@@ -12679,6 +12701,7 @@ impl Shell {
         }
         overlays.extend(self.render_commit_dialog(viewport, window, cx));
         overlays.extend(self.render_copy_project(viewport, cx));
+        overlays.extend(self.render_report_problem(viewport, window, cx));
         overlays.extend(self.render_import_sessions(viewport, cx));
 
         if let Some(sync) = self.render_sync_overlay(viewport, cx) {
@@ -15556,6 +15579,9 @@ impl Render for Shell {
             // Native Settings menu item and the platform convention (Cmd+, on
             // macOS, Ctrl+, elsewhere) toggle the modal from any section.
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| this.toggle_settings(cx)))
+            .on_action(cx.listener(|this, _: &ReportProblem, window, cx| {
+                this.open_report_problem(window, cx)
+            }))
             .on_action(cx.listener(|this, _: &NextSession, window, cx| {
                 this.cycle_navigation(true, window, cx)
             }))

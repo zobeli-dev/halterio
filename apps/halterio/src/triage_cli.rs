@@ -9,17 +9,15 @@
 //! agent starts. Nothing is uploaded and no issue is filed: the draft stays
 //! in the folder for the person to read and send, or not.
 
-use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use clap::{Args, ValueEnum};
+use halterio_ui::log_report::{home_dir, log_files, redact, redact_personal, tail_lines};
 
 /// The file the agent is asked to write.
 pub const DRAFT: &str = "issue-draft.md";
-/// How much of a log's end is read, at most, to find its last lines.
-const TAIL_BYTES: u64 = 2 * 1024 * 1024;
 /// How long `halterio status` and each `--version` may take.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -335,115 +333,6 @@ pub fn write_bundle(
     Ok(included)
 }
 
-/// The logs a person would be asked for: every `*.log` and `*.log.old` in
-/// `{data_dir}/logs`, and the service's `daemon.log`, newest name order.
-fn log_files(data_dir: &Path) -> Vec<PathBuf> {
-    let mut logs: Vec<PathBuf> = std::fs::read_dir(data_dir.join("logs"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.is_file()
-                && path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.ends_with(".log") || n.ends_with(".log.old"))
-        })
-        .collect();
-    logs.sort();
-    let daemon = data_dir.join("daemon.log");
-    if daemon.is_file() {
-        logs.push(daemon);
-    }
-    logs
-}
-
-/// The last `lines` lines of a file, reading at most its last
-/// [`TAIL_BYTES`]: a log can be large, and only its end matters here.
-fn tail_lines(path: &Path, lines: usize) -> std::io::Result<String> {
-    let mut file = std::fs::File::open(path)?;
-    let len = file.metadata()?.len();
-    let start = len.saturating_sub(TAIL_BYTES);
-    file.seek(SeekFrom::Start(start))?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
-    let text = String::from_utf8_lossy(&bytes);
-    // A cut in the middle of a line leaves half a line: drop it.
-    let text = if start > 0 {
-        text.split_once('\n').map_or("", |(_, rest)| rest)
-    } else {
-        &text
-    };
-    let all: Vec<&str> = text.lines().collect();
-    let mut tail = all[all.len().saturating_sub(lines)..].join("\n");
-    if !tail.is_empty() {
-        tail.push('\n');
-    }
-    Ok(tail)
-}
-
-/// Tokens, keys, codes and urls' secrets out (the harness redactor), then
-/// what is personal ([`redact_personal`]).
-pub fn redact(text: &str, home: Option<&Path>) -> String {
-    redact_personal(&halterio_harness::redact::redact_output(text), home)
-}
-
-/// The home folder as `~` and email addresses as `[email]`, so a draft
-/// carries neither the person's name nor their account.
-pub fn redact_personal(text: &str, home: Option<&Path>) -> String {
-    let mut text = mask_emails(text);
-    if let Some(home) = home.and_then(|h| h.to_str()).filter(|h| h.len() > 1) {
-        let home = home.trim_end_matches(['/', '\\']);
-        text = text.replace(home, "~");
-    }
-    text
-}
-
-/// `name@host.tld` → `[email]`: a run of address characters on both sides
-/// of an `@`, with a dot in the host part.
-fn mask_emails(text: &str) -> String {
-    let local = |c: char| c.is_ascii_alphanumeric() || "._%+-".contains(c);
-    let host = |c: char| c.is_ascii_alphanumeric() || ".-".contains(c);
-    let chars: Vec<char> = text.chars().collect();
-    let mut out = String::with_capacity(text.len());
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i] == '@' {
-            let start = out
-                .char_indices()
-                .rev()
-                .take_while(|(_, c)| local(*c))
-                .last()
-                .map(|(at, _)| at);
-            let end = (i + 1..chars.len())
-                .find(|&j| !host(chars[j]))
-                .unwrap_or(chars.len());
-            let domain: String = chars[i + 1..end].iter().collect();
-            let domain = domain.trim_end_matches('.');
-            if let Some(start) = start
-                && domain.contains('.')
-            {
-                out.truncate(start);
-                out.push_str("[email]");
-                // A sentence's full stop after the address stays.
-                i += 1 + domain.chars().count();
-                continue;
-            }
-        }
-        out.push(chars[i]);
-        i += 1;
-    }
-    out
-}
-
-fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .filter(|h| !h.is_empty())
-        .map(PathBuf::from)
-}
-
 /// The agent to start and its program: the one asked for, which must be
 /// installed, else the first installed of Claude Code and Codex.
 fn pick_agent(asked: Option<Agent>, path: &std::ffi::OsStr) -> anyhow::Result<(Agent, PathBuf)> {
@@ -704,25 +593,6 @@ mod tests {
         assert!(!root.path().join("nowhere").exists());
     }
 
-    #[test]
-    fn a_long_log_is_read_from_its_end_only() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("big.log");
-        let line = "x".repeat(99);
-        let mut text = String::new();
-        while (text.len() as u64) < TAIL_BYTES + 10_000 {
-            text.push_str(&line);
-            text.push('\n');
-        }
-        text.push_str("the end\n");
-        std::fs::write(&path, &text).unwrap();
-        let tail = tail_lines(&path, 3).unwrap();
-        assert_eq!(tail, format!("{line}\n{line}\nthe end\n"));
-        // More lines than the window holds: whole lines only.
-        let all = tail_lines(&path, usize::MAX).unwrap();
-        assert!(all.lines().all(|l| l == line || l == "the end"));
-    }
-
     // Unix only: on Windows the CLIs are looked up as `claude.exe` /
     // `claude.cmd`, and any file counts as executable.
     #[cfg(unix)]
@@ -762,28 +632,5 @@ mod tests {
         assert_eq!(args, ["--sandbox", "workspace-write", PROMPT]);
         assert!(PROMPT.contains(DRAFT));
         assert!(PROMPT.contains("read-only"));
-    }
-
-    #[test]
-    fn emails_are_masked_and_our_reports_keep_their_values() {
-        assert_eq!(
-            mask_emails("Auth: signed in as ada.l+x@example.co.uk. Done; me@host stays"),
-            "Auth: signed in as [email]. Done; me@host stays"
-        );
-        assert_eq!(mask_emails("@scope/pkg a@b.c"), "@scope/pkg [email]");
-        // `halterio status` as the bundle keeps it, and as the harness
-        // redactor would have left it.
-        let status = "Auth:     signed out (optional in local-only mode)\n";
-        assert_eq!(redact_personal(status, None), status);
-        assert_ne!(redact(status, None), status);
-    }
-
-    #[test]
-    fn home_is_replaced_but_a_root_home_is_left_alone() {
-        assert_eq!(
-            redact("/home/ada/x and /home/ada", Some(Path::new("/home/ada/"))),
-            "~/x and ~"
-        );
-        assert_eq!(redact("/etc/x", Some(Path::new("/"))), "/etc/x");
     }
 }
