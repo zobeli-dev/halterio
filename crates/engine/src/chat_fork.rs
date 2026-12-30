@@ -29,6 +29,7 @@ use halterio_proto::chat_fork::{
 };
 use halterio_proto::{Chat, HarnessId, RunRequest};
 
+use crate::chat_continuation::carried;
 use crate::{DocHost, EngineError, HarnessRegistry, Repos, SessionsEngine, WorkspaceHost};
 
 /// Longest a harness may take to fork its session.
@@ -426,7 +427,7 @@ impl ChatForks<'_> {
             (None, false) => ForkResume::Empty,
         };
         let target = self.doc_host.open(&chat.id)?;
-        copy_entries(target.doc(), &entries[..cut.keep])?;
+        copy_entries(target.doc(), &carried::kept(&entries, cut.keep))?;
         let marker = format!("fork:{}", chat.id);
         if !target.doc().read_entries()?.iter().any(|e| e.id == marker) {
             target.doc().push_message(&seam_message(
@@ -559,6 +560,9 @@ impl ChatForks<'_> {
             (None, false) => ForkResume::Empty,
         };
         doc.doc().truncate_from(&req.message_id)?;
+        if let Some(seam) = carried::cut_seam(&entries, cut.keep) {
+            doc.doc().push_message(&seam)?;
+        }
         doc.doc().push_message(&seam_message(
             format!("edit:{}", kept.id),
             &kept.id,

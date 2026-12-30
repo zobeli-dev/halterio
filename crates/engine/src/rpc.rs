@@ -4663,7 +4663,7 @@ impl RpcService for EngineRpc {
                     .doc()
                     .read_entries()
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
-                for entry in entries[..=boundary]
+                for entry in crate::chat_continuation::carried::kept(&entries, boundary + 1)
                     .iter()
                     .filter(|entry| !existing.iter().any(|e| e.id == entry.id))
                 {

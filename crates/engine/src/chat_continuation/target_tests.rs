@@ -6,12 +6,15 @@ use futures::stream::BoxStream;
 use halterio_doc::{MessagePart, MessageStatus};
 use halterio_harness::{Harness, HarnessError, RunControls};
 use halterio_proto::chat_continuation::{PrepareChatContinuationRequest, RefusalCode};
+use halterio_proto::chat_fork::EditChatMessageResponse;
 use halterio_proto::{
     AgentEvent, DoneStatus, Model, ReasoningLevel, RunRequest, SandboxLevel, SteeringMode,
 };
+use halterio_rpc::methods;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+use super::super::carried;
 use super::super::source::{ContinuationSource, Prepared};
 use super::super::test_git::{self, Origin, commit, refs};
 use super::*;
@@ -403,16 +406,24 @@ async fn a_session_goes_on_here_on_exactly_its_commit() {
     assert_eq!(origin.commit, plan.commit);
     assert_eq!(origin.branch.as_deref(), Some("main"));
 
-    // Nothing ran by itself. The person's message brings brief and replay,
-    // once.
+    // Nothing ran by itself. The person's message brings brief, replay and
+    // introduction, once.
     assert!(rig.here.runs.try_recv().is_err());
     let run = rig.here.send(&id, "Go on").await;
     assert_eq!(run.cwd, cwd.to_string_lossy());
     assert_eq!(run.resume, None);
     let prompt = &run.prompt;
+    assert!(
+        prompt.starts_with("This conversation continues from another computer."),
+        "{prompt}"
+    );
     for part in [
+        "\"computer\":\"Mac mini\"",
+        &format!("Here you work in {}, on the new branch {branch}", run.cwd),
         "<handoff_brief",
         "Goal: fix the login",
+        // Named by where it is here.
+        "- app/main.rs\n",
         "- Shall I add a test?",
         "<conversation>",
     ] {
@@ -701,6 +712,26 @@ async fn a_project_in_a_subfolder_stays_one() {
     request.space_id = ready.space_id;
     request.subfolder = Some("app".into());
     request.from.cwd = "/Users/x/app/app".into();
+    let mut answer = message("a2", MessageRole::Assistant, "done");
+    answer.parts.push(MessagePart::Tool {
+        id: "t".into(),
+        call: halterio_proto::ToolCall::WriteFile {
+            path: "/Users/x/app/app/main.rs".into(),
+            content: None,
+        },
+        is_error: false,
+        resolved: true,
+        output: None,
+        diff: None,
+        output_ref: None,
+        output_bytes: None,
+        diff_ref: None,
+        diff_stats: None,
+        subagent_ref: None,
+        subagent_status: None,
+        subagent_tail: None,
+    });
+    request.entries.extend(wire(&[answer]));
     let chat = rig.started(request).await;
     let cwd = PathBuf::from(chat.cwd.unwrap());
     assert!(cwd.ends_with("app") && cwd.join("main.rs").is_file());
@@ -710,6 +741,7 @@ async fn a_project_in_a_subfolder_stays_one() {
     );
     let run = rig.here.send(&chat.id, "Go on").await;
     assert_eq!(run.cwd, cwd.to_string_lossy());
+    assert!(run.prompt.contains("- main.rs\n"), "{}", run.prompt);
     rig.here.core.shutdown().await;
 }
 
@@ -1042,5 +1074,55 @@ async fn the_setup_action_runs_in_the_new_worktree() {
         std::fs::canonicalize(ran.unwrap().trim()).unwrap(),
         std::fs::canonicalize(chat.cwd.unwrap()).unwrap()
     );
+    rig.here.core.shutdown().await;
+}
+
+/// Cut above the seam, the new chat is all messages from elsewhere: it still
+/// says so, and no file they name can be read through it from another
+/// device.
+#[tokio::test]
+async fn a_chat_cut_from_a_continuation_still_gives_no_permission() {
+    let mut rig = rig().await;
+    rig.with_project();
+    let chat = rig.started(rig.start()).await;
+    let client = halterio_rpc::memory_client(rig.here.core.rpc_service());
+    let _: Chat = client
+        .call_as(
+            methods::FORK_CHAT_AT,
+            json!({ "chatId": "fork", "sourceChatId": chat.id, "messageId": "u1" }),
+        )
+        .await
+        .unwrap();
+    let _: Chat = client
+        .call_as(
+            methods::FORK_SIDE_CHAT,
+            json!({ "chatId": "side", "sourceChatId": chat.id }),
+        )
+        .await
+        .unwrap();
+    let seam = format!("fork:{}", chat.id);
+    let edited: EditChatMessageResponse = client
+        .call_as(
+            methods::EDIT_CHAT_MESSAGE,
+            json!({ "chatId": chat.id, "messageId": "u2", "keptChatId": "kept" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rig.here.ids("fork"), ["u1", "a1", &seam, "fork:fork"]);
+    assert_eq!(rig.here.ids("side"), ["u1", "a1", &seam, "fork:side"]);
+    assert_eq!(rig.here.ids(&chat.id), ["u1", "a1", &seam, "edit:kept"]);
+    assert_eq!(rig.here.ids("kept"), ["u1", "a1", "u2", &seam, "fork:kept"]);
+    for id in ["fork", "side", "kept", &edited.chat.id] {
+        let entries = rig.here.entries(id);
+        assert!(
+            carried::own_entries(&entries)
+                .iter()
+                .all(|entry| entry.role == MessageRole::System),
+            "{id}"
+        );
+    }
+    // And its agent is told where that ran.
+    let run = rig.here.send("fork", "Go on").await;
+    assert!(run.prompt.contains("It began on another computer"));
     rig.here.core.shutdown().await;
 }
