@@ -120,7 +120,8 @@ pub(crate) fn fork_marker(
     let title = match open {
         Some(open) => title
             .cursor_pointer()
-            .hover(|style| style.text_color(theme.text))
+            .text_color(theme.accent)
+            .hover(|style| style.underline())
             .on_click(open)
             .tooltip(crate::settings::widgets::text_tooltip("Open that session"))
             .into_any_element(),
