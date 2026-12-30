@@ -853,6 +853,21 @@ impl PlatformWindow for WindowsWindow {
         self.state.hovered.get()
     }
 
+    /// Cloaked: on another virtual desktop, for one. A window that others merely cover isn't, and
+    /// DWM has no way to ask for that. A minimized one gets no frames at all.
+    fn is_concealed(&self) -> bool {
+        let mut cloaked = 0u32;
+        let read = unsafe {
+            DwmGetWindowAttribute(
+                self.0.hwnd,
+                DWMWA_CLOAKED,
+                &mut cloaked as *mut _ as *mut _,
+                std::mem::size_of_val(&cloaked) as u32,
+            )
+        };
+        read.is_ok() && cloaked != 0
+    }
+
     fn background_appearance(&self) -> WindowBackgroundAppearance {
         self.state.background_appearance.get()
     }

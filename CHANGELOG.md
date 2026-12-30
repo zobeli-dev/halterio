@@ -36,6 +36,8 @@
 
 - **“Sign in to Claude” only when you need to.** Settings → Cloud asked for it on every running Cloud computer, even one where Claude was already signed in. Now that computer shows “Agent sign-ins” instead. And on Windows, where “Connect Claude plan” could never work, the composer now says to sign in on the Cloud computer and takes you there.
 
+- **Halterio uses much less of your computer while you work in another app.** A window you aren’t working in kept drawing its indicators at full speed, even behind other windows on Windows. They now move a few times a second there, new text and status still show up, and everything runs at full speed again as soon as you come back. “Pause animations in background” still keeps them completely still.
+
 - **Fewer agents start by themselves.** Halterio started every agent to ask for its models whenever the app opened or came to the front. It now reuses each list for half an hour, asks two agents at a time at most, and doesn’t keep asking an agent you aren’t signed in to. After you sign in, switch accounts or install an update, the list is new at once. Retry in the model picker always asks again.
 
 - **Searching your home folder reads the disk far less.** While a session or project used your home folder, Halterio went through all of it every minute. It now waits at least ten minutes, and up to an hour when nothing changes. Files you just created still turn up: it checks the folders near the top every minute, and looks again when a search finds nothing.

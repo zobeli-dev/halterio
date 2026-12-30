@@ -261,7 +261,10 @@ feature spec `docs/research/feature-inventory.md` §1.
   rows, the transcript's working line + rotating flavour word, the boot splash), `menu-in`/`dialog-in` scale-fades, 200ms
   ease-out width/height transitions for sidebar/panes, sidebar-resort **slide animation**
   (we own the list, so animate row positions directly — the View Transitions equivalent, 260ms
-  cubic-bezier(0.22,1,0.36,1)), reduced-motion switch.
+  cubic-bezier(0.22,1,0.36,1)), reduced-motion switch. A window nobody is working in moves its
+  loaders three times a second, draws one-time motion at its end and everything else at most
+  ten times a second (`vendor/gpui`, `window/background_motion.rs`), so a covered window costs
+  little on platforms that can't tell it is covered.
 - **Theme**: independent light/dark resolved variants, theme-owned semantic/syntax/terminal
   palettes, optional interaction-accent overlays, and a device-local surface preference that
   resolves each variant's recommended frost/opaque treatment without changing theme selection.
