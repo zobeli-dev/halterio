@@ -1132,7 +1132,7 @@ impl RegistryDoc {
         // A session's row as it is, but for the time.
         let keepalive = kind == KIND_SESSIONS
             && op == OpKind::Upsert
-            && self.overlay_row(kind, id).is_some_and(|row| {
+            && self.overlay_fields(kind, id, &set).is_some_and(|row| {
                 set.iter().all(|(field, value)| {
                     field == UPDATED_AT || row.fields.get(field).unwrap_or(&Value::Null) == value
                 })
@@ -1186,6 +1186,37 @@ impl RegistryDoc {
             self.authoritative.get(kind).and_then(|m| m.get(id)),
             self.pending_ops()
                 .filter(|op| op.kind == kind && op.id == id),
+        )
+    }
+
+    /// [`Self::overlay_row`], right for the fields of `set` only: queued ops
+    /// older than one that wrote all of them don't count, so a long queue of
+    /// one row's writes isn't replayed for each new one.
+    fn overlay_fields(
+        &self,
+        kind: &str,
+        id: &str,
+        set: &BTreeMap<String, Value>,
+    ) -> Option<RegistryRow> {
+        let mut ops = Vec::new();
+        for op in self.pending.iter().rev().flat_map(|b| b.ops.iter().rev()) {
+            if op.kind != kind || op.id != id {
+                continue;
+            }
+            ops.push(op);
+            let whole = op.op == OpKind::Upsert
+                && op.clocks.is_none()
+                && op
+                    .set
+                    .as_ref()
+                    .is_some_and(|wrote| set.keys().all(|field| wrote.contains_key(field)));
+            if whole {
+                break;
+            }
+        }
+        overlay(
+            self.authoritative.get(kind).and_then(|m| m.get(id)),
+            ops.into_iter().rev(),
         )
     }
 

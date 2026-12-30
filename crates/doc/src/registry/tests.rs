@@ -2685,3 +2685,42 @@ fn a_replayed_keepalive_changes_nothing() {
     );
     assert_eq!(room["sessions/c1"].fields["updatedAt"], json!(2_000));
 }
+
+/// Offline, a session's row is written thousands of times into the queue.
+/// Telling a keepalive apart looks at the newest write only, and is still
+/// right after a delete and for a write that came from elsewhere.
+#[test]
+fn a_keepalive_is_told_apart_without_replaying_the_queue() {
+    let mut doc = RegistryDoc::new("dev-a");
+    let write = |doc: &mut RegistryDoc, status, at| {
+        let mut row = session("c1", "dev-a", status);
+        row.updated_at = ts(at);
+        doc.upsert_session(&row).unwrap();
+        // On its way, so the next one can't be folded into it.
+        doc.take_pushable();
+    };
+    write(&mut doc, SessionStatus::Idle, 1_000);
+    write(&mut doc, SessionStatus::Working, 2_000);
+    let started = doc.changes();
+    let begun = std::time::Instant::now();
+    for i in 0..5_000 {
+        write(&mut doc, SessionStatus::Working, 3_000 + i);
+    }
+    assert_eq!(doc.changes(), started);
+    // Replaying it took a minute.
+    assert!(begun.elapsed().as_secs() < 10, "{:?}", begun.elapsed());
+    write(&mut doc, SessionStatus::Idle, 9_000);
+    assert_eq!(doc.changes(), started + 1, "back to an older status");
+
+    // A newer write of the same row from the server counts.
+    let mut row = doc.overlay_row(KIND_SESSIONS, "c1").unwrap();
+    row.fields.insert("status".into(), json!("working"));
+    row.clocks.insert("status".into(), encode_hlc(i64::MAX / 4, 0, "dev-b"));
+    let before = doc.changes();
+    assert!(doc.apply_rows(1, vec![row]));
+    assert_eq!(doc.changes(), before + 1);
+    write(&mut doc, SessionStatus::Working, 10_000);
+    assert_eq!(doc.changes(), before + 1);
+    write(&mut doc, SessionStatus::Idle, 11_000);
+    assert_eq!(doc.changes(), before + 2);
+}
