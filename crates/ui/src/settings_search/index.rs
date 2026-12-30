@@ -202,6 +202,7 @@ pub const ENTRIES: &[Entry] = &[
     section(Page::Integrations, "Recent tasks", "Tasks from Linear and GitHub, with their sessions and pull requests.", &["history", "tasks", "pull request"]),
     // About
     section(Page::About, "Version", "This build of Halterio and its diagnostics.", &["version", "update", "diagnostics", "build"]),
+    row(Page::About, "Report a problem", "Open a public issue on GitHub, or write to Halterio by email.", &["bug", "issue", "feedback", "support", "contact", "email", "github", "help"]),
     row(Page::About, "Restart to update when idle", "Once an update has downloaded, restart into it after 15 quiet minutes.", &["update", "auto update", "upgrade", "restart", "idle", "overnight"]),
     row(Page::About, "UI and engine", "How much CPU and memory Halterio uses now.", &["performance", "cpu", "memory", "ram"]),
     section(Page::About, "Release notes", "What changed in each release.", &["changelog", "whats new", "release"]),

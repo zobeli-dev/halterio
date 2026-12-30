@@ -143,6 +143,7 @@ impl Render for AboutPage {
                         })),
                 ),
         )
+        .child(report_problem_row(&theme))
         // IM23: Restart to update when idle.
         .children(super::update_when_idle::row(&theme, cx));
         let performance = render_performance(&theme, self.performance.read(cx));
@@ -178,6 +179,39 @@ impl Render for AboutPage {
             )
             .children(scrollbar)
     }
+}
+
+fn report_problem_row(theme: &Theme) -> gpui::Div {
+    let accent = theme.accent;
+    widgets::card_row(theme, false)
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(160.0))
+                .child(widgets::row_title(theme, "Report a problem"))
+                .child(widgets::meta_line(
+                    theme,
+                    vec![
+                        div()
+                            .child("Open a public issue on GitHub, or write to Halterio by email.")
+                            .into_any_element(),
+                    ],
+                )),
+        )
+        .child(
+            widgets::action_button(theme, widgets::ActionTone::Filled)
+                .id("report-problem")
+                .debug_selector(|| "report-problem".into())
+                .role(gpui::Role::Button)
+                .aria_label("Report a problem")
+                .tab_index(0)
+                .focus_visible(move |s| s.border_1().border_color(accent))
+                .child("Report…")
+                // The window's Shell draws the dialog.
+                .on_click(|_, window, cx| {
+                    window.dispatch_action(Box::new(crate::shell::ReportProblem), cx)
+                }),
+        )
 }
 
 fn mib(bytes: u64) -> String {
