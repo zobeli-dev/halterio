@@ -28,6 +28,10 @@ use crate::EngineError;
 use crate::WorkspaceSearch;
 use crate::workspace_search::{NameKinds, normalize_name_query};
 
+mod presence;
+
+use presence::GitFailure;
+
 /// Existence probe timeout for user-chosen / remembered paths, which can point at
 /// dead network mounts where a bare `stat` hangs for minutes.
 const PATH_EXISTS_TIMEOUT: Duration = Duration::from_secs(2);
@@ -178,6 +182,8 @@ struct ReposInner {
     /// Runs before a worktree is removed (and before its teardown Action):
     /// ends the agents' programs running in it (DAN-113).
     before_worktree_removal: std::sync::OnceLock<WorktreeRemovalHook>,
+    /// Folders git said are in no repository, and the checks running now.
+    presence: presence::Presence,
 }
 
 /// [`Repos::set_before_worktree_removal`]'s hook.
@@ -249,6 +255,7 @@ impl Repos {
                 workspace_search: WorkspaceSearch::new(),
                 worktree_hooks: std::sync::OnceLock::new(),
                 before_worktree_removal: std::sync::OnceLock::new(),
+                presence: presence::Presence::default(),
             }),
         }
     }
@@ -350,7 +357,8 @@ impl Repos {
         }
     }
 
-    async fn git_once(&self, args: &[&str], cwd: Option<&Path>) -> Result<String, EngineError> {
+    /// The engine's own git, ready to start.
+    fn git_command(args: &[&str], cwd: Option<&Path>) -> tokio::process::Command {
         let mut cmd = tokio::process::Command::new("git");
         #[cfg(windows)]
         {
@@ -367,21 +375,29 @@ impl Repos {
         }
         cmd.args(args);
         cmd.stdin(std::process::Stdio::null());
-        let output = cmd.output().await.map_err(|e| {
+        cmd
+    }
+
+    fn failure_message(args: &[&str], status: std::process::ExitStatus, stderr: &str) -> String {
+        let message = stderr.trim();
+        if message.is_empty() {
+            format!("git {} failed ({status})", args.first().unwrap_or(&"?"))
+        } else {
+            format!("git: {message}")
+        }
+    }
+
+    async fn git_once(&self, args: &[&str], cwd: Option<&Path>) -> Result<String, EngineError> {
+        let output = Self::git_command(args, cwd).output().await.map_err(|e| {
             EngineError::Other(format!("git {args:?} in {cwd:?} failed to start: {e}"))
         })?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            let message = stderr.trim();
-            return Err(EngineError::Other(if message.is_empty() {
-                format!(
-                    "git {} failed ({})",
-                    args.first().unwrap_or(&"?"),
-                    output.status
-                )
-            } else {
-                format!("git: {message}")
-            }));
+            return Err(EngineError::Other(Self::failure_message(
+                args,
+                output.status,
+                &stderr,
+            )));
         }
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
     }
@@ -452,14 +468,14 @@ impl Repos {
 
     pub async fn is_repo(&self, path: &Path) -> bool {
         matches!(
-            self.git(&["rev-parse", "--is-inside-work-tree"], Some(path)).await,
+            self.git_read(&["rev-parse", "--is-inside-work-tree"], path).await,
             Ok(out) if out == "true"
         )
     }
 
     /// The branch currently checked out at a repo/worktree path (`"HEAD"` when detached).
     pub async fn current_branch(&self, path: &Path) -> Result<String, EngineError> {
-        let branch = self.git(&["branch", "--show-current"], Some(path)).await?;
+        let branch = self.git_read(&["branch", "--show-current"], path).await?;
         Ok(if branch.is_empty() {
             "HEAD".to_string()
         } else {
@@ -501,14 +517,14 @@ impl Repos {
     /// `sha256(deviceId ‖ NUL ‖ canonical git dir)`.
     pub async fn checkout_identity(&self, path: &Path) -> Result<CheckoutIdentity, EngineError> {
         let out = self
-            .git(
+            .git_read(
                 &[
                     "rev-parse",
                     "--show-toplevel",
                     "--path-format=absolute",
                     "--git-dir",
                 ],
-                Some(path),
+                path,
             )
             .await?;
         let mut lines = out.lines();
@@ -1479,15 +1495,16 @@ impl Repos {
     /// NUL-terminated so a `\n` in a worktree's path can't forge another entry.
     async fn worktree_paths(&self, repo_path: &Path) -> Result<Vec<PathBuf>, EngineError> {
         let out = match self
-            .git(&["worktree", "list", "--porcelain", "-z"], Some(repo_path))
+            .git_read(&["worktree", "list", "--porcelain", "-z"], repo_path)
             .await
         {
             Ok(out) => out,
             // Git before 2.36 has no `-z`.
-            Err(_) => self
-                .git(&["worktree", "list", "--porcelain"], Some(repo_path))
+            Err(GitFailure::UnknownOption(_)) => self
+                .git_read(&["worktree", "list", "--porcelain"], repo_path)
                 .await?
                 .replace('\n', "\0"),
+            Err(failure) => return Err(failure.into()),
         };
         Ok(out
             .split('\0')
@@ -3031,6 +3048,11 @@ mod tests {
             tmp.path().join("worktrees"),
         );
         repos.git(&["init", "-b", "main"], Some(&repo)).await.unwrap();
+        // Maintenance the commit leaves running would prune the half-made one.
+        repos
+            .git(&["config", "maintenance.auto", "false"], Some(&repo))
+            .await
+            .unwrap();
         repos
             .git(
                 &[
@@ -3047,10 +3069,7 @@ mod tests {
             )
             .await
             .unwrap();
-        // Made aside and moved into place whole. The commit above leaves git's
-        // maintenance running in the background, and newer versions of it (seen
-        // with 2.55) delete a worktree without a `gitdir` file on sight. Git's
-        // own are `locked` while they are made.
+        // Made aside and moved into place whole.
         let half = tmp.path().join("half");
         std::fs::create_dir_all(&half).unwrap();
         let gitdir = tmp.path().join("other").join(".git");
