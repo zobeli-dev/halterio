@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Report a problem from the app.** Open the account menu, Settings → About or the command palette, write what happened, and choose where it goes: a public issue on GitHub, or a private email to Halterio. It opens filled in with your version and system in your browser or email app, and nothing is sent until you send it there. No sessions or files are included. With the email you can turn on Add logs: Halterio puts its recent logs in one file for you to attach, with tokens, email addresses and your home folder taken out. Desktop only for now.
+
 - **Computer Use on Windows works in the background like on a Mac.** Agents can now right-click and pick from the menu, drag, draw, double-click, select several items with Ctrl or Shift, use any of an app’s shortcuts and type into web pages, all in a window behind yours, even one that is fully covered, while your pointer and keyboard stay with you. The agent decides which way fits each step and takes your pointer only when an app leaves no other. Apps it opens go below the window you’re in, minimized windows open again behind your others, and if you’re busy in the same app it waits for a pause. Dragging files from one place to another still needs your pointer, and so do the custom-drawn parts of some apps, such as those built with WPF.
 
 - **A hidden desktop for your agents (experimental, Windows).** Turn on Hidden desktop in Settings → Computer Use, and the apps an agent opens start on a desktop of their own that you don’t see, so nothing appears over your work. You can watch in the side pane. Apps you already have open are used where they are, and Store apps still open on your desktop. Turning it off closes everything on it, without saving.

@@ -161,4 +161,5 @@ Intel Macs aren't supported yet. The macOS app is signed and notarized. Windows 
 - Account required: no
 - Price: free. Optional Halterio Cloud runs in your own cloud provider account, billed by that provider
 - Website: https://halterio.com/
+- Source code: https://github.com/zobeli-dev/halterio (open source, MIT License; two folders are under Apache 2.0)
 - Halterio is not affiliated with the makers of the agents it runs.

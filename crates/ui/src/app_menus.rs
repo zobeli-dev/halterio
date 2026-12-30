@@ -173,6 +173,7 @@ pub fn app_menus() -> Vec<Menu> {
         // Sparkle's placement: directly under About. Other platforms reach
         // the same check from the account menu.
         MenuItem::action("Check for Updates…", CheckForUpdates),
+        MenuItem::action("Report a Problem…", shell::ReportProblem),
         MenuItem::separator(),
         MenuItem::action("Settings", shell::OpenSettings),
         MenuItem::separator(),
