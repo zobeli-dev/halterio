@@ -35,6 +35,12 @@ pub(super) fn distro_of(device_id: &str) -> Option<&str> {
     device_id.strip_prefix(DEVICE_PREFIX)
 }
 
+/// Whether `device` is a WSL distro of this computer. Windows forwards a
+/// distro's localhost ports to its own.
+pub(super) fn is_distro(device: &Device) -> bool {
+    cfg!(windows) && device.platform == "linux" && device.name.ends_with(" (WSL)")
+}
+
 /// How a distro's machine is named, here and by its engine.
 fn machine_name(distro: &str) -> String {
     format!("{distro} (WSL)")

@@ -194,7 +194,13 @@ send), not a trip through Settings → Cloud and Settings → Providers first.
   on this computer and kept by the vault, so every Cloud computer, now and later, runs Claude
   Code on it. When it lands, the draft the failed send handed back is sent again
   (`crates/ui/src/cloud_plan_connect.rs`). A sign-in that wants a pasted code says to finish in
-  Settings → Providers, whose dialog takes one.
+  Settings → Providers, whose dialog takes one. On Windows the engine has no pseudo-terminal
+  for `claude setup-token`, so the notice says to sign in on the Cloud computer instead and
+  its button opens Settings → Cloud (`cloud_plan_connect::RUNS_HERE`).
+- **Asked for only when it's missing.** A computer's row in Settings → Cloud says **Sign in to
+  Claude** when the computer answers that it has no Claude sign-in and the vault has none for
+  every machine; otherwise the same place is behind a quiet **Agent sign-ins**
+  (`settings/cloud/claude_sign_in.rs`).
 - **Why not copy the sign-in itself.** A Claude Code login (`.credentials.json`) holds a
   refresh token that rotates: two machines sharing it sign each other out, and Anthropic's
   terms name session tokens. The setup token is made for machines nobody sits at, lasts a
@@ -407,6 +413,91 @@ Not done:
 - Clipboard between the person's computer and the stream is whatever the page gets
   from the web view; not tested.
 - Recording (`ascii-record-desktop`) and Chrome profiles (`--profile`) aren't offered.
+
+### Pages the session runs
+
+A dev server a session starts (`http://localhost:5173/`) listens on the session's
+computer, so its address means nothing on the person's own. Three ways reach it. None
+asks for another sign-in: pairing is what lets a device in.
+
+**Its own address (desktop app, Windows so far).** In the browser pane of a session on
+another computer, `localhost` *is* that computer: `http://localhost:5173/` opens as
+written, on any port, whether or not Halterio discovered a server there. The address stays,
+so cookies, OAuth redirects, a page's calls to `localhost:3001`, WebSockets and hot reload
+work as they do there, and no port is taken here. It works for any computer paired over
+Direct Link, a Cloud computer included, that has `host-ports-v1`.
+
+- The page loads in a browser context of its own (`crates/ui/src/browser/there.rs`): one data
+  folder per computer, so two computers' `localhost` share no cookies with each other or
+  with this one's.
+- That context's HTTP proxy (`crates/preview/src/computer_proxy.rs`) listens on a random
+  loopback port of this computer, behind a password only the app gets
+  (`OpenComputerProxy`, local callers only). Every loopback host goes to the other computer
+  over the tunnel below. Anything else a page loads goes straight out from here, and a public
+  name that resolves to loopback leads nowhere. There is no fallback to a direct connection.
+- It carries nothing while no tab holds it open: the way closes with the last one.
+- Only that computer's loopback is open there. A page that goes elsewhere (a sign-in on another
+  site, a link) continues in the ordinary context, where the person's own sign-ins are, and
+  comes back when it leads to `localhost` again; Back crosses too. A page that *posts* to the
+  other side arrives without the form.
+- On the other computer a tunnel dials `127.0.0.1:<port>`, then `[::1]:<port>`, never
+  another address (`crates/preview/src/ports.rs`). Halterio's own ports, 7331 and the port a
+  sign-in's callback waits on are refused. Only a Direct Link tunnel gets this, which needs
+  the `terminal` scope: a shell there reaches the same ports. The account's preview mesh
+  keeps to the discovered servers.
+- The person's own browser can't use it. "Open in default browser" gives it the preview
+  address, when the page has one.
+
+macOS and Linux use the preview address until their web views are shown to send `localhost`
+through a proxy.
+
+**The preview address (desktop app).** The page opens in the browser pane at
+`http://<device>.<project>.localhost:7331`, like the previews of the account's other
+computers ([preview-networking.md](../preview-networking.md)). A Cloud computer signs in to
+no account, so the preview mesh between account devices never reaches it; its Direct Link
+carries the same frames instead:
+
+| Step | Where | What |
+| --- | --- | --- |
+| List | `WatchHostPreviews`, engine `preview_links.rs` | The viewer's engine follows every paired host that has `host-previews-v1` and adds its servers to its own previews |
+| Carry | `OpenPreviewTunnel`, `SendPreviewTunnel`, `crates/preview/src/link.rs` | The preview multiplexer's frames, in batches, over the encrypted link. One tunnel per host, opened by the first page; four at most per device |
+| Any port | `OpenPreviewTunnel` with `host-ports-v1` | The same tunnels take `port:<n>` as a service, for the page's own address above |
+| Open | `crates/ui/src/shell/remote_page.rs` | A localhost link in the session's transcript or terminal opens at the preview address of the server on that port, with its path and query. So does one typed in the browser pane |
+
+The three methods need the `terminal` scope, which already reaches those servers from a
+shell. They are served over a direct connection (the computer's own address, or Boat's for
+a Cloud computer) and refused to a session that comes through the account relay
+(`policy::DIRECT_ONLY`): page bytes never cross Halterio's servers. A link that fails before
+a request was sent leaves it to the account's preview mesh, for a server the computer
+advertises there too. Both ends need this version or later.
+
+**The Cloud browser (desktop and web app).** The computer's own browser opens the page,
+and Cloud browser shows it. Its stream takes no paste (Boat: the browser view "has no
+clipboard routes"), so the address goes another way: `POST
+/cloud/{org}/computers/{id}/open {url}` runs a short script on the machine
+(`edge/src/cloud/providers/boat-open-link.ts`) that hands it to the streamed Chrome. It works
+whatever version the computer runs.
+
+- Cloud browser has a field for it: type or paste an address, press Enter. `localhost`
+  there is the Cloud computer's.
+- The desktop falls back to it when a link has no preview address: an older Halterio on the
+  computer, a server outside the session's project, `https`, a name under `.localhost`.
+- In the web app, which has no local proxy, localhost links in replies, terminals and
+  Servers open there.
+- A Cloud computer whose Halterio predates `host-previews-v1` gets its links there at once.
+- A link given before the browser shows waits for it. It never starts a computer.
+- The edge takes `http` and `https` addresses up to 4096 characters with no sign-in in
+  them, for the account's owner only, and neither stores nor logs them. The address and the
+  script reach the machine base64-encoded, so nothing in an address is run.
+
+**A page that isn't found.** In a session on another computer, a `localhost` address never
+opens as this computer's: its own port would answer. Asked at its own address, the tab says
+that nothing answered. Otherwise it
+(`crates/ui/src/browser/other_computer.rs`) looks for its preview address for six seconds, long
+enough for a server that just started, then names the computer and offers to look again, to
+open it in the Cloud browser, or to open it on this computer after all, for a port the
+person forwards themselves. A WSL distro's address does open as written then: Windows
+forwards its localhost.
 
 ## 3. Running it
 

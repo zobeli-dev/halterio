@@ -26,6 +26,8 @@ import { CodeBlock } from "./CodeBlock";
 import { hasBlocks, toMarkdown } from "./copy";
 import { RowView } from "./Entry";
 import { fileLinkTarget } from "./file-links";
+import { HostLinkContext } from "../surfaces/cloud-screen/links";
+import { useHostLinks } from "../surfaces/cloud-screen/useHostLinks";
 import { CodeBlockContext, FileLinkContext, type FileLinks } from "./markdown/Markdown";
 import { buildRows, findInRows, growWindow, locateMatch, totalMatches, trimWindow, windowStart, type FindHit, type Row } from "./rows";
 import { TrContext, type TranscriptContext } from "./shared";
@@ -133,6 +135,9 @@ export function Transcript({ chatId, subagentRef, label = "Session transcript" }
     [chatId, cwd],
   );
 
+  // Its localhost links, when it runs on a Cloud computer.
+  const hostLinks = useHostLinks(chatId, view?.deviceId);
+
   const onCopy = (e: ClipboardEvent<HTMLDivElement>) => {
     const selection = window.getSelection();
     if (!selection || selection.isCollapsed || selection.rangeCount === 0) return;
@@ -186,6 +191,7 @@ export function Transcript({ chatId, subagentRef, label = "Session transcript" }
     <TrContext.Provider value={context}>
       <CodeBlockContext.Provider value={CodeBlock}>
       <FileLinkContext.Provider value={fileLinks}>
+      <HostLinkContext.Provider value={hostLinks}>
         <div className="tr" ref={root} onCopy={onCopy}>
           <Notices state={state} handle={handle} noun={noun} />
           <ScrollArea ref={scroller} className="tr-scroll" fadeBottom onScroll={scroll.onScroll} tabIndex={0} role="region" aria-label={label}>
@@ -249,6 +255,7 @@ export function Transcript({ chatId, subagentRef, label = "Session transcript" }
             />
           ) : null}
         </div>
+      </HostLinkContext.Provider>
       </FileLinkContext.Provider>
       </CodeBlockContext.Provider>
     </TrContext.Provider>

@@ -21,10 +21,14 @@ const FRESH_MS = 60_000;
 /** The edge waits up to 12 s for the host's page; the proxy gives up at 30 s. */
 const PAGE_TIMEOUT_MS = 35_000;
 const LIST_TIMEOUT_MS = 20_000;
+/** The computer opens the link in a second or two; the edge gives it 25 s. */
+const OPEN_TIMEOUT_MS = 35_000;
+const OPEN_NEEDS_UPDATE = "Halterio’s servers can’t open links there yet. They need an update.";
 
 export const SCREEN_ACTION = {
   list: "load your Cloud computers",
   start: "start the Cloud computer",
+  open: "open the link in the Cloud browser",
   page: (view: ScreenView) => `show the Cloud computer’s ${view}`,
 } as const;
 
@@ -144,6 +148,13 @@ export function screen(deps: LiveApiDeps): ScreenApi {
       const page = parsePage(reply.body);
       if (!page) throw new BackendError("rejected", action, { detail: "The Cloud computer’s screen came back without a secure address.", raw: "no https url" });
       return page;
+    },
+    async open(computerId, url) {
+      const reply = await edgeCall(core, SCREEN_ACTION.open, "POST", (org) => `/cloud/${encodeURIComponent(org)}/computers/${encodeURIComponent(computerId)}/open`, { url }, OPEN_TIMEOUT_MS);
+      if (reply.status === 200) return;
+      // An edge from before the route.
+      if (reply.status === 404 && field(reply.body, "error") !== "unknown_computer") throw new BackendError("rejected", SCREEN_ACTION.open, { detail: OPEN_NEEDS_UPDATE, raw: "HTTP 404" });
+      throw edgeFailure(SCREEN_ACTION.open, reply, "other");
     },
   };
 }

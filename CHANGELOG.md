@@ -28,6 +28,14 @@
 
 - **New Cloud computers really start signed in.** A new Cloud computer at Boat now gets the Claude, ChatGPT and GitHub sign-ins you have there. Until now it came up without them and asked you to sign in again. A computer you already have can’t get them later: sign in on it once, or add a new one.
 
+- **Open the page your agent runs on another computer.** Click a localhost link in a session on a Cloud computer or any computer you paired, in the reply or in the terminal, and the page opens. On Windows it opens in Halterio’s browser at its own address, on any port: in that session localhost is the other computer, so signing in to the page, its API on another port and live reload work as they do there. Type a port such as 3000 to open any other server. On the desktop it opens in Halterio’s browser or yours, over the pairing you already have, with no other sign-in. That needs this version on both computers; until then, and in the web app, it opens in the Cloud browser. The Cloud browser also has a field now: paste a link there and the computer opens it.
+
+- **Halterio takes less disk space.** It kept a second, much longer record of every turn an agent ever ran, and nothing read it again. It now keeps only each session’s last turn, and less of that after a quiet week. Your messages and the agents’ work in a session stay as they are. This happens by itself, a few minutes after the update. Logs stay smaller too.
+
+- **Settings → Storage counts the agents Halterio installed.** They were missing from the list, and can be the largest thing on it. Clean up now also removes their old versions and leftover install files.
+
+- **“Sign in to Claude” only when you need to.** Settings → Cloud asked for it on every running Cloud computer, even one where Claude was already signed in. Now that computer shows “Agent sign-ins” instead. And on Windows, where “Connect Claude plan” could never work, the composer now says to sign in on the Cloud computer and takes you there.
+
 ## 0.14.0
 
 - **Signing in is enough.** Sign in on a new computer, phone or browser and your other computers are there, with no approval on another device. Until now a new account turned on account lock by itself, so every new device had to be approved first. Your computers still tell you when a device joins, and Settings → Remote access lists it for a week with Remove. If you already have account lock on, turn it off there, or on the phone and in the web app under Settings → Account. If you’d like to approve each new device, leave it on or turn it on in the same place: without it, someone who gets into your sign-in can reach your computers.

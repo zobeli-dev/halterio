@@ -146,8 +146,19 @@ export interface ScreenState {
   pageSeq: number;
 }
 
+/** The Cloud browser's link (./LinkField.tsx): an address the computer is to open. */
+export interface LinkState {
+  /** Waits for the browser to show. */
+  queued: string | undefined;
+  /** The last one that opened; a new object per link. */
+  sent: { url: string } | undefined;
+  /** Why the last one didn't. */
+  problem: string | undefined;
+}
+export const NO_LINK: LinkState = { queued: undefined, sent: undefined, problem: undefined };
+
 export type ScreenControllerOptions = {
-  api: Pick<ScreenApi, "refresh" | "start" | "page">;
+  api: Pick<ScreenApi, "refresh" | "start" | "page" | "open">;
   view: ScreenView;
   theme: () => ScreenTheme;
   clock?: Clock;
@@ -167,6 +178,10 @@ export type ScreenControllerOptions = {
 export class ScreenController {
   private readonly store = createStore<ScreenState>({ phase: { kind: "paused" }, url: undefined, pageSeq: 0 });
   readonly state: ReadableStore<ScreenState> = this.store;
+  private readonly linkStore = createStore<LinkState>(NO_LINK);
+  readonly link: ReadableStore<LinkState> = this.linkStore;
+  /** The computer's own id, once the list named it. */
+  private computerId: string | undefined;
   private readonly clock: Clock;
   private shown = false;
   /** Bumped to cancel the run in flight. */
@@ -195,6 +210,35 @@ export class ScreenController {
     this.store.set({ phase, url: nextUrl, pageSeq: url !== undefined ? prev.pageSeq + 1 : prev.pageSeq });
     if (phase.kind !== "connecting") this.clearLoadTimer();
     this.scheduleWatch();
+    this.sendLink();
+  }
+
+  /**
+   * Open `url` in the computer's browser: now if it plays (here or in another tab),
+   * otherwise as soon as it does. Never starts a computer.
+   */
+  openLink(url: string): void {
+    if (this.disposed) return;
+    this.linkStore.set({ ...this.linkStore.get(), queued: url, problem: undefined });
+    if (this.phase.kind === "failed") this.reconnect();
+    else this.sendLink();
+  }
+
+  setLinkProblem(problem: string | undefined): void {
+    const link = this.linkStore.get();
+    if (link.problem !== problem) this.linkStore.set({ ...link, problem });
+  }
+
+  private sendLink(): void {
+    const { kind } = this.phase;
+    const url = this.linkStore.get().queued;
+    const id = this.computerId;
+    if (url === undefined || id === undefined || this.disposed || (kind !== "live" && kind !== "elsewhere")) return;
+    this.linkStore.set({ ...this.linkStore.get(), queued: undefined });
+    void this.options.api.open(id, url).then(
+      () => this.linkStore.set({ ...this.linkStore.get(), sent: { url } }),
+      (error: unknown) => this.setLinkProblem(userError("open the link in the Cloud browser", error).message),
+    );
   }
 
   private fail(message: string, stuck = false): void {
@@ -310,7 +354,10 @@ export class ScreenController {
     const list = await this.options.api.refresh();
     const { computerId, deviceId } = this.options;
     const computer = list.find((c) => (computerId !== undefined ? c.id === computerId : c.deviceId === deviceId));
-    if (computer) this.found = true;
+    if (computer) {
+      this.found = true;
+      this.computerId = computer.id;
+    }
     return computer;
   }
 

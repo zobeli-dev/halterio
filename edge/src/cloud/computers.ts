@@ -228,6 +228,23 @@ export type ComputerScreen =
     }
   | { readonly view: ScreenView; readonly pending: true };
 
+/** Longest address `POST …/open` takes. */
+export const MAX_LINK_LENGTH = 4096;
+
+/** `raw` as an address the Cloud browser may be told to open: http or https,
+ * with no sign-in written into it. Undefined: not one. */
+export const openableLink = (raw: unknown): string | undefined => {
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_LINK_LENGTH) return undefined;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return undefined;
+  }
+  if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username !== "" || url.password !== "") return undefined;
+  return url.href;
+};
+
 export const SCREEN_VIEWS: readonly ScreenView[] = ["desktop", "browser"];
 export const SCREEN_THEMES: readonly ScreenTheme[] = ["light", "dark"];
 /** How long one request waits for the provider's stream page. A machine

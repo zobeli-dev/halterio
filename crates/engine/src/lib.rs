@@ -74,6 +74,7 @@ pub mod account_devices;
 // A Cloud computer on the one connection model: the directory, read only, and
 // Direct Link through the relay.
 pub mod cloud_computer_link;
+pub mod preview_links;
 pub mod remote_peers;
 // Signed command and queue rows: sealed here, checked before the host acts
 // (docs/design/one-connection-model.md §5.2, P4).
@@ -257,6 +258,7 @@ pub struct EngineCore {
     pub session_idle: session_idle::SessionIdle,
     /// Recently deleted sessions (docs/design/inbox.md).
     pub session_trash: session_trash::SessionTrash,
+    journal_trim: tokio_util::sync::CancellationToken,
     pub limit_resume: limit_resume::LimitResume,
     /// IM20: retries after transient provider errors.
     pub turn_retries: turn_retry::TurnRetries,
@@ -606,12 +608,14 @@ impl EngineCore {
             &device_id,
             !runner::is_cloud_platform(),
         );
+        let journal_trim = tokio_util::sync::CancellationToken::new();
         let session_trash = session_trash::SessionTrash::start(
             workspace.clone(),
             doc_host.clone(),
             sessions.clone(),
             &device_id,
         );
+        run_journal::trim::spawn(sessions.run_journal(), journal_trim.clone());
         let cloud_sandboxes = cloud_sandbox::CloudSandboxes::new(
             data_dir,
             &device_id,
@@ -785,6 +789,7 @@ impl EngineCore {
             session_pull_requests,
             session_idle,
             session_trash,
+            journal_trim,
             limit_resume,
             turn_retries,
             keep_awake,
@@ -1077,6 +1082,7 @@ impl EngineCore {
             .attach_relaying(service, Some(cloud_service), Some(relay))
             .await;
         self.peers.start();
+        self.follow_host_previews();
         self.start_account_devices();
     }
 
@@ -1153,6 +1159,17 @@ impl EngineCore {
                     links.reset_all_cooldowns();
                 }
             }
+        });
+    }
+
+    /// Open the pages paired computers run (`preview_links`), until this
+    /// engine's previews stop.
+    fn follow_host_previews(&self) {
+        let follow = preview_links::spawn(self.peers.clone(), self.previews.clone());
+        let previews = self.previews.clone();
+        tokio::spawn(async move {
+            previews.stopped().await;
+            follow.abort();
         });
     }
 
@@ -1311,6 +1328,7 @@ impl EngineCore {
         self.keep_awake.shutdown();
         self.cloud_sandboxes.shutdown();
         self.session_trash.shutdown();
+        self.journal_trim.cancel();
         self.parent_wake.shutdown();
         self.hive_pause.shutdown();
         self.hive_upkeep.shutdown();
@@ -2045,6 +2063,7 @@ impl Engine {
         // Only a port this process actually serves goes to agents: the
         // injected MCP server must dial back into THIS engine.
         runtime.core().sessions.set_ipc_port(config.ipc_port);
+        runtime.core().previews.reserve_port(config.ipc_port);
         runtime
             .core()
             .sessions

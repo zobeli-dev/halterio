@@ -2,6 +2,7 @@
 // and how. Pure, so it is tested without a DOM (links.test.ts).
 
 import type { IBufferLine } from "@xterm/xterm";
+import { isOwnLocalhost, type HostLinks } from "../cloud-screen/links";
 
 export const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
@@ -23,10 +24,17 @@ export function safeUrl(text: string): string | undefined {
   }
 }
 
-/** Open a link from the terminal in a new tab that cannot reach back into this one. */
-export function openLink(text: string): boolean {
+/**
+ * Open a link from the terminal in a new tab that cannot reach back into this one.
+ * `host`: opens the terminal's computer's own localhost pages, which a tab here can't.
+ */
+export function openLink(text: string, host?: HostLinks | null): boolean {
   const url = safeUrl(text);
   if (!url) return false;
+  if (host && isOwnLocalhost(url)) {
+    host.open(url);
+    return true;
+  }
   window.open(url, "_blank", "noopener,noreferrer");
   return true;
 }

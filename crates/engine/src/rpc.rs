@@ -4071,6 +4071,9 @@ impl RpcService for EngineRpc {
         if chat_programs::handles(method) {
             return Box::pin(self.chat_programs(method, params)).await;
         }
+        if crate::preview_links::handles(method) {
+            return crate::preview_links::dispatch(self.previews.as_ref(), method, params).await;
+        }
         if message_search::handles(method) {
             return self.message_search(params).await;
         }
@@ -4958,11 +4961,15 @@ impl RpcService for EngineRpc {
             ))),
             methods::WATCH_PREVIEWS => {
                 let p: halterio_proto::WatchPreviewsParams = parse_params(params)?;
+                // A chat on a paired computer has no row in this workspace;
+                // it comes with that computer's.
+                let chats = self.with_overlay(self.workspace.watch_chats(), |o| &o.chats, |c| &c.id);
                 if self
                     .workspace
                     .chat(&p.chat_id)
                     .map_err(|e| RpcError::Failed(e.to_string()))?
                     .is_none()
+                    && !chats.borrow().iter().any(|c| c.id == p.chat_id)
                 {
                     return Err(RpcError::Failed("Project session not found".into()));
                 }
@@ -4972,7 +4979,6 @@ impl RpcService for EngineRpc {
                     .ok_or_else(|| RpcError::Failed("Preview discovery unavailable".into()))?;
                 let catalog = previews.catalog().clone();
                 let changes = catalog.subscribe();
-                let chats = self.workspace.watch_chats();
                 let workspace = self.workspace.clone();
                 // This subscription stays on the viewing device. A remote chat
                 // selects advertised services, but its URL uses our local proxy.
@@ -4986,8 +4992,12 @@ impl RpcService for EngineRpc {
                             }
                         }
                         let mut snapshot = changes.borrow_and_update().clone();
-                        chats.borrow_and_update();
-                        let chat = workspace.chat(&chat_id).ok().flatten();
+                        let listed = chats
+                            .borrow_and_update()
+                            .iter()
+                            .find(|c| c.id == chat_id)
+                            .cloned();
+                        let chat = workspace.chat(&chat_id).ok().flatten().or(listed);
                         let device = chat
                             .as_ref()
                             .map(|c| c.device_id.clone())
@@ -5009,9 +5019,10 @@ impl RpcService for EngineRpc {
                             .map(|s| s.to_string_lossy().into_owned());
                         snapshot.services.retain(|service| {
                             service.device_id == device
-                                && cwd.as_ref().is_some_and(|cwd| {
+                                && (cwd.as_ref().is_some_and(|cwd| {
                                     cwd == std::path::Path::new(&service.project_cwd)
-                                })
+                                }) || snapshot.remote
+                                    && service.chat_id.as_ref() == Some(&chat_id))
                         });
                         let value = serde_json::to_value(snapshot).ok()?;
                         Some((value, (changes, chats, false, workspace, catalog, chat_id)))

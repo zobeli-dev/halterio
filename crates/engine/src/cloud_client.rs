@@ -112,12 +112,16 @@ const SCREEN_WAIT: Duration = Duration::from_secs(45);
 /// the app is ahead of the servers. An unknown computer has its own message
 /// and is left alone.
 fn screen_route_missing(error: EngineError) -> EngineError {
+    route_missing(error, "show a Cloud computer's screen")
+}
+
+/// [`screen_route_missing`] for any route: `what` the servers can't do yet.
+fn route_missing(error: EngineError, what: &str) -> EngineError {
     let text = error.to_string();
     if text == "Not found." || text.ends_with(": not found.") {
-        return EngineError::Other(
-            "Halterio's servers can't show a Cloud computer's screen yet. They need an update."
-                .into(),
-        );
+        return EngineError::Other(format!(
+            "Halterio's servers can't {what} yet. They need an update."
+        ));
     }
     error
 }
@@ -831,6 +835,25 @@ impl CloudClient {
             .await
     }
 
+    /// `POST …/computers/{id}/open {url}`: open `url` in the browser the
+    /// `browser` view streams. The edge checks the address and refuses while
+    /// that browser isn't running.
+    pub async fn computer_open_link(&self, id: &str, url: &str) -> Result<(), EngineError> {
+        require_id(id, "computer id")?;
+        self.target()?
+            .call_raw(
+                reqwest::Method::POST,
+                &["cloud", "computers", id, "open"],
+                &[],
+                Some(serde_json::json!({ "url": url })),
+                "Open the link in the Cloud browser",
+            )
+            .await
+            .map(drop)
+            .map_err(Failure::into_error)
+            .map_err(|error| route_missing(error, "open links in the Cloud browser"))
+    }
+
     async fn computer_screen_within(
         &self,
         id: &str,
@@ -1199,6 +1222,7 @@ pub(crate) fn handles(method: &str) -> bool {
             | methods::CLOUD_COMPUTER_STOP
             | methods::CLOUD_COMPUTER_DELETE
             | methods::CLOUD_COMPUTER_SCREEN
+            | methods::CLOUD_COMPUTER_OPEN_LINK
     )
 }
 
@@ -1253,6 +1277,13 @@ struct CloudProviderDefaultParams {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ComputerParams {
     pub(crate) id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenLinkParams {
+    id: String,
+    url: String,
 }
 
 #[derive(Deserialize)]
@@ -1460,6 +1491,14 @@ pub(crate) async fn dispatch(
                     .await
                     .map_err(failed)?,
             )
+        }
+        methods::CLOUD_COMPUTER_OPEN_LINK => {
+            let p: OpenLinkParams = params(raw)?;
+            cloud
+                .computer_open_link(&p.id, &p.url)
+                .await
+                .map_err(failed)?;
+            RpcReply::value(&serde_json::json!({ "ok": true }))
         }
         methods::VAULT_STATUS => RpcReply::value(&cloud.vault_status().await.map_err(failed)?),
         methods::VAULT_PUT_API_KEY => {
@@ -2333,6 +2372,13 @@ mod tests {
                     "expiresAt": 1_800_000_000_000_i64,
                 }))
             }
+            ("POST", "/cloud/org_1/computers/cc-1/open") => {
+                if body["url"] == "http://localhost:5173/a?b=1#c" {
+                    (200, serde_json::json!({"ok": true}))
+                } else {
+                    (409, serde_json::json!({"error": "browser_not_ready", "message": "The Cloud browser isn't running yet. Open it, then try again."}))
+                }
+            }
             ("POST", "/cloud/org_1/computers/cc-1/pair") => {
                 assert_eq!(body["name"], "Daniels MacBook Pro");
                 assert_eq!(body["deviceId"], "mac-1");
@@ -2412,6 +2458,18 @@ mod tests {
         let insecure = client.computer_screen("cc-1", ScreenView::Browser, true).await.unwrap_err();
         assert!(insecure.to_string().contains("secure address"), "{insecure}");
         assert!(client.computer_screen("../x", ScreenView::Desktop, true).await.is_err());
+
+        // A link for the streamed browser goes over whole; a refusal keeps
+        // the edge's words, and an older edge is named as such.
+        client.computer_open_link("cc-1", "http://localhost:5173/a?b=1#c").await.unwrap();
+        let closed = client.computer_open_link("cc-1", "http://localhost:1/").await.unwrap_err();
+        assert!(closed.to_string().contains("isn't running yet"), "{closed}");
+        let behind = client.computer_open_link("cc-9", "http://localhost:1/").await.unwrap_err();
+        assert_eq!(
+            behind.to_string(),
+            "Halterio's servers can't open links in the Cloud browser yet. They need an update."
+        );
+        assert!(client.computer_open_link("../x", "http://localhost:1/").await.is_err());
 
         // A stopped Cloud computer behind a paired host: started, then ready.
         assert!(client.wake_computer_of_device("dev-cc").await.unwrap());

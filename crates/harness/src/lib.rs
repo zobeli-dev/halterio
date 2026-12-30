@@ -422,6 +422,7 @@ mod scratch;
 pub mod shell_env;
 pub(crate) mod skills;
 pub mod subagent_control;
+pub mod unused_installs;
 pub use subagent_control::{SubagentCommand, SubagentControl};
 #[cfg(windows)]
 pub mod windows_process;

@@ -206,6 +206,12 @@ export interface SandboxProvider {
    * unavailable.
    */
   screen?(sandboxId: string, options: { readonly view: ScreenView; readonly theme: ScreenTheme }): Promise<SandboxScreen>;
+  /**
+   * Open `url` in the browser that `screen`'s `browser` view plays, as if
+   * typed there: the machine's own `localhost` included. `retryable` while
+   * that view isn't up. Optional, like `screen`.
+   */
+  openLink?(sandboxId: string, url: string): Promise<void>;
 }
 
 /**

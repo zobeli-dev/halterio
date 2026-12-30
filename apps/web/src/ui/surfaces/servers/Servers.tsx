@@ -1,11 +1,13 @@
 // Servers: a row per dev server running in the session's project, as the desktop's
 // session card lists them: its address, and who started it and what it is. The servers
-// listen on the session's computer, so a row copies its address rather than opening it.
+// listen on the session's computer, so a row copies its address; on a Cloud computer it
+// also opens the page in the Cloud browser.
 
 import { useBackend, useNow, useSessionView, useWorkspace } from "../../../app/hooks";
 import { useStore } from "../../../lib/store";
 import { EmptyState, Icon, IconButton, ScrollArea, Spinner, toast } from "../../primitives";
 import type { SurfaceProps } from "../types";
+import { useHostLinks } from "../cloud-screen/useHostLinks";
 import { orderServers, serverAddress, serverDetail, serverKind } from "./logic";
 import "./servers.css";
 
@@ -19,6 +21,7 @@ function ServerList({ chatId }: { chatId: string }) {
   const view = useSessionView(chatId);
   const servers = useStore(backend.servers.watch(chatId));
   const device = view?.deviceName ?? "the session’s computer";
+  const links = useHostLinks(chatId, view?.deviceId);
   const list = orderServers(servers.data ?? [], chatId);
   const byId = useWorkspace((ws) => ws.byId);
   const now = useNow();
@@ -56,12 +59,13 @@ function ServerList({ chatId }: { chatId: string }) {
                   </span>
                   <span className="sv-detail">{serverDetail(server, chatId, titleOf, now)}</span>
                 </span>
+                {links ? <IconButton icon="globe" size={24} label={`Open ${address} in the Cloud browser`} onClick={() => links.open(`http://${address}/`)} /> : null}
                 <IconButton icon="copy" size={24} label={`Copy ${address}`} onClick={() => copy(address)} />
               </li>
             );
           })}
         </ul>
-        <p className="rp-note">These run on {device}. Open them in a browser there.</p>
+        <p className="rp-note">These run on {device}. {links ? "Open one in the Cloud browser, or copy its address." : "Open them in a browser there."}</p>
       </ScrollArea>
     );
   } else if (servers.status === "loading") {

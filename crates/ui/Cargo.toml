@@ -324,6 +324,10 @@ name = "preview-fixture"
 required-features = ["browser-fixture"]
 
 [[example]]
+name = "remote-pages-fixture"
+required-features = ["browser-fixture"]
+
+[[example]]
 name = "browser-fixture"
 required-features = ["browser-fixture"]
 
@@ -517,6 +521,11 @@ mimalloc.workspace = true
 # The session export's secret test answers a real secret request (IM7).
 zeroize = "1"
 tracing-subscriber.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+# The computer remote-pages-fixture plays.
+halterio-preview.workspace = true
+tokio-tungstenite.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # Embedded browser: WebView2 in visual-hosting mode, composited by GPUI's

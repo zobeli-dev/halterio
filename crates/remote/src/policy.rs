@@ -171,6 +171,14 @@ pub const RULES: &[(&str, Rule)] = &[
     (methods::CANCEL_VOICE_ATTEMPT_V2, LocalOnly),
     // Previews are discovered on, and tunnelled to, the viewing device.
     (methods::WATCH_PREVIEWS, LocalOnly),
+    // A paired computer opens this one's dev servers through a tunnel of its
+    // own. They answer on loopback, so it takes what reaching loopback
+    // already takes: a shell.
+    (methods::WATCH_HOST_PREVIEWS, Remote(Terminal)),
+    (methods::OPEN_PREVIEW_TUNNEL, Remote(Terminal)),
+    (methods::SEND_PREVIEW_TUNNEL, Remote(Terminal)),
+    // The way there of this computer's own browser, password included.
+    (methods::OPEN_COMPUTER_PROXY, LocalOnly),
     // Harness catalog and device settings.
     (methods::LIST_HARNESSES, Remote(Observe)),
     (methods::CANCEL_INSTALL, Remote(Admin)),
@@ -605,6 +613,7 @@ pub const RULES: &[(&str, Rule)] = &[
     (methods::CLOUD_COMPUTER_DELETE, LocalOnly),
     (methods::CLOUD_COMPUTER_CONNECT, LocalOnly),
     (methods::CLOUD_COMPUTER_SCREEN, LocalOnly),
+    (methods::CLOUD_COMPUTER_OPEN_LINK, LocalOnly),
     (methods::RESOLVE_CLOUD_COMPUTER, Remote(Cloud)),
     // Cloud sandboxes (docs/design/cloud-sandboxes.md). The agent's own
     // MCP server runs and exposes, over IPC.
@@ -781,6 +790,16 @@ pub fn mutate_rule(op: &str) -> Rule {
     MUTATE_TABLE.get(op).copied().unwrap_or(LocalOnly)
 }
 
+/// Methods refused to a device whose session comes through the account relay:
+/// what they carry is the size of the pages somebody browses, and
+/// docs/preview-networking.md promises that it never crosses Halterio's
+/// servers.
+pub const DIRECT_ONLY: &[&str] = &[
+    methods::WATCH_HOST_PREVIEWS,
+    methods::OPEN_PREVIEW_TUNNEL,
+    methods::SEND_PREVIEW_TUNNEL,
+];
+
 /// Why a paired device can't make a call.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Denied {
@@ -793,6 +812,9 @@ pub enum Denied {
     /// can reach.
     #[error("paired devices can't forward calls to other devices")]
     Forward,
+    /// [`DIRECT_ONLY`].
+    #[error("{method} needs a direct connection to this computer")]
+    DirectOnly { method: String },
 }
 
 /// What a device the host relays for is ([`Relay`]).
@@ -1466,6 +1488,7 @@ mod tests {
             methods::CLOUD_COMPUTER_DELETE,
             methods::CLOUD_COMPUTER_CONNECT,
             methods::CLOUD_COMPUTER_SCREEN,
+            methods::CLOUD_COMPUTER_OPEN_LINK,
             methods::CLOUD_VAULT_ENROLL,
             methods::BOT_ACCOUNT_SETTINGS,
             methods::BOT_SET_TARGET,

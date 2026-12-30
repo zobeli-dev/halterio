@@ -204,6 +204,11 @@ The server must run as one replica (the single-flight map is in memory).
   meanwhile. The
   browser view's stream that never comes up (Boat's `browser_not_ready` after a stop
   of more than 10 minutes) fails with Try again and "Open the desktop instead".
+  Cloud browser has a field that opens a link on the computer (`backend.screen.open`,
+  `POST …/computers/{id}/open {url}`), and localhost links in a reply, a terminal or
+  Servers open there for a session on a Cloud computer (`cloud-screen/links.ts`). The
+  address stays in memory: never in tab params or storage
+  ([cloud-computer.md](cloud-computer.md) "Pages the session runs").
   Boat's page plays in an iframe in a 16:9 stage the surface sizes in whole pixels, so
   Boat's lighter letterbox never shows; Expand panel gives it the whole window. "Open in
   a new tab" asks for a fresh page and moves the stream there (one window plays a view

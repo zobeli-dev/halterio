@@ -4,14 +4,16 @@
 //! without copies or child windows. GPUI keeps every pointer event and
 //! forwards only those that reach the page; the page owns the keyboard while
 //! focused. Callbacks enqueue events and never re-enter GPUI.
-use super::model::{PageState, Presentation, allowed_frame_navigation, allowed_navigation};
+use super::model::{Area, PageState, Presentation, allowed_frame_navigation, allowed_navigation};
+use super::there::Way;
 use gpui::{Bounds, CursorStyle, Keystroke, Modifiers, MouseButton, Pixels, Point, Window};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
 use webview2_com::{
-    AcceleratorKeyPressedEventHandler, CreateCoreWebView2CompositionControllerCompletedHandler,
+    AcceleratorKeyPressedEventHandler, BasicAuthenticationRequestedEventHandler,
+    CoreWebView2EnvironmentOptions, CreateCoreWebView2CompositionControllerCompletedHandler,
     CreateCoreWebView2EnvironmentCompletedHandler, CursorChangedEventHandler,
     DocumentTitleChangedEventHandler, DownloadStartingEventHandler, FaviconChangedEventHandler,
     HistoryChangedEventHandler, LaunchingExternalUriSchemeEventHandler,
@@ -31,12 +33,18 @@ use windows::{
     core::{HSTRING, Interface, PWSTR},
 };
 
+/// `halterio_preview::computer_proxy::UNREACHABLE`: the other computer has
+/// nothing there.
+const UNREACHABLE: i32 = 523;
+
 type Sender = tokio::sync::mpsc::Sender<NativeEvent>;
 
 pub(super) enum NativeEvent {
     Changed,
     Finished,
     NewTab(String),
+    /// Page `page` goes where its context doesn't lead ([`Area`]).
+    Leaves { page: u64, url: String },
     Key(Keystroke),
     Favicon { page: String, url: String },
     Cursor(CursorStyle),
@@ -71,6 +79,8 @@ struct EnvironmentState {
     /// site data there across restarts, as on Linux and macOS 14+. `None`
     /// for an unresolved identity or a fixture: InPrivate, nothing kept.
     storage: Option<std::path::PathBuf>,
+    /// Another computer's context: its pages reach everything through this.
+    way: Option<Way>,
 }
 
 impl Default for EnvironmentState {
@@ -83,6 +93,7 @@ impl Default for EnvironmentState {
             environment: Environment::default(),
             own_folder: false,
             storage: None,
+            way: None,
             profile: format!(
                 "halterio-{}-{started}-{}",
                 std::process::id(),
@@ -104,6 +115,30 @@ impl BrowserData {
     /// The persistent context of a Halterio profile, shared by every window
     /// in this process while any of its tabs lives.
     pub fn for_profile(profile: super::profile::BrowserProfile) -> Self {
+        Self::at(profile.root, None)
+    }
+
+    /// The persistent context of another computer's pages, kept at `root`.
+    /// A browser keeps the proxy it started with: when the way moved to
+    /// another port, a page there needs a new one.
+    pub fn for_computer(root: std::path::PathBuf, way: Way) -> Self {
+        let data = Self::at(root, Some(way.clone()));
+        data.0.borrow_mut().way = Some(way);
+        data
+    }
+
+    /// The last browser that had this context's folder is still closing, and
+    /// a new one can't start with other settings until it did.
+    pub fn closing(&self) -> bool {
+        let state = self.0.borrow();
+        matches!(state.environment, Environment::Idle)
+            && state
+                .storage
+                .as_ref()
+                .is_some_and(|folder| folder.join("EBWebView").join("lockfile").exists())
+    }
+
+    fn at(root: std::path::PathBuf, way: Option<Way>) -> Self {
         thread_local! {
             static PROFILES: RefCell<std::collections::HashMap<std::path::PathBuf, std::rc::Weak<RefCell<EnvironmentState>>>> =
                 RefCell::new(std::collections::HashMap::new());
@@ -111,14 +146,18 @@ impl BrowserData {
         PROFILES.with(|profiles| {
             let mut profiles = profiles.borrow_mut();
             profiles.retain(|_, state| state.strong_count() > 0);
-            if let Some(state) = profiles.get(&profile.root).and_then(std::rc::Weak::upgrade) {
+            let port = way.as_ref().map(|way| way.port);
+            if let Some(state) = profiles.get(&root).and_then(std::rc::Weak::upgrade)
+                && state.borrow().way.as_ref().map(|way| way.port) == port
+            {
                 return Self(state);
             }
             let state = Rc::new(RefCell::new(EnvironmentState {
-                storage: Some(profile.root.join("webview2")),
+                storage: Some(root.join("webview2")),
+                way,
                 ..Default::default()
             }));
-            profiles.insert(profile.root, Rc::downgrade(&state));
+            profiles.insert(root, Rc::downgrade(&state));
             Self(state)
         })
     }
@@ -159,6 +198,15 @@ impl BrowserData {
 
     fn profile(&self) -> String {
         self.0.borrow().profile.clone()
+    }
+
+    /// The name and password for the proxy, when `uri` is it asking.
+    fn credentials(&self, uri: &str) -> Option<(String, String)> {
+        let state = self.0.borrow();
+        let way = state.way.as_ref()?;
+        let asks = url::Url::parse(uri).ok()?;
+        (asks.host_str() == Some("127.0.0.1") && asks.port() == Some(way.port))
+            .then(|| (way.username.clone(), way.password.clone()))
     }
 
     fn persistent(&self) -> bool {
@@ -242,6 +290,7 @@ fn create_environment(shared: std::rc::Weak<RefCell<EnvironmentState>>) {
     };
     let own = state.borrow().own_folder;
     let storage = state.borrow().storage.clone();
+    let proxy = state.borrow().way.as_ref().map(|way| way.port);
     drop(state);
     // A profile's folder can't move elsewhere when busy (its logins are
     // there): another process using it is reported, not worked around.
@@ -289,11 +338,22 @@ fn create_environment(shared: std::rc::Weak<RefCell<EnvironmentState>>) {
             Ok(())
         },
     ));
+    // Everything goes through another computer's proxy, loopback included.
+    // It never falls back to a direct connection: that would be this one's.
+    let options = proxy.map(|port| {
+        let options = CoreWebView2EnvironmentOptions::default();
+        unsafe {
+            options.set_additional_browser_arguments(format!(
+                "--proxy-server=http://127.0.0.1:{port} --proxy-bypass-list=<-loopback>"
+            ));
+        }
+        ICoreWebView2EnvironmentOptions::from(options)
+    });
     let created = unsafe {
         CreateCoreWebView2EnvironmentWithOptions(
             None,
             &HSTRING::from(folder.to_string_lossy().as_ref()),
-            None::<&ICoreWebView2EnvironmentOptions>,
+            options.as_ref(),
             &handler,
         )
     };
@@ -350,6 +410,9 @@ struct Geometry {
 }
 
 pub(super) struct Host {
+    /// Names this page in its events.
+    id: u64,
+    area: Cell<Area>,
     hwnd: HWND,
     tx: Sender,
     /// Where pages are created (again, after the browser process exited).
@@ -358,6 +421,8 @@ pub(super) struct Host {
     pending_url: RefCell<Option<String>>,
     requested_url: RefCell<Option<String>>,
     error: RefCell<Option<String>>,
+    /// The error is the address's: nothing answered there.
+    unanswered: Cell<bool>,
     loading: Cell<bool>,
     changed_pending: Cell<bool>,
     presentation: Cell<Presentation>,
@@ -372,7 +437,13 @@ pub(super) struct Host {
 pub(super) struct NativePage(Rc<Host>);
 
 impl NativePage {
-    pub fn new(window: &Window, data: &BrowserData, tx: Sender) -> Result<Self, String> {
+    pub fn new(
+        window: &Window,
+        data: &BrowserData,
+        area: Area,
+        tx: Sender,
+    ) -> Result<Self, String> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         let hwnd = match HasWindowHandle::window_handle(window)
             .map_err(|error| error.to_string())?
@@ -385,6 +456,8 @@ impl NativePage {
             .enable_scene_overlay()
             .map_err(|error| error.to_string())?;
         let host = Rc::new(Host {
+            id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            area: Cell::new(area),
             hwnd,
             tx,
             data: data.clone(),
@@ -392,6 +465,7 @@ impl NativePage {
             pending_url: RefCell::new(None),
             requested_url: RefCell::new(None),
             error: RefCell::new(None),
+            unanswered: Cell::new(false),
             loading: Cell::new(true),
             changed_pending: Cell::new(false),
             presentation: Cell::new(Presentation::Hidden),
@@ -407,6 +481,20 @@ impl NativePage {
 
     pub fn handle(&self) -> Rc<Host> {
         self.0.clone()
+    }
+
+    pub fn id(&self) -> u64 {
+        self.0.id
+    }
+
+    /// The page on screen failed because nothing answered at its address.
+    pub fn unanswered(&self) -> bool {
+        self.0.unanswered.get()
+    }
+
+    /// Where the page may go from here on.
+    pub fn set_area(&self, area: Area) {
+        self.0.area.set(area);
     }
 
     pub fn set_shortcuts(&self, shortcuts: Vec<String>) {
@@ -654,9 +742,14 @@ impl Host {
                         let mut uri = PWSTR::null();
                         let uri = args.Uri(&mut uri).map(|()| take_pwstr(uri));
                         match uri {
+                            Ok(url) if allowed_navigation(&url) && !host.area.get().holds(&url) => {
+                                args.SetCancel(true)?;
+                                let _ = host.tx.try_send(NativeEvent::Leaves { page: host.id, url });
+                            }
                             Ok(uri) if allowed_navigation(&uri) => {
                                 *host.requested_url.borrow_mut() = Some(uri);
                                 host.error.borrow_mut().take();
+                                host.unanswered.set(false);
                                 host.loading.set(true);
                                 host.changed();
                             }
@@ -685,6 +778,26 @@ impl Host {
                 })),
                 &mut token,
             )?;
+            // The proxy's password, for another computer's context. A page's
+            // own server asking for one gets WebView2's prompt, as elsewhere.
+            if let Ok(webview10) = webview.cast::<ICoreWebView2_10>() {
+                let weak = Rc::downgrade(host);
+                webview10.add_BasicAuthenticationRequested(
+                    &BasicAuthenticationRequestedEventHandler::create(Box::new(move |_, args| {
+                        if let (Some(host), Some(args)) = (weak.upgrade(), args) {
+                            let mut uri = PWSTR::null();
+                            args.Uri(&mut uri)?;
+                            if let Some((name, password)) = host.data.credentials(&take_pwstr(uri)) {
+                                let response = args.Response()?;
+                                response.SetUserName(&HSTRING::from(name))?;
+                                response.SetPassword(&HSTRING::from(password))?;
+                            }
+                        }
+                        Ok(())
+                    })),
+                    &mut token,
+                )?;
+            }
             // Never hand a page's link to another app (halterio://, ms-*, mailto:)
             // from inside Halterio, prompt or not.
             if let Ok(webview18) = webview.cast::<ICoreWebView2_18>() {
@@ -750,12 +863,18 @@ impl Host {
                     if let Some(args) = args {
                         let mut success = windows::core::BOOL::default();
                         args.IsSuccess(&mut success)?;
-                        if !success.as_bool() {
+                        // A server's own 404 or 500 is a page to show.
+                        let mut answer = 0i32;
+                        if let Ok(args) = args.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {
+                            args.HttpStatusCode(&mut answer)?;
+                        }
+                        if !success.as_bool() && (answer == 0 || answer == UNREACHABLE) {
                             let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
                             args.WebErrorStatus(&mut status)?;
                             if let Some(message) = navigation_error(status) {
                                 tracing::warn!(status = status.0, "browser navigation failed");
                                 *host.error.borrow_mut() = Some(message.into());
+                                host.unanswered.set(true);
                                 host.update_visibility();
                             }
                         }

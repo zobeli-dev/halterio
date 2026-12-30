@@ -5,6 +5,7 @@
 import { Terminal, type ILink, type ILinkProvider, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
+import type { HostLinks } from "../cloud-screen/links";
 import { IS_MAC, findUrls, isDeliberate, lineText, openLink, safeUrl } from "./links";
 
 export { FitAddon, Terminal };
@@ -166,7 +167,7 @@ export interface LinkHover {
 }
 
 /** Links for plain URLs in the output. OSC 8 links go through `linkHandler` with the same rules. */
-export function urlLinkProvider(term: Terminal, onHover: (hover: LinkHover | null) => void): ILinkProvider {
+export function urlLinkProvider(term: Terminal, onHover: (hover: LinkHover | null) => void, host?: () => HostLinks | null): ILinkProvider {
   return {
     provideLinks(y, callback) {
       const line = term.buffer.active.getLine(y - 1);
@@ -177,7 +178,7 @@ export function urlLinkProvider(term: Terminal, onHover: (hover: LinkHover | nul
         text: url,
         decorations: { underline: true, pointerCursor: true },
         activate: (event) => {
-          if (isDeliberate(event)) openLink(url);
+          if (isDeliberate(event)) openLink(url, host?.());
         },
         hover: () => onHover({ url }),
         leave: () => onHover(null),
@@ -188,7 +189,7 @@ export function urlLinkProvider(term: Terminal, onHover: (hover: LinkHover | nul
 }
 
 /** Options every Halterio terminal gets. Escape-driven side effects stay off. */
-export function terminalOptions(within: HTMLElement, onHover: (hover: LinkHover | null) => void): ConstructorParameters<typeof Terminal>[0] {
+export function terminalOptions(within: HTMLElement, onHover: (hover: LinkHover | null) => void, host?: () => HostLinks | null): ConstructorParameters<typeof Terminal>[0] {
   return {
     allowProposedApi: false,
     convertEol: false,
@@ -209,7 +210,7 @@ export function terminalOptions(within: HTMLElement, onHover: (hover: LinkHover 
     linkHandler: {
       allowNonHttpProtocols: false,
       activate: (event, text) => {
-        if (isDeliberate(event)) openLink(text);
+        if (isDeliberate(event)) openLink(text, host?.());
       },
       hover: (_event, text) => onHover(safeUrl(text) ? { url: text } : null),
       leave: () => onHover(null),
