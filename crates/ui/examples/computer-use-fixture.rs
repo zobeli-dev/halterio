@@ -3,7 +3,8 @@
 //! HALTERIO_PALETTE_LIGHT the light appearance; on macOS
 //! HALTERIO_COMPUTER_USE_NO_AX shows Accessibility not yet allowed;
 //! HALTERIO_COMPUTER_USE_PERSONAL turns on Clipboard and notifications, which
-//! shows Copied passwords on macOS.
+//! shows Copied passwords on macOS; HALTERIO_COMPUTER_USE_HIDDEN turns on the
+//! hidden desktop on Windows.
 //! `--capture <dir>` saves `settings.png` there and quits. Nothing is captured
 //! or sent.
 use gpui::{AppContext, Bounds, WindowBounds, WindowOptions, px, size};
@@ -64,6 +65,8 @@ fn main() -> anyhow::Result<()> {
         app: None,
         personal_data: std::env::var_os("HALTERIO_COMPUTER_USE_PERSONAL").is_some(),
         clipboard_secrets: false,
+        hidden_desktop: cfg!(windows)
+            .then(|| std::env::var_os("HALTERIO_COMPUTER_USE_HIDDEN").is_some()),
         last_action: enabled.then(|| "click at (612, 104)".into()),
         last_note: enabled.then(|| {
             "The screen changed after this action. A change shows something happened; it does \

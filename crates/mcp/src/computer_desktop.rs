@@ -118,7 +118,16 @@ after the user turns on Computer Use in Halterio; if it is off, say so and stop.
     };
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(windows)]
+const DESCRIPTION: &str = description!(
+    "Work in desktop apps through stable refs, waits, window control and batches. For most steps \
+in an app start with get_app_state and the app actions (click, drag, type_text, press_key, \
+set_value, scroll), which also reach what has no accessibility action, in the background. Use \
+this tool to search a dense app, wait for something to appear, arrange windows or run several \
+steps in one call. You choose; the user doesn't have to."
+);
+
+#[cfg(target_os = "macos")]
 const DESCRIPTION: &str = description!(
     "Use desktop apps through their accessibility trees, with stable refs. This is the main way \
 to work in apps. If it says agent-desktop isn't installed, use the app tools (get_app_state and \

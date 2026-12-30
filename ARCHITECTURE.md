@@ -437,8 +437,9 @@ background without moving the user's pointer or focus. `get_app_state` returns t
 window as a numbered accessibility tree plus an image of just that window (captured even
 when covered), and `click`, `type_text`, `press_key`, `set_value`, `scroll` and
 `perform_secondary_action` act on an element number or an image point, then return the new
-state. Steps with no background route (canvases, drags) fail with a pointer to the
-whole-screen tools, which remain the fallback. The same switch, lease, one-call-at-a-time
+state. The engine picks the route for each step: the element's own accessibility action,
+then, on Windows, pointer input for that window alone (`AppDesktop::pointer`), and only when
+neither exists an error that points to the whole-screen tools, which remain the fallback. The same switch, lease, one-call-at-a-time
 and protected-app rules apply. The session side pane's Computer surface
 (`shell/computer_pane.rs`, fed by `computer_use_feed.rs`) shows the holding chat what the
 agent sees.
@@ -457,18 +458,57 @@ WPF, Chromium). Classic Win32 and Windows Forms controls are reached through cli
 proxies whose invoke, toggle and value routes bring the window to the front, so those get
 what the control itself would send: `BM_SETCHECK` and `BN_CLICKED` for buttons, edit
 messages for text, and otherwise the control's own `IAccessible` default action or
-selection. Typing is `WM_CHAR` posted to the field the agent clicked; fields drawn by the
-app itself (browsers, XAML) are filled with `set_value`. Windows reads modifiers from the
-real keyboard, so a shortcut chooses the classic menu item that shows it, with a
-`WM_COMMAND` (`alt+f4` posts `WM_CLOSE`); classic menus are listed from the window's menu
-without opening it. If a step still brings the app forward, the user's window is put back
-when Windows allows it, and the result says so. Apps that are not running are started by
+selection. Typing is `WM_CHAR` posted to the field the agent clicked, or to the browser window
+that draws it; XAML and WPF fields take their text through the value pattern. A shortcut
+chooses the classic menu item that shows it, with a `WM_COMMAND` (`alt+f4` posts `WM_CLOSE`),
+or is a key press with Ctrl, Alt or Shift down for that app alone.
+
+What no pattern covers (canvases, drags, context menus, clicks with keys held) goes to the
+window as input of its own (`windows_input.rs`): mouse messages posted to the innermost
+control, with the held keys marked in that thread's key state only. Some apps look at what is on
+screen: Windows Forms drops a click when another window lies over the spot, and Chromium stops
+drawing a page that is fully covered, and then opens no lists either. For the moment such a step takes, the window goes above the
+others at 1/255 opacity, without the focus, and then back to its place (`windows_lift.rs`). It
+stays there while a menu it opened waits for the next step, 15 seconds at most, and out of
+reach of the user's own clicks: Chromium's lets them through, and of a Forms window
+only a dot around the point goes up. WPF takes posted keys but no mouse messages, and XAML takes
+neither, so there only patterns work and a custom-drawn spot needs the whole-screen tools.
+Injected touch would reach WPF, but Windows turns it into mouse input that takes the user's
+pointer along, so it is not used. A system drag-and-drop follows the real pointer; it is called off and the
+result says so. Input waits while the user is typing or clicking in the same app. Open context
+menus and dropdowns are windows of their own, listed after the window's elements and drawn on
+its image (`windows_popups.rs`); classic menus are otherwise listed from the window's menu
+without opening it. A window `PrintWindow` draws black is captured with Windows Graphics
+Capture (`windows_capture.rs`), a minimized one is restored behind the others, and a browser's
+first look waits for its page, which Chromium describes only once asked. While it gets input, a
+window carries the no-activation style, so an app that was never in front doesn't take that
+place. During a step Windows lets no program take the foreground, and for three seconds after it
+a thread gives it back at once, unless the user clicked or pressed Alt to go there
+(`windows_front.rs`). The window also goes back to its place among the others. `windows_live.rs`
+checks all this against Forms, WPF and Edge windows, by hand. Apps that are not running are started by
 name only (a Start menu shortcut's target, without its arguments; an App Paths entry; a
 system program or Store alias), never from a path or `PATH`, and never a script host or
 installer, so an agent cannot start a file it wrote. They start through the shell with
-`SW_SHOWNOACTIVATE`; Store apps still come to the front as they start.
+`SW_SHOWNOACTIVATE`; an app that comes to the front as it starts (Store apps do) is put behind
+the user's window again, and any window opened this way goes below it.
 UI Automation lives in the process's multithreaded apartment, which a parked thread keeps
 open.
+
+**Hidden desktop** (experimental, Windows, `windows_hidden.rs`): with the user's switch on
+(`SetComputerUseHiddenDesktop`, saved in `computer-use.json`), apps an agent opens start on a
+second Win32 desktop of the same session, which is never the one on screen. It needs no rights
+and no Remote Desktop. A thread sees the windows of the desktop it is attached to, so
+`Desktops` runs each step for an app over there on a short-lived thread attached to it, with the
+same `WinApps` code, and starts apps with `CreateProcessW` and `lpDesktop`. An app the user has open
+is used where it is: most apps run once, and a second start would open a window in front of the
+user. For the same reason an app that was already running without a window, and a Store app, can
+open on the user's desktop, where the rules above apply. The real pointer does not reach the
+hidden desktop, so a step that needs it is refused without pointing to the whole-screen tools,
+and the `desktop` tool's `launch`, which knows only the user's desktop, points to
+`get_app_state`. The clipboard and sound are shared. Nobody can see or close what is left there, so turning the
+switch or Computer Use off closes it (`WM_CLOSE`, then terminated after three seconds). After an
+engine restart the desktop, named after the data directory, is taken up again, or cleared if the
+switches are off.
 
 On macOS, screen space is the main display's backing pixels and events are posted in
 points. Looking needs Screen Recording and input needs Accessibility; because the engine

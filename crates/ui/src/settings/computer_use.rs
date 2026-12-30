@@ -46,12 +46,15 @@ pub struct ComputerUsePage {
     pending: Option<bool>,
     personal_pending: Option<bool>,
     secrets_pending: Option<bool>,
+    hidden_pending: Option<bool>,
     /// The engine does not know the Computer Use methods.
     outdated: bool,
     /// The connection `watch_task` streams from.
     watched: Option<crate::state::EngineHandle>,
     watch_task: Option<Task<()>>,
     toggle_task: Option<Task<()>>,
+    /// Of its own: closing the apps on the hidden desktop takes a while.
+    hidden_task: Option<Task<()>>,
     /// Re-checks OS permissions while one is missing.
     permission_task: Option<Task<()>>,
     _state_sub: Option<gpui::Subscription>,
@@ -81,10 +84,12 @@ impl ComputerUsePage {
             pending: None,
             personal_pending: None,
             secrets_pending: None,
+            hidden_pending: None,
             outdated: false,
             watched: None,
             watch_task: None,
             toggle_task: None,
+            hidden_task: None,
             permission_task: None,
             _state_sub: None,
         };
@@ -127,7 +132,12 @@ impl ComputerUsePage {
                             let alive = this.update(cx, |page, cx| {
                                 match parsed {
                                     Ok(view) => page.apply(view, cx),
-                                    Err(error) => page.error = Some(crate::user_error::describe("read the Computer Use status", &error)),
+                                    Err(error) => {
+                                        page.error = Some(crate::user_error::describe(
+                                            "read the Computer Use status",
+                                            &error,
+                                        ))
+                                    }
                                 }
                                 cx.notify();
                             });
@@ -349,6 +359,84 @@ impl ComputerUsePage {
         }));
     }
 
+    fn set_hidden_desktop(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let Some(engine) = self.state.read(cx).engine().cloned() else {
+            crate::user_error::toast_engine_unavailable(&self.state, cx);
+            return;
+        };
+        self.hidden_pending = Some(enabled);
+        self.error = None;
+        cx.notify();
+        self.hidden_task = Some(cx.spawn(async move |this, cx| {
+            let result = engine
+                .client()
+                .call(
+                    methods::SET_COMPUTER_USE_HIDDEN_DESKTOP,
+                    serde_json::json!({ "enabled": enabled }),
+                )
+                .await;
+            this.update(cx, |page, cx| {
+                page.hidden_pending = None;
+                if let Err(error) = result {
+                    page.fail("change the hidden desktop", &error);
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn render_hidden_desktop(
+        &self,
+        theme: &Theme,
+        chosen: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let on = self.hidden_pending.unwrap_or(chosen);
+        let accent = theme.accent;
+        widgets::card_row(theme, false)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(160.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(widgets::row_title(theme, "Hidden desktop"))
+                            .child(widgets::badge(theme, "Experimental")),
+                    )
+                    .child(description(
+                        theme,
+                        "Agents open apps on a desktop of their own that you don’t see, so \
+                         nothing appears over your work. You can watch in the side pane. Apps \
+                         you already have open are used where they are. If an app won’t open for \
+                         you, an agent may have it open there: turn this off to close everything \
+                         on it. Unsaved work there is lost.",
+                    )),
+            )
+            .child(
+                widgets::toggle_switch(theme, on, "computer-use-hidden-desktop")
+                    .id("computer-use-hidden-desktop-toggle")
+                    .cursor_pointer()
+                    .tab_index(0)
+                    .role(gpui::Role::Switch)
+                    .aria_label("Open agents’ apps on a hidden desktop")
+                    .aria_toggled(if on {
+                        gpui::Toggled::True
+                    } else {
+                        gpui::Toggled::False
+                    })
+                    .focus_visible(move |s| s.border_2().border_color(accent).opacity(1.0))
+                    .on_click(cx.listener(move |page, _, _, cx| page.set_hidden_desktop(!on, cx))),
+            )
+            .into_any_element()
+    }
+
     fn on_scroll_hovered(&mut self, hovered: &bool, _: &mut Window, cx: &mut Context<Self>) {
         if self.scroll.set_list_hovered(*hovered) {
             cx.notify();
@@ -478,6 +566,9 @@ impl Render for ComputerUsePage {
                 .child(control),
         );
         if view.enabled {
+            if let Some(chosen) = view.hidden_desktop {
+                card = card.child(self.render_hidden_desktop(&theme, chosen, cx));
+            }
             let personal = self.personal_pending.unwrap_or(view.personal_data);
             let accent = theme.accent;
             card = card.child(

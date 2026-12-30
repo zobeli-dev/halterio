@@ -2,8 +2,8 @@
 
 Halterio ships [agent-desktop](https://github.com/vercel-labs/agent-desktop) (Vercel Labs,
 Apache-2.0) and offers it to agents as one tool, `desktop`. It is the only Computer Use on
-Linux and the main way to work on macOS, where `/computer-use` asks for it first. On Windows,
-where it hasn't been run yet, the app tools stay first.
+Linux and the main way to work on macOS, where `/computer-use` asks for it first. On Windows
+the app tools stay first: they also reach what has no accessibility action, in the background.
 
 ## What it adds
 
@@ -19,13 +19,13 @@ Windows. agent-desktop adds:
 | Knowing an action landed | a note | a delivery state that says whether a retry is safe |
 | Windows | no | move, resize, minimize, maximize, restore, focus |
 | Several steps in one call | no | `batch`, with every rule applied to each step |
+| Background pointer | Windows: click, right-click, drag, wheel | no |
 | Real pointer | whole-screen mode | `double-click`, `drag`, `hover`, `mouse-*`, on a ref or a point |
 | Clipboard and notifications | no | behind a second switch |
 | Linux | no | yes (AT-SPI, X11 and Wayland) |
 
 App mode and the whole-screen tools stay. They're the fallback when the CLI isn't installed,
-which is the case on a Windows install that updated itself, and the only tools proven on
-Windows.
+which is the case on a Windows install that updated itself.
 
 ## Why ship it rather than port or link it
 
@@ -50,6 +50,9 @@ agent ── halterio mcp `desktop` ── IPC ComputerUseDesktop ── compute
   builds for every target and runs alone in a Linux container.
 - `crates/engine/src/computer_use/desktop_tool.rs` applies the rules.
 - `crates/mcp/src/computer_desktop.rs` is the tool.
+
+While the user's Hidden desktop switch is on (Windows), `launch` is refused and names
+`get_app_state`: the CLI only sees the user's desktop and would open the app there.
 - `crates/engine/src/computer_use/desktop_preview.rs` keeps the side pane's picture.
 - `dist/agent-desktop/pin.txt` holds the version and each archive's checksum.
   `scripts/fetch-agent-desktop.sh` (and `Get-AgentDesktop` in `scripts/package-windows.ps1`)

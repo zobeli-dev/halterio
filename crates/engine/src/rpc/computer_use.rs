@@ -88,6 +88,18 @@ where
     Ok(RpcReply::Value(seen.to_json()))
 }
 
+/// A switch that waits for apps on the hidden desktop to close.
+async fn switch<F>(work: F) -> Result<RpcReply, RpcError>
+where
+    F: FnOnce() -> Result<(), ComputerUseError> + Send + 'static,
+{
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| RpcError::Failed(format!("computer use task failed: {e}")))?
+        .map_err(failed)?;
+    RpcReply::value(&status())
+}
+
 pub(super) async fn dispatch(
     method: &str,
     params: serde_json::Value,
@@ -97,8 +109,7 @@ pub(super) async fn dispatch(
         methods::COMPUTER_USE_STATUS => RpcReply::value(&status()),
         methods::SET_COMPUTER_USE_ENABLED => {
             let p: SetEnabledParams = parse_params(params)?;
-            service.set_enabled(p.enabled).map_err(failed)?;
-            RpcReply::value(&status())
+            switch(move || service.set_enabled(p.enabled)).await
         }
         methods::SET_COMPUTER_USE_PERSONAL_DATA => {
             let p: SetEnabledParams = parse_params(params)?;
@@ -109,6 +120,10 @@ pub(super) async fn dispatch(
             let p: SetEnabledParams = parse_params(params)?;
             service.set_clipboard_secrets(p.enabled).map_err(failed)?;
             RpcReply::value(&status())
+        }
+        methods::SET_COMPUTER_USE_HIDDEN_DESKTOP => {
+            let p: SetEnabledParams = parse_params(params)?;
+            switch(move || service.set_hidden_desktop(p.enabled)).await
         }
         methods::WATCH_COMPUTER_USE => Ok(RpcReply::Stream(watch_stream(service.watch()))),
         methods::COMPUTER_USE_SCREENSHOT => {

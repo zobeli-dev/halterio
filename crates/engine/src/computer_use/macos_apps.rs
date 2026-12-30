@@ -906,6 +906,7 @@ impl AppDesktop for MacApps {
                 },
                 windows,
                 active: Some(pid) == active,
+                hidden: false,
             })
             .collect();
         apps.sort_by(|a, b| {

@@ -8,21 +8,28 @@
 //!   top-level items, plus the one menu the agent opened, without opening it
 //!   on screen.
 //! - The image is `PrintWindow` of that window, which draws it while other
-//!   windows cover it (not while it is minimized).
+//!   windows cover it; the compositor's copy where that comes out black
+//!   ([`super::windows_capture`]). A minimized window is restored behind the
+//!   others first.
 //! - Clicks invoke, toggle, select or expand the element through its control
 //!   patterns, or do its default action; a point resolves to the element under
 //!   it in the latest state. Double-clicks do the default action. Clicking a
 //!   text field makes it the field `type_text` writes to.
-//! - Typing is `WM_CHAR` messages posted to that field's window, which
-//!   classic controls accept; browser and XAML fields have no window of their
-//!   own, and `set_value` is their background route. Plain keys are posted key
-//!   messages. Windows reads Ctrl, Alt and Shift from the real keyboard, so a
-//!   shortcut is carried out through the classic menu item that shows it.
+//! - What no pattern covers (canvases, drags, context menus, clicks with keys
+//!   held) goes to the window as pointer input of its own
+//!   ([`super::windows_input`]).
+//! - Typing is `WM_CHAR` messages posted to the field's window, or to the
+//!   browser window that draws it. XAML and WPF fields take their text
+//!   through the value pattern. Plain keys are posted key messages; a
+//!   shortcut is the classic menu item that shows it, else a key press with
+//!   Ctrl, Alt or Shift down for that app alone.
 //! - Scrolling uses the scroll pattern of the element or its nearest
-//!   scrollable ancestor.
+//!   scrollable ancestor, else the wheel.
+//! - Open context menus and dropdowns are listed after the window's own
+//!   elements ([`super::windows_popups`]).
 //!
-//! What has no such route (canvases, drags, context menus) fails with
-//! [`Foreground`].
+//! What still has no route (XAML content without an action, system
+//! drag-and-drop) fails with [`Foreground`].
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -37,7 +44,7 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Accessibility::*;
 use windows::core::Interface;
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HWND, LPARAM};
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HWND, LPARAM, POINT};
 use windows_sys::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
 };
@@ -60,25 +67,30 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     BM_SETCHECK, BN_CLICKED, EnumWindows, GA_PARENT, GA_ROOT, GUITHREADINFO, GW_OWNER, GWL_EXSTYLE,
     GWL_STYLE, GetAncestor, GetClassNameW, GetDlgCtrlID, GetForegroundWindow, GetGUIThreadInfo,
-    GetMenu, GetMenuItemCount, GetMenuItemInfoW, GetNextDlgGroupItem, GetWindow, GetWindowLongPtrW,
-    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, HMENU, IsIconic, IsWindowVisible,
-    MENUITEMINFOW, MFS_CHECKED, MFS_DISABLED, MFT_SEPARATOR, MIIM_FTYPE, MIIM_ID, MIIM_STATE,
-    MIIM_STRING, MIIM_SUBMENU, PW_RENDERFULLCONTENT, PostMessageW, SMTO_ABORTIFHUNG,
-    SW_SHOWNOACTIVATE, SendMessageTimeoutW, SetForegroundWindow, WM_CHAR, WM_CLOSE, WM_COMMAND,
-    WM_KEYDOWN, WM_KEYUP, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    GetMenu, GetMenuItemCount, GetMenuItemInfoW, GetMenuItemRect, GetNextDlgGroupItem, GetWindow,
+    GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, HMENU, HWND_BOTTOM,
+    IsIconic, IsWindowVisible, MENUITEMINFOW, MFS_CHECKED, MFS_DISABLED, MFT_SEPARATOR, MIIM_FTYPE,
+    MIIM_ID, MIIM_STATE, MIIM_STRING, MIIM_SUBMENU, PW_RENDERFULLCONTENT, PostMessageW,
+    SMTO_ABORTIFHUNG, SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SendMessageTimeoutW, SetWindowPos, ShowWindowAsync, WM_CHAR, WM_CLOSE, WM_COMMAND,
+    WM_KEYDOWN, WM_KEYUP, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 use super::Rgba;
 use super::action::{Chord, Key, Modifier, MouseButton, NamedKey, ScrollDirection};
 use super::apps::{
-    AppDesktop, AppRef, AppSummary, Foreground, Handle, MAX_NODES, Node, Performed, SecureField,
-    Snapshot, Step,
+    AppDesktop, AppRef, AppSummary, Foreground, Handle, MAX_NODES, Node, Performed, Place, Pointer,
+    SecureField, Snapshot, Step,
 };
 use super::protected::TargetApp;
 use super::windows::{
     DpiScope, Gdi, app_for_pid, automation, executable, file_description, halterio_executable,
     virtual_key, wide, window_pid,
 };
+use super::windows_front::{Front, has_lost_focus};
+use super::windows_input::{self, Delivery};
+use super::windows_lift::Lifted;
+use super::{windows_capture, windows_popups};
 
 /// The whole tree walk stops here and lists what it has.
 const WALK_BUDGET: Duration = Duration::from_secs(4);
@@ -86,6 +98,18 @@ const MAX_DEPTH: usize = 60;
 /// Menus nest this deep at most in a listing.
 const MAX_MENU_DEPTH: usize = 4;
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a page keeps drawing after a step.
+const REACTS: Duration = Duration::from_millis(150);
+/// How long an open menu waits for the agent's next step.
+const MENU_WAITS: Duration = Duration::from_secs(15);
+/// How long after its first window an app may still come to the front.
+const LAUNCH_SETTLES: Duration = Duration::from_millis(2_400);
+/// How long a first window on the hidden desktop gets to fill in.
+pub(super) const FILLS_IN: Duration = Duration::from_millis(800);
+/// How long a browser may take to describe its page the first time.
+const PAGE_WAIT: Duration = Duration::from_millis(4_000);
+/// Keys that can move an app's own caret to another field.
+const LEAVES_FIELD: [NamedKey; 3] = [NamedKey::Tab, NamedKey::Enter, NamedKey::Escape];
 /// How long a posted key press gets to be translated before the next input.
 const KEY_SETTLE: Duration = Duration::from_millis(40);
 /// Smaller windows are tooltips, grips and helpers, not something to use.
@@ -200,6 +224,10 @@ const VALUELESS_ROLES: &[&str] = &["window", "pane", "scrollBar", "titleBar"];
 
 /// Roles a click makes the target of `type_text`.
 const TEXT_ROLES: &[&str] = &["edit", "document"];
+
+/// Roles that are a surface rather than a control: where on it a click lands
+/// matters, so an ancestor's action is no substitute.
+const SURFACE_ROLES: &[&str] = &["", "custom", "document", "pane", "window"];
 
 const PROPERTIES: &[UIA_PROPERTY_ID] = &[
     UIA_NamePropertyId,
@@ -412,9 +440,18 @@ struct MenuRef {
     enabled: bool,
 }
 
+/// An item of a classic menu that is open on screen.
+struct OpenMenuItem {
+    menu: usize,
+    position: u32,
+    title: String,
+    enabled: bool,
+}
+
 enum Item {
     Ui(Element),
     Menu(MenuRef),
+    OpenMenu(OpenMenuItem),
 }
 
 fn item(handle: &Handle) -> anyhow::Result<&Item> {
@@ -425,6 +462,8 @@ fn item(handle: &Handle) -> anyhow::Result<&Item> {
 
 /// One entry of a classic menu.
 struct MenuEntry {
+    /// Its place in the menu, separators included.
+    position: u32,
     command: u32,
     title: String,
     shortcut: Option<String>,
@@ -483,6 +522,7 @@ fn menu_entries(menu: HMENU) -> Vec<MenuEntry> {
                 continue;
             }
             entries.push(MenuEntry {
+                position,
                 command: info.wID,
                 title,
                 shortcut,
@@ -553,7 +593,7 @@ fn menu_item_for(window: HWND, chord: &Chord) -> Option<(MenuEntry, String)> {
     search(menu_bar(window)?, &mut Vec::new(), chord, 0)
 }
 
-fn class_name(window: HWND) -> String {
+pub(super) fn class_name(window: HWND) -> String {
     let mut buffer = [0u16; 256];
     // SAFETY: the buffer's length is passed.
     let len = unsafe { GetClassNameW(window, buffer.as_mut_ptr(), buffer.len() as i32) };
@@ -570,7 +610,7 @@ fn window_title(window: HWND) -> Option<String> {
     (!title.is_empty()).then(|| title.to_string())
 }
 
-fn window_rect(window: HWND) -> Option<RECT> {
+pub(super) fn window_rect(window: HWND) -> Option<RECT> {
     let mut rect = windows_sys::Win32::Foundation::RECT::default();
     // SAFETY: writes the window's rectangle.
     (unsafe { GetWindowRect(window, &mut rect) } != 0).then_some(RECT {
@@ -600,7 +640,7 @@ fn frame_rect(window: HWND) -> Option<RECT> {
     }
 }
 
-fn cloaked(window: HWND) -> bool {
+pub(super) fn cloaked(window: HWND) -> bool {
     let mut cloaked = 0u32;
     // SAFETY: DWM writes a u32.
     let status = unsafe {
@@ -627,18 +667,33 @@ struct AppWindow {
     owned: bool,
 }
 
-/// Visible app windows, front to back.
-fn app_windows() -> Vec<AppWindow> {
+/// The processes with any window at all, shown or not, on this thread's desktop.
+pub(super) fn window_owners() -> Vec<u32> {
+    all_windows().into_iter().filter_map(window_pid).collect()
+}
+
+/// App windows and the processes they belong to.
+pub(super) fn open_windows() -> Vec<(HWND, u32)> {
+    app_windows().into_iter().map(|w| (w.hwnd, w.pid)).collect()
+}
+
+fn all_windows() -> Vec<HWND> {
     unsafe extern "system" fn collect(window: HWND, list: LPARAM) -> i32 {
         // SAFETY: `list` is the Vec below, alive for the enumeration.
         unsafe { (*(list as *mut Vec<HWND>)).push(window) };
         1
     }
     let mut all: Vec<HWND> = Vec::new();
-    let _dpi = DpiScope::enter();
     // SAFETY: the callback only pushes onto `all`, which outlives the call.
     unsafe { EnumWindows(Some(collect), &mut all as *mut Vec<HWND> as LPARAM) };
-    all.into_iter()
+    all
+}
+
+/// Visible app windows, front to back.
+fn app_windows() -> Vec<AppWindow> {
+    let _dpi = DpiScope::enter();
+    all_windows()
+        .into_iter()
         .filter_map(|hwnd| {
             // SAFETY: plain window queries.
             let (visible, style, owner) = unsafe {
@@ -648,7 +703,8 @@ fn app_windows() -> Vec<AppWindow> {
                     GetWindow(hwnd, GW_OWNER),
                 )
             };
-            if !visible || style & WS_EX_NOACTIVATE != 0 || cloaked(hwnd) {
+            let passive = style & WS_EX_NOACTIVATE != 0 && !windows_input::held_back(hwnd);
+            if !visible || passive || cloaked(hwnd) {
                 return None;
             }
             if style & WS_EX_TOOLWINDOW != 0 && owner.is_null() {
@@ -688,7 +744,7 @@ fn windowed_pids() -> Vec<(u32, usize)> {
 
 /// The window an agent works in: the app's frontmost, preferring one that
 /// is not minimized.
-fn main_window(pid: u32) -> Option<HWND> {
+pub(super) fn main_window(pid: u32) -> Option<HWND> {
     let windows: Vec<HWND> = app_windows()
         .into_iter()
         .filter(|w| w.pid == pid)
@@ -713,7 +769,7 @@ fn foreground_pid() -> Option<u32> {
 
 /// The window that has keyboard focus inside `window`'s thread, which
 /// keeps its own focus while it is in the background.
-fn thread_focus(window: HWND) -> Option<HWND> {
+pub(super) fn thread_focus(window: HWND) -> Option<HWND> {
     // SAFETY: plain queries; `info` is sized for the call.
     unsafe {
         let thread = GetWindowThreadProcessId(window, null_mut());
@@ -726,6 +782,32 @@ fn thread_focus(window: HWND) -> Option<HWND> {
     }
 }
 
+/// Chromium keeps its own record of the focused field, but takes keys for it
+/// only while its window has the focus within the app. A window that came to
+/// the front and was put back has lost it.
+fn refocus(app: &AppRef, window: HWND) -> anyhow::Result<()> {
+    if has_lost_focus(app.pid as u32)
+        && class_name(window).starts_with("Chrome_WidgetWin_")
+        && thread_focus(window).is_none()
+    {
+        windows_input::focus(window)?;
+    }
+    Ok(())
+}
+
+/// A web page opens a list only while it has the focus within its app.
+fn focus_page(app: &AppRef) -> anyhow::Result<()> {
+    match main_window(app.pid as u32) {
+        Some(window)
+            if class_name(window).starts_with("Chrome_WidgetWin_")
+                && thread_focus(window).is_none() =>
+        {
+            windows_input::focus(window)
+        }
+        _ => Ok(()),
+    }
+}
+
 /// The process that owns `window` (a child window, not a top-level one).
 fn owner_pid(window: HWND) -> u32 {
     let mut pid = 0u32;
@@ -734,7 +816,7 @@ fn owner_pid(window: HWND) -> u32 {
     pid
 }
 
-fn post(window: HWND, message: u32, wparam: usize, lparam: isize) -> anyhow::Result<()> {
+pub(super) fn post(window: HWND, message: u32, wparam: usize, lparam: isize) -> anyhow::Result<()> {
     // SAFETY: posting a message copies its arguments.
     if unsafe { PostMessageW(window, message, wparam, lparam) } == 0 {
         // SAFETY: reads this thread's last error.
@@ -774,7 +856,12 @@ fn post_char(window: HWND, c: char) -> anyhow::Result<()> {
 }
 
 /// `SendMessageTimeoutW`, giving up on an app that does not answer.
-fn send(window: HWND, message: u32, wparam: usize, lparam: isize) -> anyhow::Result<isize> {
+pub(super) fn send(
+    window: HWND,
+    message: u32,
+    wparam: usize,
+    lparam: isize,
+) -> anyhow::Result<isize> {
     let mut result = 0usize;
     // SAFETY: the window manager marshals system messages' arguments.
     let answered = unsafe {
@@ -797,29 +884,88 @@ fn send(window: HWND, message: u32, wparam: usize, lparam: isize) -> anyhow::Res
     Ok(result as isize)
 }
 
-/// Some controls' UI Automation routes bring their window to the front. If
-/// `app` took the foreground from `front` during a step, give it back.
-fn keep_behind(app: &AppRef, front: HWND) -> Option<String> {
-    // SAFETY: plain window queries and a best-effort activation.
+/// Put a window that just opened under the one the user is in. Without the
+/// focus it would still open on top of it.
+fn place_below(app: &AppRef, front: HWND) {
+    let Some(window) = main_window(app.pid as u32) else {
+        return;
+    };
+    // SAFETY: plain window calls that do not wait for the app.
     unsafe {
-        let now = GetForegroundWindow();
-        if now == front || now.is_null() {
-            return None;
+        if front.is_null() || window == front || GetForegroundWindow() == window {
+            return;
         }
-        let root = GetAncestor(now, GA_ROOT);
-        if window_pid(if root.is_null() { now } else { root }) != Some(app.pid as u32) {
-            return None;
+        // Next to a window that is always on top, it would become one too.
+        let topmost = GetWindowLongPtrW(front, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0;
+        SetWindowPos(
+            window,
+            if topmost { HWND_BOTTOM } else { front },
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+        );
+    }
+}
+
+/// A covered browser window, kept drawing while a step runs.
+fn drawn(window: HWND) -> Option<Lifted> {
+    let held = HELD.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some((_, drawn)) = held
+        && drawn.window() == window
+    {
+        return Some(drawn);
+    }
+    class_name(window)
+        .starts_with("Chrome_WidgetWin_")
+        .then(|| Lifted::to_be_drawn(window))
+        .flatten()
+}
+
+/// Chromium closes its menus and lists once its window is covered again. If
+/// the step opened one, the window stays up for the next step, unseen.
+fn done_drawing(drawn: Option<Lifted>) {
+    let Some(drawn) = drawn else { return };
+    // The page gets this long to react, too.
+    let started = Instant::now();
+    while windows_popups::open(drawn.window()).is_empty() {
+        if started.elapsed() >= REACTS {
+            return;
         }
-        let restored = !front.is_null() && SetForegroundWindow(front) != 0;
-        Some(format!(
-            ". Windows brought {} to the front for this{}",
-            app.target.name,
-            if restored {
-                "; the user's window was put back in front"
-            } else {
-                ""
-            }
-        ))
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let since = Instant::now();
+    *HELD.lock().unwrap_or_else(|e| e.into_inner()) = Some((since, drawn));
+    std::thread::spawn(move || {
+        std::thread::sleep(MENU_WAITS);
+        let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        if held.as_ref().is_some_and(|(at, _)| *at == since) {
+            *held = None;
+        }
+    });
+}
+
+/// The window kept up for its open menu, and since when.
+static HELD: Mutex<Option<(Instant, Lifted)>> = Mutex::new(None);
+
+/// Wait a moment for a list or menu to be open, so the next state shows it.
+fn opened(app: &AppRef, element: &Element, expand: &IUIAutomationExpandCollapsePattern) {
+    let started = Instant::now();
+    // SAFETY: a property read on a live pattern.
+    while unsafe { expand.CurrentExpandCollapseState() } == Ok(ExpandCollapseState_Collapsed)
+        && started.elapsed() < Duration::from_secs(1)
+    {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // A list opens in a window of its own, a little later.
+    if element.role() == "comboBox"
+        && let Some(window) = main_window(app.pid as u32)
+    {
+        while windows_popups::open(window).is_empty() && started.elapsed() < Duration::from_secs(1)
+        {
+            std::thread::sleep(Duration::from_millis(25));
+        }
     }
 }
 
@@ -965,6 +1111,102 @@ struct WindowInfo {
     frame: RECT,
     /// Each listed element's bounds, parallel to the snapshot's elements.
     bounds: Vec<Option<RECT>>,
+    /// The window, then the popups open over it, back to front.
+    layers: Vec<Layer>,
+}
+
+/// One window of the app and the elements drawn in it.
+struct Layer {
+    hwnd: usize,
+    rect: RECT,
+    /// Its first element; it has those up to the next layer's first.
+    first: usize,
+}
+
+impl WindowInfo {
+    fn of(snapshot: &Snapshot) -> anyhow::Result<&WindowInfo> {
+        snapshot
+            .window
+            .as_ref()
+            .and_then(|w| w.downcast_ref::<WindowInfo>())
+            .context("this state has no window")
+    }
+
+    fn on_screen(&self, fx: f64, fy: f64) -> POINT {
+        POINT {
+            x: self.frame.left + (fx * (self.frame.right - self.frame.left) as f64) as i32,
+            y: self.frame.top + (fy * (self.frame.bottom - self.frame.top) as f64) as i32,
+        }
+    }
+
+    /// The layer shown at a screen point, and the last element it can have.
+    fn layer_at(&self, at: POINT) -> Option<(&Layer, usize)> {
+        let index = self
+            .layers
+            .iter()
+            .rposition(|layer| contains(&layer.rect, at.x, at.y))?;
+        let end = self
+            .layers
+            .get(index + 1)
+            .map_or(self.bounds.len(), |next| next.first);
+        Some((&self.layers[index], end))
+    }
+
+    /// The deepest, latest element at a screen point: later elements are
+    /// drawn over earlier ones.
+    fn element_at(&self, at: POINT) -> Option<usize> {
+        let (layer, end) = self.layer_at(at)?;
+        (layer.first..end)
+            .rev()
+            .find(|i| self.bounds[*i].is_some_and(|r| contains(&r, at.x, at.y)))
+    }
+
+    /// The window and screen point `place` stands for.
+    fn locate(&self, snapshot: &Snapshot, place: Place) -> anyhow::Result<(HWND, POINT)> {
+        let index = match place {
+            Place::Point { fx, fy } => {
+                let at = self.on_screen(fx, fy);
+                let (layer, _) = self
+                    .layer_at(at)
+                    .context("that point is outside the window")?;
+                return Ok((layer.hwnd as HWND, at));
+            }
+            Place::Element(index) => index,
+        };
+        let Item::Ui(element) = item(&snapshot.elements[index])? else {
+            bail!("a menu item takes only a plain click");
+        };
+        let layer = self
+            .layers
+            .iter()
+            .rfind(|layer| layer.first <= index)
+            .context("the element has no window")?;
+        // SAFETY: a property read on a live element.
+        let now = unsafe { element.0.CurrentBoundingRectangle() }
+            .ok()
+            .filter(|r| r.right > r.left && r.bottom > r.top)
+            .or(self.bounds[index])
+            .map(|r| RECT {
+                left: r.left.max(layer.rect.left),
+                top: r.top.max(layer.rect.top),
+                right: r.right.min(layer.rect.right),
+                bottom: r.bottom.min(layer.rect.bottom),
+            })
+            .filter(|r| r.right > r.left && r.bottom > r.top)
+            .with_context(|| {
+                format!(
+                    "{} is not in view; scroll to it and look again",
+                    element.describe()
+                )
+            })?;
+        Ok((
+            layer.hwnd as HWND,
+            POINT {
+                x: (now.left + now.right) / 2,
+                y: (now.top + now.bottom) / 2,
+            },
+        ))
+    }
 }
 
 /// The window's rectangle in its own DPI context: unscaled pixels for a
@@ -988,7 +1230,7 @@ fn own_rect(window: HWND) -> Option<RECT> {
 /// draws at its own size, so it is captured at that size and cropped to its
 /// frame scaled the same way; image points still map through the physical
 /// frame.
-fn capture_window(window: HWND) -> Result<(Rgba, RECT), String> {
+fn print_window(window: HWND) -> Result<(Rgba, RECT), String> {
     let _dpi = DpiScope::enter();
     if minimized(window) {
         return Err("the window is minimized".into());
@@ -1054,6 +1296,66 @@ fn capture_window(window: HWND) -> Result<(Rgba, RECT), String> {
     let cropped = Rgba::new((right - left) as u32, (bottom - top) as u32, data)
         .map_err(|e| format!("{e:#}"))?;
     Ok((cropped, frame))
+}
+
+/// `window`'s pixels and where they are on screen, even while covered.
+fn capture_window(window: HWND) -> Result<(Rgba, RECT), String> {
+    let printed = print_window(window);
+    if minimized(window) || matches!(&printed, Ok((pixels, _)) if !windows_capture::blank(pixels)) {
+        return printed;
+    }
+    // Drawn straight to the GPU: ask the compositor for it.
+    match (windows_capture::capture(window), frame_rect(window)) {
+        (Ok(pixels), Some(frame)) => Ok((pixels, frame)),
+        _ => printed,
+    }
+}
+
+/// [`capture_window`] with the app's open popups drawn on it.
+fn capture_app(window: HWND) -> Result<(Rgba, RECT), String> {
+    let _dpi = DpiScope::enter();
+    let (mut pixels, frame) = capture_window(window)?;
+    let at_screen_scale = |pixels: &Rgba, rect: &RECT| {
+        pixels.width as i32 == rect.right - rect.left
+            && pixels.height as i32 == rect.bottom - rect.top
+    };
+    if at_screen_scale(&pixels, &frame) {
+        for (popup, _) in windows_popups::open(window) {
+            if let Ok((drawn, rect)) = capture_window(popup)
+                && at_screen_scale(&drawn, &rect)
+            {
+                windows_popups::overlay(&mut pixels, &frame, &drawn, &rect);
+            }
+        }
+    }
+    Ok((pixels, frame))
+}
+
+/// Bring a minimized window back behind all others, without activating it:
+/// a minimized window draws nothing and hides its elements.
+fn unminimize(window: HWND) {
+    if !minimized(window) {
+        return;
+    }
+    // SAFETY: plain window calls that do not wait for the app.
+    unsafe {
+        ShowWindowAsync(window, SW_SHOWNOACTIVATE);
+        SetWindowPos(
+            window,
+            HWND_BOTTOM,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+        );
+    }
+    let started = Instant::now();
+    while minimized(window) && started.elapsed() < Duration::from_secs(1) {
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    // It draws itself afresh.
+    std::thread::sleep(Duration::from_millis(250));
 }
 
 fn intersects(a: &RECT, b: &RECT) -> bool {
@@ -1250,6 +1552,79 @@ impl Walk {
         }
     }
 
+    /// An open popup and what it offers.
+    fn popup(&mut self, window: HWND, rect: RECT) {
+        if self.full() {
+            return;
+        }
+        let node = |depth, role: &str, label: String| Node {
+            depth,
+            role: role.into(),
+            label,
+            enabled: true,
+            ..Node::default()
+        };
+        if let Some(menu) = windows_popups::menu_of(window) {
+            let Ok(root) = automation().and_then(|a| {
+                // SAFETY: an element lookup on a live client.
+                Ok(unsafe { a.ElementFromHandle(UiaHwnd(window)) }?)
+            }) else {
+                return;
+            };
+            self.push(
+                node(0, "popup", "open menu".into()),
+                Item::Ui(Element(root)),
+                Some(rect),
+            );
+            for entry in menu_entries(menu) {
+                let mut bounds = RECT::default();
+                // SAFETY: writes one rectangle.
+                let known = unsafe {
+                    GetMenuItemRect(null_mut(), menu, entry.position, (&raw mut bounds).cast())
+                } != 0;
+                let label = match &entry.shortcut {
+                    Some(shortcut) => format!("{} ({shortcut})", entry.title),
+                    None => entry.title.clone(),
+                };
+                self.push(
+                    Node {
+                        enabled: entry.enabled,
+                        selected: entry.checked,
+                        actions: (!entry.submenu.is_null())
+                            .then(|| "opens a submenu".to_string())
+                            .into_iter()
+                            .collect(),
+                        ..node(1, "menuItem", label)
+                    },
+                    Item::OpenMenu(OpenMenuItem {
+                        menu: window as usize,
+                        position: entry.position,
+                        title: entry.title,
+                        enabled: entry.enabled,
+                    }),
+                    known.then_some(bounds),
+                );
+            }
+            return;
+        }
+        // SAFETY: a cache build on a live element.
+        let cached = automation().and_then(|a| unsafe {
+            Ok(a.ElementFromHandle(UiaHwnd(window))?
+                .BuildUpdatedCache(&cache_request(TreeScope_Subtree)?)?)
+        });
+        let Ok(cached) = cached else {
+            return;
+        };
+        self.push(
+            node(0, "popup", String::new()),
+            Item::Ui(Element(cached.clone())),
+            Some(rect),
+        );
+        self.visible = Some(rect);
+        self.per_level = None;
+        self.visit(&cached, 1, false);
+    }
+
     /// The menu `menu`, with every submenu, under `path`.
     fn menu(&mut self, window: HWND, menu: HMENU, path: &[String], depth: usize) {
         for entry in menu_entries(menu) {
@@ -1305,9 +1680,9 @@ fn cache_request(scope: TreeScope) -> anyhow::Result<IUIAutomationCacheRequest> 
 }
 
 /// An app that can be launched: its executable and who it is.
-struct Installed {
-    executable: PathBuf,
-    target: TargetApp,
+pub(super) struct Installed {
+    pub(super) executable: PathBuf,
+    pub(super) target: TargetApp,
 }
 
 fn installed_target(name: Option<String>, executable: &Path) -> TargetApp {
@@ -1582,16 +1957,161 @@ fn matches(app: &TargetApp, query: &str) -> bool {
         })
 }
 
+/// Apps with a window on this thread's desktop.
+fn windowed_apps() -> impl Iterator<Item = AppRef> {
+    windowed_pids().into_iter().map(|(pid, _)| AppRef {
+        target: app_for_pid(pid),
+        pid: pid as i32,
+    })
+}
+
+/// The app called `query`, if it has a window on this thread's desktop.
+pub(super) fn running(query: &str) -> Option<AppRef> {
+    windowed_apps().find(|app| matches(&app.target, query))
+}
+
+pub(super) fn app_pids() -> HashSet<u32> {
+    windowed_pids().into_iter().map(|(pid, _)| pid).collect()
+}
+
+pub(super) fn find_installed(query: &str) -> anyhow::Result<Installed> {
+    installed(query).with_context(|| {
+        format!(
+            "No running app or installed app is called \"{query}\". Use list_apps; Store apps \
+             that are not running can be opened from Start with the whole-screen tools."
+        )
+    })
+}
+
+/// An app that was started and has yet to show its window.
+pub(super) struct Launch<'a> {
+    query: &'a str,
+    install: &'a Installed,
+    /// Apps with a window before, on the user's desktop.
+    before: HashSet<u32>,
+    /// The window the user was in, as an address.
+    front: usize,
+    /// The process that was started, if there is one.
+    pub(super) child: Option<u32>,
+}
+
+impl<'a> Launch<'a> {
+    /// To call before the app is started.
+    pub(super) fn prepare(query: &'a str, install: &'a Installed) -> Self {
+        Launch {
+            query,
+            install,
+            before: app_pids(),
+            // SAFETY: a plain window query.
+            front: unsafe { GetForegroundWindow() } as usize,
+            child: None,
+        }
+    }
+
+    /// The started app, once it has a window on this thread's desktop, where
+    /// the apps in `before` already had one.
+    pub(super) fn found(&self, before: &HashSet<u32>) -> Option<AppRef> {
+        let fresh: Vec<AppRef> = windowed_apps()
+            .filter(|app| !before.contains(&(app.pid as u32)))
+            .collect();
+        let ours = fresh.iter().find(|app| {
+            let pid = app.pid as u32;
+            let same_file = executable(pid).is_some_and(|path| {
+                path.as_os_str()
+                    .eq_ignore_ascii_case(self.install.executable.as_os_str())
+            });
+            Some(pid) == self.child
+                || same_file
+                || matches(&app.target, self.query)
+                || matches(&app.target, &self.install.target.name)
+        });
+        // A launcher (`calc.exe`) hands over to another process and exits;
+        // then the one new app is the one it started.
+        let launcher_gone = self.child.is_none_or(|pid| executable(pid).is_none());
+        let handed_over = (launcher_gone && fresh.len() == 1).then(|| &fresh[0]);
+        ours.or(handed_over).cloned()
+    }
+
+    /// Wait for its window, on the user's desktop or where `elsewhere` finds
+    /// it. On the user's, it stays behind the window they are in.
+    pub(super) fn wait(
+        &self,
+        elsewhere: impl Fn(&Self) -> Option<AppRef>,
+    ) -> anyhow::Result<AppRef> {
+        let front = self.front as HWND;
+        let started = Instant::now();
+        while started.elapsed() < LAUNCH_TIMEOUT {
+            std::thread::sleep(Duration::from_millis(250));
+            if let Some(app) = elsewhere(self) {
+                return Ok(app);
+            }
+            if let Some(app) = self.found(&self.before) {
+                // Give the first window a moment to fill in. Many apps come
+                // to the front as they start, some a while after their window
+                // shows; the user stays where they were.
+                let shown = Instant::now();
+                let mut put_back = false;
+                let watch = Front::of(&app, front);
+                place_below(&app, front);
+                while shown.elapsed() < LAUNCH_SETTLES
+                    && !(put_back && shown.elapsed() > LAUNCH_SETTLES / 3)
+                {
+                    std::thread::sleep(Duration::from_millis(50));
+                    put_back |= watch.note(&app).is_some();
+                }
+                place_below(&app, front);
+                return Ok(app);
+            }
+        }
+        bail!(
+            "{} was started but showed no window within {} seconds",
+            self.install.target.name,
+            LAUNCH_TIMEOUT.as_secs()
+        )
+    }
+}
+
 pub struct WinApps {
     /// Per app, the text field the agent last clicked: where `type_text`
     /// writes, since a background app's own focus does not move.
     typing: Mutex<HashMap<i32, Element>>,
+    /// Browser windows whose page was waited for once.
+    awake: Mutex<HashSet<usize>>,
 }
 
 impl WinApps {
     pub fn new() -> Self {
         WinApps {
             typing: Mutex::new(HashMap::new()),
+            awake: Mutex::new(HashSet::new()),
+        }
+    }
+
+    /// Chromium, and so every Electron app, describes a page only from the
+    /// first time someone asks, and takes a moment to. Give it that once.
+    fn wake_page(&self, window: HWND, root: &IUIAutomationElement) {
+        if !class_name(window).starts_with("Chrome_WidgetWin_")
+            || !self.awake.lock().unwrap().insert(window as usize)
+        {
+            return;
+        }
+        // It has nothing to describe until it was drawn once.
+        let _drawn = drawn(window);
+        let started = Instant::now();
+        while started.elapsed() < PAGE_WAIT {
+            // SAFETY: a search on a live client.
+            let page = automation().and_then(|automation| unsafe {
+                let document = automation.CreatePropertyCondition(
+                    UIA_ControlTypePropertyId,
+                    &windows::Win32::System::Variant::VARIANT::from(UIA_DocumentControlTypeId.0),
+                )?;
+                let page = root.FindFirst(TreeScope_Descendants, &document)?;
+                Ok(page.FindFirst(TreeScope_Children, &automation.CreateTrueCondition()?)?)
+            });
+            if page.is_ok() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
     }
 
@@ -1629,7 +2149,23 @@ impl WinApps {
     ) -> anyhow::Result<String> {
         match (button, clicks) {
             (MouseButton::Left, 1) => {
-                if TEXT_ROLES.contains(&target.role()) {
+                let role = target.role();
+                let own_field = target.window().is_some_and(text_control);
+                let drawn_by = main_window(app.pid as u32)
+                    .map_or(Delivery::None, |w| windows_input::delivery(&class_name(w)));
+                if !own_field
+                    && drawn_by == Delivery::Posted
+                    && (TEXT_ROLES.contains(&role) || SURFACE_ROLES.contains(&role))
+                {
+                    // The app draws this itself: a click there puts its own
+                    // caret in the field, or lands on that spot of the canvas.
+                    return Err(Foreground(format!(
+                        "{} has no action of its own",
+                        target.describe()
+                    ))
+                    .into());
+                }
+                if TEXT_ROLES.contains(&role) {
                     self.typing.lock().unwrap().insert(app.pid, target.clone());
                     return Ok(format!(
                         "Chose {} for type_text. The app's own focus does not move; set_value \
@@ -1689,8 +2225,12 @@ impl WinApps {
                         let state = unsafe { expand.CurrentExpandCollapseState() }?;
                         if state != ExpandCollapseState_LeafNode {
                             if state == ExpandCollapseState_Collapsed {
+                                if element.role() == "comboBox" {
+                                    focus_page(app)?;
+                                }
                                 // SAFETY: as above.
                                 unsafe { expand.Expand() }?;
+                                opened(app, &element, &expand);
                                 return Ok(format!("Expanded {}", element.describe()));
                             }
                             // SAFETY: as above.
@@ -1721,11 +2261,137 @@ impl WinApps {
                 .into())
             }
             (MouseButton::Right, _) => Err(Foreground(
-                "Windows opens context menus only for the real pointer or keyboard".into(),
+                "this app has no background route to its context menus".into(),
             )
             .into()),
             (MouseButton::Middle, _) => {
                 Err(Foreground("a middle click has no UI Automation equivalent".into()).into())
+            }
+        }
+    }
+
+    /// Refuse to type where a password would go, and where nothing says what
+    /// the text would land in.
+    fn check_field(&self, app: &AppRef, window: HWND) -> anyhow::Result<()> {
+        let chosen = self.typing.lock().unwrap().get(&app.pid).cloned();
+        if chosen.as_ref().is_some_and(Element::password) {
+            return Err(SecureField.into());
+        }
+        let automation = automation()?;
+        // SAFETY: a search on a live client.
+        let focused = unsafe {
+            automation
+                .CreatePropertyCondition(
+                    UIA_HasKeyboardFocusPropertyId,
+                    &windows::Win32::System::Variant::VARIANT::from(true),
+                )
+                .and_then(|condition| {
+                    automation
+                        .ElementFromHandle(UiaHwnd(window))?
+                        .FindFirst(TreeScope_Descendants, &condition)
+                })
+        }
+        .ok()
+        .map(Element);
+        if focused.as_ref().is_some_and(Element::password) {
+            return Err(SecureField.into());
+        }
+        if chosen.is_none() && focused.is_none() && class_name(window).starts_with("Chrome_") {
+            bail!(
+                "{} does not say which field would get this. Click the field first",
+                app.target.name
+            );
+        }
+        Ok(())
+    }
+
+    /// Add `text` to a field that takes it only as a value.
+    fn append(&self, app: &AppRef, text: &str) -> anyhow::Result<String> {
+        let chosen = self.typing.lock().unwrap().get(&app.pid).cloned();
+        let field = chosen.ok_or_else(|| {
+            Foreground(format!(
+                "click the field of {} to type into first",
+                app.target.name
+            ))
+        })?;
+        if field.password() {
+            return Err(SecureField.into());
+        }
+        let value = field
+            .pattern::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+            // SAFETY: a property read on a live pattern.
+            .filter(|p| !unsafe { p.CurrentIsReadOnly() }.is_ok_and(|b| b.as_bool()))
+            .ok_or_else(|| {
+                Foreground(format!(
+                    "{} takes text only from the real keyboard",
+                    field.describe()
+                ))
+            })?;
+        // SAFETY: pattern calls on a live element.
+        unsafe {
+            let before = value
+                .CurrentValue()
+                .map(|v| v.to_string())
+                .unwrap_or_default();
+            value.SetValue(&windows::core::BSTR::from(format!("{before}{text}")))?;
+        }
+        Ok(format!("Added the text to the end of {}", field.describe()))
+    }
+
+    fn send_pointer(
+        &self,
+        app: &AppRef,
+        snapshot: &Snapshot,
+        input: &Pointer<'_>,
+    ) -> anyhow::Result<String> {
+        let _dpi = DpiScope::enter();
+        let info = WindowInfo::of(snapshot)?;
+        match input {
+            Pointer::Click {
+                at,
+                button,
+                clicks,
+                modifiers,
+            } => {
+                let (window, point) = info.locate(snapshot, *at)?;
+                let under = match at {
+                    Place::Element(index) => Some(*index),
+                    Place::Point { .. } => info.element_at(point),
+                }
+                .and_then(|index| match item(&snapshot.elements[index]) {
+                    Ok(Item::Ui(element)) => Some(element.clone()),
+                    _ => None,
+                });
+                windows_input::click(window, point, *button, *clicks, modifiers)?;
+                let mut typing = self.typing.lock().unwrap();
+                match under.filter(|e| TEXT_ROLES.contains(&e.role())) {
+                    Some(field) => typing.insert(app.pid, field),
+                    None => typing.remove(&app.pid),
+                };
+                Ok("Sent the click to the window in the background".into())
+            }
+            Pointer::Drag { from, to } => {
+                let (window, start) = info.locate(snapshot, *from)?;
+                let (_, end) = info.locate(snapshot, *to)?;
+                windows_input::drag(window, start, end)?;
+                Ok("Dragged inside the window in the background".into())
+            }
+            Pointer::Scroll {
+                at,
+                direction,
+                amount,
+            } => {
+                let (window, point) = info.locate(snapshot, *at)?;
+                // About a page: a notch is three lines.
+                let notches = (*amount as i32).saturating_mul(5).min(100);
+                let (vertical, horizontal) = match direction {
+                    ScrollDirection::Up => (notches, 0),
+                    ScrollDirection::Down => (-notches, 0),
+                    ScrollDirection::Left => (0, -notches),
+                    ScrollDirection::Right => (0, notches),
+                };
+                windows_input::wheel(window, point, vertical, horizontal)?;
+                Ok("Turned the wheel over the window in the background".into())
             }
         }
     }
@@ -1780,6 +2446,7 @@ impl AppDesktop for WinApps {
                 },
                 windows,
                 active: Some(pid) == active,
+                hidden: false,
             })
             .collect();
         apps.sort_by(|a, b| {
@@ -1795,19 +2462,10 @@ impl AppDesktop for WinApps {
     }
 
     fn open(&self, query: &str, allow: &dyn Fn(&TargetApp) -> bool) -> anyhow::Result<AppRef> {
-        let running = windowed_pids().into_iter().map(|(pid, _)| AppRef {
-            target: app_for_pid(pid),
-            pid: pid as i32,
-        });
-        if let Some(app) = running.clone().find(|app| matches(&app.target, query)) {
+        if let Some(app) = running(query) {
             return Ok(app);
         }
-        let install = installed(query).with_context(|| {
-            format!(
-                "No running app or installed app is called \"{query}\". Use list_apps; Store \
-                 apps that are not running can be opened from Start with the whole-screen tools."
-            )
-        })?;
+        let install = find_installed(query)?;
         if !allow(&install.target) {
             // The caller refuses it by name; nothing is launched.
             return Ok(AppRef {
@@ -1815,50 +2473,16 @@ impl AppDesktop for WinApps {
                 pid: 0,
             });
         }
-        let before: HashSet<u32> = running.map(|app| app.pid as u32).collect();
-        let child = shell_open(&install.executable)?;
-        let started = Instant::now();
-        while started.elapsed() < LAUNCH_TIMEOUT {
-            std::thread::sleep(Duration::from_millis(250));
-            let fresh: Vec<AppRef> = windowed_pids()
-                .into_iter()
-                .filter(|(pid, _)| !before.contains(pid))
-                .map(|(pid, _)| AppRef {
-                    target: app_for_pid(pid),
-                    pid: pid as i32,
-                })
-                .collect();
-            let ours = fresh.iter().find(|app| {
-                let pid = app.pid as u32;
-                let same_file = executable(pid).is_some_and(|path| {
-                    path.as_os_str()
-                        .eq_ignore_ascii_case(install.executable.as_os_str())
-                });
-                Some(pid) == child
-                    || same_file
-                    || matches(&app.target, query)
-                    || matches(&app.target, &install.target.name)
-            });
-            // A launcher (`calc.exe`) hands over to another process and
-            // exits; then the one new app is the one it started.
-            let launcher_gone = child.is_none_or(|pid| executable(pid).is_none());
-            let handed_over = (launcher_gone && fresh.len() == 1).then(|| &fresh[0]);
-            if let Some(app) = ours.or(handed_over).cloned() {
-                // Give the first window a moment to fill in.
-                std::thread::sleep(Duration::from_millis(500));
-                return Ok(app);
-            }
-        }
-        bail!(
-            "{} was started but showed no window within {} seconds",
-            install.target.name,
-            LAUNCH_TIMEOUT.as_secs()
-        )
+        let mut launch = Launch::prepare(query, &install);
+        launch.child = shell_open(&install.executable)?;
+        launch.wait(|_| None)
     }
 
     fn snapshot(&self, app: &AppRef, expanded: Option<&str>) -> anyhow::Result<Snapshot> {
         let window = self.window(app)?;
         let _dpi = DpiScope::enter();
+        let _front = Front::watch(app);
+        unminimize(window);
         let automation = automation()?;
         // SAFETY: an element lookup on a live client.
         let root = unsafe { automation.ElementFromHandle(UiaHwnd(window)) }.with_context(|| {
@@ -1868,7 +2492,8 @@ impl AppDesktop for WinApps {
                 app.target.name
             )
         })?;
-        let captured = capture_window(window);
+        self.wake_page(window, &root);
+        let captured = capture_app(window);
         let classic = menu_bar(window);
         let mut walk = Walk {
             nodes: Vec::new(),
@@ -1917,6 +2542,19 @@ impl AppDesktop for WinApps {
                 }
             }
         }
+        let mut layers = vec![Layer {
+            hwnd: window as usize,
+            rect: frame_rect(window).unwrap_or_default(),
+            first: 0,
+        }];
+        for (popup, rect) in windows_popups::open(window) {
+            layers.push(Layer {
+                hwnd: popup as usize,
+                rect,
+                first: walk.nodes.len(),
+            });
+            walk.popup(popup, rect);
+        }
         let (pixels, frame) = match captured {
             Ok((pixels, frame)) => (Ok(pixels), Some(frame)),
             Err(why) => (Err(why), None),
@@ -1932,6 +2570,7 @@ impl AppDesktop for WinApps {
                     hwnd: window as usize,
                     frame,
                     bounds: walk.bounds,
+                    layers,
                 }) as Handle
             }),
         })
@@ -1939,37 +2578,52 @@ impl AppDesktop for WinApps {
 
     fn capture(&self, _app: &AppRef, snapshot: &Snapshot) -> Option<Rgba> {
         let info = snapshot.window.as_ref()?.downcast_ref::<WindowInfo>()?;
-        capture_window(info.hwnd as HWND)
+        capture_app(info.hwnd as HWND)
             .ok()
             .map(|(pixels, _)| pixels)
     }
 
     fn hit(&self, _app: &AppRef, snapshot: &Snapshot, fx: f64, fy: f64) -> anyhow::Result<Handle> {
-        let info = snapshot
-            .window
-            .as_ref()
-            .and_then(|w| w.downcast_ref::<WindowInfo>())
-            .context("this state has no window")?;
-        let x = info.frame.left + (fx * (info.frame.right - info.frame.left) as f64) as i32;
-        let y = info.frame.top + (fy * (info.frame.bottom - info.frame.top) as f64) as i32;
-        // The deepest, latest element there: later elements are drawn over
-        // earlier ones.
+        let info = WindowInfo::of(snapshot)?;
         let index = info
-            .bounds
-            .iter()
-            .rposition(|bounds| bounds.as_ref().is_some_and(|r| contains(r, x, y)))
+            .element_at(info.on_screen(fx, fy))
             .ok_or_else(|| Foreground("no UI Automation element is at that point".into()))?;
         Ok(snapshot.elements[index].clone())
     }
 
     fn perform(&self, app: &AppRef, step: Step<'_>) -> anyhow::Result<Performed> {
-        // SAFETY: a plain window query.
-        let front = unsafe { GetForegroundWindow() };
-        let mut performed = self.act(app, step)?;
-        if let Some(note) = keep_behind(app, front) {
+        let front = Front::watch(app);
+        let window = main_window(app.pid as u32);
+        let inactive = window.map(windows_input::Inactive::keep);
+        let drawn = window.and_then(drawn);
+        let performed = self.act(app, step);
+        done_drawing(drawn);
+        drop(inactive);
+        let mut performed = performed?;
+        if let Some(note) = front.note(app) {
             performed.how.push_str(&note);
         }
         Ok(performed)
+    }
+
+    fn pointer(
+        &self,
+        app: &AppRef,
+        snapshot: &Snapshot,
+        input: &Pointer<'_>,
+    ) -> Option<anyhow::Result<Performed>> {
+        let front = Front::watch(app);
+        let window = main_window(app.pid as u32);
+        let inactive = window.map(windows_input::Inactive::keep);
+        let drawn = window.and_then(drawn);
+        let sent = self.send_pointer(app, snapshot, input);
+        done_drawing(drawn);
+        drop(inactive);
+        let note = front.note(app).unwrap_or_default();
+        Some(sent.map(|how| Performed {
+            how: how + &note,
+            expand_menu: None,
+        }))
     }
 }
 
@@ -1995,6 +2649,11 @@ impl WinApps {
                     menu.path
                 ))
                 .into()),
+                Item::OpenMenu(entry) => {
+                    ensure!(entry.enabled, "{} is disabled right now", entry.title);
+                    windows_popups::choose(entry.menu as HWND, entry.position)?;
+                    done(format!("Chose \"{}\" from the open menu", entry.title))
+                }
                 Item::Ui(target) => done(self.click(app, target, button, clicks)?),
             },
             Step::Secondary { element, action } => {
@@ -2017,6 +2676,7 @@ impl WinApps {
                         // SAFETY: pattern calls on a live element.
                         "expand" => {
                             unsafe { expand.Expand() }?;
+                            opened(app, target, &expand);
                             return done(format!("Expanded {}", target.describe()));
                         }
                         "collapse" => {
@@ -2175,15 +2835,23 @@ impl WinApps {
             }
             Step::Type { text } => {
                 let window = self.window(app)?;
+                windows_input::wait_for_quiet(window)?;
+                refocus(app, window)?;
                 let (field, element) = self.key_window(app, window);
+                if !text_control(field) {
+                    let drawn_by = windows_input::delivery(&class_name(window));
+                    if drawn_by != Delivery::Posted {
+                        return done(self.append(app, text)?);
+                    }
+                    self.check_field(app, window)?;
+                }
                 if element.as_ref().is_some_and(Element::password) {
                     return Err(SecureField.into());
                 }
                 let Some(element) = element.filter(|e| e.window() == Some(field)) else {
                     return Err(Foreground(format!(
-                        "the field to type into has no window of its own (browsers and newer \
-                         apps draw their fields themselves). Use set_value on it, or click a \
-                         field of {} first",
+                        "nothing in {} has the keyboard. Click the field to type into first, or \
+                         use set_value on it",
                         app.target.name
                     ))
                     .into());
@@ -2201,11 +2869,48 @@ impl WinApps {
                         c => post_char(field, c)?,
                     }
                 }
-                done(format!("Typed into {}", element.describe()))
+                let chosen = self.typing.lock().unwrap().get(&app.pid).cloned();
+                done(format!(
+                    "Typed into {}",
+                    chosen.as_ref().unwrap_or(&element).describe()
+                ))
             }
             Step::Key { chord } => {
                 let window = self.window(app)?;
                 let held = |m: Modifier| chord.modifiers.contains(&m);
+                windows_input::wait_for_quiet(window)?;
+                refocus(app, window)?;
+                // An open classic menu has the keyboard until it closes.
+                if chord.modifiers.is_empty()
+                    && let Some((menu, _)) = windows_popups::open(window)
+                        .into_iter()
+                        .rfind(|(popup, _)| windows_popups::menu_of(*popup).is_some())
+                {
+                    ensure!(
+                        chord.key == Key::Named(NamedKey::Escape),
+                        "a menu is open in {}. Click one of its items, or press escape to close \
+                         it first",
+                        app.target.name
+                    );
+                    windows_popups::dismiss(menu)?;
+                    return done("Closed the open menu".into());
+                }
+                if let Key::Named(key) = chord.key
+                    && LEAVES_FIELD.contains(&key)
+                {
+                    // A field the app draws itself may lose the caret now.
+                    let mut typing = self.typing.lock().unwrap();
+                    if typing.get(&app.pid).is_some_and(|f| f.window().is_none()) {
+                        typing.remove(&app.pid);
+                    }
+                }
+                if matches!(chord.key, Key::Char(_))
+                    && !held(Modifier::Ctrl)
+                    && !held(Modifier::Alt)
+                    && !text_control(self.key_window(app, window).0)
+                {
+                    self.check_field(app, window)?;
+                }
                 if chord.modifiers.is_empty() || chord.modifiers == [Modifier::Shift] {
                     let (target, element) = self.key_window(app, window);
                     let to = element
@@ -2220,14 +2925,7 @@ impl WinApps {
                         }
                         Key::Named(_) if chord.modifiers.is_empty() => post_key(target, chord.key)?,
                         Key::Modifier(_) => bail!("press_key needs a key, not only a modifier"),
-                        _ => {
-                            return Err(Foreground(format!(
-                                "Windows reads Shift from the real keyboard, so {} would arrive \
-                                 without it",
-                                chord.label
-                            ))
-                            .into());
-                        }
+                        _ => windows_input::chord(target, &chord.modifiers, chord.key)?,
                     }
                     return done(format!("Sent {} to {to}", chord.label));
                 }
@@ -2247,13 +2945,23 @@ impl WinApps {
                     post(window, WM_COMMAND, entry.command as usize, 0)?;
                     return done(format!("Chose {path}, the menu item for {}", chord.label));
                 }
-                Err(Foreground(format!(
-                    "Windows reads Ctrl, Alt and the Windows key from the real keyboard, so {} \
-                     would not see {} in the background, and no menu item of its shows it. \
-                     Look for the command in its menus or buttons",
-                    app.target.name, chord.label
-                ))
-                .into())
+                ensure!(
+                    !held(Modifier::Win),
+                    "{} belongs to Windows, not to {}. Nothing was sent",
+                    chord.label,
+                    app.target.name
+                );
+                if windows_input::delivery(&class_name(window)) == Delivery::None {
+                    return Err(Foreground(format!(
+                        "{} takes {} only from the real keyboard, and no menu item of its shows \
+                         it. Look for the command in its menus or buttons",
+                        app.target.name, chord.label
+                    ))
+                    .into());
+                }
+                let (target, _) = self.key_window(app, window);
+                windows_input::chord(target, &chord.modifiers, chord.key)?;
+                done(format!("Pressed {} in {}", chord.label, app.target.name))
             }
             Step::Scroll {
                 element,
@@ -2323,6 +3031,10 @@ impl WinApps {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "windows_live.rs"]
+mod live;
 
 #[cfg(test)]
 mod tests {
@@ -2588,6 +3300,8 @@ mod tests {
             done
         };
 
+        // It paints itself first.
+        settle();
         let seen = look(None);
         assert_eq!(seen.window_title.as_deref(), Some(fixture::TITLE));
         let pixels = seen.pixels.as_ref().expect("a window image");
@@ -2828,10 +3542,24 @@ public class Fixture : Form {
             "{}",
             super::super::apps::render_tree(&seen.nodes, seen.omitted)
         );
+        /// Closes what the test opened, however it ends.
+        struct Close(HWND);
+        impl Drop for Close {
+            fn drop(&mut self) {
+                let _ = post(self.0, WM_CLOSE, 0, 0);
+            }
+        }
         let window = main_window(app.pid as u32).unwrap();
+        let _close = Close(window);
         // SAFETY: as above.
         let came_forward = unsafe { GetForegroundWindow() } == window && front != window;
-        println!("came to the front on launch: {came_forward}");
+        assert!(!came_forward, "came to the front on launch");
+        let order: Vec<HWND> = app_windows().into_iter().map(|w| w.hwnd).collect();
+        let at = |w: HWND| order.iter().position(|o| *o == w);
+        println!("z-order: user {:?}, Calculator {:?}", at(front), at(window));
+        if let (Some(user), Some(ours)) = (at(front), at(window)) {
+            assert!(user < ours, "opened on top of the user's window");
+        }
         let pixels = seen.pixels.as_ref().expect("a window image");
         let png = super::super::pixels::encode_png(pixels).unwrap();
         std::fs::write(std::env::temp_dir().join("halterio-calculator.png"), png).unwrap();
@@ -2861,8 +3589,7 @@ public class Fixture : Form {
         let shown = super::super::apps::render_tree(&after.nodes, after.omitted);
         // SAFETY: as above.
         let came_forward = unsafe { GetForegroundWindow() } == window && front != window;
-        println!("came to the front after clicks: {came_forward}");
-        post(window, WM_CLOSE, 0, 0).unwrap();
+        assert!(!came_forward, "came to the front after clicks");
         assert!(shown.contains("78"), "{shown}");
     }
 

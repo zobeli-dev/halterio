@@ -19,8 +19,12 @@ const SET_VALUE: &str = "set_value";
 const TYPE_TEXT: &str = "type_text";
 const PRESS_KEY: &str = "press_key";
 const SCROLL: &str = "scroll";
+/// Windows only: macOS has no background route for a drag.
+const DRAG: &str = "drag";
 
-const ACTIONS: [&str; 6] = [CLICK, SECONDARY, SET_VALUE, TYPE_TEXT, PRESS_KEY, SCROLL];
+const ACTIONS: [&str; 7] = [
+    CLICK, SECONDARY, SET_VALUE, TYPE_TEXT, PRESS_KEY, SCROLL, DRAG,
+];
 
 /// The app tools exist here.
 const OFFERED: bool = cfg!(any(windows, target_os = "macos"));
@@ -34,7 +38,7 @@ limits are refused. Works only after the user turns on Computer Use in Halterio.
 #[cfg(not(target_os = "macos"))]
 const LIST_APPS_DESCRIPTION: &str = "\
 List the apps on this PC you can use in the background with get_app_state and the app actions \
-(click, type_text, press_key, set_value, scroll, perform_secondary_action). Apps marked off \
+(click, drag, type_text, press_key, set_value, scroll, perform_secondary_action). Apps marked off \
 limits are refused. Works only after the user turns on Computer Use in Halterio.";
 
 /// The app-state description, with how this platform starts apps.
@@ -81,13 +85,24 @@ says the step needs the app in front, use the whole-screen tools instead.";
 
 #[cfg(not(target_os = "macos"))]
 const CLICK_DESCRIPTION: &str = "\
-Click an element of an app in the background: by element_index from its latest state \
-(preferred), or by x, y pixels of its latest window image. Buttons, links, checkboxes, tabs and \
-menu items are pressed, rows are selected, and a clicked text field becomes the one type_text \
-writes to. Clicking a menuBarItem of a classic menu lists that menu's items in the next state \
-without opening it on screen; click an item to choose it. clicks 2 does the element's default \
-action (opens a file, for example). Right-clicks have no background route on Windows. If the \
-result says the step needs the app in front, use the whole-screen tools instead.";
+Click in an app in the background: by element_index from its latest state (preferred), or by \
+x, y pixels of its latest window image, which also reaches canvases and custom-drawn controls. \
+Buttons, links, checkboxes, tabs and menu items are pressed, rows are selected, and a clicked \
+text field becomes the one type_text writes to. button right opens a context menu; its items are \
+listed at the end of the next state, under a popup, and so are open dropdowns: click one to \
+choose it, or press escape to close the menu. Clicking a menuBarItem of a classic menu lists that \
+menu's items without opening it on screen. clicks 2 is a double-click. modifiers holds keys \
+during the click (ctrl or shift to select several). If a click reports success but nothing \
+happened, try once more with pointer true, which sends the window a mouse click instead of the \
+element's accessibility action, still in the background. Only if the result says the step needs \
+the app in front, use the whole-screen tools.";
+
+#[cfg(windows)]
+const DRAG_DESCRIPTION: &str = "\
+Drag inside one app's window in the background: from an element or point of its latest state to \
+another (sliders, splitters, drawing, selecting, moving shapes). Dragging files or text from one \
+place to another is a system drag-and-drop, which follows the real pointer: the result says so \
+and nothing is dropped, so use cut and paste or a menu instead.";
 
 #[cfg(target_os = "macos")]
 const SECONDARY_DESCRIPTION: &str = "\
@@ -111,9 +126,9 @@ Return, which usually submits. Never into password fields.";
 
 #[cfg(not(target_os = "macos"))]
 const TYPE_TEXT_DESCRIPTION: &str = "\
-Type text into the field you last clicked in the app (else its focused field). Classic fields \
-take typing in the background; for browser and newer apps' fields, which draw themselves, use \
-set_value. A newline presses Enter, which usually submits. Never into password fields.";
+Type text into the field you last clicked in the app (else its focused field), in the \
+background. It goes in at the caret; to replace what a field holds, use set_value, or press \
+ctrl+a first. A newline presses Enter, which usually submits. Never into password fields.";
 
 #[cfg(target_os = "macos")]
 const PRESS_KEY_DESCRIPTION: &str = "\
@@ -125,9 +140,9 @@ the result says which.";
 #[cfg(not(target_os = "macos"))]
 const PRESS_KEY_DESCRIPTION: &str = "\
 Press one key or shortcut in the app: enter, escape, tab, space, delete, up/down/left/right, \
-pageup/pagedown, f1 to f12, or shortcuts such as ctrl+s or ctrl+shift+s. Windows reads Ctrl, \
-Alt and Shift from the real keyboard, so a shortcut is carried out by choosing the app's classic \
-menu item that shows it (alt+f4 closes the window); where there is none, the result says so.";
+pageup/pagedown, f1 to f12, or shortcuts such as ctrl+s, ctrl+shift+s or shift+down. They reach \
+that app only: the user's own keyboard is not touched. alt+f4 closes the window. Shortcuts with \
+the Windows key belong to the system and are refused.";
 
 const SCROLL_DESCRIPTION: &str = "\
 Scroll the scrollable area that contains an element (element_index) or a point (x, y of the \
@@ -160,7 +175,26 @@ pub(crate) fn catalog() -> Vec<ToolDef> {
         return Vec::new();
     }
     let schema = |properties: Value, required: &[&str]| json!({ "type": "object", "properties": properties, "required": required });
-    vec![
+    let mut click = json!({
+        "app": app_property(),
+        "element_index": element_property(),
+        "x": point("Image x, instead of element_index."),
+        "y": point("Image y, instead of element_index."),
+        "button": { "type": "string", "enum": ["left", "right"] },
+        "clicks": { "type": "integer", "enum": [1, 2] },
+    });
+    if cfg!(windows) {
+        click["modifiers"] = json!({
+            "type": "array",
+            "items": { "type": "string", "enum": ["ctrl", "shift", "alt"] },
+            "description": "Keys to hold during the click.",
+        });
+        click["pointer"] = json!({
+            "type": "boolean",
+            "description": "Send a mouse click to the window instead of the element's own action.",
+        });
+    }
+    let mut tools = vec![
         ToolDef {
             name: LIST_APPS,
             description: LIST_APPS_DESCRIPTION,
@@ -174,17 +208,7 @@ pub(crate) fn catalog() -> Vec<ToolDef> {
         ToolDef {
             name: CLICK,
             description: CLICK_DESCRIPTION,
-            input_schema: schema(
-                json!({
-                    "app": app_property(),
-                    "element_index": element_property(),
-                    "x": point("Image x, instead of element_index."),
-                    "y": point("Image y, instead of element_index."),
-                    "button": { "type": "string", "enum": ["left", "right"] },
-                    "clicks": { "type": "integer", "enum": [1, 2] },
-                }),
-                &["app"],
-            ),
+            input_schema: schema(click, &["app"]),
         },
         ToolDef {
             name: SECONDARY,
@@ -244,11 +268,33 @@ pub(crate) fn catalog() -> Vec<ToolDef> {
                 &["app", "direction"],
             ),
         },
-    ]
+    ];
+    #[cfg(windows)]
+    tools.push(ToolDef {
+        name: DRAG,
+        description: DRAG_DESCRIPTION,
+        input_schema: schema(
+            json!({
+                "app": app_property(),
+                "element_index": element_property(),
+                "x": point("Image x to start at, instead of element_index."),
+                "y": point("Image y to start at, instead of element_index."),
+                "to_element_index": { "type": "integer", "description": "The element to end on." },
+                "to_x": point("Image x to end at, instead of to_element_index."),
+                "to_y": point("Image y to end at, instead of to_element_index."),
+            }),
+            &["app"],
+        ),
+    });
+    #[cfg(not(windows))]
+    let _ = &mut tools;
+    tools
 }
 
 pub(crate) fn handles(name: &str) -> bool {
-    OFFERED && (name == LIST_APPS || name == GET_APP_STATE || ACTIONS.contains(&name))
+    OFFERED
+        && (name == LIST_APPS || name == GET_APP_STATE || ACTIONS.contains(&name))
+        && (cfg!(windows) || name != DRAG)
 }
 
 /// The engine's action fields for one tool call.
@@ -375,6 +421,16 @@ mod tests {
         };
         assert!(PRESS_KEY_DESCRIPTION.contains(ours));
         assert!(!PRESS_KEY_DESCRIPTION.contains(theirs));
+    }
+
+    #[test]
+    fn every_action_is_offered_where_it_works() {
+        let names: Vec<_> = catalog().iter().map(|tool| tool.name).collect();
+        assert_eq!(names.contains(&DRAG), cfg!(windows));
+        assert_eq!(handles(DRAG), cfg!(windows));
+        for name in names {
+            assert!(handles(name), "{name}");
+        }
     }
 
     #[test]
