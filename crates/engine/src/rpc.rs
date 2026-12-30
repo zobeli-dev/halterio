@@ -19,7 +19,7 @@
 //!   setSettleOnMerge, setChatSettleOnMerge, setSettleIdleDays, setAutoFixCi,
 //!   setChatAutoFixCi, setLimitResume,
 //!   setChatLimitResume,
-//!   linkChatPullRequest, unlinkChatPullRequest)
+//!   linkChatPullRequest, unlinkChatPullRequest, setChatContinuedTo)
 //! - `EngineInfo` → `{deviceId, workspaceScope}` — this runtime's fixed identity
 //!   and data boundary (never forwarded)
 //! - `LocalDevice` → `{deviceId}` — legacy engine identity (never forwarded)
@@ -74,6 +74,9 @@ mod agent_dialogs;
 mod secret_requests;
 mod project_env;
 mod project_copy;
+// Continue on another computer (DAN-130).
+mod chat_continuation;
+mod computer_agents;
 // IM9: connectors (`crate::connectors`).
 mod connectors;
 mod chat_fork;
@@ -864,6 +867,13 @@ enum MutateParams {
         #[serde(default)]
         takes_work: Option<bool>,
     },
+    /// Where a session's work went on (DAN-130), or that line dismissed:
+    /// the whole link with `dismissedAt`.
+    #[serde(rename_all = "camelCase")]
+    SetChatContinuedTo {
+        chat_id: String,
+        to: halterio_proto::ChatLink,
+    },
     /// Hide a session from the active list until `until` (epoch ms); `None`
     /// wakes it now (docs/design/inbox.md, T1).
     #[serde(rename_all = "camelCase")]
@@ -1067,6 +1077,12 @@ pub struct EngineRpc {
     parent_wake: Option<crate::parent_wake::ParentWake>,
     hive_outcomes: Option<crate::hive_outcome::HiveOutcomes>,
     agent_dialogs: Option<crate::agent_dialogs::AgentDialogs>,
+    /// DAN-130: sessions that go on here, and those this engine sends on
+    /// (`rpc/chat_continuation.rs`).
+    continuations: Option<(
+        crate::chat_continuation::target::ContinuationTarget,
+        std::sync::Arc<crate::chat_continuation::attempts::Attempts>,
+    )>,
     /// This device's `ui-settings.json`, for the delegation limits (O7).
     ui_settings: Option<std::path::PathBuf>,
     previews: Option<halterio_preview::PreviewService>,
@@ -1173,6 +1189,7 @@ impl EngineRpc {
             parent_wake: None,
             hive_outcomes: None,
             agent_dialogs: None,
+            continuations: None,
             ui_settings: None,
             previews: None,
             change_requests,
@@ -2880,6 +2897,14 @@ impl EngineRpc {
                     )),
                 }
             }
+            MutateParams::SetChatContinuedTo { chat_id, to } => {
+                let to = chat_continuation::checked_link(to)?;
+                match self.workspace.set_chat_continued_to(&chat_id, &to) {
+                    Ok(true) => Ok(()),
+                    Ok(false) => Err(RpcError::Failed("That session no longer exists".into())),
+                    Err(error) => Err(failed(error)),
+                }
+            }
             MutateParams::SetChatSnooze { chat_id, until } => self
                 .workspace
                 .set_chat_snooze(&chat_id, until)
@@ -3351,6 +3376,9 @@ fn forward_deadline(method: &str) -> std::time::Duration {
     if method == methods::NEGOTIATE_VOICE_V2 {
         return Duration::from_secs(95);
     }
+    if let Some(deadline) = chat_continuation::deadline(method) {
+        return deadline;
+    }
     use std::time::Duration;
     match method {
         methods::CLONE_REPO
@@ -3413,6 +3441,10 @@ pub(crate) fn forwardable(method: &str) -> bool {
     }
     // A chat's programs run in terminals on its host (DAN-113).
     if chat_programs::forwardable(method) {
+        return true;
+    }
+    // A continuation's steps run on the two computers it names (DAN-130).
+    if chat_continuation::forwardable(method) {
         return true;
     }
     matches!(
@@ -4155,6 +4187,9 @@ impl RpcService for EngineRpc {
         }
         if project_copy::handles(method) {
             return self.project_copy_call(method, params).await;
+        }
+        if chat_continuation::handles(method) {
+            return Box::pin(self.chat_continuation(method, params)).await;
         }
         if crate::connectors::handles(method) {
             return self.connectors_call(method, params).await;
@@ -6843,6 +6878,10 @@ mod tests {
             methods::CREATE_WORKTREE,
             methods::CLONE_REPO,
             methods::INSTALL_HARNESS,
+            // Continuing a session from or on one (DAN-130).
+            methods::PREPARE_CHAT_CONTINUATION,
+            methods::PREPARE_CONTINUATION_TARGET,
+            methods::START_CHAT_CONTINUATION,
         ] {
             assert!(wakes_cloud_computer(action), "{action} must wake");
         }
@@ -7784,6 +7823,15 @@ mod tests {
             forward_deadline(methods::LIST_CHANGE_REQUEST_PAGE),
             Duration::from_secs(30)
         );
+        for (method, minutes) in [
+            (methods::PREPARE_CHAT_CONTINUATION, 4),
+            (methods::PREPARE_CONTINUATION_TARGET, 15),
+            (methods::START_CHAT_CONTINUATION, 3),
+        ] {
+            assert!(forwardable(method), "{method}");
+            assert_eq!(forward_deadline(method), Duration::from_secs(minutes * 60));
+        }
+        assert!(!forwardable(methods::CONTINUE_CHAT), "it runs here");
         // WA15: the commit RPCs outlast the host's own timeouts.
         assert_eq!(
             forward_deadline(methods::DRAFT_COMMIT_MESSAGE),

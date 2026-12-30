@@ -188,6 +188,73 @@ pub struct StartChatContinuationResponse {
     pub chat: Option<Chat>,
 }
 
+/// `ContinueChat`'s parameters: which session, and the computer that goes on
+/// with it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ContinueChatRequest {
+    pub chat_id: String,
+    /// Not `targetDeviceId`, which would send the call itself there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to_device_id: Option<String>,
+    /// A Cloud computer by its `CloudComputers` id, paired with this
+    /// computer or not. It wins over `to_device_id`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to_computer_id: Option<String>,
+    /// `Continue anyway`: forget an earlier attempt whose computer doesn't
+    /// answer ([`RefusalCode::Unfinished`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub start_over: bool,
+}
+
+/// The new session. With `linked` false the original has no link to it
+/// ([`not_linked`]); asking again repeats only that.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContinuedChat {
+    pub chat: Chat,
+    pub linked: bool,
+}
+
+/// `PrepareChatContinuation`'s answer, for whoever only passes the entries
+/// on: reading them would lose what this build doesn't know.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreparedChatContinuation {
+    pub plan: ContinuationPlan,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entries: Option<Vec<serde_json::Value>>,
+    #[serde(default)]
+    pub omitted: u32,
+}
+
+/// What each call of a continuation answers: its own result, or `{refusal}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ContinuationAnswer<T> {
+    // First: every result with only optional fields reads a refusal too.
+    Refused { refusal: ContinuationRefusal },
+    Done(T),
+}
+
+impl<T> ContinuationAnswer<T> {
+    pub fn into_result(self) -> Result<T, ContinuationRefusal> {
+        match self {
+            Self::Refused { refusal } => Err(refusal),
+            Self::Done(done) => Ok(done),
+        }
+    }
+}
+
+impl<T> From<Result<T, ContinuationRefusal>> for ContinuationAnswer<T> {
+    fn from(answer: Result<T, ContinuationRefusal>) -> Self {
+        match answer {
+            Ok(done) => Self::Done(done),
+            Err(refusal) => Self::Refused { refusal },
+        }
+    }
+}
+
 /// Why a session can't continue. The number is the check's in
 /// docs/design/continue-on-another-computer.md §5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -359,7 +426,13 @@ fn computer_lead(name: &str) -> String {
 }
 
 fn agent(harness: HarnessId) -> String {
-    one_line(crate::providers::provider_name(harness), NAME_CHARS)
+    // One Halterio doesn't sign in to has no name there.
+    let name = if crate::providers::signs_in(harness) {
+        crate::providers::provider_name(harness)
+    } else {
+        harness.as_str()
+    };
+    one_line(name, NAME_CHARS)
 }
 
 fn agent_lead(harness: HarnessId) -> String {
@@ -682,6 +755,18 @@ impl ContinuationRefusal {
             RefusalCode::NotAllowedThere,
             format!(
                 "This computer isn’t allowed to start sessions in projects on {target}. Allow it in Settings on {target}, then try again."
+            ),
+        )
+    }
+
+    /// The same, on the session's own computer: the plan reads its
+    /// conversation and its checkout.
+    pub fn not_allowed_on_source(source: &str) -> Self {
+        let source = computer(source);
+        Self::new(
+            RefusalCode::NotAllowedThere,
+            format!(
+                "This computer isn’t allowed to read sessions and projects on {source}. Allow it in Settings on {source}, then try again."
             ),
         )
     }

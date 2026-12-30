@@ -37,8 +37,10 @@ fn all(name: &str, text: &str) -> Vec<ContinuationRefusal> {
         R::cloud_computer(crate::cloud_chats::CLOUD_COMPUTER_NOT_CONNECTED),
         R::target_too_old(name),
         R::not_allowed_there(name),
+        R::not_allowed_on_source(name),
         R::agent_not_installed(codex, name),
         R::agent_turned_off(HarnessId::Opencode, name),
+        R::agent_turned_off(HarnessId::OhMyPi, name),
         R::agent_signed_out(codex, name),
         R::agent_unknown(HarnessId::ClaudeCode, name),
         R::level_not_held(codex, SandboxLevel::ReadOnly, name, false),
@@ -342,4 +344,28 @@ fn a_plan_round_trips() {
         ..ssh
     };
     assert_eq!(origin(&elsewhere, true), None);
+}
+
+#[test]
+fn an_answer_is_its_result_or_a_refusal_and_never_both_by_mistake() {
+    type Answer = ContinuationAnswer<StartChatContinuationResponse>;
+    let refusal = ContinuationRefusal::working();
+    // The result's one field is optional, so it would read a refusal as
+    // “there is no such session”.
+    let json = serde_json::to_value(Answer::from(Err(refusal.clone()))).unwrap();
+    assert_eq!(json["refusal"]["code"], "working");
+    let read: Answer = serde_json::from_value(json).unwrap();
+    assert_eq!(read.into_result(), Err(refusal));
+
+    let none = Answer::from(Ok(StartChatContinuationResponse::default()));
+    let json = serde_json::to_value(none).unwrap();
+    assert_eq!(json, serde_json::json!({}));
+    let read: Answer = serde_json::from_value(json).unwrap();
+    assert_eq!(read.into_result().unwrap().chat, None);
+}
+
+#[test]
+fn an_agent_halterio_doesnt_sign_in_to_is_named_too() {
+    let said = ContinuationRefusal::agent_not_installed(HarnessId::OhMyPi, "Studio").message;
+    assert!(said.contains("oh-my-pi"), "{said}");
 }
