@@ -575,12 +575,13 @@ mod tests {
         assert!(probes.iter().all(|probe| probe.asked.load(SeqCst) == 1));
     }
 
-    /// The only test that signs in as this agent: the count is the engine's.
+    /// The only test that signs in as this agent or finishes a turn with it:
+    /// both count for the whole engine.
     #[tokio::test]
     async fn a_signed_out_agent_is_left_alone_until_a_sign_in() {
         let dir = tempfile::tempdir().unwrap();
         let mut probe = Probe::new();
-        Arc::get_mut(&mut probe).unwrap().harness = halterio_proto::HarnessId::Grok;
+        Arc::get_mut(&mut probe).unwrap().harness = halterio_proto::HarnessId::OhMyPi;
         probe.fail.store(true, SeqCst);
         *probe.failure.lock().unwrap() = "authentication required".into();
         for _ in 0..5 {
@@ -591,6 +592,14 @@ mod tests {
             );
         }
         assert_eq!(probe.asked.load(SeqCst), 1);
+        // Another agent's turn says nothing; one of its own means a sign-in
+        // the engine wasn't told of.
+        model_discovery::worked(halterio_proto::HarnessId::Pi);
+        list(dir.path(), probe.clone(), false).await.unwrap_err();
+        assert_eq!(probe.asked.load(SeqCst), 1);
+        model_discovery::worked(probe.harness);
+        list(dir.path(), probe.clone(), false).await.unwrap_err();
+        assert_eq!(probe.asked.load(SeqCst), 2);
 
         probe.fail.store(false, SeqCst);
         model_discovery::credentials_changed(probe.harness);
@@ -602,7 +611,7 @@ mod tests {
         model_discovery::credentials_changed(probe.harness);
         list(dir.path(), probe.clone(), false).await.unwrap();
         list(dir.path(), probe.clone(), false).await.unwrap();
-        assert_eq!(probe.asked.load(SeqCst), 3);
+        assert_eq!(probe.asked.load(SeqCst), 4);
     }
 
     #[tokio::test]

@@ -29,8 +29,9 @@ const RETRY: [Duration; 4] = [
     Duration::from_secs(2 * 60),
     Duration::from_secs(10 * 60),
 ];
-/// The same for somebody who has the picker open and looks at the failure.
-const OPENED_RETRY: Duration = Duration::from_secs(10);
+/// The same for somebody who has the picker open and looks at the failure. Short of the six
+/// seconds over which the app asks OpenCode again by itself, for its slow first starts.
+const OPENED_RETRY: Duration = Duration::from_secs(5);
 /// And at a missing sign-in, which may have been made up for in a terminal.
 const OPENED_SIGN_IN_RETRY: Duration = Duration::from_secs(60);
 
@@ -68,6 +69,7 @@ type Running = Shared<BoxFuture<'static, Outcome>>;
 
 #[derive(Debug, Clone)]
 struct Failed {
+    harness: HarnessId,
     failure: CatalogFailure,
     at: Instant,
     in_a_row: usize,
@@ -83,9 +85,10 @@ struct Entry {
 }
 
 impl Entry {
-    fn failed(&mut self, failure: CatalogFailure) {
+    fn failed(&mut self, harness: HarnessId, failure: CatalogFailure) {
         self.listed = false;
         self.failed = Some(Failed {
+            harness,
             failure,
             at: Instant::now(),
             in_a_row: self.failed.take().map_or(0, |failed| failed.in_a_row) + 1,
@@ -111,6 +114,23 @@ fn book() -> MutexGuard<'static, Book> {
 /// says anything about now.
 pub(crate) fn credentials_changed(harness: HarnessId) {
     *book().sign_ins.entry(harness).or_default() += 1;
+}
+
+/// `harness` finished a turn, so it is signed in: made up for in a terminal, for one, where
+/// neither the hash nor [`credentials_changed`] may tell. Phones and the web app have no other
+/// way to get its list then. Agents with several accounts are left out: a turn says nothing about
+/// the others, and their hash names the login.
+pub(crate) fn worked(harness: HarnessId) {
+    if halterio_proto::runs_accounts_side_by_side(harness) {
+        return;
+    }
+    for entry in book().lists.values_mut() {
+        if entry.failed.as_ref().is_some_and(|failed| {
+            failed.harness == harness && failed.failure.code == CatalogFailureCode::AuthRequired
+        }) {
+            entry.failed = None;
+        }
+    }
 }
 
 /// `saved`: the age of the saved list.
@@ -209,7 +229,7 @@ pub(crate) fn discover<K: Send + 'static>(
             }
         };
         store(&outcome);
-        finish(&key, sign_ins, &outcome);
+        finish(&key, id, sign_ins, &outcome);
         outcome
     });
     let running = async move {
@@ -226,7 +246,7 @@ pub(crate) fn discover<K: Send + 'static>(
     running
 }
 
-fn finish(path: &Path, sign_ins: u64, outcome: &Outcome) {
+fn finish(path: &Path, harness: HarnessId, sign_ins: u64, outcome: &Outcome) {
     let mut book = book();
     let Some(entry) = book.lists.get_mut(path) else {
         return;
@@ -248,11 +268,14 @@ fn finish(path: &Path, sign_ins: u64, outcome: &Outcome) {
             entry.failed = None;
         }
         // Its adapter stood in with the last list it had: the agent didn't answer.
-        Outcome::Listed(_) => entry.failed(CatalogFailure {
-            code: CatalogFailureCode::Failed,
-            message: "the agent didn’t answer; its last list stands".into(),
-        }),
-        Outcome::Failed(failure) => entry.failed(failure.clone()),
+        Outcome::Listed(_) => entry.failed(
+            harness,
+            CatalogFailure {
+                code: CatalogFailureCode::Failed,
+                message: "the agent didn’t answer; its last list stands".into(),
+            },
+        ),
+        Outcome::Failed(failure) => entry.failed(harness, failure.clone()),
         // Whoever waits asks again, as the account it is now.
         Outcome::Changed => {
             if entry.running.is_none() && !entry.listed && entry.failed.is_none() {
@@ -268,6 +291,7 @@ mod tests {
 
     fn failed(code: CatalogFailureCode, in_a_row: usize, at: Instant) -> Failed {
         Failed {
+            harness: HarnessId::Mock,
             failure: CatalogFailure {
                 code,
                 message: "no".into(),
@@ -342,7 +366,9 @@ mod tests {
             };
             assert!(matches!(plan(Ask::Prefetch, wait - 1), Plan::Failed(_)));
             assert!(matches!(plan(Ask::Prefetch, wait), Plan::Discover { .. }));
-            assert!(matches!(plan(Ask::Opened, 10), Plan::Discover { .. }));
+            assert!(matches!(plan(Ask::Opened, 4), Plan::Failed(_)));
+            // The app's own second retry (`Pickers::ensure_models`).
+            assert!(matches!(plan(Ask::Opened, 6), Plan::Discover { .. }));
         }
     }
 }

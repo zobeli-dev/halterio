@@ -4,7 +4,8 @@
 //! even when other windows cover it, so one repeating animation redraws it for as long as it
 //! runs. In such a window an animation moves in slow steps instead, a one-time animation is
 //! drawn at its end, and what really changed is drawn a few times a second. Pointer or keyboard
-//! input, and resizing, count as somebody working in it. Popups (which are never active, yet
+//! input, and resizing, count as somebody working in it, and so does opening it: it is drawn before
+//! the system makes it the active one. Popups (which are never active, yet
 //! always in view) keep the ordinary pace.
 
 use std::{
@@ -44,10 +45,10 @@ pub(super) struct Attention {
 }
 
 impl Attention {
-    pub(super) fn new(kind: &WindowKind, active: Rc<Cell<bool>>) -> Self {
+    pub(super) fn new(kind: &WindowKind, active: Rc<Cell<bool>>, opened: Instant) -> Self {
         Self {
             active,
-            last_input: Rc::default(),
+            last_input: Rc::new(Cell::new(Some(opened))),
             popup: !matches!(
                 kind,
                 WindowKind::Normal | WindowKind::Floating | WindowKind::Dialog
@@ -238,6 +239,9 @@ mod tests {
             last: last.clone(),
         });
         cx.run_until_parked();
+        // It was just opened: its first second is at full pace.
+        let opened = two_seconds(cx, window.into(), &renders, |_, _, _| {});
+        assert!((100..=140).contains(&opened), "{opened} frames");
         let inactive = two_seconds(cx, window.into(), &renders, |_, _, _| {});
         assert!((5..=7).contains(&inactive), "{inactive} frames");
 
@@ -258,6 +262,7 @@ mod tests {
             last: Rc::default(),
         });
         cx.run_until_parked();
+        two_seconds(cx, window.into(), &renders, |_, _, _| {});
         let pointed = two_seconds(cx, window.into(), &renders, |window, cx, tick| {
             if tick == 0 {
                 window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent::default()), cx);
@@ -277,6 +282,15 @@ mod tests {
             once: true,
             last: last.clone(),
         });
+        cx.run_until_parked();
+        // A window that opens plays it, before the system makes it active too.
+        assert!(last.get() < 1.0);
+        cx.background_executor.advance_clock(super::ATTENTION);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.refresh();
+            window.simulate_next_frame(cx);
+        })
+        .unwrap();
         cx.run_until_parked();
         assert_eq!(last.get(), 1.0);
         assert_eq!(two_seconds(cx, window.into(), &renders, |_, _, _| {}), 0);
@@ -321,7 +335,10 @@ mod tests {
     #[crate::test]
     fn a_popup_is_never_in_the_background(cx: &mut TestAppContext) {
         let now = cx.background_executor.now();
-        let attention = |kind| super::Attention::new(&kind, Rc::new(Cell::new(false)));
+        let attention = |kind| {
+            let opened = now - 2 * super::ATTENTION;
+            super::Attention::new(&kind, Rc::new(Cell::new(false)), opened)
+        };
         assert!(attention(crate::WindowKind::Normal).in_background(now));
         assert!(!attention(crate::WindowKind::PopUp).in_background(now));
     }

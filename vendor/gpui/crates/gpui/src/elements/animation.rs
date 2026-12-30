@@ -371,12 +371,6 @@ mod tests {
         let (rendered_deltas, window) = open_test_window(cx);
 
         assert_eq!(rendered_deltas.borrow().len(), 1);
-        // In an inactive window it takes slow steps (`window/background_motion.rs`).
-        window
-            .update(cx, |_, window, _| window.activate_window())
-            .unwrap();
-        cx.run_until_parked();
-        rendered_deltas.borrow_mut().truncate(1);
 
         for expected_frames in 2..=3 {
             assert_eq!(simulate_next_frame(&window, cx), 1);

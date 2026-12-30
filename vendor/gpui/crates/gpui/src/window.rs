@@ -1437,7 +1437,11 @@ impl Window {
         let invalidator = WindowInvalidator::new();
         invalidator.inner.borrow_mut().frame_requester = platform_window.frame_requester();
         let active = Rc::new(Cell::new(platform_window.is_active()));
-        let attention = background_motion::Attention::new(&attention_kind, active.clone());
+        let attention = background_motion::Attention::new(
+            &attention_kind,
+            active.clone(),
+            cx.background_executor().now(),
+        );
         let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
         let needs_present = Rc::new(Cell::new(false));
         let next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>> = Default::default();
