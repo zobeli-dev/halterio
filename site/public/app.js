@@ -16,7 +16,7 @@
   if (nav) {
     const compact = matchMedia("(max-width: 60rem)");
     const actions = document.querySelector(".nav-cta");
-    const links = [...actions.querySelectorAll(".nav-account, .nav-app")];
+    const links = [...actions.querySelectorAll(".nav-account, .nav-github, .nav-app")];
     const toggle = document.createElement("button");
     toggle.type = "button";
     toggle.className = "menu-toggle";
