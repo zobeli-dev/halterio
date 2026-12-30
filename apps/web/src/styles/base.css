@@ -241,3 +241,14 @@ textarea:focus-visible {
     }
   }
 }
+
+/* Another session's title inside a sentence (transcript/SessionLink.tsx). */
+.session-link {
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--text) 35%, transparent);
+  text-underline-offset: 3px;
+}
+.session-link:hover {
+  text-decoration-color: currentcolor;
+}

@@ -280,6 +280,7 @@ export const ACTION = {
   reopenSession: "restore the session",
   snoozeSession: "snooze the session",
   wakeSession: "wake the session",
+  dismissContinuation: "dismiss the line",
   changeAgent: "change the agent",
   changePin: "change the pin",
   addProject: "add the project",

@@ -386,6 +386,36 @@ export function demoTranscripts(t0: number): DemoTranscripts {
     ], { deviceId: BOX, durationMs: 264_000 }),
   ];
 
+  // ── the same work, continued on the MacBook (DAN-130) ──
+  entries[S.coldStartMac] = [
+    ...(entries[S.coldStart] ?? []),
+    {
+      id: id("msg"),
+      role: "system",
+      createdAt: t0 - 19.5 * HOUR,
+      deviceId: MAC,
+      parts: [
+        {
+          kind: "fork",
+          id: `fork:${S.coldStartMac}`,
+          sourceChatId: S.coldStart,
+          sourceTitle: "Crash on cold start when offline",
+          seam: {
+            kind: "continued",
+            resume: "summary",
+            harness: "codex",
+            origin: { deviceId: BOX, deviceName: "build-box", root: "/home/mara/tidepool-app", cwd: "/home/mara/tidepool-app", branch: "fix/cold-start", commit: "4be1c09d7a52f36e8810cb94d2a7f5e31c6b08af", omitted: 0 },
+          },
+        },
+      ],
+    },
+    user(t0 - 19 * HOUR, "Run the Detox suite here, there’s a simulator on this one."),
+    assistant(t0 - 18 * HOUR, [
+      exec("yarn detox test -c ios.sim.debug e2e/boot.e2e.ts", "4 passed"),
+      text("All four cold-start tests pass, with the network off too."),
+    ], { durationMs: 212_000 }),
+  ];
+
   entries[S.detox] = [
     user(t0 - 4 * HOUR, "Write Detox tests for the three onboarding screens."),
     assistant(t0 - 95 * MIN, [
@@ -479,6 +509,7 @@ export function demoTranscripts(t0: number): DemoTranscripts {
       [S.audit]: 83_700,
       [S.bench]: 34_100,
       [S.coldStart]: 41_800,
+      [S.coldStartMac]: 18_300,
     },
   };
 }

@@ -89,6 +89,8 @@ export const CAP = {
   hiveOutcomes: "hive-outcomes-v1",
   /** H13: the host keeps a bug's other conversations ("New conversation"). */
   hiveThreads: "hive-threads-v1",
+  /** DAN-130: the computer continues sessions on another one, and takes one that continues there. */
+  continueChat: "continue-chat-v1",
 } as const;
 
 export interface Device {
@@ -145,6 +147,18 @@ export interface SourceContext {
   observedAt: number;
 }
 
+/** One end of a continuation on another computer (DAN-130), as of when it was made. */
+export interface ChatLink {
+  chatId: string;
+  deviceId: string;
+  /** Blank when it had none. */
+  deviceName: string;
+  title: string;
+  at: number;
+  /** The person dismissed the line (`continuedTo` only). */
+  dismissedAt?: number;
+}
+
 /** A session (`chats` row). */
 export interface Chat {
   id: string;
@@ -166,6 +180,10 @@ export interface Chat {
   spaceId?: string;
   /** Set on side chats and delegates. */
   parentChatId?: string;
+  /** The session this one continues, on another computer. */
+  continuedFrom?: ChatLink;
+  /** Where this session's work last went on. */
+  continuedTo?: ChatLink;
   /** Synced seen marker. */
   lastSeenAt?: number;
   /** 2 = chat2 transcript room. */
@@ -490,10 +508,12 @@ export interface ForkPart {
   sourceChatId: string;
   sourceTitle: string;
   seam?: {
-    kind: "at" | "edited" | "kept";
+    kind: "at" | "edited" | "kept" | "continued";
     messageId?: string;
     resume: "native" | "summary" | "empty";
     harness?: HarnessId;
+    /** Where the conversation above ran (`continued`): that computer's own text. */
+    origin?: { deviceId: string; deviceName: string; root: string; cwd: string; branch?: string; commit: string; omitted: number };
   };
 }
 export interface SwitchPart {

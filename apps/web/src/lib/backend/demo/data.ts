@@ -107,6 +107,8 @@ export const S = {
   v1routes: "0e6a5b83-settled",
   bench: "f2b47d06-cloud-working",
   coldStart: "64a0e9b1-host-offline",
+  // Continues coldStart on the MacBook, on its commit.
+  coldStartMac: "a71c5d20-continued",
   detox: "9d15c3fe-done",
   quickstart: "be72016c-pinned",
   links: "17e3aa40-interrupted",
@@ -132,6 +134,8 @@ export const S = {
   nightly: "8e4c2a17-hive-nightly",
 } as const;
 
+const COLD_START = "Crash on cold start when offline";
+
 export function demoChats(t0: number): Chat[] {
   const chat = (id: string, over: Partial<Chat> & Pick<Chat, "deviceId">): Chat => ({
     id,
@@ -152,7 +156,8 @@ export function demoChats(t0: number): Chat[] {
     chat(S.tokio, { deviceId: MAC, spaceId: SP_KESTREL, title: "Upgrade tokio to 1.48", config: CODEX, cwd: wt("pale-wren"), branch: "halterio/pale-wren", createdAt: t0 - 2 * DAY, lastMessageAt: t0 - 26 * HOUR, lastSeenAt: t0 - 25 * HOUR }),
     chat(S.v1routes, { deviceId: MAC, spaceId: SP_KESTREL, title: "Remove the legacy v1 routes", config: CLAUDE, archived: true, cwd: wt("dusty-lark"), branch: "halterio/dusty-lark", createdAt: t0 - 6 * DAY, lastMessageAt: t0 - 4 * DAY, lastSeenAt: t0 - 4 * DAY }),
     chat(S.bench, { deviceId: CLOUD, spaceId: SP_KESTREL_CLOUD, title: "Speed up the ingest benchmark", config: CLAUDE, cwd: "/home/halterio/kestrel", branch: "halterio/swift-plover", createdAt: t0 - 14 * MIN, lastMessageAt: t0 - 40_000, lastSeenAt: t0 - 10 * MIN }),
-    chat(S.coldStart, { deviceId: BOX, spaceId: SP_TIDEPOOL_BOX, title: "Crash on cold start when offline", config: CODEX, cwd: "/home/mara/tidepool-app", branch: "fix/cold-start", createdAt: t0 - 2 * DAY, lastMessageAt: t0 - 20 * HOUR, lastSeenAt: t0 - 19 * HOUR }),
+    chat(S.coldStart, { deviceId: BOX, spaceId: SP_TIDEPOOL_BOX, title: COLD_START, config: CODEX, cwd: "/home/mara/tidepool-app", branch: "fix/cold-start", createdAt: t0 - 2 * DAY, lastMessageAt: t0 - 20 * HOUR, lastSeenAt: t0 - 19 * HOUR, continuedTo: { chatId: S.coldStartMac, deviceId: MAC, deviceName: "Mara’s MacBook Pro", title: `${COLD_START} (continued)`, at: t0 - 19.5 * HOUR } }),
+    chat(S.coldStartMac, { deviceId: MAC, spaceId: SP_TIDEPOOL, title: `${COLD_START} (continued)`, config: CODEX, cwd: wt("still-godwit"), branch: "halterio/still-godwit", checkoutId: "co-still-godwit", createdAt: t0 - 19.5 * HOUR, lastMessageAt: t0 - 18 * HOUR, lastSeenAt: t0 - 17 * HOUR, continuedFrom: { chatId: S.coldStart, deviceId: BOX, deviceName: "build-box", title: COLD_START, at: t0 - 19.5 * HOUR } }),
     chat(S.detox, { deviceId: MAC, spaceId: SP_TIDEPOOL, title: "Write Detox tests for onboarding", config: CURSOR, cwd: "/Users/mara/.halterio/worktrees/mild-tern", branch: "halterio/mild-tern", createdAt: t0 - 4 * HOUR, lastMessageAt: t0 - 95 * MIN, lastSeenAt: t0 - 3 * HOUR }),
     chat(S.quickstart, { deviceId: MAC, spaceId: SP_DOCS, title: "Rewrite the quickstart for 0.5", config: CLAUDE, cwd: "/Users/mara/src/docs-site", branch: "main", createdAt: t0 - 3 * DAY, lastMessageAt: t0 - 7 * HOUR, lastSeenAt: t0 - 6 * HOUR }),
     chat(S.links, { deviceId: MAC, spaceId: SP_DOCS, title: "Broken links in the API reference", config: CODEX, cwd: "/Users/mara/src/docs-site", branch: "main", createdAt: t0 - 30 * HOUR, lastMessageAt: t0 - 28 * HOUR }),
@@ -196,6 +201,7 @@ export function demoSessions(t0: number): Session[] {
     row(S.tokio, MAC, { lastTurnOutcome: done(26 * 60) }),
     row(S.bench, CLOUD, { status: "working", startedAt: t0 - 3 * MIN }),
     row(S.coldStart, BOX, { updatedAt: t0 - 19 * HOUR, lastTurnOutcome: done(20 * 60) }),
+    row(S.coldStartMac, MAC, { lastTurnOutcome: done(18 * 60) }),
     row(S.detox, MAC, { lastTurnOutcome: done(95) }),
     row(S.quickstart, MAC, { lastTurnOutcome: done(7 * 60) }),
     row(S.links, MAC, { lastTurnOutcome: { status: "interrupted", finishedAt: t0 - 28 * HOUR } }),

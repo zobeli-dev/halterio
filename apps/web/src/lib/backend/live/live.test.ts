@@ -756,6 +756,10 @@ describe("LiveBackend: new sessions, mutations, files, Cloud", () => {
       [() => backend.removeProject("sp1"), { op: "deleteSpace", spaceId: "sp1" }],
       [() => backend.renameComputer("mac", " Desk "), { op: "renameDevice", deviceId: "mac", name: "Desk" }],
       [() => backend.forgetComputer("phone"), { op: "removeDevice", deviceId: "phone" }],
+      [
+        () => backend.dismissContinuation("c1", { chatId: "c9", deviceId: "box", deviceName: "Studio", title: "Fix login", at: T0 }),
+        { op: "setChatContinuedTo", chatId: "c1", to: { chatId: "c9", deviceId: "box", deviceName: "Studio", title: "Fix login", at: new Date(T0).toISOString(), dismissedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/) } },
+      ],
       [() => backend.setSettled("c1", true), { op: "setChatArchived", chatId: "c1", archived: true }],
     ];
     for (const [call, params] of cases) {
