@@ -316,7 +316,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn open_synced_workspace(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn open_synced_workspace(&mut self, cx: &mut Context<Self>) {
         self.close_user_menu(cx);
         // The page that asks whether to bring Local's work.
         self.sync_flow = SyncFlow::SwitchOffer { notice_open: true };
@@ -1063,6 +1063,9 @@ mod tests {
             assert!(!shell.staying_in_local(cx));
             shell.postpone_sync_restart(cx);
             assert!(shell.staying_in_local(cx));
+            // So does whatever else asks to finish the sync setup.
+            shell.reopen_sync_notice(cx);
+            assert_eq!(shell.sync_flow, SyncFlow::SwitchOffer { notice_open: true });
             // Going there ends the choice.
             assert!(shell.leave_local(true, cx));
         });

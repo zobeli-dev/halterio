@@ -7878,6 +7878,8 @@ impl Shell {
             SyncFlow::ImportFailed { .. } => {
                 self.sync_flow = SyncFlow::ImportFailed { notice_open: true };
             }
+            // Local by choice has no switch waiting: this asks for it.
+            _ if self.staying_in_local(cx) => return self.open_synced_workspace(cx),
             _ => return,
         }
         cx.notify();
