@@ -295,12 +295,10 @@ pub(crate) fn view(listing: &Listing, own_id: &str) -> AccountLock {
     }
 }
 
-/// Mark the approvers that are computers the account last saw without a
-/// connection; `connected` is `None` when that wasn't read lately.
-fn mark_offline(lock: &mut AccountLock, connected: Option<&std::collections::HashSet<String>>) {
-    let Some(connected) = connected else { return };
+/// Mark the approvers that are computers known not to be connected.
+fn mark_offline(lock: &mut AccountLock, disconnected: &std::collections::HashSet<String>) {
     for device in &mut lock.approvers {
-        device.offline = device.kind == "computer" && !connected.contains(&device.device_id);
+        device.offline = device.kind == "computer" && disconnected.contains(&device.device_id);
     }
 }
 
@@ -415,7 +413,7 @@ impl Account {
             match inner.directory().await {
                 Ok(listing) => {
                     let mut lock = view(&listing, &own);
-                    mark_offline(&mut lock, inner.connected_computers().as_ref());
+                    mark_offline(&mut lock, &inner.disconnected_computers());
                     Ok(lock)
                 }
                 Err(LinkError::Refused { code, .. }) if code == "not_found" => {
@@ -821,18 +819,18 @@ mod tests {
             .collect();
         approvers.sort();
         assert_eq!(approvers, ["mac", "phone-1"]);
-        // Read as not connected, the mac can't show the request; a phone's
-        // connection is never known, and an old read says nothing.
-        let offline = |connected: Option<&std::collections::HashSet<String>>| {
+        // Known not to be connected, the mac can't show the request; a
+        // phone's connection is never known.
+        let offline = |disconnected: &[&str]| {
             let mut lock = waiting.clone();
-            mark_offline(&mut lock, connected);
+            let disconnected = disconnected.iter().map(|id| id.to_string()).collect();
+            mark_offline(&mut lock, &disconnected);
             let mut ids: Vec<_> = lock.approvers.iter().filter(|d| d.offline).collect();
             ids.sort_by(|a, b| a.device_id.cmp(&b.device_id));
             ids.iter().map(|d| d.device_id.clone()).collect::<Vec<_>>()
         };
-        assert_eq!(offline(Some(&Default::default())), ["mac"]);
-        assert!(offline(Some(&["mac".to_string()].into())).is_empty());
-        assert!(offline(None).is_empty());
+        assert_eq!(offline(&["mac", "phone-1"]), ["mac"]);
+        assert!(offline(&[]).is_empty());
         // The list: this device first, then approved, then waiting.
         let list: Vec<_> = state
             .device_list
