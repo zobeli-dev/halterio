@@ -261,7 +261,10 @@ feature spec `docs/research/feature-inventory.md` §1.
   rows, the transcript's working line + rotating flavour word, the boot splash), `menu-in`/`dialog-in` scale-fades, 200ms
   ease-out width/height transitions for sidebar/panes, sidebar-resort **slide animation**
   (we own the list, so animate row positions directly — the View Transitions equivalent, 260ms
-  cubic-bezier(0.22,1,0.36,1)), reduced-motion switch.
+  cubic-bezier(0.22,1,0.36,1)), reduced-motion switch. A window nobody is working in moves its
+  loaders three times a second, draws one-time motion at its end and everything else at most
+  ten times a second (`vendor/gpui`, `window/background_motion.rs`), so a covered window costs
+  little on platforms that can't tell it is covered.
 - **Theme**: independent light/dark resolved variants, theme-owned semantic/syntax/terminal
   palettes, optional interaction-accent overlays, and a device-local surface preference that
   resolves each variant's recommended frost/opaque treatment without changing theme selection.
@@ -273,6 +276,11 @@ feature spec `docs/research/feature-inventory.md` §1.
 ## 5. Engine plan
 
 Direct ports of the TypeScript original's behaviors (spec: feature-inventory §3):
+- **Model lists** (`model_catalogs`, `model_discovery`): an agent's list is saved per binary,
+  version, account and settings, and reused for 30 minutes. A client asks ahead of time
+  (nothing), on opening the picker (`revalidate`) or for a new list (`force`). At most two
+  agents are asked at once, requests for one list share the answer, a signed-out agent is only
+  asked again after a sign-in, a turn it finished or on request, and other failures wait longer each time.
 - **Sessions engine**: per-session broadcast hub; on-disk run journal (resumable `seq` replay,
   crash auto-resume); persistent steerable sessions (steering mailbox at step/turn boundary; idle
   reaper; 10min stall watchdog); recovery stamps `aborted`.

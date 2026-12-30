@@ -22,6 +22,11 @@
 //! switch; pure helpers take the flag explicitly where they run outside elements.
 //! [`ReduceMotion`] drives that switch from the OS accessibility setting or the
 //! user's override, and optionally from main-window focus.
+//!
+//! A window nobody is working in needs no setting: gpui moves its repeating
+//! animations, and through [`schedule_pulse_every`] the loaders here, a few
+//! times a second, and draws one-time motion at its end
+//! (vendor/gpui, `window/background_motion.rs`).
 //! The working wings ([`wing_beat`]) keep a gentle brightness cue under
 //! system reduced motion; explicit On and background pause keep them still.
 //!
@@ -163,6 +168,10 @@ fn pulse_lease_every(view: EntityId, stride: u64, cx: &mut App) {
 }
 
 fn schedule_pulse_every(view: EntityId, stride: u64, cx: &mut App) {
+    // A window nobody is working in moves its loaders in gpui's slow steps.
+    if cx.request_animation_step(view) {
+        return;
+    }
     let clock = cx.default_global::<PulseClock>();
     let now = Instant::now();
     clock
@@ -1502,6 +1511,10 @@ mod tests {
             apply(cx);
         });
         let window = cx.add_window(|_, _| Loaders);
+        // The clock ticks for the window somebody works in.
+        cx.update_window(window.into(), |_, window, _| window.activate_window())
+            .unwrap();
+        cx.run_until_parked();
         cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear())
             .unwrap();
         cx.run_until_parked();

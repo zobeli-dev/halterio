@@ -5885,6 +5885,7 @@ async fn drive_run(
                 // A cleanly completed turn resets the auto-resume revival
                 // budget: only consecutive crash-revive-crash cycles spend it.
                 inner.journal.clear_resume_attempts(&chat_id);
+                crate::model_discovery::worked(harness_id);
             }
             // A lead's turn leaves an entry in its journal: its own, or a
             // plain one from what was asked and answered (`hive_journal`).

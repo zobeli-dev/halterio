@@ -42,6 +42,12 @@
 
 - **“Sign in to Claude” only when you need to.** Settings → Cloud asked for it on every running Cloud computer, even one where Claude was already signed in. Now that computer shows “Agent sign-ins” instead. And on Windows, where “Connect Claude plan” could never work, the composer now says to sign in on the Cloud computer and takes you there.
 
+- **Halterio uses much less of your computer while you work in another app.** A window you aren’t working in kept drawing its indicators at full speed, even behind other windows on Windows. They now move a few times a second there, new text and status still show up, and everything runs at full speed again as soon as you come back. “Pause animations in background” still keeps them completely still.
+
+- **Fewer agents start by themselves.** Halterio started every agent to ask for its models whenever the app opened or came to the front. It now reuses each list for half an hour, asks two agents at a time at most, and doesn’t keep asking an agent you aren’t signed in to. After you sign in, switch accounts or install an update, the list is new at once. Retry in the model picker always asks again.
+
+- **Searching your home folder reads the disk far less.** While a session or project used your home folder, Halterio went through all of it every minute. It now waits at least ten minutes, and up to an hour when nothing changes. Files you just created still turn up: it checks the folders near the top every minute, and looks again when a search finds nothing.
+
 ## 0.14.0
 
 - **Signing in is enough.** Sign in on a new computer, phone or browser and your other computers are there, with no approval on another device. Until now a new account turned on account lock by itself, so every new device had to be approved first. Your computers still tell you when a device joins, and Settings → Remote access lists it for a week with Remove. If you already have account lock on, turn it off there, or on the phone and in the web app under Settings → Account. If you’d like to approve each new device, leave it on or turn it on in the same place: without it, someone who gets into your sign-in can reach your computers.
