@@ -347,6 +347,15 @@ impl BotTasks {
         verdict.0
     }
 
+    /// Whether a task isn't over yet in `chat_id`'s session: it waits for
+    /// approval, its turn runs, or its review comes back there.
+    pub fn at_work_in(&self, chat_id: &str) -> bool {
+        lock(&self.inner.state)
+            .tasks
+            .values()
+            .any(|task| task.chat_id.as_deref() == Some(chat_id) && task.phase != Phase::Ended)
+    }
+
     /// Ask the edge for tasks waiting for this computer, in the background.
     pub fn check_pending_soon(&self) {
         if tokio::runtime::Handle::try_current().is_err() {

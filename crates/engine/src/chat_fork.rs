@@ -178,20 +178,24 @@ fn copy_entries(
         .iter()
         .filter(|entry| !existing.iter().any(|e| e.id == entry.id))
     {
-        let mut entry = entry.clone();
-        // A segment copied while parked on a question (IM40) has no writer
-        // in the copy: it ends where it stands.
-        if entry.status == Some(MessageStatus::Streaming) {
-            entry.status = Some(MessageStatus::Complete);
-        }
-        for part in &mut entry.parts {
-            if let MessagePart::Input { resolved, .. } = part {
-                *resolved = true;
-            }
-        }
-        target.push_message(&entry)?;
+        target.push_message(&settled(entry.clone()))?;
     }
     Ok(())
+}
+
+/// `entry` as a copy holds it: a segment copied while parked on a question
+/// (IM40) has no writer there, so it ends where it stands, its questions
+/// resolved.
+pub(crate) fn settled(mut entry: SessionMessageEntry) -> SessionMessageEntry {
+    if entry.status == Some(MessageStatus::Streaming) {
+        entry.status = Some(MessageStatus::Complete);
+    }
+    for part in &mut entry.parts {
+        if let MessagePart::Input { resolved, .. } = part {
+            *resolved = true;
+        }
+    }
+    entry
 }
 
 fn seam_message(
@@ -218,7 +222,7 @@ fn seam_message(
     }
 }
 
-fn title_of(chat: &Chat) -> String {
+pub(crate) fn title_of(chat: &Chat) -> String {
     chat.title
         .clone()
         .or_else(|| chat.last_message_preview.clone())

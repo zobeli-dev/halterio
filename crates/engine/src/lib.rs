@@ -27,6 +27,7 @@ mod change_request_store;
 pub mod change_requests;
 pub mod chat2_host;
 mod chat_persistence;
+pub mod chat_continuation;
 pub mod chat_fork;
 mod cloud_accounts;
 pub mod cloud_client;
@@ -95,6 +96,7 @@ pub(crate) mod run_trust;
 pub mod secret_requests;
 /// Dialogs agents ask the person with (docs/design/agent-dialogs.md).
 pub mod agent_dialogs;
+mod git_command;
 pub mod goals;
 pub mod hive;
 /// A bug's rules edited by hand in its Overview (`WriteHiveFile`).

@@ -253,7 +253,18 @@ impl Rig {
 async fn a_child_the_parent_started_reports_back_once() {
     let rig = rig();
     let child = rig.child("Fix the tests", "fix the tests").await;
+    // Between the child's end and the report, the parent is about to start
+    // (DAN-130 asks).
+    let owed = async {
+        while !rig.core.parent_wake.owes("parent") {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), owed)
+        .await
+        .expect("a report is owed");
     let reports = rig.wait_for_reports(1).await;
+    assert!(!rig.core.parent_wake.owes("parent"), "it went out");
     let report = &reports[0];
     assert!(report.contains("Side chat \"Fix the tests\""), "{report}");
     assert!(
