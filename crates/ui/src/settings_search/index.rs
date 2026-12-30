@@ -184,6 +184,7 @@ pub const ENTRIES: &[Entry] = &[
     row(Page::Files, "Show hidden and ignored files", "List dotfiles and gitignored files in the file tree.", &["dotfiles", "gitignore", "hidden"]),
     // Computer Use
     row(Page::ComputerUse, "Let agents use this computer", "Agents can see and use your apps, one action at a time.", &["computer use", "control", "desktop", "automation"]),
+    only(Shown::Windows, row(Page::ComputerUse, "Hidden desktop", "Agents open apps on a desktop of their own that you don’t see.", &["background", "experimental", "invisible", "virtual desktop"])),
     row(Page::ComputerUse, "Clipboard and notifications", "Agents can read and change the clipboard, and read and answer notifications.", &["clipboard", "notifications", "privacy"]),
     only(Shown::MacOs, row(Page::ComputerUse, "Copied passwords", "Agents can also read a password you copied from a password manager.", &["password", "clipboard", "secrets"])),
     only(Shown::MacOs, section(Page::ComputerUse, "macOS permissions", "Screen Recording and Accessibility for Computer Use.", &["permission", "screen recording", "accessibility"])),
