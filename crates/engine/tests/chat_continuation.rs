@@ -1005,6 +1005,29 @@ async fn a_lost_answer_is_settled_before_anything_else() {
     world.shutdown().await;
 }
 
+/// What the dialog asks when it opens, before a computer is picked: a session
+/// whose answer got lost is the answer, however the source looks by now, and
+/// without one it only says to pick a computer.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_attempt_is_settled_without_picking_a_computer() {
+    let world = world().await;
+    let door = behind_the_relay(&world.from, &world.to).await;
+    let opening = json!({ "chatId": "main" });
+    let refusal = world.refuses_to(opening.clone()).await;
+    is(refusal, RefusalCode::SameComputer, "Pick another computer");
+    first_answer_lost(&door);
+    let refusal = world.from.ask(world.to_studio()).await.unwrap_err();
+    is(refusal, RefusalCode::Unfinished, DROPPED);
+    let made = world.to.made();
+    door.open();
+    std::fs::write(world.origin.project.join("new"), "x").unwrap();
+    let continued = world.from.ask(opening).await.unwrap();
+    assert!(continued.linked);
+    assert!(world.to.chat(&continued.chat.id).is_some());
+    assert_eq!(world.to.made(), made);
+    world.shutdown().await;
+}
+
 /// A start whose question never arrived is over once its target says so.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_that_never_arrived_can_be_made_again() {

@@ -78,6 +78,10 @@ have a fixture (every state is listed at the top of the file; without `--state`,
 saves them all):
 `cargo run -p halterio-ui --example cloud-provider-fixture --features cloud-provider-fixture -- [--state <none|connect|several|reconnect|send-connect|…>] [--capture <dir>]`.
 
+Continue on another computer has a fixture with its menu row, every state of the dialog and the
+links on both sessions (`--only <name>` shows one of them):
+`cargo run -p halterio-ui --example continue-chat-fixture --features ui-fixture -- [--only <name>] [--capture <dir>]`.
+
 The Computer side pane has a fixture inside a real shell:
 `HALTERIO_COMPUTER_PANE=<app|working|empty|no-capture|off> cargo run -p halterio-ui --example computer-pane-fixture --features computer-pane-fixture -- [--capture <dir>]`.
 `HALTERIO_COMPUTER_PANE_PNG` shows a real capture, such as one from `desktop_tool_probe`.
