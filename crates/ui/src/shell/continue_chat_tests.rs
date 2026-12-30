@@ -92,7 +92,7 @@ pub(in crate::shell) fn drawn(
             shell.reduced_motion = true;
         })
         .unwrap();
-    let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+    let cx = gpui::VisualTestContext::from_window(window.into(), cx);
     cx.simulate_resize(gpui::size(px(1200.0), px(800.0)));
     cx.run_until_parked();
     cx
