@@ -131,6 +131,8 @@ fn project(root: &std::path::Path) -> std::path::PathBuf {
     let project = root.join("project");
     let origin = format!("ssh://here{}", bare.display());
     git(root, &["clone", "--", &origin, "project"]);
+    // Over ssh an empty origin doesn't say what its first branch is called.
+    git(&project, &["symbolic-ref", "HEAD", "refs/heads/main"]);
     std::fs::write(project.join("README.md"), "hello\n").unwrap();
     std::fs::write(project.join(".gitignore"), ".env*\nbig.bin\n").unwrap();
     std::fs::write(project.join(".worktreeinclude"), ".env*\nbig.bin\n").unwrap();
