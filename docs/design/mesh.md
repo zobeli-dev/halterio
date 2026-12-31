@@ -8,6 +8,9 @@ laptop starts a side chat on the desktop, the desktop's Claude Code or Codex doe
 work in the desktop's checkout, and the laptop's agent reads the reply, steers it, and
 collects the result, all from one session.
 
+Moving a whole session to another machine is a different thing:
+[session-handoff.md](session-handoff.md).
+
 ## 1. What already worked
 
 The routing was there before Mesh:

@@ -27,6 +27,7 @@ pub mod change_requests;
 pub mod chat2_host;
 mod chat_persistence;
 pub mod chat_fork;
+pub mod chat_handoff;
 mod cloud_accounts;
 pub mod cloud_client;
 // Halterio: Cloud sandboxes (docs/design/cloud-sandboxes.md).

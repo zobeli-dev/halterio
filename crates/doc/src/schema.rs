@@ -2045,6 +2045,7 @@ mod tests {
                 diff_stat: Some(" notes.txt | 1 +".into()),
                 last_diff: Some("+imported".into()),
                 open_questions: vec!["Add a test?".into()],
+                note: None,
             },
         };
         assert!(doc.append_part("switch:1", &card).unwrap());
@@ -2948,6 +2949,7 @@ mod tests {
                 message_id: Some("u2".into()),
                 resume: crate::ForkResume::Summary,
                 harness: Some("cursor".into()),
+                note: Some("moved".into()),
             }),
         };
         let mut entry = user_entry("fork:edit", "");

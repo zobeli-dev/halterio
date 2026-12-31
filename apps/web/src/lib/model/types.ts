@@ -488,7 +488,7 @@ export interface ForkPart {
   sourceChatId: string;
   sourceTitle: string;
   seam?: {
-    kind: "at" | "edited" | "kept";
+    kind: "at" | "edited" | "kept" | "moved";
     messageId?: string;
     resume: "native" | "summary" | "empty";
     harness?: HarnessId;

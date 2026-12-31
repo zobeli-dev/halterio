@@ -110,6 +110,16 @@ pub mod methods {
     pub const FORK_CHAT_AT: &str = "ForkChatAt";
     /// Plan Q12: edit and resend (`chat_fork::EditChatMessageRequest`).
     pub const EDIT_CHAT_MESSAGE: &str = "EditChatMessage";
+    // Hand a session off to another computer (`halterio_proto::chat_handoff`).
+    /// On the session's computer: stop it, send it and settle it.
+    pub const HAND_OFF_CHAT: &str = "HandOffChat";
+    /// On the other computer: check that it can take the session.
+    pub const PREPARE_CHAT_HANDOFF: &str = "PrepareChatHandoff";
+    /// One piece of the conversation or of the checkout's state.
+    pub const PUT_CHAT_HANDOFF_CHUNK: &str = "PutChatHandoffChunk";
+    /// Make the session from the pieces, and go on working in it.
+    pub const RECEIVE_CHAT_HANDOFF: &str = "ReceiveChatHandoff";
+    pub const START_HANDED_OFF_CHAT: &str = "StartHandedOffChat";
     /// DAN-118: run a chat's message that was refused for its access level
     /// again at another level, `{chatId, sandbox}`. The person's pick on the
     /// error card; not an agent method.

@@ -51,6 +51,10 @@ pub struct HandoffBrief {
     /// Questions the last reply left open.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub open_questions: Vec<String>,
+    /// What changed around the agent at the handoff ([`crate::ForkSeam`]'s
+    /// `note`): a session that moved to another computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -64,6 +68,7 @@ impl HandoffBrief {
             && self.files.is_empty()
             && self.diff_stat.is_none()
             && self.open_questions.is_empty()
+            && self.note.is_none()
     }
 
     /// Rough size, for [`crate::MessagePart::byte_len`].
@@ -74,12 +79,17 @@ impl HandoffBrief {
             + self.diff_stat.as_ref().map_or(0, String::len)
             + self.last_diff.as_ref().map_or(0, String::len)
             + self.open_questions.iter().map(String::len).sum::<usize>()
+            + self.note.as_ref().map_or(0, String::len)
     }
 
     /// The brief as the incoming harness reads it, ahead of the replayed
     /// conversation. `from` is the outgoing provider's display name.
     pub fn render_for_agent(&self, from: &str) -> String {
         let mut out = format!("<handoff_brief from=\"{}\">\n", escape(from));
+        if let Some(note) = &self.note {
+            out.push_str(note);
+            out.push('\n');
+        }
         if !self.goal.is_empty() {
             out.push_str(&format!("Goal: {}\n", self.goal));
         }
@@ -184,6 +194,7 @@ mod tests {
             diff_stat: Some(" notes.txt | 1 +".into()),
             last_diff: None,
             open_questions: vec!["Add a test?".into()],
+            note: Some("The session moved here.".into()),
         };
         let text = brief.render_for_agent("Claude Code");
         assert!(text.starts_with("<handoff_brief from=\"Claude Code\">"));

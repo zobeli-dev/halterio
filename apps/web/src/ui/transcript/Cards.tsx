@@ -223,10 +223,14 @@ function Seam({ caption, children, note }: { caption: string; children?: ReactNo
 export function ForkMarker({ part }: { part: ForkPart }) {
   const source = part.sourceTitle || "another session";
   const seam = part.seam;
-  const caption = seam?.kind === "edited" ? "Edited" : seam?.kind === "kept" ? "Kept before an edit" : "Forked from";
+  const caption = seam?.kind === "edited" ? "Edited" : seam?.kind === "kept" ? "Kept before an edit" : seam?.kind === "moved" ? "Handed off" : "Forked from";
   const title = seam?.kind === "edited" ? `The earlier version continues in “${source}”` : source;
   const agent = seam?.harness && seam.harness !== "mock" ? agentName(seam.harness) : "This agent";
-  const note = seam?.resume === "summary" ? `${agent} can’t resume a conversation mid-history, so this started a new session with a summary of everything above.` : undefined;
+  const summary =
+    seam?.kind === "moved"
+      ? `${agent} went on there with a summary of everything above.`
+      : `${agent} can’t resume a conversation mid-history, so this started a new session with a summary of everything above.`;
+  const note = seam?.resume === "summary" ? summary : undefined;
   return (
     <Seam caption={caption} note={note}>
       <Icon name="fork" size={13} />

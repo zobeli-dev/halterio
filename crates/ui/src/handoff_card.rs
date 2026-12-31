@@ -405,6 +405,7 @@ mod tests {
             diff_stat: Some(" a.rs | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)".into()),
             last_diff: None,
             open_questions: vec!["Add a test?".into()],
+            note: None,
         };
         let card = HandoffCard::new(
             "Claude Code",

@@ -35,7 +35,7 @@ pub(super) fn is_target(source: &CopySource, device: &Device, state: &AppState) 
 }
 
 /// A computer a project can be copied from or to.
-fn is_copyable_computer(device: &Device, state: &AppState) -> bool {
+pub(super) fn is_copyable_computer(device: &Device, state: &AppState) -> bool {
     !crate::cloud::is_cloud(device)
         && !crate::cloud::is_cloud_account(device)
         && !crate::cloud::is_cloud_session_device(device)
@@ -615,7 +615,7 @@ impl Shell {
 }
 
 /// A check box, ticked or not.
-fn check_box(theme: &Theme, ticked: bool) -> gpui::Div {
+pub(super) fn check_box(theme: &Theme, ticked: bool) -> gpui::Div {
     let on_accent = gpui::hsla(0.66, 0.6, 0.14, 1.0);
     div()
         .flex_none()

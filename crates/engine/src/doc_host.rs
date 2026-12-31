@@ -4632,6 +4632,46 @@ impl DocHost {
         }
     }
 
+    /// Stop `chat_id` for good, to hand it off to another computer
+    /// (`rpc/chat_handoff.rs`): the turn, its background work, and the queue
+    /// that would start the next one. Whether anything was running.
+    pub(crate) async fn stop_for_handoff(&self, chat_id: &str) -> Result<bool, EngineError> {
+        let handle = self.open(chat_id)?;
+        let sessions = self
+            .sessions()
+            .ok_or_else(|| EngineError::Other("The engine is still starting".into()))?;
+        let stopped = self.interrupt_and_pause_queue(&sessions, &handle).await?;
+        // A runtime parked between turns holds the conversation as it is now;
+        // the session may come back with more of it.
+        sessions.terminate(chat_id).await?;
+        Ok(stopped)
+    }
+
+    /// Take in the conversation of a session handed off to this computer.
+    /// Its queue is held until [`Self::hold_queue`] lets it go: this computer
+    /// may host the session a moment before it is told to start.
+    pub(crate) fn adopt_conversation(
+        &self,
+        chat_id: &str,
+        snapshot: &[u8],
+    ) -> Result<(), EngineError> {
+        let handle = self.open(chat_id)?;
+        handle.queue_paused.store(true, Ordering::Release);
+        handle
+            .doc
+            .doc()
+            .import(snapshot)
+            .map_err(|error| EngineError::Other(error.to_string()))?;
+        self.persist_fork(&handle)
+    }
+
+    pub(crate) fn hold_queue(&self, chat_id: &str, hold: bool) -> Result<(), EngineError> {
+        self.open(chat_id)?
+            .queue_paused
+            .store(hold, Ordering::Release);
+        Ok(())
+    }
+
     /// A Stop cancels the messages sent during the turn it stops: the sends
     /// and steers held for that turn's end leave the queue (the user's own
     /// queued rows stay, paused) and land in the transcript unrun — never

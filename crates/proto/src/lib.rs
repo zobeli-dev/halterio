@@ -15,6 +15,7 @@ pub mod chat_programs;
 pub mod change_request_assessment;
 pub mod change_request_merge;
 pub mod chat_fork;
+pub mod chat_handoff;
 pub mod cloud;
 pub mod cloud_chats;
 pub mod cloud_providers;

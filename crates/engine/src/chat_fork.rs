@@ -433,6 +433,7 @@ impl ChatForks<'_> {
                     message_id: Some(req.message_id.clone()),
                     resume,
                     harness: Some(harness.as_str().to_owned()),
+                    note: None,
                 },
                 self.doc_host.device_id(),
             ))?;
@@ -504,6 +505,7 @@ impl ChatForks<'_> {
                 message_id: Some(req.message_id.clone()),
                 resume: ForkResume::Native,
                 harness: Some(harness.as_str().to_owned()),
+                note: None,
             },
             self.doc_host.device_id(),
         ))?;
@@ -559,6 +561,7 @@ impl ChatForks<'_> {
                 message_id: Some(req.message_id.clone()),
                 resume,
                 harness: Some(harness.as_str().to_owned()),
+                note: None,
             },
             self.doc_host.device_id(),
         ))?;
@@ -723,6 +726,7 @@ mod tests {
                         message_id: Some("u1".into()),
                         resume,
                         harness: Some("codex".into()),
+                        note: None,
                     }),
                 ),
             );

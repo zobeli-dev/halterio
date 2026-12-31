@@ -4109,10 +4109,12 @@ impl AppState {
         if self.transcript_task.is_none() {
             return;
         }
-        let Some(host) = self.paired_chat_host(&chat_id) else {
+        // A session handed back to this computer leaves the paired one.
+        let host = self.paired_chat_host(&chat_id);
+        if host.is_none() && !self.chats.iter().any(|chat| chat.id == chat_id) {
             return;
-        };
-        if self.chat_watch_host.as_deref() != Some(host.as_str()) {
+        }
+        if self.chat_watch_host != host {
             self.start_chat_watches(chat_id, cx);
         }
     }

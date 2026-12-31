@@ -102,6 +102,9 @@ pub mod capabilities {
     /// `RunChatProgram`, `WatchChatPrograms`, `ReadChatProgramOutput` and
     /// `StopChatProgram` (DAN-113, docs/design/agent-terminals.md).
     pub const CHAT_PROGRAMS_V1: &str = "chat-programs-v1";
+    /// The engine takes a session another computer hands off
+    /// ([`crate::chat_handoff`]) and can hand one off itself.
+    pub const CHAT_HANDOFF_V1: &str = "chat-handoff-v1";
 
     pub const CURRENT: &[&str] = &[
         COMPOSER_REFERENCES_V1,
@@ -124,6 +127,7 @@ pub mod capabilities {
         crate::voice::remote::CAPABILITY,
         SIGNED_ROWS_V2,
         CHAT_PROGRAMS_V1,
+        CHAT_HANDOFF_V1,
     ];
 
     pub fn current() -> Vec<String> {
@@ -253,7 +257,8 @@ mod tests {
                     "transcribe-audio-v1",
                     "voice-client-media-v1",
                     "signed-rows-v2",
-                    "chat-programs-v1"
+                    "chat-programs-v1",
+                    "chat-handoff-v1"
                 ],
                 "version": "0.7.1",
             })

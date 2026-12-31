@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Hand off a session to another computer.** Going to bed and want to turn your PC off? Right-click a session and pick Hand off to another computer…: it goes on there with its conversation, its branch and its uncommitted changes, and if the agent was working, it keeps working. If the project isn’t on that computer yet, Halterio clones it. It stays the same session in your list, which now says where it runs (“Running on Studio”), so you can keep following it from any of your devices. The files on your PC stay as they are. Files git ignores, such as `.env`, don’t go along, and both computers need this version. On the desktop, and not for Cloud computers yet.
+
 ## 0.14.0
 
 - **Signing in is enough.** Sign in on a new computer, phone or browser and your other computers are there, with no approval on another device. Until now a new account turned on account lock by itself, so every new device had to be approved first. Your computers still tell you when a device joins, and Settings → Remote access lists it for a week with Remove. If you already have account lock on, turn it off there, or on the phone and in the web app under Settings → Account. If you’d like to approve each new device, leave it on or turn it on in the same place: without it, someone who gets into your sign-in can reach your computers.
