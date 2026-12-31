@@ -217,11 +217,13 @@ out the project's own, Cloud computers, the Cloud account, phones and WSL distro
 aren't set up, and the Folders step has no clone rows and ends in **Copy here**. A dialog
 then shows the plan the project's computer sends (`GetProjectCopyPlan`): origin and
 branch, a note when uncommitted changes stay behind, or the reason it can't copy (no
-origin; a branch that isn't on origin; commits `origin/<branch>` doesn't have; a
+origin; an origin that is a folder or an address only that computer can use; a branch that isn't on origin; commits `origin/<branch>` doesn't have; a
 detached HEAD on a commit no origin branch holds). The origin URL in the plan carries
 no credentials. Copy runs `CopyProject` on this computer's engine, which clones on the
 target in one step (`git clone --branch`, into a folder that must not exist) and makes
-the clone a project there.
+the clone a project there. The target clones over git's network protocols only
+(`https`, `http`, `ssh`, `git`), whatever the person's git config allows, as it does for
+Continue on another computer and for a `CloneRepo` another device asks for.
 
 Ignored files that `.worktreeinclude` names (often `.env`) come along only when the
 person ticks **Also copy N ignored files**, which lists them. They are read on the

@@ -552,7 +552,9 @@ async fn a_cloud_chat_runs_on_the_cloud_computer_in_a_worktree_of_its_clone() {
 
 /// `acme/{name}` on "GitHub": a bare repository with one commit on `main`,
 /// which every clone of `https://github.com/acme/{name}.git` in this process
-/// reads instead (`GIT_CONFIG_*`, so the engine's own `git clone` follows it).
+/// reads instead (`GIT_CONFIG_*`, so the engine's own `git clone` follows it),
+/// over an "ssh" that is a shell function: the computer clones no folder for
+/// another device.
 fn fake_github_repo(work: &std::path::Path, name: &str) {
     let bare = work.join(format!("{name}.git"));
     std::fs::create_dir_all(&bare).unwrap();
@@ -575,18 +577,22 @@ fn fake_github_repo(work: &std::path::Path, name: &str) {
         ],
     );
     git(&seed, &["push", bare.to_str().unwrap(), "main"]);
+    let settings = [
+        (
+            format!("url.ssh://here{}.insteadOf", bare.display()),
+            format!("https://github.com/acme/{name}.git"),
+        ),
+        ("ssh.variant".into(), "simple".into()),
+        ("core.sshCommand".into(), "f() { eval \"$2\"; }; f".into()),
+    ];
     // SAFETY: set once, before any engine in this test spawns git; the other
     // tests here never clone `acme/{name}`.
     unsafe {
-        std::env::set_var("GIT_CONFIG_COUNT", "1");
-        std::env::set_var(
-            "GIT_CONFIG_KEY_0",
-            format!("url.{}.insteadOf", bare.display()),
-        );
-        std::env::set_var(
-            "GIT_CONFIG_VALUE_0",
-            format!("https://github.com/acme/{name}.git"),
-        );
+        std::env::set_var("GIT_CONFIG_COUNT", settings.len().to_string());
+        for (n, (key, value)) in settings.iter().enumerate() {
+            std::env::set_var(format!("GIT_CONFIG_KEY_{n}"), key);
+            std::env::set_var(format!("GIT_CONFIG_VALUE_{n}"), value);
+        }
     }
 }
 
