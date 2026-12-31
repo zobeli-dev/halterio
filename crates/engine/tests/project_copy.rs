@@ -27,14 +27,19 @@ const WAIT: Duration = Duration::from_secs(30);
 
 /// How the person's git is set up on both computers: it takes folders and
 /// helper programs, always; `ssh://here/<folder>` reads and writes that
-/// folder; and `https://folder.example/<folder>` is rewritten to it. Every
-/// test calls this first.
+/// folder; and `https://folder.example/<folder>` is rewritten to it. It
+/// never takes `http`, nor `git` in a folder called `strict`. Every test
+/// calls this first.
 fn persons_git() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
+        let strict = tempfile::NamedTempFile::new().unwrap().keep().unwrap().1;
+        std::fs::write(&strict, "[protocol \"git\"]\n\tallow = never\n").unwrap();
         let settings = [
             ("protocol.file.allow", "always"),
             ("protocol.ext.allow", "always"),
+            ("protocol.http.allow", "never"),
+            ("includeIf.gitdir:**/strict/.path", strict.to_str().unwrap()),
             ("ssh.variant", "simple"),
             ("core.sshCommand", "f() { eval \"$2\"; }; f"),
             ("url./.insteadOf", "https://folder.example/"),
@@ -561,9 +566,27 @@ async fn an_address_from_another_computer_is_no_folder_or_command() {
     assert!(err.contains(NOT_COPYABLE_ORIGIN), "{err}");
     untouched("the copy");
 
-    // An address on a server is cloned for another device, and the person
-    // clones a folder of their own.
-    let server = format!("ssh://here{bare}");
+    // What the person's git never takes isn't taken from another computer
+    // either, also where that is so in one folder only. Nothing listens there.
+    let strict = root.join("strict");
+    std::fs::create_dir_all(&strict).unwrap();
+    for (scheme, parent, why) in [
+        ("http", &parent, "'http' not allowed"),
+        ("git", &strict, "'git' not allowed"),
+        ("git", &parent, "unable to connect"),
+    ] {
+        let url = format!("{scheme}://127.0.0.1:{}/app", free_port());
+        for method in [methods::CLONE_PROJECT_COPY, methods::CLONE_REPO] {
+            let asked = json!({ "url": url, "parent": parent, "targetDeviceId": device_b });
+            let err = a.call(method, asked).await.expect_err(&url).to_string();
+            assert!(err.contains(why), "{method} {url}: {err}");
+            assert_eq!(std::fs::read_dir(parent).unwrap().count(), 0, "{url}");
+        }
+    }
+
+    // An address on a server is cloned for another device, however its scheme
+    // is typed, and the person clones a folder of their own.
+    let server = format!("Ssh://here{bare}");
     let asked = json!({ "url": server, "targetDeviceId": device_b });
     a.call(methods::CLONE_REPO, asked).await.unwrap();
     let own = json!({ "url": bare, "parent": parent });

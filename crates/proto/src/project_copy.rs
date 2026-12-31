@@ -39,7 +39,8 @@ pub fn is_network_address(url: &str) -> bool {
     }
     if let Some((scheme, rest)) = url.split_once("://") {
         let known = ["https", "http", "ssh", "git", "git+ssh", "ssh+git"];
-        return known.contains(&scheme) && !rest.is_empty();
+        let known = known.iter().any(|name| name.eq_ignore_ascii_case(scheme));
+        return known && !rest.is_empty();
     }
     // scp style: a host, then `:` before any `/`. An IPv6 host is in brackets.
     let after_user = match url.find(['@', ':', '/']) {
@@ -196,6 +197,8 @@ mod tests {
             "git@[::1]:acme/app.git",
             "[::1]:acme/app.git",
             " https://github.com/acme/app.git ",
+            "HTTPS://github.com/acme/app.git",
+            "Ssh://git@git.example.com/app.git",
         ] {
             assert!(is_network_address(url), "{url}");
         }
@@ -207,6 +210,7 @@ mod tests {
             "./a:b",
             "/srv/a@b:c",
             "file:///srv/app.git",
+            "FILE:///srv/app.git",
             "ftp://git.example.com/app.git",
             "https://",
             "C:\\code\\app",

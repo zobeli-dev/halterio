@@ -50,9 +50,10 @@ Defaults that matter:
   before it runs a program or script, and a terminal’s OSC 8 link shows its target while
   the link key is held.
 - An address another computer names (a project copied here, a session continued here, a
-  clone another device asks for) is cloned over git’s network protocols only, whatever your
-  git config allows. It can’t be a folder, a network share or a command. Addresses you give
-  on the computer itself aren’t limited.
+  clone another device asks for) is cloned over git’s network protocols only (`https`,
+  `http`, `ssh`, `git`), whatever else your git config allows. One your git config or
+  `GIT_ALLOW_PROTOCOL` turns off stays off. It can’t be a folder, a network share or a
+  command. Addresses you give on the computer itself aren’t limited.
 - Continuing a session on another computer copies its conversation there, so only the
   person’s own app on that computer starts it: no agent, paired device, phone or browser can.
   The other computer runs the session with its own sign-ins, and the dialog says so for one

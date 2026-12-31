@@ -28,6 +28,7 @@ use crate::EngineError;
 use crate::WorkspaceSearch;
 use crate::workspace_search::{NameKinds, normalize_name_query};
 
+mod elsewhere;
 mod presence;
 
 use presence::GitFailure;
@@ -204,13 +205,6 @@ impl UrlFrom {
         }
     }
 }
-
-/// What an address from another computer may use, for `GIT_ALLOW_PROTOCOL`.
-#[cfg(not(test))]
-const NETWORK_PROTOCOLS: &str = "http:https:git:ssh";
-/// The origins of the tests in this crate are folders.
-#[cfg(test)]
-const NETWORK_PROTOCOLS: &str = "http:https:git:ssh:file";
 
 /// [`Repos::set_before_worktree_removal`]'s hook.
 pub type WorktreeRemovalHook = std::sync::Arc<dyn Fn(&std::path::Path) + Send + Sync>;
@@ -856,36 +850,47 @@ impl Repos {
                 parent.display()
             )));
         }
-        let target_str = target.to_string_lossy().into_owned();
-        let branch_arg = branch.map(|branch| format!("--branch={branch}"));
-        let mut args = vec!["clone"];
-        if let Some(arg) = &branch_arg {
-            args.push(arg);
-        }
-        args.extend(["--", trimmed, &target_str]);
-        Self::run_clone(&args, trimmed, UrlFrom::Elsewhere).await?;
-        self.register(&target_str)?;
+        Self::run_clone(trimmed, branch, &parent, &target, UrlFrom::Elsewhere).await?;
+        self.register(&target.to_string_lossy())?;
         self.to_repo(&target).await
     }
 
-    /// Run git with `args`, a clone of `url`.
-    async fn run_clone(args: &[&str], url: &str, from: UrlFrom) -> Result<(), EngineError> {
-        let mut clone = Self::git_command(args, None);
+    /// `git clone` `url` into `target`, a new folder in `parent`.
+    async fn run_clone(
+        url: &str,
+        branch: Option<&str>,
+        parent: &Path,
+        target: &Path,
+        from: UrlFrom,
+    ) -> Result<(), EngineError> {
+        let mut url = url.to_owned();
+        let mut protocols = None;
         if from == UrlFrom::Elsewhere {
             // Folders and helper programs are for addresses the person gave.
             // Git looks for a folder before it reads the protocols it may
             // use, so it isn't started for one.
-            if !cfg!(test) && !halterio_proto::project_copy::is_network_address(url) {
+            if !cfg!(test) && !halterio_proto::project_copy::is_network_address(&url) {
                 return Err(EngineError::Other(
                     "Another computer can only name a repository on a Git server, not a folder \
                      or a command."
                         .into(),
                 ));
             }
-            // This one goes before every `protocol.*` in their git config.
-            clone.env("GIT_ALLOW_PROTOCOL", NETWORK_PROTOCOLS);
+            url = elsewhere::lower_scheme(&url);
+            protocols = Some(elsewhere::protocols(parent).await?);
         }
-        Self::printed(clone, args, None).await.map(drop)
+        let branch = branch.map(|branch| format!("--branch={branch}"));
+        let target = target.to_string_lossy();
+        let mut args = vec!["clone"];
+        args.extend(branch.as_deref());
+        // `--`: a URL is never read as an option (`--upload-pack=…`).
+        args.extend(["--", &url, &target]);
+        let mut clone = Self::git_command(&args, None);
+        if let Some(protocols) = protocols {
+            // This one goes before every `protocol.*` in their git config.
+            clone.env("GIT_ALLOW_PROTOCOL", protocols);
+        }
+        Self::printed(clone, &args, None).await.map(drop)
     }
 
     async fn clone_repo_into(
@@ -954,10 +959,7 @@ impl Repos {
             )));
         }
         std::fs::create_dir_all(repos_dir)?;
-        // `--`: a URL is never read as an option (`--upload-pack=…`).
-        let target_str = target.to_string_lossy();
-        let args = ["clone", "--", trimmed, &target_str];
-        Self::run_clone(&args, trimmed, from).await?;
+        Self::run_clone(trimmed, None, repos_dir, &target, from).await?;
         self.register(&target.to_string_lossy())?;
         self.to_repo(&target).await
     }

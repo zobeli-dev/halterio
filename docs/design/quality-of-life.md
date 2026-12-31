@@ -222,7 +222,7 @@ detached HEAD on a commit no origin branch holds). The origin URL in the plan ca
 no credentials. Copy runs `CopyProject` on this computer's engine, which clones on the
 target in one step (`git clone --branch`, into a folder that must not exist) and makes
 the clone a project there. The target clones over git's network protocols only
-(`https`, `http`, `ssh`, `git`), whatever the person's git config allows, as it does for
+(`https`, `http`, `ssh`, `git`), without the ones the person's git config turns off, as it does for
 Continue on another computer and for a `CloneRepo` another device asks for.
 
 Ignored files that `.worktreeinclude` names (often `.env`) come along only when the
