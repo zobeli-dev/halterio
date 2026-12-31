@@ -123,7 +123,7 @@ GitHub only, which is checked before it is started.
 **The project.** Found by its GitHub name or its remote's address, preferring the same
 subfolder, then a main checkout, then the oldest. When there is none it is cloned into the
 default folder and added, over git's network protocols only (`GIT_ALLOW_PROTOCOL`, which goes
-before the person's git config): an address from another computer never names a folder here or
+before the person's git config, so a protocol that config turns off is left out): an address from another computer never names a folder here or
 runs a command. Credentials in the source's address are never sent. The commit has to be there
 after a fetch.
 

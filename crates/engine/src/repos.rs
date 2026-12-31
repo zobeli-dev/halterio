@@ -28,6 +28,7 @@ use crate::EngineError;
 use crate::WorkspaceSearch;
 use crate::workspace_search::{NameKinds, normalize_name_query};
 
+mod elsewhere;
 mod presence;
 
 use presence::GitFailure;
@@ -194,12 +195,16 @@ enum UrlFrom {
     Elsewhere,
 }
 
-/// What an address from another computer may use, for `GIT_ALLOW_PROTOCOL`.
-#[cfg(not(test))]
-const NETWORK_PROTOCOLS: &str = "http:https:git:ssh";
-/// The origins of the tests in this crate are folders.
-#[cfg(test)]
-const NETWORK_PROTOCOLS: &str = "http:https:git:ssh:file";
+impl UrlFrom {
+    /// Whoever asks for the clone names its address.
+    fn of_caller() -> Self {
+        if halterio_rpc::caller().is_remote() {
+            Self::Elsewhere
+        } else {
+            Self::Person
+        }
+    }
+}
 
 /// [`Repos::set_before_worktree_removal`]'s hook.
 pub type WorktreeRemovalHook = std::sync::Arc<dyn Fn(&std::path::Path) + Send + Sync>;
@@ -772,9 +777,12 @@ impl Repos {
     /// credentials and owner/name case ignored), that checkout is the answer —
     /// same reply as a fresh clone. A destination holding anything else stays
     /// an "Already exists" error.
+    ///
+    /// Asked for by another device, this and the two below take what
+    /// [`Self::clone_repo_from_elsewhere`] takes.
     pub async fn clone_repo(&self, url: &str) -> Result<Repo, EngineError> {
         let repos_dir = self.inner.data_dir.join("repos");
-        self.clone_repo_into(url, &repos_dir, false, UrlFrom::Person)
+        self.clone_repo_into(url, &repos_dir, false, UrlFrom::of_caller())
             .await
     }
 
@@ -785,7 +793,7 @@ impl Repos {
     /// same repository is reused under either name.
     pub async fn clone_repo_owner_aware(&self, url: &str) -> Result<Repo, EngineError> {
         let repos_dir = self.inner.data_dir.join("repos");
-        self.clone_repo_into(url, &repos_dir, true, UrlFrom::Person)
+        self.clone_repo_into(url, &repos_dir, true, UrlFrom::of_caller())
             .await
     }
 
@@ -809,7 +817,7 @@ impl Repos {
                 parent.display()
             )));
         }
-        self.clone_repo_into(url, &parent, false, UrlFrom::Person)
+        self.clone_repo_into(url, &parent, false, UrlFrom::of_caller())
             .await
     }
 
@@ -817,7 +825,8 @@ impl Repos {
     /// `branch` when given, in one `git clone --branch` so a branch that
     /// can't be checked out leaves no clone behind. A folder already there
     /// is refused, never reused. `url` and `branch` are checked by the
-    /// caller (`project_copy::clone`).
+    /// caller (`project_copy::clone`). The address is always another
+    /// computer's, whoever asks.
     pub(crate) async fn clone_new_on_branch(
         &self,
         url: &str,
@@ -841,16 +850,47 @@ impl Repos {
                 parent.display()
             )));
         }
-        let target_str = target.to_string_lossy().into_owned();
-        let branch_arg = branch.map(|branch| format!("--branch={branch}"));
-        let mut args = vec!["clone"];
-        if let Some(arg) = &branch_arg {
-            args.push(arg);
-        }
-        args.extend(["--", trimmed, &target_str]);
-        self.git(&args, None).await?;
-        self.register(&target_str)?;
+        Self::run_clone(trimmed, branch, &parent, &target, UrlFrom::Elsewhere).await?;
+        self.register(&target.to_string_lossy())?;
         self.to_repo(&target).await
+    }
+
+    /// `git clone` `url` into `target`, a new folder in `parent`.
+    async fn run_clone(
+        url: &str,
+        branch: Option<&str>,
+        parent: &Path,
+        target: &Path,
+        from: UrlFrom,
+    ) -> Result<(), EngineError> {
+        let mut url = url.to_owned();
+        let mut protocols = None;
+        if from == UrlFrom::Elsewhere {
+            // Folders and helper programs are for addresses the person gave.
+            // Git looks for a folder before it reads the protocols it may
+            // use, so it isn't started for one.
+            if !cfg!(test) && !halterio_proto::project_copy::is_network_address(&url) {
+                return Err(EngineError::Other(
+                    "Another computer can only name a repository on a Git server, not a folder \
+                     or a command."
+                        .into(),
+                ));
+            }
+            url = elsewhere::lower_scheme(&url);
+            protocols = Some(elsewhere::protocols(parent).await?);
+        }
+        let branch = branch.map(|branch| format!("--branch={branch}"));
+        let target = target.to_string_lossy();
+        let mut args = vec!["clone"];
+        args.extend(branch.as_deref());
+        // `--`: a URL is never read as an option (`--upload-pack=…`).
+        args.extend(["--", &url, &target]);
+        let mut clone = Self::git_command(&args, None);
+        if let Some(protocols) = protocols {
+            // This one goes before every `protocol.*` in their git config.
+            clone.env("GIT_ALLOW_PROTOCOL", protocols);
+        }
+        Self::printed(clone, &args, None).await.map(drop)
     }
 
     async fn clone_repo_into(
@@ -919,16 +959,7 @@ impl Repos {
             )));
         }
         std::fs::create_dir_all(repos_dir)?;
-        // `--`: a URL is never read as an option (`--upload-pack=…`).
-        let target_str = target.to_string_lossy();
-        let args = ["clone", "--", trimmed, &target_str];
-        let mut clone = Self::git_command(&args, None);
-        if from == UrlFrom::Elsewhere {
-            // Folders and helper programs are for addresses the person gave.
-            // This one goes before every `protocol.*` in their git config.
-            clone.env("GIT_ALLOW_PROTOCOL", NETWORK_PROTOCOLS);
-        }
-        Self::printed(clone, &args, None).await?;
+        Self::run_clone(trimmed, None, repos_dir, &target, from).await?;
         self.register(&target.to_string_lossy())?;
         self.to_repo(&target).await
     }

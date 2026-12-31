@@ -524,10 +524,16 @@ measurement for it."
     fn measured(&self, bug: &str, id: &str, result: Option<Result<String, String>>) {
         let mut all = lock(&self.inner.kept);
         let mut measuring = lock(&self.inner.measuring);
-        if measuring.get(bug).is_some_and(|running| running.outcome_id == id) {
+        let going = measuring
+            .get(bug)
+            .is_some_and(|running| running.outcome_id == id);
+        if going {
             measuring.remove(bug);
         }
         drop(measuring);
+        // Stopped while its result waited for the lock above: as if it hadn't
+        // been tried. Recorded, it would replace why the approval ended.
+        let result = result.filter(|_| going);
         let Some(kept) = all.get_mut(bug).filter(|kept| kept.outcome.id == id) else {
             return;
         };

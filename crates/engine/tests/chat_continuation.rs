@@ -1634,7 +1634,7 @@ async fn an_address_from_another_computer_is_no_command_or_folder() {
         let answer = answer.await.unwrap();
         assert_eq!(answer["refusal"]["code"], "cloneFailed", "{url}: {answer}");
         let why = answer["refusal"]["message"].as_str().unwrap();
-        assert!(why.contains("not allowed"), "{why}");
+        assert!(why.contains("not a folder or a command"), "{why}");
     }
     assert!(!ran.exists());
     assert!(world.to.spaces().is_empty());
