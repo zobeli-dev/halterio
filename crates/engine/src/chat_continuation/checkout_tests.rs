@@ -114,6 +114,8 @@ async fn an_operation_in_progress_refuses_also_with_a_clean_status() {
     // A merge that changes nothing, waiting for its commit.
     git(p, &["checkout", "-qb", "side", &first]);
     commit(p, "two", "2");
+    // Its own words: made in the same second, it would be main's own commit.
+    git(p, &["commit", "-q", "--amend", "-m", "two, on side"]);
     git(p, &["checkout", "-q", "main"]);
     git(p, &["merge", "--no-commit", "--no-ff", "side"]);
     assert_eq!(status(), "", "nor does this merge");
