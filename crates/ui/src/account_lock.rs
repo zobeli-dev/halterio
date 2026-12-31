@@ -76,6 +76,11 @@ pub struct ApproverDevice {
     pub name: String,
     pub kind: String,
     pub platform: String,
+    /// Known not to be connected to the account now (filled by the page from
+    /// the device list): off, or signed in and still to be restarted. It
+    /// can't show a request.
+    #[serde(skip)]
+    pub offline: bool,
 }
 
 /// A device waiting to join the account.
@@ -181,14 +186,27 @@ pub fn approver_names(approvers: &[ApproverDevice]) -> Option<String> {
     }
 }
 
-/// What the waiting card says: where to approve this computer, or, with no
+/// What the waiting card says: where to approve this computer; with only
+/// computers that aren't connected, that they have to be first; or, with no
 /// approved device left that can, that the recovery code is the way in.
+/// Whether a device that is connected shows the request can't be known here,
+/// so the copy says what to do when it doesn't. The phones say the same
+/// (`waitingCopy` in their `AccountLockState`).
 pub fn waiting_copy(approvers: &[ApproverDevice]) -> String {
-    match approver_names(approvers) {
-        Some(names) => format!(
+    let (offline, ready): (Vec<_>, Vec<_>) = approvers.iter().cloned().partition(|d| d.offline);
+    if let Some(names) = approver_names(&ready) {
+        return format!(
             "Your account has account lock on. Open Halterio on {names} and approve this computer \
-             there; it\u{2019}s listed under Account lock. Check that it shows this code. If you\u{2019}d \
-             rather not approve new devices, turn account lock off there instead."
+             there; it\u{2019}s listed under Account lock. Check that it shows this code. If nothing \
+             is waiting there, restart Halterio on it. If you\u{2019}d rather not approve new devices, \
+             turn account lock off there instead."
+        );
+    }
+    match approver_names(&offline) {
+        Some(names) => format!(
+            "Your account has account lock on. {names} can approve this computer, but Halterio \
+             isn\u{2019}t connected there now. Open it there, or restart it if it\u{2019}s already open, \
+             then approve this computer under Account lock. Check that it shows this code."
         ),
         None => "Your account has account lock on, and none of your devices that could approve \
                  this computer is signed in. Use your recovery code below."
@@ -524,7 +542,28 @@ mod tests {
             name: name.into(),
             kind: kind.into(),
             platform: String::new(),
+            offline: false,
         }
+    }
+
+    #[test]
+    fn the_waiting_card_doesnt_send_the_person_to_a_computer_that_shows_nothing() {
+        let off = ApproverDevice {
+            offline: true,
+            ..approver("Laptop", "computer")
+        };
+        // Another device can show it: the disconnected one isn't named.
+        let copy = waiting_copy(&[off.clone(), approver("Pixel 9", "phone")]);
+        assert!(copy.contains("Open Halterio on Pixel 9 and"), "{copy}");
+        assert!(!copy.contains("Laptop"), "{copy}");
+        assert!(copy.contains("If nothing is waiting there, restart Halterio on it."));
+        // Only that one: what to do there first.
+        let copy = waiting_copy(&[off]);
+        assert!(!copy.contains("Open Halterio on Laptop"), "{copy}");
+        assert!(copy.contains(
+            "Laptop can approve this computer, but Halterio isn\u{2019}t connected there now"
+        ));
+        assert!(copy.contains("restart it"), "{copy}");
     }
 
     #[test]

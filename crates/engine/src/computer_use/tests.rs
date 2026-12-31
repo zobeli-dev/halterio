@@ -712,7 +712,7 @@ fn a_missing_os_permission_is_named_and_shown() {
 mod app_mode {
     use super::super::apps::{
         AppActionRequest, AppDesktop, AppRef, AppSummary, Foreground, Handle, Node, Performed,
-        Snapshot, Step, render_tree,
+        Pointer, Snapshot, Step, render_tree,
     };
     use super::*;
 
@@ -723,6 +723,11 @@ mod app_mode {
         steps: Mutex<Vec<String>>,
         launched: Mutex<Vec<String>>,
         foreground: AtomicBool,
+        /// Whether its windows take pointer input in the background.
+        takes_pointer: AtomicBool,
+        hidden: Mutex<bool>,
+        /// Windows refuses to make a desktop.
+        no_desktop: AtomicBool,
     }
 
     fn nodes() -> Vec<Node> {
@@ -754,6 +759,7 @@ mod app_mode {
                     app: open_ref(name),
                     windows: 1,
                     active: false,
+                    hidden: false,
                 })
                 .collect())
         }
@@ -803,6 +809,36 @@ mod app_mode {
             Ok(Performed {
                 how: line,
                 expand_menu: None,
+            })
+        }
+
+        fn has_hidden_desktop(&self) -> bool {
+            true
+        }
+
+        fn set_hidden_desktop(&self, on: bool) -> anyhow::Result<()> {
+            anyhow::ensure!(!self.no_desktop.load(Ordering::SeqCst), "no more desktops");
+            *self.hidden.lock().unwrap() = on;
+            Ok(())
+        }
+
+        fn on_hidden_desktop(&self, _: &AppRef) -> Option<bool> {
+            self.hidden.lock().unwrap().then_some(true)
+        }
+
+        fn pointer(
+            &self,
+            _: &AppRef,
+            _: &Snapshot,
+            input: &Pointer<'_>,
+        ) -> Option<anyhow::Result<Performed>> {
+            self.takes_pointer.load(Ordering::SeqCst).then(|| {
+                let line = format!("pointer {input:?}");
+                self.steps.lock().unwrap().push(line.clone());
+                Ok(Performed {
+                    how: line,
+                    expand_menu: None,
+                })
             })
         }
     }
@@ -954,6 +990,115 @@ mod app_mode {
             .unwrap_err();
         assert!(matches!(error, ComputerUseError::NeedsForeground(_)));
         assert!(error.to_string().contains("computer_action"), "{error}");
+    }
+
+    #[test]
+    fn what_accessibility_cannot_do_goes_to_the_window_as_pointer_input() {
+        let (apps, cu) = rig();
+        cu.app_state("chat", "Notes").unwrap();
+        apps.takes_pointer.store(true, Ordering::SeqCst);
+        let run = |value| {
+            cu.app_act("chat", "Notes", act(value)).unwrap();
+            apps.steps.lock().unwrap().pop().unwrap()
+        };
+        // An element with an action keeps using it.
+        let plain = run(serde_json::json!({"action": "click", "element_index": 1}));
+        assert_eq!(plain, "click 1");
+        // Unless the agent says the action did nothing, or holds keys.
+        let sent = run(serde_json::json!({"action": "click", "element_index": 1, "pointer": true}));
+        assert!(sent.starts_with("pointer Click { at: Element(1)"), "{sent}");
+        let held =
+            run(serde_json::json!({"action": "click", "element_index": 1, "modifiers": ["ctrl"]}));
+        assert!(held.contains("modifiers: [Ctrl]"), "{held}");
+        let dragged = run(serde_json::json!({
+            "action": "drag", "element_index": 1, "to_x": 10, "to_y": 10,
+        }));
+        assert!(
+            dragged.starts_with("pointer Drag { from: Element(1), to: Point"),
+            "{dragged}"
+        );
+        // And what has no action at all.
+        apps.foreground.store(true, Ordering::SeqCst);
+        let canvas = run(serde_json::json!({"action": "click", "x": 30, "y": 5}));
+        assert!(canvas.starts_with("pointer Click { at: Point"), "{canvas}");
+        let wheel = run(serde_json::json!({
+            "action": "scroll", "element_index": 0, "direction": "down",
+        }));
+        assert!(wheel.starts_with("pointer Scroll"), "{wheel}");
+    }
+
+    #[test]
+    fn the_hidden_desktop_is_there_while_both_switches_are_on() {
+        let (apps, cu) = rig();
+        let there = || *apps.hidden.lock().unwrap();
+        assert_eq!(cu.view().hidden_desktop, Some(false), "off until asked for");
+        assert!(!there());
+        cu.set_hidden_desktop(true).unwrap();
+        assert!(there());
+        // Computer Use off takes it away, and on brings it back.
+        cu.set_enabled(false).unwrap();
+        assert!(!there());
+        assert_eq!(cu.view().hidden_desktop, Some(true), "the choice stays");
+        cu.set_enabled(true).unwrap();
+        assert!(there());
+        cu.set_hidden_desktop(false).unwrap();
+        assert!(!there());
+        // Chosen while Computer Use is off, it waits for it.
+        cu.set_enabled(false).unwrap();
+        cu.set_hidden_desktop(true).unwrap();
+        assert!(!there());
+        cu.set_enabled(true).unwrap();
+        assert!(there());
+    }
+
+    #[test]
+    fn a_hidden_desktop_windows_refuses_is_shown_as_off() {
+        let (apps, cu) = rig();
+        apps.no_desktop.store(true, Ordering::SeqCst);
+        assert!(cu.set_hidden_desktop(true).is_err());
+        assert_eq!(cu.view().hidden_desktop, Some(false));
+        cu.set_enabled(false).unwrap();
+        cu.set_hidden_desktop(true).unwrap();
+        cu.set_enabled(true).unwrap();
+        assert!(cu.enabled(), "the rest works on");
+        assert_eq!(cu.view().hidden_desktop, Some(false));
+    }
+
+    #[test]
+    fn agents_read_where_an_app_is_and_are_not_sent_to_the_users_pointer() {
+        let (apps, cu) = rig();
+        let click = || act(serde_json::json!({"action": "click", "element_index": 1}));
+        let note = cu.app_state("chat", "Notes").unwrap().note;
+        assert!(note.starts_with("Notes in the background."), "{note}");
+        cu.set_hidden_desktop(true).unwrap();
+        let note = cu.app_state("chat", "Notes").unwrap().note;
+        assert!(note.starts_with("Notes on your hidden desktop"), "{note}");
+        assert!(cu.list_apps("chat").unwrap().contains("hidden desktop"));
+        let quiet = cu.app_act("chat", "Notes", click()).unwrap().note;
+        assert!(!quiet.contains("computer_action"), "{quiet}");
+        apps.foreground.store(true, Ordering::SeqCst);
+        let error = cu.app_act("chat", "Notes", click()).unwrap_err();
+        assert!(matches!(error, ComputerUseError::NotWhileHidden(_)));
+        assert!(!error.to_string().contains("computer_action"), "{error}");
+    }
+
+    #[test]
+    fn a_drag_with_no_background_route_says_so() {
+        let (apps, cu) = rig();
+        cu.app_state("chat", "Notes").unwrap();
+        let drag = serde_json::json!({
+            "action": "drag", "element_index": 1, "to_element_index": 3,
+        });
+        let error = cu.app_act("chat", "Notes", act(drag)).unwrap_err();
+        assert!(matches!(error, ComputerUseError::NeedsForeground(_)));
+        assert!(apps.steps.lock().unwrap().is_empty());
+        for bad in [
+            serde_json::json!({"action": "drag", "element_index": 1}),
+            serde_json::json!({"action": "drag", "element_index": 1, "to_x": 4}),
+            serde_json::json!({"action": "click", "element_index": 1, "modifiers": ["win"]}),
+        ] {
+            assert!(act(bad.clone()).parse().is_err(), "{bad}");
+        }
     }
 
     #[test]

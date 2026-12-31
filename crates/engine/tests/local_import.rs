@@ -466,3 +466,146 @@ async fn later_local_work_imports_as_a_delta() {
     assert_eq!(skipped_chats, 2);
     synced.shutdown().await;
 }
+
+/// Imported once, then back in Local, more work there (a bug in the Hive with
+/// a crew session among it), then the synced workspace again: the import is
+/// long done, and the newer sessions are still said to be missing.
+#[tokio::test]
+async fn local_work_after_an_import_is_never_hidden() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (device, chat_doc, _) = seed_local(dir.path()).await;
+    let synced = assemble(EngineProfile::synced(dir.path(), "org1", "user1"));
+    run_import(&synced);
+    let missing = |core: &EngineCore| core.local_import.as_ref().unwrap().status().unwrap();
+    assert!(!missing(&synced).any());
+    synced.shutdown().await;
+    drop(synced);
+
+    let local = assemble(EngineProfile::local(dir.path()).expect("local profile"));
+    local
+        .workspace
+        .create_space("space-2", &device, "/tmp/later", Some("Later".into()), false)
+        .expect("create space");
+    for chat in ["lead", "crew", "plain"] {
+        local
+            .workspace
+            .create_chat(chat, Some("space-2"), None, None, None)
+            .expect("create chat");
+        local.workspace.rename_chat(chat, chat).expect("title");
+    }
+    local
+        .workspace
+        .set_hive_bug(
+            "lead",
+            halterio_proto::hive::Species::Moth,
+            &["space-2".into()],
+            &[],
+        )
+        .expect("join the Hive");
+    local
+        .workspace
+        .adopt_into_crew("crew", "lead", 3)
+        .expect("join the crew");
+    // One imported session went on in Local.
+    let mut continued = local.workspace.chat(&chat_doc).unwrap().unwrap();
+    continued.last_message_at = Some(chrono::Utc::now());
+    local.workspace.import_chat_row(&continued).unwrap();
+    // The bug's own files are the device's, not the profile's.
+    let home = halterio_engine::hive::home(dir.path(), "lead").expect("a home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("NOTES.md"), "what it learned").unwrap();
+    local.shutdown().await;
+    drop(local);
+
+    let synced = assemble(EngineProfile::synced(dir.path(), "org1", "user1"));
+    let importer = synced.local_import.clone().unwrap();
+    let status = missing(&synced);
+    assert!(status.imported_before);
+    assert_eq!((status.available_chats, status.available_spaces), (3, 1));
+    assert_eq!(status.continued_chats, 1);
+    let mut listed: Vec<_> = status
+        .sessions
+        .iter()
+        .map(|s| (s.chat_id.as_str(), s.hive, s.side_chats))
+        .collect();
+    listed.sort_unstable();
+    assert_eq!(listed, [("lead", true, 1), ("plain", false, 0)]);
+    assert_eq!(status.sessions[0].project.as_deref(), Some("Later"));
+    // Nothing came by itself.
+    assert!(synced.workspace.chat("lead").unwrap().is_none());
+
+    // Put away, it stays away until Local has something newer.
+    assert!(!status.dismissed);
+    importer.dismiss().unwrap();
+    assert!(missing(&synced).dismissed);
+    synced.shutdown().await;
+    drop(synced);
+    let synced = assemble(EngineProfile::synced(dir.path(), "org1", "user1"));
+    assert!(missing(&synced).dismissed, "over a restart too");
+    synced.shutdown().await;
+    drop(synced);
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let local = assemble(EngineProfile::local(dir.path()).expect("local profile"));
+    local
+        .workspace
+        .create_chat("newest", Some("space-2"), None, None, None)
+        .expect("create chat");
+    local.shutdown().await;
+    drop(local);
+
+    let synced = assemble(EngineProfile::synced(dir.path(), "org1", "user1"));
+    let importer = synced.local_import.clone().unwrap();
+    assert!(!missing(&synced).dismissed);
+
+    // The person picks the bug: its crew comes with it, and nothing else.
+    let mut events = Vec::new();
+    importer
+        .run_for(Some(&["lead".to_string()].into()), |event| events.push(event))
+        .unwrap();
+    assert_eq!(summary(&events).0, 2);
+    let row = |chat: &str| synced.workspace.chat(chat).unwrap();
+    assert!(row("plain").is_none() && row("newest").is_none());
+    assert_eq!(row("crew").unwrap().parent_chat_id.as_deref(), Some("lead"));
+    assert!(synced.workspace.space("space-2").unwrap().is_some());
+    let bugs = synced.workspace.hive_bugs();
+    assert_eq!(bugs.len(), 1);
+    assert_eq!(bugs[0].session_id, "lead");
+    assert_eq!(
+        std::fs::read_to_string(home.join("NOTES.md")).unwrap(),
+        "what it learned",
+        "both workspaces read the bug's one home"
+    );
+
+    // Deleted here for good, the bug is still in Local, with its files; they
+    // go once Local has deleted it too.
+    synced
+        .sessions
+        .set_ipc_token_file(dir.path().join("agent-token"));
+    synced.workspace.trash_chat("lead", None, 1).unwrap();
+    synced.workspace.forget_trashed("lead");
+    assert!(synced.sessions.forget_hive_homes().is_empty());
+    assert!(home.join("NOTES.md").is_file());
+    synced.shutdown().await;
+    drop(synced);
+    let local = assemble(EngineProfile::local(dir.path()).expect("local profile"));
+    local
+        .sessions
+        .set_ipc_token_file(dir.path().join("agent-token"));
+    local.workspace.trash_chat("lead", None, 1).unwrap();
+    local.workspace.forget_trashed("lead");
+    assert_eq!(local.sessions.forget_hive_homes(), ["lead"]);
+    assert!(!home.exists());
+    local.shutdown().await;
+    drop(local);
+    let synced = assemble(EngineProfile::synced(dir.path(), "org1", "user1"));
+    let row = |chat: &str| synced.workspace.chat(chat).unwrap();
+
+    // Deleted here is deleted, not missing.
+    run_import(&synced);
+    assert_eq!(missing(&synced).available_chats, 0);
+    synced.workspace.trash_chat("plain", None, 1).unwrap();
+    assert_eq!(missing(&synced).available_chats, 0);
+    run_import(&synced);
+    assert!(row("plain").is_none());
+    synced.shutdown().await;
+}

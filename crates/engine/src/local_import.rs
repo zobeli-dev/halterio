@@ -1,4 +1,4 @@
-//! One-time local→synced profile import.
+//! Local→synced profile import.
 //!
 //! A device that worked locally (PR #30's `profiles/local`) and then signs in
 //! gets its chats, spaces, journals, and command-ledger claims carried into
@@ -21,12 +21,27 @@
 //! Idempotence is structural: a chat/space whose row already exists in the
 //! target is skipped, so re-running after a partial import (or after new
 //! local work from a later signed-out stretch) imports only what's missing.
+//! One deleted in the synced workspace isn't missing: it was deleted.
+//!
+//! What comes along: sessions with their messages, run journals and side
+//! chats, projects, and a session's place in the Hive (a bug, its other
+//! conversations, its crew, which are its side chats). A bug's own files are
+//! the device's, in `{data_dir}/hive/<chatId>`, so both workspaces read the
+//! same ones. What stays in Local, because it lives in the profile's own
+//! stores and would run twice: automations, watchers and a bug's timers,
+//! goals, the Hive's outcomes and templates, connectors, project variables
+//! and actions. Attachments stay where they are and open from there.
+//!
+//! Nothing here runs by itself. [`LocalImporter::status`] says what is
+//! missing on every synced boot, imported before or not, and the app asks.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use halterio_doc::{REGISTRY_DOC_ID, RegistryDoc};
+use halterio_proto::{Chat, Space};
 use halterio_sync::DocsStore;
 
 use crate::EngineError;
@@ -53,6 +68,18 @@ fn marker_lock() -> std::sync::MutexGuard<'static, ()> {
 struct Marker {
     #[serde(default)]
     imports: Vec<MarkerEntry>,
+    /// What each account was told about and put away.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    dismissed: Vec<Dismissed>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Dismissed {
+    org_id: String,
+    user_id: String,
+    /// [`LocalImportStatus::newest_ms`] as it was.
+    newest_ms: i64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -65,8 +92,28 @@ struct MarkerEntry {
     imported_spaces: usize,
 }
 
-/// What the wizard needs to offer (or silently skip) the import step.
-#[derive(Debug, Serialize)]
+/// A session in Local that this workspace doesn't have.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalSession {
+    pub chat_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Its project's name, else its folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    pub last_active_ms: i64,
+    /// It is a bug in the Hive there.
+    #[serde(default)]
+    pub hive: bool,
+    /// The side chats that come with it.
+    #[serde(default)]
+    pub side_chats: usize,
+}
+
+/// What the wizard and the notice need to offer (or silently skip) the
+/// import. An engine from before the later fields leaves them out.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalImportStatus {
     /// Chats in the local profile with no row in this synced workspace yet.
@@ -75,6 +122,27 @@ pub struct LocalImportStatus {
     pub available_spaces: usize,
     /// A completed import for this (org, user) is already on record.
     pub imported_before: bool,
+    /// The missing sessions, newest first; a side chat only when its parent
+    /// isn't missing too.
+    #[serde(default)]
+    pub sessions: Vec<LocalSession>,
+    /// Sessions imported before that went on in Local since: the import
+    /// leaves both as they are.
+    #[serde(default)]
+    pub continued_chats: usize,
+    /// When the newest of all this was last used, epoch millis.
+    #[serde(default)]
+    pub newest_ms: i64,
+    /// The person put the notice away and nothing in Local is newer.
+    #[serde(default)]
+    pub dismissed: bool,
+}
+
+impl LocalImportStatus {
+    /// Whether Local has anything this workspace doesn't.
+    pub fn any(&self) -> bool {
+        self.available_chats + self.available_spaces + self.continued_chats > 0
+    }
 }
 
 /// Per-item progress for the wizard's progress step.
@@ -220,7 +288,11 @@ impl LocalImporter {
             imported_chats: chats,
             imported_spaces: spaces,
         });
-        let bytes = serde_json::to_vec_pretty(&marker)
+        self.publish_marker_locked(&marker)
+    }
+
+    fn publish_marker_locked(&self, marker: &Marker) -> Result<(), EngineError> {
+        let bytes = serde_json::to_vec_pretty(marker)
             .map_err(|err| EngineError::Other(format!("marker serialize: {err}")))?;
         let path = self.marker_path();
         let tmp = path.with_extension("json.tmp");
@@ -254,38 +326,120 @@ impl LocalImporter {
         Ok(Some((store, registry)))
     }
 
+    /// A chat of Local's this workspace neither has nor deleted.
+    fn missing_chat(&self, chat: &Chat) -> bool {
+        let workspace = &self.inner.workspace;
+        !matches!(workspace.chat(&chat.id), Ok(Some(_))) && !workspace.chat_was_deleted(&chat.id)
+    }
+
+    fn missing_space(&self, space: &Space) -> bool {
+        let workspace = &self.inner.workspace;
+        !matches!(workspace.space(&space.id), Ok(Some(_)))
+            && !workspace.space_was_deleted(&space.id)
+    }
+
     /// What's importable right now (target-dedup applied).
     pub fn status(&self) -> Result<LocalImportStatus, EngineError> {
         let imported_before = self.imported_before();
         let Some((_, registry)) = self.open_source()? else {
             return Ok(LocalImportStatus {
-                available_chats: 0,
-                available_spaces: 0,
                 imported_before,
+                ..LocalImportStatus::default()
             });
         };
-        let mut available_chats = 0;
-        for chat in registry.read_chats()? {
-            if self.inner.workspace.chat(&chat.id)?.is_none() {
-                available_chats += 1;
+        let chats = registry.read_chats()?;
+        let spaces = registry.read_spaces()?;
+        let missing: Vec<&Chat> = chats.iter().filter(|c| self.missing_chat(c)).collect();
+        let missing_spaces: Vec<&Space> =
+            spaces.iter().filter(|s| self.missing_space(s)).collect();
+        // Imported before, and used in Local since the synced copy was.
+        let mut continued = Vec::new();
+        for chat in &chats {
+            if let Some(here) = self.inner.workspace.chat(&chat.id)?
+                && chat.last_message_at > here.last_message_at
+            {
+                continued.push(last_active(chat));
             }
         }
-        let mut available_spaces = 0;
-        for space in registry.read_spaces()? {
-            if self.inner.workspace.space(&space.id)?.is_none() {
-                available_spaces += 1;
-            }
-        }
+        let bugs = registry.hive_bugs();
+        let mut sessions: Vec<LocalSession> = missing
+            .iter()
+            .filter(|chat| {
+                chat.parent_chat_id
+                    .as_ref()
+                    .is_none_or(|parent| !missing.iter().any(|c| &c.id == parent))
+            })
+            .map(|chat| {
+                let family = with_side_chats(&HashSet::from([chat.id.clone()]), &chats);
+                let along = missing.iter().filter(|c| family.contains(&c.id));
+                LocalSession {
+                    chat_id: chat.id.clone(),
+                    title: chat.title.clone(),
+                    project: project(chat, &spaces),
+                    last_active_ms: along.clone().map(|c| last_active(c)).max().unwrap_or(0),
+                    hive: bugs.iter().any(|bug| bug.session_id == chat.id),
+                    side_chats: along.count() - 1,
+                }
+            })
+            .collect();
+        sessions.sort_by_key(|session| std::cmp::Reverse(session.last_active_ms));
+        let newest_ms = missing
+            .iter()
+            .map(|chat| last_active(chat))
+            .chain(missing_spaces.iter().map(|s| s.created_at.timestamp_millis()))
+            .chain(continued.iter().copied())
+            .max()
+            .unwrap_or(0);
         Ok(LocalImportStatus {
-            available_chats,
-            available_spaces,
+            available_chats: missing.len(),
+            available_spaces: missing_spaces.len(),
             imported_before,
+            sessions,
+            continued_chats: continued.len(),
+            newest_ms,
+            dismissed: self.dismissed_up_to().is_some_and(|at| newest_ms <= at),
         })
+    }
+
+    fn dismissed_up_to(&self) -> Option<i64> {
+        let _guard = marker_lock();
+        self.load_marker_locked()
+            .dismissed
+            .iter()
+            .find(|e| e.org_id == self.inner.org_id && e.user_id == self.inner.user_id)
+            .map(|e| e.newest_ms)
+    }
+
+    /// The person put the notice away: say nothing until Local has something
+    /// newer than now.
+    pub fn dismiss(&self) -> Result<(), EngineError> {
+        let newest_ms = self.status()?.newest_ms;
+        let _guard = marker_lock();
+        let mut marker = self.load_marker_locked();
+        marker
+            .dismissed
+            .retain(|e| !(e.org_id == self.inner.org_id && e.user_id == self.inner.user_id));
+        marker.dismissed.push(Dismissed {
+            org_id: self.inner.org_id.clone(),
+            user_id: self.inner.user_id.clone(),
+            newest_ms,
+        });
+        self.publish_marker_locked(&marker)
     }
 
     /// Run the import, emitting [`ImportEvent`]s (the last is always
     /// `Summary`). Blocking (sqlite + fs) — callers run it off the async path.
-    pub fn run(&self, mut emit: impl FnMut(ImportEvent)) -> Result<(), EngineError> {
+    pub fn run(&self, emit: impl FnMut(ImportEvent)) -> Result<(), EngineError> {
+        self.run_for(None, emit)
+    }
+
+    /// [`Self::run`] for the sessions the person picked, with their side
+    /// chats and their projects; `None` is everything missing.
+    pub fn run_for(
+        &self,
+        picked: Option<&HashSet<String>>,
+        mut emit: impl FnMut(ImportEvent),
+    ) -> Result<(), EngineError> {
         let Some((source_store, registry)) = self.open_source()? else {
             emit(ImportEvent::Start {
                 chats: 0,
@@ -310,13 +464,21 @@ impl LocalImporter {
         let spaces = registry.read_spaces()?;
         let chats = registry.read_chats()?;
         let (total_chats, total_spaces) = (chats.len(), spaces.len());
+        let wanted = picked.map(|picked| with_side_chats(picked, &chats));
         let pending_chats: Vec<_> = chats
             .into_iter()
-            .filter(|chat| !matches!(self.inner.workspace.chat(&chat.id), Ok(Some(_))))
+            .filter(|chat| wanted.as_ref().is_none_or(|ids| ids.contains(&chat.id)))
+            .filter(|chat| self.missing_chat(chat))
             .collect();
         let pending_spaces: Vec<_> = spaces
             .into_iter()
-            .filter(|space| !matches!(self.inner.workspace.space(&space.id), Ok(Some(_))))
+            .filter(|space| {
+                wanted.is_none()
+                    || pending_chats
+                        .iter()
+                        .any(|chat| chat.space_id.as_ref() == Some(&space.id))
+            })
+            .filter(|space| self.missing_space(space))
             .collect();
         let skipped_chats = total_chats - pending_chats.len();
         let skipped_spaces = total_spaces - pending_spaces.len();
@@ -345,7 +507,7 @@ impl LocalImporter {
                 chat_id: chat.id.clone(),
                 title: chat.title.clone(),
             });
-            match self.import_chat(&source_store, chat, &source_journals) {
+            match self.import_chat(&source_store, &registry, chat, &source_journals) {
                 Ok(journal) => {
                     imported_chats += 1;
                     if journal {
@@ -396,7 +558,8 @@ impl LocalImporter {
     fn import_chat(
         &self,
         source_store: &DocsStore,
-        chat: &halterio_proto::Chat,
+        source_registry: &RegistryDoc,
+        chat: &Chat,
         source_journals: &Path,
     ) -> Result<bool, EngineError> {
         // Doc bytes may be absent (a chat row created but never opened) — the
@@ -425,6 +588,12 @@ impl LocalImporter {
             std::fs::copy(&src_resume, &dst_resume)?;
         }
 
+        // Its place in the Hive before the row, so a bug never shows as a
+        // plain session first.
+        if let Some(rows) = source_registry.hive_rows(&chat.id) {
+            self.inner.workspace.import_hive_rows(&rows)?;
+        }
+
         // Row last: once it appears in watchers the chat is clickable, and by
         // then its doc + journal are already in place. Chat2 lineage is
         // explicit so `DocHost::open` never routes the import down the legacy
@@ -433,6 +602,48 @@ impl LocalImporter {
         row.room_gen = Some(CHAT2_DOC_EPOCH);
         self.inner.workspace.import_chat_row(&row)?;
         Ok(copied)
+    }
+}
+
+fn last_active(chat: &Chat) -> i64 {
+    chat.last_message_at
+        .unwrap_or(chat.created_at)
+        .timestamp_millis()
+}
+
+/// The name of `chat`'s project, else its folder's.
+fn project(chat: &Chat, spaces: &[Space]) -> Option<String> {
+    let folder = |path: &str| {
+        path.trim_end_matches(['/', '\\'])
+            .rsplit(['/', '\\'])
+            .next()
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+    };
+    match spaces.iter().find(|s| chat.space_id.as_ref() == Some(&s.id)) {
+        Some(space) => space
+            .name
+            .clone()
+            .filter(|name| !name.trim().is_empty())
+            .or_else(|| folder(&space.path)),
+        None => folder(chat.cwd.as_deref()?),
+    }
+}
+
+/// `picked` and every side chat below them.
+fn with_side_chats(picked: &HashSet<String>, chats: &[Chat]) -> HashSet<String> {
+    let mut ids = picked.clone();
+    loop {
+        let more: Vec<String> = chats
+            .iter()
+            .filter(|chat| !ids.contains(&chat.id))
+            .filter(|chat| chat.parent_chat_id.as_ref().is_some_and(|p| ids.contains(p)))
+            .map(|chat| chat.id.clone())
+            .collect();
+        if more.is_empty() {
+            return ids;
+        }
+        ids.extend(more);
     }
 }
 

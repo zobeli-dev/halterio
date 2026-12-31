@@ -9,6 +9,8 @@
 //!           Working (so its sidebar row shows the spinner)
 //!   scroll  wheel scrolling up and down the finished transcript
 //!   hover   the pointer sweeping the sidebar rows
+//!   working an agent runs and nothing else changes; working-background is
+//!           the same with another window in front (DAN-151)
 //!   idle    nothing happening
 //! FRAME_BENCH_SESSIONS sets how many sessions the sidebar lists (default 25,
 //! like perf-bench; the performance budget's sidebar check uses 300).
@@ -219,12 +221,13 @@ fn main() -> anyhow::Result<()> {
         app.update(|cx| cx.observe(&state, move |_, _| observed.set(observed.get() + 1)));
     let dispatcher = executor.dispatcher().as_bench().unwrap();
     let set_working = |working: bool, cx: &mut gpui::App| {
-        state.update(cx, |state, _| {
+        state.update(cx, |state, cx| {
             state.apply_sessions(vec![halterio_proto::Session {
                 last_completed_turn: None,
                 last_turn_outcome: None,
                 terminal_activity: None,
                 running_subagents: 0,
+                open_dialogs: Vec::new(),
                 chat_id: "bench".into(),
                 device_id: "local".into(),
                 status: if working {
@@ -235,6 +238,7 @@ fn main() -> anyhow::Result<()> {
                 started_at: Some(chrono::Utc::now()),
                 updated_at: chrono::Utc::now(),
             }]);
+            cx.notify();
         })
     };
     // One tick of the simulated display: due timers and effects, a draw when
@@ -274,6 +278,12 @@ fn main() -> anyhow::Result<()> {
         });
         std::thread::sleep(Duration::from_millis(8));
     };
+    // The one being worked in: an inactive window moves in slow steps.
+    app.update(|cx| {
+        window
+            .update(cx, |_, window, _| window.activate_window())
+            .unwrap()
+    });
     let mut warmup = Scenario::default();
     for _ in 0..120 {
         tick(&mut warmup, &mut || {});
@@ -289,7 +299,18 @@ fn main() -> anyhow::Result<()> {
     let mut pending = frames.into_iter().peekable();
     app.update(|cx| set_working(true, cx));
     let mut quiet_since: Option<Instant> = None;
-    // FRAME_BENCH_SHOTS=DIR saves the window 3 s into the stream.
+    // FRAME_BENCH_SHOTS=DIR saves the window 3 s into the stream, behind
+    // another window and right after coming back to it.
+    let shoot = |dir: &std::path::Path, name: &str| -> anyhow::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let image = app.update(|cx| {
+            window
+                .update(cx, |_, window, _| window.render_to_image())
+                .unwrap()
+        })?;
+        image.save(dir.join(name).with_extension("png"))?;
+        Ok(())
+    };
     let shots = std::env::var_os("FRAME_BENCH_SHOTS").map(std::path::PathBuf::from);
     let mut shot_taken = false;
     loop {
@@ -297,13 +318,7 @@ fn main() -> anyhow::Result<()> {
             && start.elapsed() > Duration::from_secs(3)
         {
             shot_taken = true;
-            std::fs::create_dir_all(dir)?;
-            let image = app.update(|cx| {
-                window
-                    .update(cx, |_, window, _| window.render_to_image())
-                    .unwrap()
-            })?;
-            image.save(dir.join("stream.png"))?;
+            shoot(dir, "stream")?;
         }
         let drawn = stream.frame_costs.len();
         tick(&mut stream, &mut || {
@@ -392,6 +407,38 @@ fn main() -> anyhow::Result<()> {
     for _ in 0..375 {
         tick(&mut working, &mut || {});
     }
+    let front = app.update(|cx| {
+        cx.open_window(WindowOptions::default(), |window, cx| {
+            window.activate_window();
+            cx.new(|_| gpui::Empty)
+        })
+        .unwrap()
+    });
+    for _ in 0..120 {
+        tick(&mut Scenario::default(), &mut || {});
+    }
+    let mut background = Scenario {
+        started: Some(Instant::now()),
+        ..Default::default()
+    };
+    for _ in 0..375 {
+        tick(&mut background, &mut || {});
+    }
+    if let Some(dir) = &shots {
+        shoot(dir, "background")?;
+    }
+    app.update(|cx| {
+        front
+            .update(cx, |_, window, _| window.remove_window())
+            .unwrap();
+        window
+            .update(cx, |_, window, _| window.activate_window())
+            .unwrap()
+    });
+    tick(&mut Scenario::default(), &mut || {});
+    if let Some(dir) = &shots {
+        shoot(dir, "back")?;
+    }
     app.update(|cx| set_working(false, cx));
     for _ in 0..120 {
         tick(&mut Scenario::default(), &mut || {});
@@ -411,6 +458,7 @@ fn main() -> anyhow::Result<()> {
         "scroll": scroll.report(),
         "hover": hover.report(),
         "working": working.report(),
+        "working-background": background.report(),
         "idle": idle.report(),
     });
     std::fs::write(&args[2], serde_json::to_vec_pretty(&report)?)?;

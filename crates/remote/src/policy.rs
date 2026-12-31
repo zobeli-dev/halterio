@@ -171,6 +171,14 @@ pub const RULES: &[(&str, Rule)] = &[
     (methods::CANCEL_VOICE_ATTEMPT_V2, LocalOnly),
     // Previews are discovered on, and tunnelled to, the viewing device.
     (methods::WATCH_PREVIEWS, LocalOnly),
+    // A paired computer opens this one's dev servers through a tunnel of its
+    // own. They answer on loopback, so it takes what reaching loopback
+    // already takes: a shell.
+    (methods::WATCH_HOST_PREVIEWS, Remote(Terminal)),
+    (methods::OPEN_PREVIEW_TUNNEL, Remote(Terminal)),
+    (methods::SEND_PREVIEW_TUNNEL, Remote(Terminal)),
+    // The way there of this computer's own browser, password included.
+    (methods::OPEN_COMPUTER_PROXY, LocalOnly),
     // Harness catalog and device settings.
     (methods::LIST_HARNESSES, Remote(Observe)),
     (methods::CANCEL_INSTALL, Remote(Admin)),
@@ -263,6 +271,8 @@ pub const RULES: &[(&str, Rule)] = &[
     (methods::GOAL, Remote(Drive)),
     // The parent's own MCP server marks child results seen (O3), over IPC.
     (methods::PARENT_WAKE, LocalOnly),
+    // An agent's tool on its own computer; its engine asks the other bug.
+    (methods::ASK_HIVE_BUG, LocalOnly),
     // The MCP server's waits read a command's outcome, over IPC.
     (methods::GET_COMMAND_STATUS, LocalOnly),
     // The MCP server reads this device's delegation limits (O7), over IPC.
@@ -272,6 +282,12 @@ pub const RULES: &[(&str, Rule)] = &[
     // The agent's MCP server sets a wait over IPC; a controller's Dismiss
     // ends it on the chat's host, like the goal's buttons.
     (methods::SET_CHAT_WAITING, Remote(Drive)),
+    // An agent's MCP server asks in a dialog, or takes it back, over IPC.
+    // The person's answer is their next message, so it needs what sending
+    // one does.
+    (methods::OPEN_DIALOG, LocalOnly),
+    (methods::CLOSE_DIALOG, LocalOnly),
+    (methods::RESOLVE_DIALOG, Remote(Drive)),
     // A bug's own MCP server proposes another bug, over IPC: a card in its
     // transcript, never a bug.
     (methods::PROPOSE_HIVE_BUG, LocalOnly),
@@ -283,6 +299,11 @@ pub const RULES: &[(&str, Rule)] = &[
     // A bug's rules steer its agents, like setHiveBug: `drive`. Only
     // RULES.md and CREW.md, checked on the host.
     (methods::WRITE_HIVE_FILE, Remote(Drive)),
+    // A bug's goal and its budget start turns, or stop them, like a goal.
+    (methods::HIVE_OUTCOME, Remote(Drive)),
+    // Approving what measures it lets the host run a command, like saving an
+    // automation with a script.
+    (methods::APPROVE_HIVE_OUTCOME, Remote(Admin)),
     (methods::REMOVE_CHAT_WORKTREE, Remote(Workspace)),
     // Settings → Storage (IM25): paths and sizes on disk, and removing
     // worktrees through RemoveChatWorktree's guards.
@@ -317,6 +338,10 @@ pub const RULES: &[(&str, Rule)] = &[
     (methods::SELECT_ORG, LocalOnly),
     (methods::LOCAL_IMPORT_STATUS, LocalOnly),
     (methods::IMPORT_LOCAL_WORKSPACE, LocalOnly),
+    (methods::DISMISS_LOCAL_WORK, LocalOnly),
+    // Whose data directory this is, is said at the computer.
+    (methods::BOOT_STATUS, LocalOnly),
+    (methods::BOOT_ACT, LocalOnly),
     // Repos, refs and folders.
     (methods::LIST_REPOS, Remote(Observe)),
     (methods::ADD_REPO, Remote(Workspace)),
@@ -375,6 +400,13 @@ pub const RULES: &[(&str, Rule)] = &[
     (methods::CLONE_PROJECT_COPY, Remote(Workspace)),
     (methods::WRITE_PROJECT_COPY_FILE, Remote(Workspace)),
     (methods::COPY_PROJECT, LocalOnly),
+    // Continue on another computer (DAN-130): reading the session and making
+    // the new one need a second scope each ([`ALSO_NEEDS`]). The person's own
+    // app runs the whole of it.
+    (methods::CONTINUE_CHAT, LocalOnly),
+    (methods::PREPARE_CHAT_CONTINUATION, Remote(Workspace)),
+    (methods::PREPARE_CONTINUATION_TARGET, Remote(Workspace)),
+    (methods::START_CHAT_CONTINUATION, Remote(Workspace)),
     (methods::OPEN_TERMINAL, Remote(Terminal)),
     (methods::SUBSCRIBE_TERMINAL, Remote(Terminal)),
     (methods::WRITE_TERMINAL, Remote(Terminal)),
@@ -444,6 +476,7 @@ pub const RULES: &[(&str, Rule)] = &[
     (methods::SET_COMPUTER_USE_ENABLED, LocalOnly),
     (methods::SET_COMPUTER_USE_PERSONAL_DATA, LocalOnly),
     (methods::SET_COMPUTER_USE_CLIPBOARD_SECRETS, LocalOnly),
+    (methods::SET_COMPUTER_USE_HIDDEN_DESKTOP, LocalOnly),
     (methods::WATCH_COMPUTER_USE, LocalOnly),
     (methods::COMPUTER_USE_SCREENSHOT, LocalOnly),
     (methods::COMPUTER_USE_ACTION, LocalOnly),
@@ -599,6 +632,7 @@ pub const RULES: &[(&str, Rule)] = &[
     (methods::CLOUD_COMPUTER_DELETE, LocalOnly),
     (methods::CLOUD_COMPUTER_CONNECT, LocalOnly),
     (methods::CLOUD_COMPUTER_SCREEN, LocalOnly),
+    (methods::CLOUD_COMPUTER_OPEN_LINK, LocalOnly),
     (methods::RESOLVE_CLOUD_COMPUTER, Remote(Cloud)),
     // Cloud sandboxes (docs/design/cloud-sandboxes.md). The agent's own
     // MCP server runs and exposes, over IPC.
@@ -672,6 +706,21 @@ pub const RULES: &[(&str, Rule)] = &[
     (methods::WATCH_NEARBY_HOSTS, LocalOnly),
 ];
 
+/// Methods that need a second scope besides the one in [`RULES`]: they do
+/// two things the scopes keep apart.
+pub const ALSO_NEEDS: &[(&str, Scope)] = &[
+    // The conversation goes along with the checkout's state.
+    (methods::PREPARE_CHAT_CONTINUATION, Observe),
+    // Sends the checkout, uncommitted files included, to another computer.
+    // Which one is checked by `engine::rpc::chat_handoff`.
+    (methods::HAND_OFF_CHAT, Workspace),
+    // Both write a checkout here and start the session in it.
+    (methods::RECEIVE_CHAT_HANDOFF, Workspace),
+    (methods::START_HANDED_OFF_CHAT, Workspace),
+    // Makes a session in a project, as `createChat` with a folder does.
+    (methods::START_CHAT_CONTINUATION, Drive),
+];
+
 /// What each `Mutate` op needs on top of `drive` (design §5.3), keyed by its
 /// `op` tag (`engine::rpc::MutateParams`). An op missing here is denied.
 pub const MUTATE_OPS: &[(&str, Rule)] = &[
@@ -692,6 +741,12 @@ pub const MUTATE_OPS: &[(&str, Rule)] = &[
     ("setHiveThread", Remote(Drive)),
     // Tidying a bug's notes at night (H14): a switch on its row, like pausing.
     ("setHiveTidyNotes", Remote(Drive)),
+    // Putting off a "Needs you" line (H19), like snoozing a session.
+    ("snoozeHiveNeed", Remote(Drive)),
+    // The person's own templates (H18): rules a new bug starts from, which
+    // `setHiveBug` and `WriteHiveFile` can give one already.
+    ("saveHiveTemplate", Remote(Drive)),
+    ("removeHiveTemplate", Remote(Drive)),
     // Moving a session into a bug's crew and out again (H4).
     ("adoptIntoCrew", Remote(Drive)),
     ("releaseFromCrew", Remote(Drive)),
@@ -699,6 +754,8 @@ pub const MUTATE_OPS: &[(&str, Rule)] = &[
     ("setChatLimitResume", Remote(Drive)),
     ("linkChatPullRequest", Remote(Drive)),
     ("unlinkChatPullRequest", Remote(Drive)),
+    // "This work went on in …" (DAN-130), written and dismissed.
+    ("setChatContinuedTo", Remote(Drive)),
     // The composer's model and reasoning picks, and the branch label.
     ("setChatConfig", Remote(Drive)),
     ("setChatBranch", Remote(Drive)),
@@ -724,6 +781,7 @@ pub const MUTATE_OPS: &[(&str, Rule)] = &[
     ("setSettleIdleDays", LocalOnly),
     ("setLimitResume", LocalOnly),
     ("setTurnRetry", LocalOnly),
+    ("setPromptSuggestions", LocalOnly),
     // Auto-fix CI makes the host send its own messages, which push code:
     // the desktop's call for now (IM4).
     ("setAutoFixCi", LocalOnly),
@@ -768,6 +826,16 @@ pub fn mutate_rule(op: &str) -> Rule {
     MUTATE_TABLE.get(op).copied().unwrap_or(LocalOnly)
 }
 
+/// Methods refused to a device whose session comes through the account relay:
+/// what they carry is the size of the pages somebody browses, and
+/// docs/preview-networking.md promises that it never crosses Halterio's
+/// servers.
+pub const DIRECT_ONLY: &[&str] = &[
+    methods::WATCH_HOST_PREVIEWS,
+    methods::OPEN_PREVIEW_TUNNEL,
+    methods::SEND_PREVIEW_TUNNEL,
+];
+
 /// Why a paired device can't make a call.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Denied {
@@ -780,6 +848,9 @@ pub enum Denied {
     /// can reach.
     #[error("paired devices can't forward calls to other devices")]
     Forward,
+    /// [`DIRECT_ONLY`].
+    #[error("{method} needs a direct connection to this computer")]
+    DirectOnly { method: String },
 }
 
 /// What a device the host relays for is ([`Relay`]).
@@ -838,6 +909,15 @@ pub fn check_relayed(
             });
         }
         Remote(_) => {}
+    }
+    if let Some((_, scope)) = ALSO_NEEDS
+        .iter()
+        .find(|(also, scope)| *also == method && !scopes.contains(*scope))
+    {
+        return Err(Denied::MissingScope {
+            method: method.to_string(),
+            scope: *scope,
+        });
     }
     // A parameter that turns a remote method into an account-wide one.
     if let Some(param) = LOCAL_ONLY_PARAMS
@@ -1050,6 +1130,31 @@ mod tests {
         assert!(stale.is_empty(), "not RPC methods: {stale:?}");
     }
 
+    /// Continuing a session moves its conversation and starts another one:
+    /// neither half alone lets a device do it (DAN-130).
+    #[test]
+    fn a_continuation_needs_both_of_its_scopes() {
+        for (method, first, second) in [
+            (methods::PREPARE_CHAT_CONTINUATION, Workspace, Observe),
+            (methods::START_CHAT_CONTINUATION, Workspace, Drive),
+        ] {
+            let ask = |scopes| check(scopes, "host", method, &json!({}));
+            for (held, missing) in [(first, second), (second, first)] {
+                assert_eq!(
+                    ask(Scopes::NONE.with(held)),
+                    Err(Denied::MissingScope {
+                        method: method.into(),
+                        scope: missing
+                    })
+                );
+            }
+            assert_eq!(ask(Scopes::NONE.with(first).with(second)), Ok(()));
+        }
+        for (method, _) in ALSO_NEEDS {
+            assert!(matches!(rule(method), Remote(_)), "{method}");
+        }
+    }
+
     /// The design's "local only" list (§5.2, §5.3 and the engine's own
     /// relay refusals) must never become reachable by adding a scope.
     #[test]
@@ -1063,10 +1168,12 @@ mod tests {
             methods::SET_COMPUTER_USE_ENABLED,
             methods::SET_COMPUTER_USE_PERSONAL_DATA,
             methods::SET_COMPUTER_USE_CLIPBOARD_SECRETS,
+            methods::SET_COMPUTER_USE_HIDDEN_DESKTOP,
             methods::OPEN_SIMULATOR,
             methods::DESIGN_OPEN,
             methods::PUBLISH_VISUAL,
             methods::PUBLISH_IMAGE,
+            methods::OPEN_DIALOG,
             methods::PUBLISH_HTML,
             methods::PREVIEW_HTML,
             methods::REQUEST_SECRET,
@@ -1085,6 +1192,8 @@ mod tests {
             methods::SET_REMOTE_ACCESS,
             methods::SET_ALLOW_OLDER_APPS,
             methods::SET_WSL_DISTRO_ENABLED,
+            // A whole conversation goes to another computer.
+            methods::CONTINUE_CHAT,
             // H15: a paired device can't inject an outside call.
             methods::DELIVER_AUTOMATION_WEBHOOK,
             // A paired device can't inject a bot task either.
@@ -1107,6 +1216,7 @@ mod tests {
             (methods::LIST_MODELS, Observe),
             (methods::QUEUE_COMMAND, Drive),
             (methods::UPLOAD_COMMIT, Drive),
+            (methods::RESOLVE_DIALOG, Drive),
             (methods::GET_CHECKOUT_DIFF, Review),
             (methods::LIST_GIT_HISTORY, Review),
             (methods::READ_WORKSPACE_FILE, Workspace),
@@ -1121,6 +1231,8 @@ mod tests {
             (methods::GET_BOT_TASK_SETTINGS, Observe),
             (methods::SET_BOT_TASK_SETTINGS, Admin),
             (methods::WRITE_HIVE_FILE, Drive),
+            (methods::HIVE_OUTCOME, Drive),
+            (methods::APPROVE_HIVE_OUTCOME, Admin),
             (methods::RESOLVE_AUTOMATION_CHANGE, Admin),
             (methods::SAVE_AUTOMATION, Admin),
             (methods::OPEN_TERMINAL, Terminal),
@@ -1170,8 +1282,12 @@ mod tests {
             "setHivePurpose",
             "setHiveThread",
             "setHiveTidyNotes",
+            "snoozeHiveNeed",
+            "saveHiveTemplate",
+            "removeHiveTemplate",
             "adoptIntoCrew",
             "releaseFromCrew",
+            "setChatContinuedTo",
             "setChatSettleOnMerge",
             "setChatLimitResume",
             "linkChatPullRequest",
@@ -1445,6 +1561,7 @@ mod tests {
             methods::CLOUD_COMPUTER_DELETE,
             methods::CLOUD_COMPUTER_CONNECT,
             methods::CLOUD_COMPUTER_SCREEN,
+            methods::CLOUD_COMPUTER_OPEN_LINK,
             methods::CLOUD_VAULT_ENROLL,
             methods::BOT_ACCOUNT_SETTINGS,
             methods::BOT_SET_TARGET,

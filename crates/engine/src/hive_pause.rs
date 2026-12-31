@@ -455,7 +455,10 @@ impl HivePause {
         store_root: &Path,
     ) -> Self {
         let service = Self::new(workspace, mail, store_root);
-        tokio::spawn(service.clone().run(sessions));
+        let running = service.clone();
+        service.inner.workspace.boot_hold().when_released(move || {
+            tokio::spawn(running.run(sessions));
+        });
         service
     }
 

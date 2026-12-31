@@ -1338,6 +1338,8 @@ final class HostConnection {
                 pullRequestURL: pr?.url,
                 archived: chat.archived,
                 parentID: chat.parentChatId,
+                continuedFrom: chat.continuedFrom,
+                continuedTo: chat.continuedTo,
                 computerID: chat.deviceId == id ? nil : chat.deviceId,
                 computerName: computer?.name ?? relayed[chat.deviceId].map { device in
                     // "Ubuntu (WSL) on Gaming PC": every Windows computer may have one (W7c).

@@ -24,8 +24,10 @@ use crate::theme::Theme;
 
 mod account_lock;
 mod delete_account;
+mod finish_sync;
 mod hosts;
 pub use account_lock::LockConfirm;
+pub use finish_sync::FinishSync;
 pub use hosts::{Attempt, NearbyHost};
 
 /// Audit rows shown at once; the engine keeps the last 500.
@@ -54,6 +56,8 @@ pub struct RemoteAccessPage {
     address_input: Entity<ComposerInput>,
     /// "One address" picked but not applied yet.
     custom_bind: bool,
+    /// The person chose to stay in Local ([`Self::set_local_by_choice`]).
+    local_by_choice: bool,
     /// The "All interfaces" confirmation is open.
     pub(crate) confirm_all: bool,
     pub(crate) offer: Option<OfferTicket>,
@@ -177,6 +181,7 @@ impl RemoteAccessPage {
             port_input,
             address_input,
             custom_bind: false,
+            local_by_choice: false,
             confirm_all: false,
             offer: None,
             pairing: PairingView::default(),
@@ -1989,6 +1994,9 @@ impl Render for RemoteAccessPage {
             .map(|lock| widgets::section(&theme, "Account lock", lock));
         if lock_first && let Some(lock) = lock.take() {
             column = column.child(lock);
+        }
+        if let Some(finish) = self.render_finish_sync(&theme, cx) {
+            column = column.child(widgets::section(&theme, "Account lock", finish));
         }
         if !supported {
             column = column.child(widgets::warning_strip(

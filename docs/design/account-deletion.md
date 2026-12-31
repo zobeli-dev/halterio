@@ -1,9 +1,9 @@
 # Deleting an account
 
 Decided 2026-12-27. Someone with a Halterio account can delete it, and everything Halterio's server
-keeps for them, without writing to anyone. Both app stores ask for this. It is built in steps (§6) and
-stays off (`ACCOUNT_DELETION` unset, so nobody can start one) until it has been tried on staging:
-**nothing deletes an account yet**.
+keeps for them, without writing to anyone. Both app stores ask for this. It is on in production and on
+staging since 2026-12-29 (`ACCOUNT_DELETION` in `edge/wrangler.jsonc`), after a trial on staging (§6).
+On a server of your own it stays off until you set that to `on`; run the sweep (§4) first.
 
 ## 1. What a person sees
 
@@ -96,6 +96,10 @@ npx wrangler secret delete MAINTENANCE_KEY          # closes the route again
   since the list, isn't found. Nobody can open it either. A chat, session or device room without
   an owner needs a look before the first deletion on that server: `--ids` prints them, and
   `--ownerless <n>` says that this many have been looked at.
+  **A device room without an owner is empty.** Its socket, its sidecar slots and its nudges all refuse
+  until it has one, and did in every version of `device-room.ts`; but asking about a device that never
+  connected (`/status`, a client's `/ws`) already makes the room, with empty tables. So those can be
+  counted in without opening them. Chat and session rooms can't.
 - **failed**: the room couldn't be asked. Run it again.
 
 It ends with **Ready** and exit code 0 only when nothing is left to do. That has to have happened once
@@ -203,7 +207,9 @@ gone, `npx wrangler workflows instances restart halterio-account-delete <id>` ru
 ## 6. Order of work
 
 1. **The list of rooms** (§3, §4). In place.
-2. **The deletion** (§5) of everything but Cloud. In place, switched off.
-3. **Cloud**, and the vault. In place, switched off. The vault is deployed before the edge.
+2. **The deletion** (§5) of everything but Cloud. In place.
+3. **Cloud**, and the vault. In place. The vault is deployed before the edge.
 4. **The page, the rows in the apps, the privacy policy**, and a trial on staging with a real account:
-   every store in §2 is checked to be empty. Then `ACCOUNT_DELETION` goes `on`.
+   every store in §2 is checked to be empty. Then `ACCOUNT_DELETION` goes `on`. Done on 2026-12-28: three
+   accounts went to the end, after a fix to the last step (#27). They had no Cloud machine and no connected
+   provider, so that part has only its tests behind it.

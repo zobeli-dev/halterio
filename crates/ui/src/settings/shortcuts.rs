@@ -47,6 +47,9 @@ pub enum ShortcutsEvent {
     EscapeStopsActiveAgentChanged(bool),
     /// The composer send behavior changed — persist + re-apply.
     ComposerSendBehaviorChanged(ComposerSendBehavior),
+    /// Settings → General → Unfinished work ([`super::unfinished_work`]).
+    RestartWithoutResuming,
+    StartWaitingWork,
 }
 
 pub struct ShortcutsPage {
@@ -76,9 +79,12 @@ pub struct ShortcutsPage {
     session_settling: Entity<crate::settings::session_settling::SessionSettlingCard>,
     limit_resume: Entity<crate::settings::limit_resume::LimitResumeCard>,
     turn_retry: Entity<crate::settings::turn_retry::TurnRetryCard>,
+    prompt_suggestions: Entity<crate::settings::prompt_suggestions::PromptSuggestionsCard>,
     side_chats: Entity<crate::settings::side_chats::SideChatsCard>,
     /// IM21: Settings → General → Prompt library.
     prompt_library: Entity<crate::prompt_library::PromptLibraryCard>,
+    /// Why this start left work waiting, as the shell knows it.
+    pub(crate) held: Option<halterio_engine::boot_hold::HoldReason>,
     _state: Entity<AppState>,
 }
 
@@ -125,12 +131,19 @@ impl ShortcutsPage {
                 let state = state.clone();
                 cx.new(|cx| crate::settings::limit_resume::LimitResumeCard::new(state, cx))
             },
+            prompt_suggestions: {
+                let state = state.clone();
+                cx.new(|cx| {
+                    crate::settings::prompt_suggestions::PromptSuggestionsCard::new(state, cx)
+                })
+            },
             turn_retry: {
                 let state = state.clone();
                 cx.new(|cx| crate::settings::turn_retry::TurnRetryCard::new(state, cx))
             },
             side_chats: cx.new(|_| crate::settings::side_chats::SideChatsCard::default()),
             prompt_library: cx.new(|_| crate::prompt_library::PromptLibraryCard::default()),
+            held: None,
             _state: state,
         }
     }
@@ -969,9 +982,11 @@ impl Render for ShortcutsPage {
                                             .child(crate::idle_resume::settings_row(&theme, cx))
                                             .child(escape_behavior_row),
                                     )
+                                    .child(self.prompt_suggestions.clone())
                                     .child(self.session_settling.clone())
                                     .child(self.limit_resume.clone())
                                     .child(self.turn_retry.clone())
+                                    .child(super::unfinished_work::section(&theme, self.held, cx))
                                     .child(self.side_chats.clone())
                                     .child(self.prompt_library.clone())
                                     .child(widgets::section(

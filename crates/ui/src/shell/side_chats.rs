@@ -232,6 +232,7 @@ impl Shell {
             cx.subscribe(&transcript, Self::on_transcript_event),
             cx.subscribe(&composer, {
                 let transcript = transcript.clone();
+                let side_state = state.clone();
                 move |this: &mut Self, _, event, cx| {
                     match event {
                         ComposerEvent::WorkspaceCommand(command) => {
@@ -257,6 +258,9 @@ impl Shell {
                         | ComposerEvent::OpenSandbox { .. }
                         // Its composer shows no programs line (DAN-113).
                         | ComposerEvent::ShowProgram { .. } => {}
+                        ComposerEvent::OpenDialog { asked } => {
+                            this.open_agent_dialog(side_state.clone(), asked.clone(), cx)
+                        }
                         ComposerEvent::Sent {
                             chat_id,
                             message_id,

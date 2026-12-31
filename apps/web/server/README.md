@@ -153,6 +153,7 @@ edge's status and `content-type`.
 | GET, POST | `/cloud/{org}/computers` | |
 | DELETE | `/cloud/{org}/computers/{cc}` | |
 | POST | `/cloud/{org}/computers/{cc}/pair`, `/start`, `/stop`, `/update` | |
+| POST | `/cloud/{org}/computers/{cc}/screen`, `/open` | |
 | GET | `/vault/{org}` | |
 | PUT, PATCH, DELETE | `/vault/{org}/credentials/{provider}` | |
 | GET | `/vault/{org}/accounts/{provider}` | |

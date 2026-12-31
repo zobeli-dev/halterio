@@ -379,6 +379,8 @@ async fn storage_measures_and_cleans_up_only_what_is_safe() {
         journals: true,
         upload_staging: true,
         database: true,
+        // The real folder: this test has no adapters directory of its own.
+        unused_installs: false,
     };
     let offered = usage.cleanup_request();
     assert_eq!(offered.worktrees.len(), 2, "{offered:?}");

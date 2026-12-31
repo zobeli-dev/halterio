@@ -2,9 +2,16 @@
 //! Native execution state stays separate from terminal-reported activity.
 
 use super::*;
+use crate::agent_dialogs::OpenDialogs;
 use halterio_proto::TerminalActivity;
 
 impl SessionsEngine {
+    /// Where the projection reads open dialogs from; before
+    /// [`Self::track_terminal_activity`].
+    pub(crate) fn set_open_dialogs(&self, dialogs: watch::Receiver<OpenDialogs>) {
+        let _ = self.inner.open_dialogs.set(dialogs);
+    }
+
     pub(crate) fn track_terminal_activity(
         &self,
         terminal_owner: crate::Terminals,
@@ -17,22 +24,41 @@ impl SessionsEngine {
         terminal_owner.refresh_seen(&chats.borrow());
         let mut terminals = terminal_owner.watch_activity();
         let mut native = self.inner.sessions_tx.subscribe();
-        let initial = project(
+        // Without a store there are none; the sender lives with the task.
+        let (none, empty) = watch::channel(OpenDialogs::new());
+        let mut dialogs = self.inner.open_dialogs.get().cloned().unwrap_or(empty);
+        let stored = workspace.watch_session_rows();
+        let initial = with_dialogs(
             &self.inner.device_id,
-            &native.borrow(),
-            &terminals.borrow(),
-            Utc::now(),
+            project(
+                &self.inner.device_id,
+                &native.borrow(),
+                &terminals.borrow(),
+                Utc::now(),
+            ),
+            &dialogs.borrow(),
+            &chats.borrow(),
+            &stored.borrow(),
         );
         let (tx, _) = watch::channel(initial);
         if self.inner.activity_tx.set(tx.clone()).is_err() {
             return;
         }
         let inner = Arc::downgrade(&self.inner);
+        // A row an earlier run of this engine left with dialogs that aren't
+        // open any more is cleared like one that went away.
+        let left: Vec<Session> = stored
+            .borrow()
+            .iter()
+            .filter(|row| row.device_id == self.inner.device_id && !row.open_dialogs.is_empty())
+            .cloned()
+            .collect();
         let task = tokio::spawn(async move {
+            let _none = none;
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(10));
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             tick.tick().await;
-            let mut previous = Vec::<Session>::new();
+            let mut previous = left;
             loop {
                 let Some(inner) = inner.upgrade() else { break };
                 terminal_owner.refresh_seen(&chats.borrow_and_update());
@@ -41,11 +67,17 @@ impl SessionsEngine {
                     .iter()
                     .map(|row| (row.chat_id.as_str(), row))
                     .collect();
-                let mut current = project(
+                let mut current = with_dialogs(
                     &inner.device_id,
-                    &native.borrow_and_update(),
-                    &terminals.borrow_and_update(),
-                    now,
+                    project(
+                        &inner.device_id,
+                        &native.borrow_and_update(),
+                        &terminals.borrow_and_update(),
+                        now,
+                    ),
+                    &dialogs.borrow_and_update(),
+                    &chats.borrow(),
+                    &stored.borrow(),
                 );
                 // Unrelated native transitions must not turn terminal leases
                 // into per-event registry writes. Refresh them at most every
@@ -95,6 +127,7 @@ impl SessionsEngine {
                         let mut cleared = old.clone();
                         cleared.terminal_activity = None;
                         cleared.status = SessionStatus::Idle;
+                        cleared.open_dialogs = Vec::new();
                         cleared.updated_at = Utc::now();
                         workspace.record_session(&cleared);
                     }
@@ -115,6 +148,7 @@ impl SessionsEngine {
                 tokio::select! {
                     changed = native.changed() => if changed.is_err() { break },
                     changed = terminals.changed() => if changed.is_err() { break },
+                    changed = dialogs.changed() => if changed.is_err() { break },
                     changed = chats.changed() => if changed.is_err() { break },
                     _ = tick.tick() => {},
                 }
@@ -136,6 +170,12 @@ impl SessionsEngine {
         };
         let mut final_rows = self.inner.sessions_tx.borrow().clone();
         for old in tx.borrow().iter() {
+            // An open dialog outlives the engine: other devices keep showing
+            // that the session waits on the person.
+            if let Some(row) = final_rows.iter_mut().find(|row| row.chat_id == old.chat_id) {
+                row.open_dialogs = old.open_dialogs.clone();
+                row.updated_at = row.updated_at.max(old.updated_at);
+            }
             if !final_rows.iter().any(|row| row.chat_id == old.chat_id) {
                 let mut cleared = old.clone();
                 cleared.terminal_activity = None;
@@ -174,6 +214,7 @@ fn project(
             started_at: None,
             updated_at: activity.updated_at,
             running_subagents: 0,
+            open_dialogs: Vec::new(),
             last_completed_turn: None,
             last_turn_outcome: None,
             terminal_activity: None,
@@ -186,6 +227,69 @@ fn project(
         } else {
             activity.updated_at
         });
+    }
+    rows.into_values().collect()
+}
+
+/// `rows` with each chat's open dialogs. A dialog outlives its turn and a
+/// restart, so a chat with one gets a row even when nothing runs in it: the
+/// one the registry holds, settled.
+fn with_dialogs(
+    device: &str,
+    rows: Vec<Session>,
+    dialogs: &OpenDialogs,
+    chats: &[halterio_proto::Chat],
+    stored: &[Session],
+) -> Vec<Session> {
+    if dialogs.is_empty() {
+        return rows;
+    }
+    let mut rows: std::collections::BTreeMap<_, _> = rows
+        .into_iter()
+        .map(|row| (row.chat_id.clone(), row))
+        .collect();
+    for (chat, asked) in dialogs {
+        // Deleted, archived or hosted elsewhere now: nothing to answer here.
+        if !chats
+            .iter()
+            .any(|row| row.id == *chat && row.device_id == device && !row.archived)
+        {
+            continue;
+        }
+        if !rows.contains_key(chat) {
+            if asked.open.is_empty() {
+                continue;
+            }
+            let settled = stored
+                .iter()
+                .find(|row| row.chat_id == *chat && row.device_id == device)
+                .map(|row| Session {
+                    status: match row.status {
+                        SessionStatus::Errored => SessionStatus::Errored,
+                        _ => SessionStatus::Idle,
+                    },
+                    running_subagents: 0,
+                    terminal_activity: None,
+                    ..row.clone()
+                })
+                .unwrap_or_else(|| Session {
+                    chat_id: chat.clone(),
+                    device_id: device.into(),
+                    status: SessionStatus::Idle,
+                    started_at: None,
+                    updated_at: asked.changed_at,
+                    running_subagents: 0,
+                    open_dialogs: Vec::new(),
+                    last_completed_turn: None,
+                    last_turn_outcome: None,
+                    terminal_activity: None,
+                });
+            rows.insert(chat.clone(), settled);
+        }
+        let row = rows.get_mut(chat).expect("just put there");
+        row.open_dialogs = asked.open.clone();
+        // The newest row wins on the other devices.
+        row.updated_at = row.updated_at.max(asked.changed_at);
     }
     rows.into_values().collect()
 }
@@ -248,6 +352,7 @@ mod tests {
             started_at: Some(now),
             updated_at: now,
             running_subagents: 0,
+            open_dialogs: Vec::new(),
             last_completed_turn: Some("previous-turn".into()),
             last_turn_outcome: None,
             terminal_activity: None,

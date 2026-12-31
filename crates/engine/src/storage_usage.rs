@@ -560,6 +560,7 @@ impl<'a> Storage<'a> {
         let journals_dir = self.sessions.run_journal().dir().to_path_buf();
         let uploads = self.uploads.clone();
         let logs_dir = self.repos.data_dir().join("logs");
+        let installs = tokio::task::spawn_blocking(measure_installs);
         let orphan_ids = plan.orphan_journals.clone();
         let worktree_paths: Vec<PathBuf> = plan
             .worktrees
@@ -620,6 +621,7 @@ impl<'a> Storage<'a> {
         else {
             return StorageUsage::default();
         };
+        let (agent_installs, unused_installs) = installs.await.unwrap_or_default();
         let worktrees = plan
             .worktrees
             .into_iter()
@@ -643,6 +645,8 @@ impl<'a> Storage<'a> {
             uploads,
             upload_staging,
             logs,
+            agent_installs,
+            unused_installs,
             worktrees,
             agent_files,
             in_sync: plan.in_sync,
@@ -745,6 +749,11 @@ impl<'a> Storage<'a> {
                     .await
                     .unwrap_or(0);
         }
+        if request.unused_installs {
+            result.freed_bytes += tokio::task::spawn_blocking(remove_unused_installs)
+                .await
+                .unwrap_or(0);
+        }
         if request.database {
             let workspace = self.workspace.clone();
             result.freed_bytes += tokio::task::spawn_blocking(move || {
@@ -774,6 +783,40 @@ impl<'a> Storage<'a> {
             .await
             .unwrap_or(0)
     }
+}
+
+/// The npm tools the engine runs besides the agents.
+const TOOLS: [halterio_harness::npm_tools::NpmTool; 1] = [crate::simulators::hub::HUB];
+
+/// What Halterio installed for its agents, and the part nothing runs any more.
+fn measure_installs() -> (SizedPath, Cleanable) {
+    use halterio_harness::unused_installs;
+    let Some(folder) = unused_installs::folder() else {
+        return Default::default();
+    };
+    let unused = unused_installs::list(&TOOLS);
+    let unused = Cleanable {
+        count: unused.len() as u64,
+        bytes: unused.iter().map(|dir| dir_size(dir).bytes).sum(),
+    };
+    (sized(&folder), unused)
+}
+
+/// Returns the bytes given back.
+fn remove_unused_installs() -> u64 {
+    use halterio_harness::unused_installs;
+    // Sized before: afterwards they're gone.
+    let sizes: HashMap<PathBuf, u64> = unused_installs::list(&TOOLS)
+        .into_iter()
+        .map(|dir| {
+            let bytes = dir_size(&dir).bytes;
+            (dir, bytes)
+        })
+        .collect();
+    unused_installs::remove(&TOOLS)
+        .iter()
+        .filter_map(|dir| sizes.get(dir))
+        .sum()
 }
 
 /// How recently a worktree no session knows must have changed to be left

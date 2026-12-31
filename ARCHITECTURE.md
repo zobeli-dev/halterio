@@ -97,11 +97,14 @@ The engine never re-resolves an open store because `AuthState` changed. This pre
 | Startup condition | `WorkspaceScope` | Online transports |
 | --- | --- | --- |
 | WorkOS enabled, no parseable saved `session.json` | `Local` | Disabled |
+| The same session, and `{data_dir}/workspace-choice.json` says Local | `Local` | Disabled |
 | Parseable saved WorkOS session | `Synced` | Enabled when a bearer is available; organization onboarding completes before opening the store when needed |
 | WorkOS disabled without a dev bearer | `Development` | Disabled |
 | Explicit non-empty dev bearer | `Development` | Enabled |
 
 `halterio login` and `halterio logout` operate on `session.json` while the engine is stopped. Login selects `Synced` for the next start; logout selects `Local` for the next start. The UI may update live authentication status, but the active `WorkspaceScope` still changes only after restart.
+
+A person can be signed in and stay in Local: “Open Local” in the synced workspace, or “Stay in Local” before the first switch, writes `workspace-choice.json` (`crates/engine/src/workspace_choice.rs`), and every start opens Local until “Open synced workspace”, `halterio login` or a sign-out removes it. What the two share in the data directory (the limit, retry and scheduled-message books, a bug’s home in the Hive) is kept for the other: neither drops an entry for a session it never had. In that state the engine is an ordinary `Local` one: no relay, account directory, Cloud or push, and nothing is uploaded.
 
 The resolved profile selects the session snapshots, registry snapshot, run journals, and attachment cache that may contain workspace data:
 
@@ -119,7 +122,7 @@ Device identity and machine resources remain device-scoped under the common data
 
 #### Privacy boundary and follow-ups
 
-This first local-first change does not upload, import, link, or delete local sessions when a user signs in. Local attachments remain jailed under the local upload root and are not readable through the synced attachment cache. Returning to local-only mode reopens the same local identity and data.
+Signing in does not upload, import, link, or delete local sessions by itself. A synced start that finds sessions or projects only Local has says so in the sidebar, whether or not an import ran before, until the person imports them or puts the card away; it comes back when Local has something newer (`crates/engine/src/local_import.rs`, which also lists what an import brings and what stays). Local attachments remain jailed under the local upload root and are not readable through the synced attachment cache. Returning to local-only mode reopens the same local identity and data.
 
 ##### Remote workspace file trust boundary
 
@@ -150,7 +153,7 @@ Two persistent doc kinds. When sync is enabled, session docs ride the chat2 row 
    run journal), tail/diff sidecars. Constants carried over (`STREAM_COMMIT_MS=120`,
    `DO_FLUSH_MS=5s`, compaction at 8MB, retain 30d, tail 64).
 
-2. **Workspace registry doc** (per profile) — the `registry1` snapshot stores spaces (id, deviceId, path, name?, gitDetected, checkoutId, repositoryId), the chats index (id, deviceId, title, archived, cwd, branch, checkoutId, spaceId, lastSeenAt, lastMessagePreview/At, config), devices, session-status rows, and checkout-diff summary pointers. A space is a device+folder pair in the active profile; the owning device's `SpacesSync` stamps git presence so branch pickers and the diff sidebar can gate without another RPC, plus a repository identity (the trunk's root commit, so renames, transfers and remote spellings don't split a repository; a shallow or empty history falls back to the normalized origin remote, then a device-scoped common-git-dir hash) that groups clones and worktrees of one repository in the sidebar's project mode. Local scope keeps the registry entirely in its profile store. Synced and development scopes join `/registry/{orgId}/ws`, backed by the private per-user room `reg1/{orgId}/{userId}`; rows are never visible to every member of an organization.
+2. **Workspace registry doc** (per profile) — the `registry1` snapshot stores spaces (id, deviceId, path, name?, gitDetected, checkoutId, repositoryId), the chats index (id, deviceId, title, archived, cwd, branch, checkoutId, spaceId, lastSeenAt, lastMessagePreview/At, config), devices, session-status rows, and checkout-diff summary pointers. A space is a device+folder pair in the active profile; the owning device's `SpacesSync` stamps git presence so branch pickers and the diff sidebar can gate without another RPC, plus a repository identity (the trunk's root commit, so renames, transfers and remote spellings don't split a repository; a shallow or empty history falls back to the normalized origin remote, then a device-scoped common-git-dir hash) that groups clones and worktrees of one repository in the sidebar's project mode. It is saved whole a second after a change; keepalives of working sessions wait for the next one ([docs/registry-sync.md](docs/registry-sync.md)). Local scope keeps the registry entirely in its profile store. Synced and development scopes join `/registry/{orgId}/ws`, backed by the private per-user room `reg1/{orgId}/{userId}`; rows are never visible to every member of an organization.
 
    Writer discipline: each device writes its own device and session-status rows, rows for chats it hosts, and git stamps for spaces it owns. Creates, renames, archives, and seen marks are LWW sets accepted from any device. `deleteSpace` tombstones the space and every chat/session row in it in one commit. Presence uses ephemeral room frames rather than durable heartbeat writes.
 
@@ -261,7 +264,10 @@ feature spec `docs/research/feature-inventory.md` §1.
   rows, the transcript's working line + rotating flavour word, the boot splash), `menu-in`/`dialog-in` scale-fades, 200ms
   ease-out width/height transitions for sidebar/panes, sidebar-resort **slide animation**
   (we own the list, so animate row positions directly — the View Transitions equivalent, 260ms
-  cubic-bezier(0.22,1,0.36,1)), reduced-motion switch.
+  cubic-bezier(0.22,1,0.36,1)), reduced-motion switch. A window nobody is working in moves its
+  loaders three times a second, draws one-time motion at its end and everything else at most
+  ten times a second (`vendor/gpui`, `window/background_motion.rs`), so a covered window costs
+  little on platforms that can't tell it is covered.
 - **Theme**: independent light/dark resolved variants, theme-owned semantic/syntax/terminal
   palettes, optional interaction-accent overlays, and a device-local surface preference that
   resolves each variant's recommended frost/opaque treatment without changing theme selection.
@@ -270,9 +276,24 @@ feature spec `docs/research/feature-inventory.md` §1.
   persistence. Colors remain paint-only; hairline borders and bundled Geist/Geist Mono remain
   shared presentation foundations.
 
+## Starts that resume nothing
+
+A start normally picks work back up: turns the last engine cut off, waits for a usage limit, retries, scheduled messages, goals, automations, watchers and the Hive. Three starts leave all of it waiting (`crates/engine/src/boot_hold.rs`), show cut-off sessions as interrupted, and say why in the app:
+
+- **A copied or moved data directory.** `{data_dir}/installation.json` records the directory’s canonical path and, on file systems with lasting ids (APFS, ext4, NTFS and the like), its id and that of `engine.lock` (`crates/engine/src/installation.rs`). A start whose record doesn’t match resumes nothing until “This is my Halterio now” writes a new one. A directory without a record is adopted silently, so the first start after an update is an ordinary one. That is also the limit: a copy made from a version before the record can’t be told apart, and neither can a clone of a whole disk or virtual machine. Open those with `--no-resume`.
+- **A start that was asked to**: `--no-resume`, `HALTERIO_NO_RESUME=1`, or Settings → General → Restart without resuming. The app hands the first two to the background engine it starts; the last is kept in `{data_dir}/boot-hold.json`.
+- **Local opened from the synced workspace** (kept the same way; it holds Local only, also after signing out there).
+
+The kept ones last over restarts until “Start waiting work” (`halterio resume`). A message the person sends starts its session as always, and that session’s own goal, retries and side chats go on. A copy has the original’s device id, so other devices see one computer; while it is held it carries out nothing that is sent to that computer from elsewhere, not even a Stop, which the original must get. Cloud computers are never held.
+
 ## 5. Engine plan
 
 Direct ports of the TypeScript original's behaviors (spec: feature-inventory §3):
+- **Model lists** (`model_catalogs`, `model_discovery`): an agent's list is saved per binary,
+  version, account and settings, and reused for 30 minutes. A client asks ahead of time
+  (nothing), on opening the picker (`revalidate`) or for a new list (`force`). At most two
+  agents are asked at once, requests for one list share the answer, a signed-out agent is only
+  asked again after a sign-in, a turn it finished or on request, and other failures wait longer each time.
 - **Sessions engine**: per-session broadcast hub; on-disk run journal (resumable `seq` replay,
   crash auto-resume); persistent steerable sessions (steering mailbox at step/turn boundary; idle
   reaper; 10min stall watchdog); recovery stamps `aborted`.
@@ -437,8 +458,9 @@ background without moving the user's pointer or focus. `get_app_state` returns t
 window as a numbered accessibility tree plus an image of just that window (captured even
 when covered), and `click`, `type_text`, `press_key`, `set_value`, `scroll` and
 `perform_secondary_action` act on an element number or an image point, then return the new
-state. Steps with no background route (canvases, drags) fail with a pointer to the
-whole-screen tools, which remain the fallback. The same switch, lease, one-call-at-a-time
+state. The engine picks the route for each step: the element's own accessibility action,
+then, on Windows, pointer input for that window alone (`AppDesktop::pointer`), and only when
+neither exists an error that points to the whole-screen tools, which remain the fallback. The same switch, lease, one-call-at-a-time
 and protected-app rules apply. The session side pane's Computer surface
 (`shell/computer_pane.rs`, fed by `computer_use_feed.rs`) shows the holding chat what the
 agent sees.
@@ -457,18 +479,57 @@ WPF, Chromium). Classic Win32 and Windows Forms controls are reached through cli
 proxies whose invoke, toggle and value routes bring the window to the front, so those get
 what the control itself would send: `BM_SETCHECK` and `BN_CLICKED` for buttons, edit
 messages for text, and otherwise the control's own `IAccessible` default action or
-selection. Typing is `WM_CHAR` posted to the field the agent clicked; fields drawn by the
-app itself (browsers, XAML) are filled with `set_value`. Windows reads modifiers from the
-real keyboard, so a shortcut chooses the classic menu item that shows it, with a
-`WM_COMMAND` (`alt+f4` posts `WM_CLOSE`); classic menus are listed from the window's menu
-without opening it. If a step still brings the app forward, the user's window is put back
-when Windows allows it, and the result says so. Apps that are not running are started by
+selection. Typing is `WM_CHAR` posted to the field the agent clicked, or to the browser window
+that draws it; XAML and WPF fields take their text through the value pattern. A shortcut
+chooses the classic menu item that shows it, with a `WM_COMMAND` (`alt+f4` posts `WM_CLOSE`),
+or is a key press with Ctrl, Alt or Shift down for that app alone.
+
+What no pattern covers (canvases, drags, context menus, clicks with keys held) goes to the
+window as input of its own (`windows_input.rs`): mouse messages posted to the innermost
+control, with the held keys marked in that thread's key state only. Some apps look at what is on
+screen: Windows Forms drops a click when another window lies over the spot, and Chromium stops
+drawing a page that is fully covered, and then opens no lists either. For the moment such a step takes, the window goes above the
+others at 1/255 opacity, without the focus, and then back to its place (`windows_lift.rs`). It
+stays there while a menu it opened waits for the next step, 15 seconds at most, and out of
+reach of the user's own clicks: Chromium's lets them through, and of a Forms window
+only a dot around the point goes up. WPF takes posted keys but no mouse messages, and XAML takes
+neither, so there only patterns work and a custom-drawn spot needs the whole-screen tools.
+Injected touch would reach WPF, but Windows turns it into mouse input that takes the user's
+pointer along, so it is not used. A system drag-and-drop follows the real pointer; it is called off and the
+result says so. Input waits while the user is typing or clicking in the same app. Open context
+menus and dropdowns are windows of their own, listed after the window's elements and drawn on
+its image (`windows_popups.rs`); classic menus are otherwise listed from the window's menu
+without opening it. A window `PrintWindow` draws black is captured with Windows Graphics
+Capture (`windows_capture.rs`), a minimized one is restored behind the others, and a browser's
+first look waits for its page, which Chromium describes only once asked. While it gets input, a
+window carries the no-activation style, so an app that was never in front doesn't take that
+place. During a step Windows lets no program take the foreground, and for three seconds after it
+a thread gives it back at once, unless the user clicked or pressed Alt to go there
+(`windows_front.rs`). The window also goes back to its place among the others. `windows_live.rs`
+checks all this against Forms, WPF and Edge windows, by hand. Apps that are not running are started by
 name only (a Start menu shortcut's target, without its arguments; an App Paths entry; a
 system program or Store alias), never from a path or `PATH`, and never a script host or
 installer, so an agent cannot start a file it wrote. They start through the shell with
-`SW_SHOWNOACTIVATE`; Store apps still come to the front as they start.
+`SW_SHOWNOACTIVATE`; an app that comes to the front as it starts (Store apps do) is put behind
+the user's window again, and any window opened this way goes below it.
 UI Automation lives in the process's multithreaded apartment, which a parked thread keeps
 open.
+
+**Hidden desktop** (experimental, Windows, `windows_hidden.rs`): with the user's switch on
+(`SetComputerUseHiddenDesktop`, saved in `computer-use.json`), apps an agent opens start on a
+second Win32 desktop of the same session, which is never the one on screen. It needs no rights
+and no Remote Desktop. A thread sees the windows of the desktop it is attached to, so
+`Desktops` runs each step for an app over there on a short-lived thread attached to it, with the
+same `WinApps` code, and starts apps with `CreateProcessW` and `lpDesktop`. An app the user has open
+is used where it is: most apps run once, and a second start would open a window in front of the
+user. For the same reason an app that was already running without a window, and a Store app, can
+open on the user's desktop, where the rules above apply. The real pointer does not reach the
+hidden desktop, so a step that needs it is refused without pointing to the whole-screen tools,
+and the `desktop` tool's `launch`, which knows only the user's desktop, points to
+`get_app_state`. The clipboard and sound are shared. Nobody can see or close what is left there, so turning the
+switch or Computer Use off closes it (`WM_CLOSE`, then terminated after three seconds). After an
+engine restart the desktop, named after the data directory, is taken up again, or cleared if the
+switches are off.
 
 On macOS, screen space is the main display's backing pixels and events are posted in
 points. Looking needs Screen Recording and input needs Accessibility; because the engine

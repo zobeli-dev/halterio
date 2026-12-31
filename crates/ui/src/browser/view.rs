@@ -107,7 +107,12 @@ impl BrowserSurface {
 
     fn preview_body(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let snapshot = &self.previews;
-        let available = snapshot.error.is_none();
+        // Any port of the other computer opens at its own address.
+        #[cfg(windows)]
+        let any_port = self.opens_any_port();
+        #[cfg(not(windows))]
+        let any_port = false;
+        let available = any_port || snapshot.error.is_none();
         let subtitle = if snapshot.remote {
             "Running on your device"
         } else {
@@ -129,7 +134,11 @@ impl BrowserSurface {
                     .child(subtitle),
             );
         for service in &snapshot.services {
-            let url = service.url(snapshot.proxy_port);
+            let url = if any_port {
+                format!("http://localhost:{}/", service.port)
+            } else {
+                service.url(snapshot.proxy_port)
+            };
             let row_url = url.clone();
             let border_strong = theme.border_strong;
             let label = if snapshot.remote {
@@ -234,6 +243,8 @@ impl BrowserSurface {
         if snapshot.services.is_empty() {
             let message = if self.previews_loading {
                 "Looking for dev servers…"
+            } else if any_port {
+                "Servers in this project on the other computer appear here. For any other one, enter its port above."
             } else if snapshot.remote {
                 "Start a dev server in this project on your other computer. Its preview will appear here when that computer is online."
             } else {
@@ -251,7 +262,7 @@ impl BrowserSurface {
                     .child(message),
             );
         }
-        if let Some(error) = &snapshot.error {
+        if let Some(error) = snapshot.error.as_ref().filter(|_| !any_port) {
             content = content.child(
                 div()
                     .text_size(crate::typography::ui_rems(11.0))
@@ -260,6 +271,11 @@ impl BrowserSurface {
                     .child(error.clone()),
             );
         }
+        let enter = if any_port {
+            "Enter a port or a website address"
+        } else {
+            "Enter a website address"
+        };
         content = content.child(
             div()
                 .id("preview-enter-address")
@@ -268,9 +284,9 @@ impl BrowserSurface {
                 .text_color(theme.text_muted)
                 .cursor_pointer()
                 .role(gpui::Role::Button)
-                .aria_label("Enter a website address")
+                .aria_label(enter)
                 .on_click(cx.listener(|this, _, window, cx| this.focus_address(window, cx)))
-                .child("Or enter a website address"),
+                .child(format!("Or {}", enter.to_lowercase())),
         );
         div()
             .id("browser-previews")
@@ -288,6 +304,9 @@ impl BrowserSurface {
         // The host draws what shows while there is no page.
         if self.embedded {
             return div().into_any_element();
+        }
+        if let Some(body) = self.lookup_body(theme, cx) {
+            return body;
         }
         if self.page.url.is_none() && self.previews_task.is_some() {
             return self.preview_body(theme, cx);
@@ -387,7 +406,7 @@ impl BrowserSurface {
                             .text_color(theme.text)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 if has_error {
-                                    this.reload(cx);
+                                    this.reload(window, cx);
                                 } else {
                                     this.focus_address(window, cx);
                                 }
@@ -558,12 +577,12 @@ impl Render for BrowserSurface {
             "browser-back",
             "Back",
             icons::ARROW_LEFT,
-            self.page.can_back,
+            self.can_back(),
             &theme,
             cx,
         )
-        .when(self.page.can_back, |el| {
-            el.on_click(cx.listener(|this, _, _, _| this.history(false)))
+        .when(self.can_back(), |el| {
+            el.on_click(cx.listener(|this, _, window, cx| this.back(window, cx)))
         });
         let forward = button(
             "browser-forward",
@@ -585,8 +604,12 @@ impl Render for BrowserSurface {
             cx,
         )
         .when(has_page, |el| {
-            el.on_click(cx.listener(|this, _, _, cx| this.reload(cx)))
+            el.on_click(cx.listener(|this, _, window, cx| this.reload(window, cx)))
         });
+        #[cfg(windows)]
+        let there = self.is_there();
+        #[cfg(not(windows))]
+        let there = false;
         let address = surface_chrome::input()
             .id("browser-address")
             .when(self.validation.is_some(), |el| {
@@ -617,6 +640,19 @@ impl Render for BrowserSurface {
                     .overflow_hidden()
                     .child(self.address.clone()),
             )
+            // Whose localhost this is.
+            .when(there, |el| {
+                el.child(
+                    div()
+                        .debug_selector(|| "browser-computer".into())
+                        .flex_none()
+                        .max_w(px(120.0))
+                        .truncate()
+                        .text_size(crate::typography::ui_rems(10.0))
+                        .text_color(theme.text_faint)
+                        .child(format!("on {}", self.computer())),
+                )
+            })
             .when(focused || self.address_edited, |el| {
                 el.child(
                     div()
@@ -641,15 +677,16 @@ impl Render for BrowserSurface {
                         ),
                 )
             });
+        let opens_outside = has_page && self.opens_outside();
         let open = button(
             "browser-external",
             "Open in default browser",
             icons::ARROW_UP_RIGHT,
-            has_page,
+            opens_outside,
             &theme,
             cx,
         )
-        .when(has_page, |el| {
+        .when(opens_outside, |el| {
             el.on_click(cx.listener(|this, _, _, cx| this.open_external(cx)))
         });
         let toolbar = surface_chrome::toolbar(&theme)
@@ -798,17 +835,15 @@ impl Render for BrowserSurface {
                 .into_any_element();
         }
         let remote_loopback = self.remote
+            && !there
+            && self.lookup.is_none()
+            && !self.other_computer.shares_ports
             && self
                 .page
                 .url
                 .as_deref()
-                .and_then(|s| url::Url::parse(s).ok())
-                .is_some_and(|u| {
-                    super::model::loopback(&u)
-                        && !(u.port() == Some(halterio_proto::PREVIEW_PROXY_PORT)
-                            && u.host_str()
-                                .is_some_and(|host| host.ends_with(".localhost")))
-                });
+                .and_then(super::model::own_localhost)
+                .is_some();
         div().id("browser-surface").size_full().flex().flex_col().track_focus(&self.focus)
             .key_context("Browser").on_key_down(cx.listener(Self::key_down))
             .on_key_up(cx.listener(|this,event: &gpui::KeyUpEvent,w,cx| {
@@ -817,11 +852,11 @@ impl Render for BrowserSurface {
                 #[cfg(not(target_os = "linux"))]
                 let _=(this,event,w,cx);
             }))
-            .on_action(cx.listener(|this, _: &super::Reload, _, cx| this.reload(cx)))
+            .on_action(cx.listener(|this, _: &super::Reload, w, cx| this.reload(w, cx)))
             .on_action(cx.listener(|this, _: &super::FocusAddress, w, cx| this.focus_address(w, cx)))
             .on_action(cx.listener(|_, _: &super::NewTab, _, cx| cx.emit(BrowserEvent::NewTab(None))))
             .on_action(cx.listener(|_, _: &super::CloseTab, _, cx| cx.emit(BrowserEvent::Close)))
-            .on_action(cx.listener(|this, _: &super::Back, _, _| this.history(false)))
+            .on_action(cx.listener(|this, _: &super::Back, w, cx| this.back(w, cx)))
             .on_action(cx.listener(|this, _: &super::Forward, _, _| this.history(true)))
             // Mouse side buttons drive the shell's route history everywhere
             // else; over the browser they are inert.
@@ -833,7 +868,7 @@ impl Render for BrowserSurface {
             .when_some(self.validation.clone(), |el, message| el.child(div().px(px(12.0)).py(px(8.0)).text_size(crate::typography::ui_rems(11.0)).text_color(theme.danger).child(message)))
             .when(remote_loopback, |el| el.child(div().px(px(12.0)).py(px(8.0)).border_b_1().border_color(theme.border)
                 .text_size(crate::typography::ui_rems(11.0)).text_color(theme.text_muted)
-                .child("Localhost opens on this computer. Open a detected preview from a new tab to reach your other computer.")))
+                .child("This is localhost on this computer, not on the one this session runs on.")))
             .child(body)
             .children(self.render_comment_box(window, cx))
             .when(external, |el| el.child(div().h(px(26.0)).px(px(10.0)).flex().items_center().gap(px(5.0)).border_t_1().border_color(theme.border)

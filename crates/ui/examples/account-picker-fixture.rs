@@ -4,6 +4,7 @@
 //! is `work` (the work account is picked and lacks the chosen model),
 //! `loading` (picked, its list on its way) or `failed` (its list couldn't be
 //! loaded). `HALTERIO_ACCOUNT_MENU` opens the row's choices;
+//! `HALTERIO_ACCOUNT_LAST_LEVEL` picks the last reasoning level (Persistent);
 //! `HALTERIO_PALETTE_LIGHT` the light appearance. No engine runs.
 //! `--capture <file>` saves the window as a PNG there (outside the checkout)
 //! and quits. On Linux, grab the window with `xwd` under Xvfb + openbox.
@@ -83,6 +84,15 @@ fn models(all: bool) -> Vec<halterio_proto::Model> {
         serde_json::from_value(serde_json::json!({
             "id": id, "label": label,
             "reasoningLevels": ["low", "medium", "high", "xhigh", "max"],
+            // As Codex lists it, for this model only.
+            "options": if id == "gpt-6.3-astra" {
+                serde_json::json!([{
+                    "id": "persistent", "label": "Persistent", "defaultChoice": "off",
+                    "choices": [{"id": "off", "label": "Off"}, {"id": "on", "label": "On"}],
+                }])
+            } else {
+                serde_json::json!([])
+            },
         }))
         .expect("fixture model")
     })
@@ -158,6 +168,9 @@ fn main() -> anyhow::Result<()> {
                 let mut pickers = pickers::Pickers::new(state, cx);
                 pickers.fixture_compact_catalog(cx);
                 show(&mut pickers, &account_state, cx);
+                if std::env::var_os("HALTERIO_ACCOUNT_LAST_LEVEL").is_some() {
+                    pickers.fixture_pick_last_level(cx);
+                }
                 pickers
             });
             let window = cx

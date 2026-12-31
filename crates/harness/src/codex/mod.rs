@@ -62,6 +62,7 @@ mod normalize;
 pub mod npm_repair;
 pub mod realtime;
 mod subagents;
+mod suggestion;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -1930,9 +1931,24 @@ async fn run_session(session: Session) {
     // [`crate::shutdown_agent`]).
     #[cfg_attr(not(unix), allow(unused_mut))]
     let mut torn_down: Vec<crate::process::Tracked> = Vec::new();
+    // The next prompt being predicted after a finished turn. Whatever starts
+    // another turn drops it.
+    let suggests = !title_only && crate::wants_prompt_suggestions(&request);
+    let mut suggesting: Option<suggestion::Pending> = None;
 
     'main: loop {
         tokio::select! {
+            predicted = async { suggesting.as_mut().expect("guarded").await },
+                if suggesting.is_some() =>
+            {
+                suggesting = None;
+                if let Some(text) = predicted
+                    && !send(&event_tx, AgentEvent::PromptSuggestion { text }).await
+                {
+                    break 'main;
+                }
+            }
+
             inc = incoming.recv() => match inc {
                 Some(Incoming::Notification { method, params }) => {
                 // Foreign-thread traffic FIRST: a child thread's turn/thread
@@ -1961,6 +1977,7 @@ async fn run_session(session: Session) {
                 }
                 match method.as_str() {
                     "turn/started" => {
+                        suggesting = None;
                         let id = turn_id(&params);
                         // Native voice handoffs start a turn without going through turn/start.
                         // Publish the boundary before its text/tool deltas reach the parked engine.
@@ -2200,7 +2217,7 @@ async fn run_session(session: Session) {
                         // Persistent session: a steer that lost the race with
                         // this turn's end becomes the next turn now; otherwise
                         // stay alive for the mailbox — the caller owns teardown.
-                        current_native = false;
+                        let was_native = std::mem::take(&mut current_native);
                         if let Some((text, config)) = queued_steers.pop_front() {
                             if let Some(next) = config {
                                 live = *next;
@@ -2220,6 +2237,8 @@ async fn run_session(session: Session) {
                             }
                         } else if !steering_open {
                             break 'main;
+                        } else if suggests && !was_native && status == DoneStatus::Completed {
+                            suggesting = Some(suggestion::sample(&client, &thread_id, &id));
                         }
                     }
 
@@ -2381,6 +2400,7 @@ async fn run_session(session: Session) {
 
             steer = steering.recv(), if steering_open && !interrupted => match steer {
                 Some(msg) => {
+                    suggesting = None;
                     let text = msg.prompt;
                     // Native operations run at a turn boundary, never as text
                     // injected into an already running model turn. So does a

@@ -20,12 +20,14 @@ pub(crate) mod agent_gate;
 pub mod auth;
 pub mod auth_relay;
 pub mod automations;
+pub mod boot_hold;
 /// The Halterio bot's tasks (docs/design/halterio-bot.md §11).
 pub mod bot_tasks;
 mod change_request_store;
 pub mod change_requests;
 pub mod chat2_host;
 mod chat_persistence;
+pub mod chat_continuation;
 pub mod chat_fork;
 pub mod chat_handoff;
 mod cloud_accounts;
@@ -53,6 +55,7 @@ pub mod harness_updates;
 pub(crate) mod home_index;
 mod http_error;
 mod idle_hold;
+pub mod installation;
 pub mod instance_lock;
 pub mod local_import;
 pub mod managed;
@@ -60,12 +63,15 @@ pub mod managed_tray;
 /// IM5: search message text across sessions.
 pub mod message_index;
 mod model_catalogs;
+mod model_discovery;
 pub mod process_usage;
 pub mod machine_usage;
+mod other_workspaces;
 pub mod profile;
 pub mod project_actions;
 pub mod project_copy;
 pub(crate) mod project_trust;
+pub mod workspace_choice;
 pub mod worktree_env;
 pub mod registry;
 pub mod remote_host;
@@ -75,6 +81,7 @@ pub mod account_devices;
 // A Cloud computer on the one connection model: the directory, read only, and
 // Direct Link through the relay.
 pub mod cloud_computer_link;
+pub mod preview_links;
 pub mod remote_peers;
 // Signed command and queue rows: sealed here, checked before the host acts
 // (docs/design/one-connection-model.md §5.2, P4).
@@ -88,12 +95,16 @@ pub mod run_journal;
 pub mod runner;
 pub(crate) mod run_trust;
 pub mod secret_requests;
+/// Dialogs agents ask the person with (docs/design/agent-dialogs.md).
+pub mod agent_dialogs;
+mod git_command;
 pub mod goals;
 pub mod hive;
 /// A bug's rules edited by hand in its Overview (`WriteHiveFile`).
 mod hive_edit;
 mod hive_notify;
 pub mod hive_wake;
+pub mod hive_outcome;
 pub mod hive_pause;
 pub mod hive_threads;
 pub mod hive_fresh;
@@ -247,6 +258,10 @@ pub struct EngineCore {
     /// Tasks from Linear and GitHub through the Halterio bot
     /// (docs/design/halterio-bot.md §11).
     pub bot_tasks: bot_tasks::BotTasks,
+    /// Sessions of other computers that go on here (DAN-130).
+    pub continuation_target: chat_continuation::target::ContinuationTarget,
+    /// Sessions this engine is sending on to other computers.
+    continuation_attempts: Arc<chat_continuation::attempts::Attempts>,
     /// Customizations an agent wrote for this computer (Halterio).
     pub customizations: customizations::Customizations,
     pub previews: halterio_preview::PreviewService,
@@ -255,7 +270,10 @@ pub struct EngineCore {
     pub session_idle: session_idle::SessionIdle,
     /// Recently deleted sessions (docs/design/inbox.md).
     pub session_trash: session_trash::SessionTrash,
+    journal_trim: tokio_util::sync::CancellationToken,
     pub limit_resume: limit_resume::LimitResume,
+    /// Whether this boot starts anything by itself.
+    pub boot_hold: boot_hold::BootHold,
     /// IM20: retries after transient provider errors.
     pub turn_retries: turn_retry::TurnRetries,
     /// IM2: the keep-awake setting and the sleep hold it drives.
@@ -277,6 +295,11 @@ pub struct EngineCore {
     /// Tidying bugs' notes at night, for the bugs that have it on (H14).
     /// Started with automations ([`Engine::run`]).
     pub hive_upkeep: hive_upkeep::HiveUpkeep,
+    /// What each bug tries to move, measured here (H20). Answers from the
+    /// start; measures and sends work where automations run.
+    pub hive_outcomes: hive_outcome::HiveOutcomes,
+    /// What agents ask the person in dialogs.
+    pub agent_dialogs: agent_dialogs::AgentDialogs,
     pub diff_sync: CheckoutDiffSync,
     pub spaces_sync: SpacesSync,
     pub uploads: Uploads,
@@ -416,6 +439,10 @@ impl EngineCore {
                 local_only: matches!(profile.scope(), WorkspaceScope::Local),
             },
         )?;
+        // A copied folder, or a boot asked to resume nothing: decided once,
+        // before anything below can start work.
+        let boot_hold = boot_hold::BootHold::at_boot(data_dir, profile.scope());
+        workspace.set_boot_hold(boot_hold.clone());
         workspace.adopt_rows();
         doc_host.set_workspace(workspace.clone());
         doc_host.set_sessions(sessions.clone());
@@ -458,6 +485,12 @@ impl EngineCore {
         terminals.set_shell_preferences(Arc::new(terminal_shell::TerminalShellPreferences::open(
             data_dir,
         )));
+        let agent_dialogs = agent_dialogs::AgentDialogs::open(
+            profile.store_root(),
+            workspace.clone(),
+            doc_host.clone(),
+        );
+        sessions.set_open_dialogs(agent_dialogs.watch());
         sessions.track_terminal_activity(terminals.clone(), workspace.clone());
         let project_actions = ProjectActionsStore::open(profile.store_root())?;
         doc_host.set_project_action_runtime(project_actions.clone(), terminals.clone());
@@ -593,12 +626,14 @@ impl EngineCore {
             &device_id,
             !runner::is_cloud_platform(),
         );
+        let journal_trim = tokio_util::sync::CancellationToken::new();
         let session_trash = session_trash::SessionTrash::start(
             workspace.clone(),
             doc_host.clone(),
             sessions.clone(),
             &device_id,
         );
+        run_journal::trim::spawn(sessions.run_journal(), journal_trim.clone());
         let cloud_sandboxes = cloud_sandbox::CloudSandboxes::new(
             data_dir,
             &device_id,
@@ -692,6 +727,13 @@ impl EngineCore {
             )),
             data_dir.to_path_buf(),
         );
+        let hive_outcomes = hive_outcome::HiveOutcomes::new(
+            workspace.clone(),
+            doc_host.clone(),
+            sessions.clone(),
+            profile.store_root(),
+            data_dir,
+        );
         let viewport_focus = desktop_notify::ViewportFocus::default();
         // Held chats (AG-1, AG-9) are kept beside the profile's other state,
         // before automations record theirs.
@@ -736,10 +778,27 @@ impl EngineCore {
             cloud_computer: bot_tasks::BotTasks::is_cloud_computer(data_dir),
         });
         bot_tasks.set_secret_requests(secret_requests.watch());
+        let continuation_target = chat_continuation::target::ContinuationTarget::new(
+            chat_continuation::target::TargetDeps {
+                workspace: workspace.clone(),
+                doc_host: doc_host.clone(),
+                sessions: sessions.clone(),
+                registry: registry.clone(),
+                repos: repos.clone(),
+                project_actions: project_actions.clone(),
+                terminals: terminals.clone(),
+            },
+        );
+        let continuation_attempts = chat_continuation::attempts::Attempts::open(data_dir);
         let customizations = customizations::Customizations::open(data_dir);
         // Send later (IM14): come back for scheduled messages, now that
         // everything a send needs is wired.
         doc_host.start_send_later(data_dir);
+        // Messages a held boot left unsent, in the chats that are open.
+        if boot_hold.held() {
+            let host = doc_host.clone();
+            boot_hold.when_released(move || host.kick_drains());
+        }
         let cloud_link = cloud_computer_link::CloudLink::new(
             &device_id,
             remote.clone(),
@@ -759,14 +818,18 @@ impl EngineCore {
             automations,
             secret_requests,
             bot_tasks,
+            continuation_target,
+            continuation_attempts,
             customizations,
             previews,
             change_requests,
             session_pull_requests,
             session_idle,
             session_trash,
+            journal_trim,
             limit_resume,
             turn_retries,
+            boot_hold,
             keep_awake,
             cloud_sandboxes,
             sandbox_side,
@@ -776,6 +839,8 @@ impl EngineCore {
             goals,
             hive_pause,
             hive_upkeep,
+            hive_outcomes,
+            agent_dialogs,
             diff_sync,
             spaces_sync,
             uploads,
@@ -814,7 +879,16 @@ impl EngineCore {
                 auth: Some(self.auth()),
                 data_dir: self.remote.data_dir().to_path_buf(),
             }));
-        self.cloud_sandboxes.start(self.workspace.clone());
+        // Local has no edge, and the synced workspace's sessions, whose
+        // sandboxes these are, are unknown there, not deleted.
+        if self.workspace_scope == WorkspaceScope::Local
+            && computer_vault::load(self.remote.data_dir()).is_none()
+        {
+            return;
+        }
+        let (sandboxes, workspace) = (self.cloud_sandboxes.clone(), self.workspace.clone());
+        self.boot_hold
+            .when_released(move || sandboxes.start(workspace));
     }
 
     /// Start taking Halterio bot tasks: session links name this engine's
@@ -825,7 +899,8 @@ impl EngineCore {
             self.workspace_scope,
             Arc::new(move || auth.state().to_proto()),
         );
-        self.bot_tasks.start();
+        let bot_tasks = self.bot_tasks.clone();
+        self.boot_hold.when_released(move || bot_tasks.start());
     }
 
     /// Attach the auth service (before building the RPC service / relays).
@@ -1039,13 +1114,17 @@ impl EngineCore {
         };
         let service = fenced(
             wrap(Arc::new(
-                self.build_rpc().with_relayed_peers(self.peers.clone()),
+                self.build_rpc()
+                    .with_pairings(&self.remote)
+                    .with_relayed_peers(self.peers.clone()),
             )),
             remote_peers::PeerView::relayed(self.peers.clone()),
         );
         let cloud_service = fenced(
             wrap(Arc::new(
-                self.build_rpc().with_relayed_cloud_peers(self.peers.clone()),
+                self.build_rpc()
+                    .with_pairings(&self.remote)
+                    .with_relayed_cloud_peers(self.peers.clone()),
             )),
             remote_peers::PeerView::relayed_cloud(self.peers.clone()),
         );
@@ -1055,6 +1134,7 @@ impl EngineCore {
             .attach_relaying(service, Some(cloud_service), Some(relay))
             .await;
         self.peers.start();
+        self.follow_host_previews();
         self.start_account_devices();
     }
 
@@ -1134,6 +1214,17 @@ impl EngineCore {
         });
     }
 
+    /// Open the pages paired computers run (`preview_links`), until this
+    /// engine's previews stop.
+    fn follow_host_previews(&self) {
+        let follow = preview_links::spawn(self.peers.clone(), self.previews.clone());
+        let previews = self.previews.clone();
+        tokio::spawn(async move {
+            previews.stopped().await;
+            follow.abort();
+        });
+    }
+
     fn build_rpc(&self) -> EngineRpc {
         let mut rpc = EngineRpc::new(
             self.sessions.clone(),
@@ -1164,6 +1255,12 @@ impl EngineCore {
         .with_transcriber(self.transcriber.clone())
         .with_connectors(self.connectors.clone())
         .with_parent_wake(self.parent_wake.clone())
+        .with_hive_outcomes(self.hive_outcomes.clone())
+        .with_agent_dialogs(self.agent_dialogs.clone())
+        .with_continuations(
+            self.continuation_target.clone(),
+            self.continuation_attempts.clone(),
+        )
         .with_ui_settings(self.parent_wake.settings_path().to_path_buf());
         if let Some(links) = self.links() {
             rpc = rpc.with_links(links);
@@ -1228,6 +1325,8 @@ impl EngineCore {
     }
 
     pub async fn shutdown(&self) {
+        // Nor what a held boot left waiting.
+        self.boot_hold.close();
         // No paired device may start anything while the engine winds down.
         self.remote.stop().await;
         // The account directory's watcher holds the remote host and peers.
@@ -1268,6 +1367,7 @@ impl EngineCore {
         // Before the sessions go down: a turn the shutdown interrupts is the
         // next boot's to call cut off, not this loop's to call timed out.
         self.goals.shutdown();
+        self.hive_outcomes.shutdown().await;
         if let Some(index) = self.doc_host.message_index() {
             index.shutdown();
         }
@@ -1286,6 +1386,7 @@ impl EngineCore {
         self.keep_awake.shutdown();
         self.cloud_sandboxes.shutdown();
         self.session_trash.shutdown();
+        self.journal_trim.cancel();
         self.parent_wake.shutdown();
         self.hive_pause.shutdown();
         self.hive_upkeep.shutdown();
@@ -1621,7 +1722,9 @@ impl Engine {
             WorkspaceScope::Synced
         } else if !auth.workos_enabled() {
             WorkspaceScope::Development
-        } else if auth.loaded_workos_session() {
+        } else if auth.loaded_workos_session()
+            && !workspace_choice::stays_local(auth.data_dir())
+        {
             WorkspaceScope::Synced
         } else {
             WorkspaceScope::Local
@@ -1925,11 +2028,17 @@ impl Engine {
         // Automations run on the device that owns them: every device,
         // the Cloud computer included, but never a per-chat Cloud runner.
         if automations::runs_on_platform(&runner::device_platform()) {
-            core.automations.start();
+            // A held boot starts them once the person says so (`boot_hold`).
+            let automations = core.automations.clone();
+            core.boot_hold.when_released(move || automations.start());
             // Halterio bot tasks run where automations do.
             core.start_bot_tasks();
             // H14: a bug's notes are tidied on its host, like its timers.
-            core.hive_upkeep.start();
+            let upkeep = core.hive_upkeep.clone();
+            core.boot_hold.when_released(move || upkeep.start());
+            // H20: and so is its outcome measured.
+            let outcomes = core.hive_outcomes.clone();
+            core.boot_hold.when_released(move || outcomes.start());
         }
         // Cloud sandboxes: the person's sign-in for the edge, runs a restart
         // left live, and deletes with archived sessions.
@@ -1938,7 +2047,8 @@ impl Engine {
         core.start_remote_access().await;
         // WSL distros the user turned on: their engines pair as hosts of
         // `peers`, which start_remote_access just started.
-        core.wsl.start(&config.edge_url);
+        let (wsl, edge_url) = (core.wsl.clone(), config.edge_url.clone());
+        core.boot_hold.when_released(move || wsl.start(&edge_url));
         Ok(EngineRuntime {
             core,
             host_relay: std::sync::Mutex::new(host_relay),
@@ -2018,6 +2128,7 @@ impl Engine {
         // Only a port this process actually serves goes to agents: the
         // injected MCP server must dial back into THIS engine.
         runtime.core().sessions.set_ipc_port(config.ipc_port);
+        runtime.core().previews.reserve_port(config.ipc_port);
         runtime
             .core()
             .sessions

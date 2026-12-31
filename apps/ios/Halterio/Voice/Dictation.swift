@@ -3,73 +3,39 @@ import Foundation
 // Phone voice mode (docs/design/mobile-app.md §4.11): the pure rules, kept
 // out of the views so tests can run them anywhere. Android has the same.
 
-/// What a dictation captured when it started: which composer, and the draft
-/// in it then. The words only go in if both are still the same.
-struct DictationToken: Sendable, Hashable {
-    /// A session's id, or `Dictation.newSession` for New session.
-    var composer: String
-    var draft: String
-}
-
-/// What a finished dictation does to the draft.
-enum DictationOutcome: Sendable, Hashable {
-    /// The new draft, with the words added.
-    case inserted(String)
-    /// The draft or the composer changed while it recorded: nothing added.
-    case stale
-    /// Nothing was heard: nothing added.
-    case empty
-
-    /// The line shown by the composer, when there is one.
-    var notice: String? {
-        switch self {
-        case .inserted: nil
-        case .stale: Dictation.staleMessage
-        case .empty: Dictation.emptyMessage
-        }
-    }
-}
-
 enum Dictation {
     /// New session's composer key.
     static let newSession = "new"
-    /// The longest recording, in seconds (`transcribeMaxSeconds()`).
+    /// The longest recording a computer takes, in seconds (`transcribeMaxSeconds()`).
     static let maxSeconds = 60
     /// What a computer transcribes: mono 16-bit at this rate (`transcribeSampleRate()`).
     static let sampleRate = 16_000
 
-    static let staleMessage = "Your draft changed, so the dictation wasn’t added."
-    static let emptyMessage = "No speech heard. Your draft is unchanged."
+    static let minuteLimit = "Stopped after a minute, the most another computer transcribes at once."
     static let microphoneDenied = "Halterio can’t use the microphone. Allow it in Settings."
     static let speechDenied = "Halterio can’t use speech recognition. Allow it in Settings."
     static let onDeviceUnavailable = "On-device speech recognition isn’t available on this phone. Choose a computer in Settings → Voice."
+    static let languageUnavailable = "This phone can’t recognize your language on its own yet. Choose a computer in Settings → Voice."
+    static let microphoneFailed = "Couldn’t start the microphone."
+    static let recognizerFailed = "Couldn’t transcribe that."
     static let noComputer = "Choose a computer in Settings → Voice."
 
     static func computerOffline(_ name: String) -> String {
         "\(name) is offline. Choose another computer in Settings → Voice."
     }
 
-    /// The rules: a changed composer or draft wins over everything, then an
-    /// empty transcript; otherwise the words join the draft.
-    static func outcome(transcript: String, token: DictationToken, composer: String?, draft: String) -> DictationOutcome {
-        guard composer == token.composer, draft == token.draft else { return .stale }
-        let words = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !words.isEmpty else { return .empty }
-        return .inserted(joined(draft, words))
-    }
-
     /// The draft with `words` after it: a space between them unless the
-    /// draft is empty or already ends in whitespace.
+    /// draft is empty or already ends in whitespace. No words leave it as it is.
     static func joined(_ draft: String, _ words: String) -> String {
+        let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        if words.isEmpty { return draft }
         if draft.isEmpty { return words }
         if let last = draft.last, last.isWhitespace { return draft + words }
         return draft + " " + words
     }
 
-    /// "0:07", "1:00".
-    static func elapsed(_ seconds: TimeInterval) -> String {
-        let whole = max(0, Int(seconds.rounded(.down)))
-        return "\(whole / 60):" + String(format: "%02d", whole % 60)
+    static func isBlank(_ text: String) -> Bool {
+        text.allSatisfy(\.isWhitespace)
     }
 
     /// Bytes of mono PCM16 at `sampleRate` for `seconds`.

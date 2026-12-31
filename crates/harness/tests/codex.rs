@@ -2399,3 +2399,48 @@ async fn an_app_server_that_keeps_dying_reports_what_it_printed() {
         "one launch + three relaunches"
     );
 }
+
+/// The next prompt is sampled over a completed turn; one still on its way
+/// when the person sends again is dropped, not shown under the next turn.
+#[tokio::test]
+async fn a_completed_turn_brings_a_suggested_prompt_until_the_next_one_starts() {
+    let (controls, steer, token) = controls("Yes");
+    let mut req = request("scenario:suggest");
+    req.env.insert(
+        halterio_proto::prompt_suggestion::PROMPT_SUGGESTIONS_ENV.into(),
+        "1".into(),
+    );
+    let mut stream = harness().run(req, controls).await.unwrap();
+    let mut suggestions = Vec::new();
+    let mut turns = 0;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while turns < 3 {
+            let next = match stream.next().await.unwrap().unwrap() {
+                AgentEvent::PromptSuggestion { text } => {
+                    suggestions.push(text);
+                    true
+                }
+                AgentEvent::Done { .. } => {
+                    turns += 1;
+                    turns == 2
+                }
+                _ => false,
+            };
+            if next {
+                steer
+                    .send(SteerMessage {
+                        prompt: "next".into(),
+                        message_id: None,
+                        attachments: Vec::new(),
+                        config: None,
+                    })
+                    .await
+                    .unwrap();
+            }
+        }
+    })
+    .await
+    .expect("three turns");
+    assert_eq!(suggestions, ["yes, write it"]);
+    token.cancel();
+}

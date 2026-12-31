@@ -1715,6 +1715,8 @@ class HostConnection(
             pullRequestUrl = pr?.url,
             archived = chat.archived,
             parentId = chat.parentChatId,
+            continuedFrom = chat.continuedFrom,
+            continuedTo = chat.continuedTo,
             computerId = if (onComputer) chat.deviceId else null,
             // "Ubuntu (WSL) on Gaming PC": every Windows computer may have one (W7c).
             computerName = computer?.name ?: relayed[chat.deviceId]?.let { device ->

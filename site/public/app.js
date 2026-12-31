@@ -16,7 +16,7 @@
   if (nav) {
     const compact = matchMedia("(max-width: 60rem)");
     const actions = document.querySelector(".nav-cta");
-    const links = [...actions.querySelectorAll(".nav-account, .nav-app")];
+    const links = [...actions.querySelectorAll(".nav-account, .nav-github, .nav-app")];
     const toggle = document.createElement("button");
     toggle.type = "button";
     toggle.className = "menu-toggle";
@@ -92,8 +92,8 @@
   };
   const GLYPH = { macos: "#g-apple", windows: "#g-windows", linux: "#g-linux" };
   const DL = {
-    windows: { href: "/download/windows", label: "Download for Windows", size: "v0.13.0 · 41 MB", others: "macOS and Linux" },
-    linux: { href: "/download#linux", label: "Download for Linux", size: "v0.13.0 · x86_64, arm64", others: "All platforms" },
+    windows: { href: "/download/windows", label: "Download for Windows", size: "v0.14.0 · 41 MB", others: "macOS and Linux" },
+    linux: { href: "/download#linux", label: "Download for Linux", size: "v0.14.0 · x86_64, arm64", others: "All platforms" },
   };
   const os = detectOS();
   // A phone can browse the desktop installers, but shouldn't start a Mac download.

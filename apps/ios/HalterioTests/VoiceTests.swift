@@ -3,64 +3,33 @@ import Foundation
 import Testing
 @testable import Halterio
 
-/// Phone voice mode: where dictated words go (the same rules as Android's),
+/// Phone voice mode: how dictated words join a draft (the same as Android's),
 /// the Settings → Voice choice, and the recording format a computer takes.
 struct DictationRuleTests {
-    private let token = DictationToken(composer: "fix-auth", draft: "Looks good")
-
     @Test func wordsJoinTheDraftWithOneSpace() {
-        #expect(Dictation.outcome(transcript: "merge it.", token: token, composer: "fix-auth", draft: "Looks good")
-            == .inserted("Looks good merge it."))
+        #expect(Dictation.joined("Looks good", "merge it.") == "Looks good merge it.")
     }
 
     @Test func anEmptyDraftTakesTheWordsAsTheyAre() {
-        let empty = DictationToken(composer: Dictation.newSession, draft: "")
-        #expect(Dictation.outcome(transcript: "Add a test.", token: empty, composer: Dictation.newSession, draft: "")
-            == .inserted("Add a test."))
+        #expect(Dictation.joined("", "Add a test.") == "Add a test.")
     }
 
     @Test func aDraftEndingInWhitespaceGetsNoExtraSpace() {
         for draft in ["Looks good ", "Looks good\n", "Looks good\t"] {
-            let token = DictationToken(composer: "s", draft: draft)
-            #expect(Dictation.outcome(transcript: "merge it.", token: token, composer: "s", draft: draft)
-                == .inserted(draft + "merge it."))
+            #expect(Dictation.joined(draft, "merge it.") == draft + "merge it.")
         }
     }
 
-    @Test func theTranscriptIsTrimmed() {
-        #expect(Dictation.outcome(transcript: "  \n merge it. \n", token: token, composer: "fix-auth", draft: "Looks good")
-            == .inserted("Looks good merge it."))
+    @Test func theWordsAreTrimmed() {
+        #expect(Dictation.joined("Looks good", "  \n merge it. \n") == "Looks good merge it.")
     }
 
     @Test func nothingHeardLeavesTheDraft() {
-        for transcript in ["", "   ", "\n\t "] {
-            let outcome = Dictation.outcome(transcript: transcript, token: token, composer: "fix-auth", draft: "Looks good")
-            #expect(outcome == .empty)
-            #expect(outcome.notice == "No speech heard. Your draft is unchanged.")
+        for words in ["", "   ", "\n\t "] {
+            #expect(Dictation.joined("Looks good ", words) == "Looks good ")
+            #expect(Dictation.isBlank(words))
         }
-    }
-
-    @Test func anotherSessionsComposerIsStale() {
-        let outcome = Dictation.outcome(transcript: "merge it.", token: token, composer: "other", draft: "Looks good")
-        #expect(outcome == .stale)
-        #expect(outcome.notice == "Your draft changed, so the dictation wasn’t added.")
-        #expect(Dictation.outcome(transcript: "merge it.", token: token, composer: nil, draft: "Looks good") == .stale)
-        #expect(Dictation.outcome(transcript: "merge it.", token: token, composer: Dictation.newSession, draft: "Looks good")
-            == .stale)
-    }
-
-    @Test func aChangedDraftIsStaleEvenWithNoWords() {
-        #expect(Dictation.outcome(transcript: "merge it.", token: token, composer: "fix-auth", draft: "Looks good!") == .stale)
-        #expect(Dictation.outcome(transcript: "merge it.", token: token, composer: "fix-auth", draft: "") == .stale)
-        // Staleness is checked first: the person's edit is what they see.
-        #expect(Dictation.outcome(transcript: " ", token: token, composer: "fix-auth", draft: "Looks") == .stale)
-    }
-
-    @Test func elapsedTimeReadsLikeAClock() {
-        #expect(Dictation.elapsed(0) == "0:00")
-        #expect(Dictation.elapsed(7.9) == "0:07")
-        #expect(Dictation.elapsed(60) == "1:00")
-        #expect(Dictation.elapsed(-1) == "0:00")
+        #expect(!Dictation.isBlank(" a "))
     }
 
     @Test func computerRowsSayWhereTheyStand() {
@@ -128,87 +97,85 @@ struct VoiceModelTests {
         return VoiceModel(workspace: DemoBackend.makeWorkspace(speed: 0), engine: DemoVoiceEngine(speed: 0), defaults: defaults)
     }
 
-    private func delivered(_ voice: VoiceModel) async -> VoiceModel.Delivery? {
-        for _ in 0 ..< 100 {
-            if let delivery = voice.delivery { return delivery }
-            try? await Task.sleep(for: .milliseconds(50))
+    /// A composer on screen, kept by the test.
+    @MainActor private final class Screen {
+        var draft: String
+        var sent: [String] = []
+        private(set) var composer: DictationComposer!
+
+        init(_ key: String, draft: String = "") {
+            self.draft = draft
+            composer = DictationComposer(
+                key: key, draft: { [unowned self] in self.draft }, setDraft: { [unowned self] in self.draft = $0 },
+                send: { [unowned self] text, _ in self.sent.append(text); return true }
+            )
         }
-        return nil
     }
 
-    @Test func theWordsGoIntoTheDraftOnScreenAndAreNeverSent() async throws {
+    private func until(_ condition: () -> Bool) async {
+        for _ in 0 ..< 500 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    @Test func stopPutsTheWordsInTheDraft() async {
         let voice = model()
-        voice.composerAppeared("fix-auth")
-        await voice.start(composer: "fix-auth", draft: "Looks good")
-        #expect(voice.phase.isRecording("fix-auth"))
-        voice.stop()
-        #expect(voice.phase == .transcribing(composer: "fix-auth"))
-        let delivery = try #require(await delivered(voice))
-        // Only the composer on screen takes it.
-        #expect(voice.accept(delivery, composer: "other", draft: "Looks good") == nil)
-        #expect(voice.accept(delivery, composer: "fix-auth", draft: "Looks good")
-            == "Looks good \(DemoVoiceEngine.transcript)")
-        #expect(voice.notice == nil)
-        #expect(voice.phase == .idle)
+        let screen = Screen("fix-auth", draft: "Looks good")
+        voice.attach(screen.composer)
+        voice.dictation.pressBegan("fix-auth")
+        voice.dictation.pressLocked()
+        await until { voice.dictation.live?.phase == .recording }
+        voice.dictation.stop()
+        await until { voice.dictation.live == nil }
+        #expect(screen.draft == "Looks good \(DemoVoiceEngine.transcript)")
+        #expect(screen.sent.isEmpty)
+        #expect(voice.notices.isEmpty)
     }
 
-    @Test func anEditDuringTheRecordingKeepsTheDraft() async throws {
+    @Test func aSessionLeftMeanwhileKeepsTheWords() async {
+        let voice = model(VoiceSettings(mode: .computer, computerID: "studio"))
+        var drafts = ["fix-auth": "Looks good"]
+        voice.editDraft = { key, edit in drafts[key] = edit(drafts[key] ?? "") }
+        let screen = Screen("fix-auth", draft: "Looks good")
+        voice.attach(screen.composer)
+        voice.dictation.pressBegan("fix-auth")
+        voice.dictation.pressLocked()
+        await until { voice.dictation.live?.phase == .recording }
+        voice.dictation.detach(screen.composer)
+        await until { voice.dictation.live == nil }
+        #expect(drafts["fix-auth"] == "Looks good \(DemoVoiceEngine.transcript)")
+    }
+
+    @Test func aComputerMustBeChosenAndOnline() {
+        for (id, problem) in [
+            (nil, "Choose a computer in Settings → Voice."),
+            ("build-box", "build-box is offline. Choose another computer in Settings → Voice."),
+            ("forgotten", Dictation.noComputer),
+        ] as [(String?, String)] {
+            let voice = model(VoiceSettings(mode: .computer, computerID: id))
+            let screen = Screen("fix-auth", draft: "draft")
+            voice.attach(screen.composer)
+            voice.dictation.pressBegan("fix-auth")
+            #expect(voice.dictation.live == nil)
+            #expect(voice.notices["fix-auth"] == problem)
+            voice.dismissNotice("fix-auth")
+            #expect(voice.notices.isEmpty)
+            #expect(screen.draft == "draft")
+        }
+    }
+
+    @Test func theDemoScriptsRunOnce() async {
         let voice = model()
-        voice.composerAppeared("fix-auth")
-        await voice.start(composer: "fix-auth", draft: "Looks good")
-        voice.stop()
-        let delivery = try #require(await delivered(voice))
-        #expect(voice.accept(delivery, composer: "fix-auth", draft: "Looks great") == nil)
-        #expect(voice.notice == VoiceModel.Notice(composer: "fix-auth", text: Dictation.staleMessage))
-        // The next recording clears it.
-        await voice.start(composer: "fix-auth", draft: "Looks great")
-        #expect(voice.notice == nil)
-    }
-
-    @Test func anotherComposerOnTopMakesItStale() async throws {
-        let voice = model()
-        voice.composerAppeared("fix-auth")
-        await voice.start(composer: "fix-auth", draft: "")
-        voice.stop()
-        voice.composerAppeared(Dictation.newSession)
-        let delivery = try #require(await delivered(voice))
-        #expect(voice.accept(delivery, composer: "fix-auth", draft: "") == nil)
-        #expect(voice.accept(delivery, composer: Dictation.newSession, draft: "") == nil)
-        #expect(voice.notice?.composer == Dictation.newSession)
-        #expect(voice.notice?.text == Dictation.staleMessage)
-    }
-
-    @Test func leavingTheComposerDropsTheRecording() async {
-        let voice = model()
-        voice.composerAppeared("fix-auth")
-        await voice.start(composer: "fix-auth", draft: "")
-        voice.composerDisappeared("fix-auth")
-        #expect(voice.phase == .idle)
-        #expect(voice.delivery == nil)
-    }
-
-    @Test func aComputerMustBeChosenAndOnline() async {
-        let none = model(VoiceSettings(mode: .computer, computerID: nil))
-        none.composerAppeared("fix-auth")
-        await none.start(composer: "fix-auth", draft: "draft")
-        #expect(none.phase == .idle)
-        #expect(none.notice?.text == "Choose a computer in Settings → Voice.")
-
-        let offline = model(VoiceSettings(mode: .computer, computerID: "build-box"))
-        offline.composerAppeared("fix-auth")
-        await offline.start(composer: "fix-auth", draft: "draft")
-        #expect(offline.phase == .idle)
-        #expect(offline.notice?.text == "build-box is offline. Choose another computer in Settings → Voice.")
-
-        let gone = model(VoiceSettings(mode: .computer, computerID: "forgotten"))
-        gone.composerAppeared("fix-auth")
-        await gone.start(composer: "fix-auth", draft: "draft")
-        #expect(gone.notice?.text == Dictation.noComputer)
-
-        let ready = model(VoiceSettings(mode: .computer, computerID: "studio"))
-        ready.composerAppeared("fix-auth")
-        await ready.start(composer: "fix-auth", draft: "draft")
-        #expect(ready.phase.isRecording("fix-auth"))
+        voice.demoScript = .dictated(draft: "Looks good, merge it.")
+        let new = Screen(Dictation.newSession)
+        voice.attach(new.composer)
+        #expect(new.draft.isEmpty)
+        let session = Screen("fix-auth")
+        voice.attach(session.composer)
+        #expect(session.draft == "Looks good, merge it. \(DemoVoiceEngine.transcript)")
+        voice.demoScript = .recording
+        let other = Screen("ios-app")
+        voice.attach(other.composer)
+        #expect(voice.dictation.live?.hold.isLocked == true)
+        voice.dictation.discard()
     }
 
     @Test func settingsAsksOnlineComputers() async {
@@ -239,10 +206,10 @@ struct RecordingFormatTests {
         #expect(pcm.count % 2 == 0)
         let peak = pcm.withUnsafeBytes { $0.bindMemory(to: Int16.self).map { abs(Int($0)) }.max() ?? 0 }
         #expect(peak > 10_000 && peak < 20_000)
-        // And back to floats for the phone's recognizer.
-        let floats = try #require(PCM16.floatBuffer(pcm))
-        #expect(Int(floats.frameLength) == pcm.count / 2)
-        #expect(floats.format.sampleRate == 16_000)
+        // And back to a buffer, as the WAV feed plays it.
+        let again = try #require(PCM16.buffer(pcm))
+        #expect(Int(again.frameLength) == pcm.count / 2)
+        #expect(again.int16ChannelData?[0][100] == pcm.withUnsafeBytes { $0.bindMemory(to: Int16.self)[100] })
     }
 
     @Test func aMinuteIsTheMost() {

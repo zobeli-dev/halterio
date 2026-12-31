@@ -6,9 +6,13 @@
 //! in to a scripted edge that lists that host as the account's computer, is
 //! the person's laptop.
 
+#[path = "support/cloud_edge.rs"]
+mod cloud_edge;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use cloud_edge::{EdgeState, approve_pairings, stateful_edge};
 use halterio_engine::{EdgeConfig, EngineCore, HarnessId, default_registry};
 use halterio_rpc::{RpcClient, methods};
 use serde_json::{Value, json};
@@ -546,144 +550,11 @@ async fn a_cloud_chat_runs_on_the_cloud_computer_in_a_worktree_of_its_clone() {
     host.core.shutdown().await;
 }
 
-/// The edge for the bring-up tests: the account's computers with their
-/// lifecycle (a start moves `stopped` to `starting`, which reads `ready` after
-/// `polls_to_ready` more reads), a pairing offer the "computer" opened, and
-/// the repositories and branches the GitHub App reaches.
-#[derive(Default)]
-struct EdgeState {
-    computers: Vec<Value>,
-    polls_to_ready: u32,
-    /// The host's `BeginPairing` link, handed out by `…/pair`, and the
-    /// device id the computer gets once paired.
-    pairing: Option<(String, String)>,
-    repos: Vec<Value>,
-    /// The next this many reads of the list fail (the edge for a moment).
-    failing_reads: u32,
-    /// `(method, path)` of every request, in order.
-    seen: Vec<(String, String)>,
-    /// The vault: `None` isn't deployed (404); `Some(claude)` says whether a
-    /// Claude plan or Anthropic key is saved for Cloud.
-    vault_claude: Option<bool>,
-}
-
-fn edge_reply(state: &mut EdgeState, method: &str, path: &str) -> (u16, Value) {
-    state.seen.push((method.to_string(), path.to_string()));
-    let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
-    match (method, segments.as_slice()) {
-        ("GET", ["cloud", _, "computers"]) if state.failing_reads > 0 => {
-            state.failing_reads -= 1;
-            (
-                503,
-                json!({ "error": "unavailable", "message": "try again" }),
-            )
-        }
-        ("GET", ["cloud", _, "computers"]) => {
-            for computer in &mut state.computers {
-                if computer["state"] == "starting" || computer["state"] == "provisioning" {
-                    if state.polls_to_ready == 0 {
-                        computer["state"] = json!("ready");
-                    } else {
-                        state.polls_to_ready -= 1;
-                    }
-                }
-            }
-            (200, json!({ "computers": state.computers, "limit": 2 }))
-        }
-        ("POST", ["cloud", _, "computers"]) => {
-            let n = state.computers.len() + 1;
-            let computer = json!({ "id": format!("cc-{n}"), "name": "Cloud computer",
-                "state": "provisioning", "machine": "default", "createdAt": n });
-            state.computers.push(computer.clone());
-            (200, computer)
-        }
-        ("GET", ["vault", _]) => match state.vault_claude {
-            None => (404, json!({ "error": "not_found" })),
-            Some(claude) => {
-                let connections: Vec<Value> = if claude {
-                    vec![json!({ "provider": "anthropic-key", "status": "connected",
-                        "updatedAt": 1, "accounts": 1, "hasActive": true })]
-                } else {
-                    Vec::new()
-                };
-                (
-                    200,
-                    json!({ "connections": connections, "available": true }),
-                )
-            }
-        },
-        ("POST", ["cloud", _, "computers", id, "start"]) => {
-            let Some(computer) = state.computers.iter_mut().find(|c| c["id"] == *id) else {
-                return (404, json!({ "error": "not_found" }));
-            };
-            computer["state"] = json!("starting");
-            (200, computer.clone())
-        }
-        ("POST", ["cloud", _, "computers", id, "pair"]) => {
-            let Some((link, device)) = state.pairing.clone() else {
-                return (409, json!({ "error": "not_running" }));
-            };
-            let Some(computer) = state.computers.iter_mut().find(|c| c["id"] == *id) else {
-                return (404, json!({ "error": "not_found" }));
-            };
-            computer["deviceId"] = json!(device);
-            (
-                200,
-                json!({ "link": link, "address": "", "name": computer["name"] }),
-            )
-        }
-        ("GET", ["vault", _, "github", "repos"]) => (200, json!({ "repos": state.repos })),
-        ("GET", ["vault", _, "github", "branches"]) => {
-            (200, json!({ "branches": ["main", "feature"] }))
-        }
-        _ => (404, json!({ "error": "not_found", "message": "no route" })),
-    }
-}
-
-async fn stateful_edge(state: Arc<Mutex<EdgeState>>) -> String {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(async move {
-        while let Ok((mut stream, _)) = listener.accept().await {
-            let state = state.clone();
-            tokio::spawn(async move {
-                let mut buf = Vec::new();
-                let mut chunk = vec![0u8; 16 * 1024];
-                let head = loop {
-                    let Ok(n) = stream.read(&mut chunk).await else {
-                        return;
-                    };
-                    if n == 0 {
-                        return;
-                    }
-                    buf.extend_from_slice(&chunk[..n]);
-                    if let Some(at) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                        break String::from_utf8_lossy(&buf[..at]).to_string();
-                    }
-                };
-                let line = head.lines().next().unwrap_or("").to_string();
-                let mut parts = line.split_whitespace();
-                let method = parts.next().unwrap_or("").to_string();
-                let target = parts.next().unwrap_or("");
-                let path = target.split('?').next().unwrap_or("").to_string();
-                let (status, reply) = edge_reply(&mut state.lock().unwrap(), &method, &path);
-                let reply = reply.to_string();
-                let response = format!(
-                    "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\n\
-                     content-length: {}\r\nconnection: close\r\n\r\n{reply}",
-                    reply.len()
-                );
-                let _ = stream.write_all(response.as_bytes()).await;
-                let _ = stream.shutdown().await;
-            });
-        }
-    });
-    url
-}
-
 /// `acme/{name}` on "GitHub": a bare repository with one commit on `main`,
 /// which every clone of `https://github.com/acme/{name}.git` in this process
-/// reads instead (`GIT_CONFIG_*`, so the engine's own `git clone` follows it).
+/// reads instead (`GIT_CONFIG_*`, so the engine's own `git clone` follows it),
+/// over an "ssh" that is a shell function: the computer clones no folder for
+/// another device.
 fn fake_github_repo(work: &std::path::Path, name: &str) {
     let bare = work.join(format!("{name}.git"));
     std::fs::create_dir_all(&bare).unwrap();
@@ -706,48 +577,23 @@ fn fake_github_repo(work: &std::path::Path, name: &str) {
         ],
     );
     git(&seed, &["push", bare.to_str().unwrap(), "main"]);
+    let settings = [
+        (
+            format!("url.ssh://here{}.insteadOf", bare.display()),
+            format!("https://github.com/acme/{name}.git"),
+        ),
+        ("ssh.variant".into(), "simple".into()),
+        ("core.sshCommand".into(), "f() { eval \"$2\"; }; f".into()),
+    ];
     // SAFETY: set once, before any engine in this test spawns git; the other
     // tests here never clone `acme/{name}`.
     unsafe {
-        std::env::set_var("GIT_CONFIG_COUNT", "1");
-        std::env::set_var(
-            "GIT_CONFIG_KEY_0",
-            format!("url.{}.insteadOf", bare.display()),
-        );
-        std::env::set_var(
-            "GIT_CONFIG_VALUE_0",
-            format!("https://github.com/acme/{name}.git"),
-        );
-    }
-}
-
-/// Approve every pairing request `host` gets with every scope, as a Cloud
-/// computer's own `halterio remote pair --approve` does.
-fn approve_pairings(host: &Engine) {
-    let local = halterio_rpc::memory_client(host.core.rpc_service());
-    tokio::spawn(async move {
-        let mut requests = local
-            .subscribe(methods::WATCH_PAIRING_REQUESTS, json!({}))
-            .await
-            .unwrap();
-        while let Some(view) = requests.recv().await {
-            let pending = &view["pending"];
-            if pending.is_null() {
-                continue;
-            }
-            let _ = local
-                .call(
-                    methods::APPROVE_PAIRING,
-                    json!({
-                        "requestId": pending["requestId"],
-                        "scopes": ["observe", "drive", "review", "workspace", "terminal",
-                            "admin", "cloud"],
-                        "fingerprintConfirmed": pending["confirmFingerprint"],
-                    }),
-                )
-                .await;
+        std::env::set_var("GIT_CONFIG_COUNT", settings.len().to_string());
+        for (n, (key, value)) in settings.iter().enumerate() {
+            std::env::set_var(format!("GIT_CONFIG_KEY_{n}"), key);
+            std::env::set_var(format!("GIT_CONFIG_VALUE_{n}"), value);
         }
-    });
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -971,7 +817,7 @@ async fn a_cloud_computer_that_isnt_up_or_paired_yet_is_started_paired_and_used(
         offer["uri"].as_str().unwrap().to_string(),
         host.core.device_id.clone(),
     ));
-    approve_pairings(&host);
+    approve_pairings(&host.core);
 
     // Picked while asleep and unpaired, twice at once (the web and this
     // computer): started once, waited for through two failed reads of the
@@ -1188,7 +1034,7 @@ async fn the_first_cloud_chat_sets_up_a_cloud_computer_and_asks_for_the_claude_p
         offer["uri"].as_str().unwrap().to_string(),
         host.core.device_id.clone(),
     ));
-    approve_pairings(&host);
+    approve_pairings(&host.core);
     let placed = within("a chat on the new computer", async {
         laptop
             .local
@@ -1258,7 +1104,7 @@ async fn a_send_naming_a_deleted_computer_asks_then_goes_to_the_one_it_sets_up()
         offer["uri"].as_str().unwrap().to_string(),
         host.core.device_id.clone(),
     ));
-    approve_pairings(&host);
+    approve_pairings(&host.core);
 
     let send = |agreed: bool| {
         let mut create = json!({ "op": "createChat", "chatId": uuid::Uuid::new_v4().to_string(),

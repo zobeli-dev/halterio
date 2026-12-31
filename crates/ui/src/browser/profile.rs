@@ -53,6 +53,14 @@ impl BrowserProfile {
         }
     }
 
+    /// Where this identity keeps what `device`'s pages store: apart from its
+    /// other browsing, and from every other computer's `localhost`.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn for_computer(&self, device: &str) -> PathBuf {
+        let hash = Sha256::digest(device.as_bytes());
+        self.root.join("computers").join(format!("{hash:x}")[..16].to_owned())
+    }
+
     #[cfg(any(target_os = "macos", test))]
     pub fn data_store_identifier(&self) -> [u8; 16] {
         // Include the installation directory: fixtures and alternative data roots
@@ -90,6 +98,8 @@ mod tests {
         let b = BrowserProfile::new(other.path(), &["synced", "user-a", "org-a"]);
         assert_ne!(a.data_store_identifier(), b.data_store_identifier());
         assert_ne!(make(&["ab", "c"]), make(&["a", "bc"]));
+        let there = a.for_computer("../../studio");
+        assert!(there.starts_with(&a.root) && there != a.for_computer("laptop"));
         assert!(
             make(&["../../outside"])
                 .root

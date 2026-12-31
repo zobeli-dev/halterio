@@ -559,9 +559,8 @@ pub(crate) async fn read_transcript(
     if let Some(host) = host {
         params["targetDeviceId"] = serde_json::json!(host);
     }
-    // The export writes "Proposed a new bug: …" for a proposal.
-    params[halterio_doc::hive_proposal::KNOWN_PARTS_PARAM] =
-        serde_json::json!([halterio_doc::hive_proposal::KIND]);
+    // The export writes a line for a proposal and for a dialog.
+    halterio_doc::known_parts::ask_for_all(&mut params);
     let mut rx = engine
         .client()
         .subscribe_checked(methods::WATCH_DOC_MESSAGES, params)

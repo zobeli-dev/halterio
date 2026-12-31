@@ -10,11 +10,15 @@
 
 pub mod commands;
 pub mod constants;
+// Dialogs an agent asks the person with (docs/design/agent-dialogs.md).
+pub mod dialog;
 pub mod fork;
 pub mod handoff;
 // A bug proposes another bug (docs/design/hive.md §7).
 pub mod hive_proposal;
+pub mod known_parts;
 pub mod parts;
+pub mod prompt_suggestion;
 pub mod queue;
 pub mod rebuild;
 pub mod registry;
@@ -31,6 +35,7 @@ pub use constants::*;
 pub use fork::*;
 pub use handoff::*;
 pub use parts::*;
+pub use prompt_suggestion::*;
 pub use queue::*;
 pub use rebuild::*;
 pub use registry::*;

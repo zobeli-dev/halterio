@@ -47,6 +47,9 @@ struct AccountMember: Equatable, Identifiable, Sendable {
     var platform: String
     var isThisDevice = false
     var status = Status.open
+    /// A computer known not to be connected to the account now: it can't show
+    /// a join request.
+    var offline = false
 
     var displayName: String {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
@@ -118,6 +121,23 @@ func approverNames(_ approvers: [AccountMember]) -> String? {
     case 2, 3: return names.dropLast().joined(separator: ", ") + " or " + names.last!
     default: return names.prefix(3).joined(separator: ", ") + " or another of your devices"
     }
+}
+
+/// What the waiting card says: where to approve this phone; with only
+/// computers that aren't connected, that they have to be first; with no device
+/// left that can, the recovery code. Whether a connected device shows the
+/// request can't be known here, so it says what to do when it doesn't. The
+/// desktop says the same (`waiting_copy`).
+func waitingCopy(_ approvers: [AccountMember]) -> String {
+    if let names = approverNames(approvers.filter { !$0.offline }) {
+        return "Open Halterio on \(names) and approve this phone under Account lock. Check that it shows this code. "
+            + "If nothing is waiting there, restart Halterio on it. If you’d rather not approve new devices, turn account lock off there instead."
+    }
+    if let names = approverNames(approvers) {
+        return "\(names) can approve this phone, but Halterio isn’t connected there now. Open it there, or restart it if it’s already open, "
+            + "then approve this phone under Account lock. Check that it shows this code."
+    }
+    return "None of your devices that could approve this phone is signed in. Use your recovery code."
 }
 
 /// The account lock as this phone sees it (`AccountLock` from mobile-link).

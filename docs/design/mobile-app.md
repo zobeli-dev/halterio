@@ -300,6 +300,11 @@ the computer a row switch goes to is `crates/mobile-link/src/hive_route.rs` (`hi
 - Offline host: the composer is replaced by "Studio is offline · last seen 2 h ago ·
   Retry". The transcript stays readable from the cache.
 
+- **Continued sessions** ([design](continue-on-another-computer.md)): the
+  header of a session continued on this computer from another starts with "Continued from
+  {computer}", and on both sides the ⋯ menu opens the session at the other end, while the
+  phone has it. Continuing starts on the desktop.
+
 #### Composer: files, slash commands, model picker
 
 Both phones, the same feature for feature; the web app (`apps/web`) is the reference and
@@ -495,8 +500,7 @@ The desktop's new-session canvas, full screen (a modal from **+**):
 - Below it: **branch** and **checkout** (Current checkout / New worktree), as on the
   desktop. Access mode is a pill in the top bar.
 - With the keyboard up, the composer rides above it and the hero stays put.
-- `@` files and `/` commands are completed by the host. Dictation is the OS
-  keyboard's, not Halterio voice.
+- `@` files and `/` commands are completed by the host. Dictation: §4.11.
 - Send: `Mutate createChat` with the first message. Every choice defaults to what was
   used last on that computer.
 
@@ -784,8 +788,14 @@ Signed in, the phone reads the lock every 15 s while in front
   its kind and 16-digit code, Deny (confirmed: "It can’t ask again") and Approve, signed
   with the phone's signing key. Each new request also raises a local notification (the
   Needs you channel on Android) that opens Settings.
-- **This phone waits**: "Approve this sign-in on another device" with its code, and a
-  recovery code field.
+- **This phone waits**: "Approve this phone" with its code, where to approve it, and a
+  recovery code field. A computer the account lists as not connected can't show the request
+  (off, or signed in and still to be restarted): it isn't named when another device can, and
+  alone it comes with "open it, or restart it". For any other device the phone can't know, so
+  the card says to restart Halterio there if nothing is waiting.
+- **Pairing refused by the lock**: a computer with the lock on answers a QR or code pairing
+  with `rejected` and the reason `accountLock`, and Pair says the same. Hosts up to 0.14.0
+  give no reason, and apps up to 0.14.0 skip it: both say the computer rejected the pairing.
 - **Turn on** approves every device listed then and shows the recovery code once (Copy, I
   saved it). **Turn off**, in the group and under a request to join, asks first; it lets
   the waiting devices in.
@@ -796,24 +806,36 @@ Signed in, the phone reads the lock every 15 s while in front
 
 The card state, copy and "announce each request once" are plain models with unit tests
 (`AccountLockTests` on both). Demo screens: `accountLockRequests`, `accountLockWaiting`,
-`accountLockCode`.
+`accountLockOffline`, `accountLockCode`.
 
 ### 4.11 Voice
 
-The person can speak to the agent. A microphone beside Send in the session composer and
-in New session: tap to record, tap to stop (a recording ends itself at a minute). The
-words go into the composer as editable text and are sent only when the person presses
-Send, the desktop dictation's rule ([desktop-parakeet-v3.md](desktop-parakeet-v3.md)):
+The person can speak to the agent, with the microphone beside Send in the session composer
+and in New session. It works as OpenCode's mobile apps do (the code in `voice/live/` and
+`Voice/Live/` is adapted from them, MIT: `THIRD_PARTY_NOTICES.md`):
 
-- When recording starts, the composer keeps a token: which composer (the session, or New
-  session) and the draft at that moment. A result for a different composer, or for a
-  draft that changed meanwhile, is dropped with a line saying so; the draft stays.
-- An empty result ("No speech heard") and every error leave the draft as it was.
+- **It listens from the touch.** The microphone starts when the finger lands, and what is
+  said while the recognizer still loads is kept and given to it. The recognizer stays loaded
+  between recordings.
+- **Tap** to record hands-free. **Hold** to talk and let go to send. While holding, slide up
+  to lock (hands-free from there) or left to cancel.
+- **The composer becomes the recording**: a dot scope that follows the voice, with × (cancel),
+  Stop and Send. No words show while recording.
+- **Stop** puts the words in the draft to edit. **Send** sends the draft and the words
+  together, as the composer's Send does: while the agent works they queue, and a long press on
+  Send offers Steer now. A send that can't go out leaves the words in the draft.
 - The words join the draft with one space (none when it is empty or ends in whitespace).
+  Nothing heard leaves the draft as it was, without a message.
+- Leaving a session while recording ends it, and the words go in that session's draft.
+  Closing New session drops them.
+- Leaving the app doesn't stop a hands-free recording (iOS: the audio background mode;
+  Android: a microphone foreground service). Nothing is sent while the app is away: the words
+  wait in the draft.
 
-The composer shows recording (elapsed time, stop), transcribing, and errors in one line
-under it. The microphone permission (and on iOS the speech one, for This phone only) is
-asked on first use.
+Errors show in one line under the field. The microphone permission (and on iOS the speech
+one, for This phone only) is asked on first use. iOS keeps the audio session for a few seconds
+after a recording, so that the next one starts at once; sooner released when other audio
+was playing (`DictationHoldPolicy`).
 
 **Settings → Voice** chooses where speech becomes text, saved on the phone:
 
@@ -823,7 +845,8 @@ asked on first use.
   (Android 12+). Where neither is available the phone says so and offers the other mode; it
   never falls back to a cloud recognizer. Nothing leaves the phone.
 - **Another computer**: the phone records 16 kHz mono 16-bit PCM in memory and sends it over
-  the Halterio connection (Direct Link or the account relay) to a computer chosen from the
+  the Halterio connection (Direct Link or the account relay), once it stops and at most a
+  minute of it, to a computer chosen from the
   person's computers. That computer's Halterio transcribes it with the Parakeet model its
   desktop Settings → Voice downloaded, and answers the words. The picker shows each
   computer as Ready, Offline, Needs an update (an engine without `transcribe-audio-v1` in
@@ -843,11 +866,11 @@ recording (see desktop-parakeet-v3.md for why). `crates/mobile-link/src/transcri
 both apps `Link.transcribeReadiness()` and `Link.transcribeAudio(pcm16, sampleRate)`, which
 does the chunking.
 
-Not done: streaming partial results, the desktop's vocabulary and filler cleanup (IM42) on
+Not done: the desktop's vocabulary and filler cleanup (IM42) on
 the phone's words, and voice from a lock-screen notification.
 
 Testing: `cargo test -p halterio-engine transcribe`, `cargo test -p halterio-mobile-link
-transcribe`, the apps' unit tests for the insertion rules, and the demo screens `voice`,
+transcribe`, the apps' unit tests (the recording, the gestures, the scope and where words go), and the demo screens `voice`,
 `dictating` and `dictated`. Simulators have no usable microphone: a debug build records a
 WAV file instead (iOS `-voiceInputFile <path>`; Android: see its README).
 
@@ -1129,7 +1152,7 @@ service:
 | **MC1** | Cloud on the phone through a computer that relays it (§4.5a): the `cloud` scope, New session → Cloud, sessions on Cloud computers with the waking state. iOS and Android done (2026-11-11; `scripts/ios/live-cloud-smoke.sh` and `scripts/android/live-cloud-smoke.sh` run them against two local engines and a fake edge). Since 2026-11-16 only for a phone signed in to Halterio, and the Cloud section on Computers is the account's own (§4.10) | remote-control §5.3a, HC11 |
 | **MA** ✓ | Halterio account on the phone (§4.10): sign-in with PKCE through the edge, tokens in the Keychain / Keystore, the account's computers over the account relay. iOS and Android (2026-11-15). Needs the edge with `/auth/mobile/start` deployed | the edge |
 | **MC2** ✓ | Cloud with no computer online (§4.10): add, start and stop through the edge; the phone pairs with each running Cloud computer directly; agent sign-in from the phone. Run against a local engine standing in for the Cloud computer (`scripts/mobile/live-account-cloud.sh`), not yet against a real one on Boat, and an agent's sign-in not at all | MA, MC1 |
-| **MV** ✓ | Voice mode (§4.11): a microphone in both composers, transcription on the phone (on-device only) or on a chosen computer over the Halterio connection (`TranscribeAudio`, Parakeet in the desktop app's worker), Settings → Voice with each computer's readiness. iOS and Android (2026-11-26) | desktop Settings → Voice (the model) |
+| **MV** ✓ | Voice mode (§4.11): a microphone in both composers, transcription on the phone (on-device only) or on a chosen computer over the Halterio connection (`TranscribeAudio`, Parakeet in the desktop app's worker), Settings → Voice with each computer's readiness. iOS and Android (2026-11-26); hold to talk, the scope and sending by voice since 2026-12-29, not yet built with Apple's SDK | desktop Settings → Voice (the model) |
 
 Each phase keeps the demo workspace working, so screens can be captured and tested
 without an engine (launch arguments pick the screen), like the desktop's

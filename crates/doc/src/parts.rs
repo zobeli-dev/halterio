@@ -370,7 +370,7 @@ pub enum MessagePart {
     /// ([`crate::hive_proposal::Proposal::clipped`]). An old engine reading
     /// the doc folds it to an invisible empty text part. On the wire it goes
     /// only to a `WatchDocMessages` watcher that asked for it (`knownParts`,
-    /// [`crate::hive_proposal::fold_for_older_watcher`]): older desktops'
+    /// [`crate::known_parts`]): older desktops'
     /// frame decoder has no fallback for an unknown kind.
     #[serde(rename_all = "camelCase")]
     HiveProposal {
@@ -385,6 +385,26 @@ pub enum MessagePart {
         space_ids: Vec<String>,
         #[serde(default)]
         github_repos: Vec<String>,
+    },
+    /// A dialog the agent asks the person with (`ask_with_dialog`,
+    /// docs/design/agent-dialogs.md): a system entry the chat's host appends.
+    /// The part's id is the dialog's. Agent text, clipped
+    /// (`Dialog::clipped`). Sent only to a watcher that names the kind
+    /// ([`crate::known_parts`]); others, and old builds reading the doc, get
+    /// a line of text.
+    #[serde(rename_all = "camelCase")]
+    Dialog {
+        id: String,
+        dialog: Box<halterio_proto::dialogs::Dialog>,
+    },
+    /// How dialog `dialog_id` ended, with the person's answers.
+    #[serde(rename_all = "camelCase")]
+    DialogDone {
+        id: String,
+        dialog_id: String,
+        outcome: halterio_proto::dialogs::DialogOutcome,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        response: Option<Box<halterio_proto::dialogs::Response>>,
     },
 }
 
@@ -404,7 +424,9 @@ impl MessagePart {
             | MessagePart::Result { id, .. }
             | MessagePart::Handoff { id, .. }
             | MessagePart::Waiting { id, .. }
-            | MessagePart::HiveProposal { id, .. } => id,
+            | MessagePart::HiveProposal { id, .. }
+            | MessagePart::Dialog { id, .. }
+            | MessagePart::DialogDone { id, .. } => id,
         }
     }
 
@@ -467,6 +489,19 @@ impl MessagePart {
                     + purpose.as_ref().map_or(0, String::len)
                     + species.as_ref().map_or(0, String::len)
                     + space_ids.iter().chain(github_repos).map(String::len).sum::<usize>()
+            }
+            MessagePart::Dialog { dialog, .. } => {
+                serde_json::to_vec(dialog).map_or(0, |v| v.len())
+            }
+            MessagePart::DialogDone {
+                dialog_id,
+                response,
+                ..
+            } => {
+                dialog_id.len()
+                    + response
+                        .as_ref()
+                        .map_or(0, |r| serde_json::to_vec(r).map_or(0, |v| v.len()))
             }
         }
     }
@@ -723,6 +758,7 @@ pub fn fold_event_into_parts(out: &mut Vec<MessagePart>, event: &AgentEvent) {
         AgentEvent::AssistantMessageCompleted { .. }
         | AgentEvent::Usage { .. }
         | AgentEvent::LimitReached { .. }
+        | AgentEvent::PromptSuggestion { .. }
         | AgentEvent::ContextUsage { .. }
         | AgentEvent::AvailableCommands { .. }
         | AgentEvent::UserMessage { .. } => {}

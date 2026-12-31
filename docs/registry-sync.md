@@ -97,6 +97,24 @@ Server→client:
 - Local-only rows on a full resync re-seed the same way; unpushed writes always live in
   the pending queue and replay over whatever the server returns.
 
+## When it is saved
+
+A save writes the whole replica (rows, queue, cursor and clock) as the one `registry1` row:
+about 1.2 MB with 400 sessions. The engine saves one second after a change, and at shutdown.
+
+A working session's keepalive is the exception (`RegistryDoc::changes`): its row's `updatedAt`
+moving and nothing else, written here or received, and the ack of such a write. It publishes and
+syncs at once, but waits up to five minutes for a save, which any change brings forward. A crash
+before that save costs nothing:
+
+- the row on disk has an older `updatedAt`, so it only reads as stale (45 s) sooner;
+- cursor, queue and rows are one snapshot, so the older cursor fetches the missed rows again, and
+  a keepalive replayed from the older queue loses to the newer clock the room holds;
+- the older clock would matter only if the wall clock was set back as well. The replica therefore
+  catches up with its own device's clocks in every row the room sends (up to a day ahead).
+
+The format is unchanged: any older version opens the file.
+
 ## Migration (instant, on first boot after update)
 
 `WorkspaceHost::open`: if no `registry1` snapshot exists, read the legacy `workspace2`

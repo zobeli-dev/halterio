@@ -49,10 +49,20 @@ Halterio is a Rust (gpui) desktop app for running coding agents. Read
   `crates/engine/src/cloud_sandbox/`. Its §10 is the contract the apps build from.
 - What an agent waits on (`waiting_on`, the "Waiting on …" line):
   [docs/design/waiting.md](docs/design/waiting.md).
+- Dialogs an agent asks the person with (`ask_with_dialog`):
+  [docs/design/agent-dialogs.md](docs/design/agent-dialogs.md). An agent sends blocks, never
+  HTML, and never answers one.
+- Suggested next prompts (the empty composer's Tab text):
+  [docs/design/prompt-suggestions.md](docs/design/prompt-suggestions.md).
 - A session's programs (`terminal_run`: an agent's dev servers and watchers in terminal tabs of
   its session): [docs/design/agent-terminals.md](docs/design/agent-terminals.md),
   `crates/engine/src/terminals/programs.rs`, `crates/engine/src/rpc/chat_programs.rs`,
   `crates/mcp/src/terminal_programs.rs`. Its "For the apps" section is the contract.
+- Continue on another computer (a session goes on as a new one elsewhere, on the same commit):
+  [docs/design/continue-on-another-computer.md](docs/design/continue-on-another-computer.md),
+  `crates/engine/src/chat_continuation/`, `crates/engine/src/rpc/chat_continuation.rs`,
+  `crates/ui/src/shell/continue_chat.rs`. Its refusals are sentences in
+  `crates/proto/src/chat_continuation.rs`. Agents can't start one.
 - Secret requests (`request_secret`): [docs/design/secret-requests.md](docs/design/secret-requests.md).
   A secret value never goes through a session doc, a journal or the account relay.
 

@@ -22,8 +22,29 @@ const TEXT_MIN_CHARS: usize = 20;
 pub struct NeedLine {
     /// The line without its answers: what a view shows as its words.
     pub text: String,
-    /// Two or three answers, or none.
+    /// Two or three answers, or none, without the mark of a suggested one.
     pub choices: Vec<String>,
+    /// Which of them the bug suggests (H19): the one that ends with one of
+    /// [`SUGGESTED_MARKS`]. `None` when it marks none, or more than one.
+    pub suggested: Option<usize>,
+}
+
+/// How a line marks the answer the bug suggests, `[Fix first (suggested) |
+/// Quarantine]`. An app from before H19 shows the words as they are, and the
+/// answer still says what it means.
+pub const SUGGESTED_MARKS: [&str; 2] = ["(suggested)", "(recommended)"];
+
+/// `choice` without its mark, and whether it had one.
+fn unmark(choice: &str) -> (String, bool) {
+    for mark in SUGGESTED_MARKS {
+        let Some(cut) = choice.len().checked_sub(mark.len()) else {
+            continue;
+        };
+        if choice.is_char_boundary(cut) && choice[cut..].eq_ignore_ascii_case(mark) {
+            return (choice[..cut].trim_end().to_owned(), true);
+        }
+    }
+    (choice.to_owned(), false)
 }
 
 fn one_line(text: &str) -> String {
@@ -39,6 +60,7 @@ pub fn need_line(item: &str) -> NeedLine {
     let plain = || NeedLine {
         text: item.trim().to_owned(),
         choices: Vec::new(),
+        suggested: None,
     };
     let Some(body) = item.trim().strip_suffix(']') else {
         return plain();
@@ -50,7 +72,10 @@ pub fn need_line(item: &str) -> NeedLine {
     if inner.contains(']') {
         return plain();
     }
-    let choices: Vec<String> = inner.split('|').map(one_line).collect();
+    let (choices, marked): (Vec<String>, Vec<bool>) = inner
+        .split('|')
+        .map(|choice| unmark(&one_line(choice)))
+        .unzip();
     let text = body[..open].trim();
     if !(2..=MAX_CHOICES).contains(&choices.len())
         || choices
@@ -60,9 +85,12 @@ pub fn need_line(item: &str) -> NeedLine {
     {
         return plain();
     }
+    let mut marks = (0..marked.len()).filter(|index| marked[*index]);
+    let suggested = marks.next().filter(|_| marks.next().is_none());
     NeedLine {
         text: text.to_owned(),
         choices,
+        suggested,
     }
 }
 
@@ -79,7 +107,19 @@ pub fn answer_message(text: &str, choice: &str) -> String {
 pub(super) fn fit_need(line: &str, max: usize) -> String {
     let need = need_line(line);
     if !need.choices.is_empty() {
-        let suffix = format!(" [{}]", need.choices.join(" | "));
+        let choices: Vec<String> = need
+            .choices
+            .iter()
+            .enumerate()
+            .map(|(index, choice)| {
+                if need.suggested == Some(index) {
+                    format!("{choice} {}", SUGGESTED_MARKS[0])
+                } else {
+                    choice.clone()
+                }
+            })
+            .collect();
+        let suffix = format!(" [{}]", choices.join(" | "));
         let room = max.saturating_sub(suffix.chars().count());
         if room >= TEXT_MIN_CHARS {
             return format!("{}{suffix}", cut(&need.text, room));
@@ -113,6 +153,7 @@ mod tests {
             NeedLine {
                 text: "Ship the Safari fix behind a flag, or to everyone?".into(),
                 choices: vec!["Behind a flag".into(), "To everyone".into()],
+                suggested: None,
             }
         );
         assert_eq!(choices("Which provider? [Stripe|Adyen|  Both ]"), ["Stripe", "Adyen", "Both"]);
@@ -122,7 +163,24 @@ mod tests {
             NeedLine {
                 text: "[a] text".into(),
                 choices: vec!["B".into(), "C".into()],
+                suggested: None,
             }
+        );
+    }
+
+    #[test]
+    fn one_answer_can_be_the_suggested_one() {
+        let need = need_line("Fix them, or set them aside? [Fix first (Suggested) | Set aside]");
+        assert_eq!(need.choices, ["Fix first", "Set aside"]);
+        assert_eq!(need.suggested, Some(0));
+        assert_eq!(need_line("Which? [A | B (recommended)]").suggested, Some(1));
+        // Two marks say nothing; a mark alone is no answer.
+        assert_eq!(need_line("Which? [A (suggested) | B (suggested)]").suggested, None);
+        assert!(choices("Which? [(suggested) | B]").is_empty());
+        // A row keeps the mark, in one spelling.
+        assert_eq!(
+            clean_needs(&["Which? [A|B (Recommended)]".into()]),
+            ["Which? [A | B (suggested)]"]
         );
     }
 

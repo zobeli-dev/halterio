@@ -29,6 +29,11 @@ struct Cli {
     /// Open a Halterio conversation URL.
     #[arg(value_name = "URL")]
     open_url: Option<String>,
+    /// Open without resuming: turns the last run cut off, retries, scheduled
+    /// messages, goals and automations wait until you start them. Also
+    /// `HALTERIO_NO_RESUME=1`. An engine that already runs isn’t changed.
+    #[arg(long)]
+    no_resume: bool,
     #[cfg(windows)]
     #[arg(long, hide = true)]
     wait_for_exit: Option<u32>,
@@ -37,7 +42,12 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Run the engine without a UI (local-only unless a saved session enables sync).
-    Headless,
+    Headless {
+        /// Start without resuming anything the last run left (see
+        /// `halterio --help`); `halterio resume` starts it later.
+        #[arg(long)]
+        no_resume: bool,
+    },
     /// The desktop app's background engine (`halterio-engine` where it ships
     /// separately): started by the app, it keeps sessions running with the
     /// app closed.
@@ -49,6 +59,9 @@ enum Command {
     Logout,
     /// Show workspace mode, optional auth, and engine status.
     Status,
+    /// Start the work a boot without resuming left waiting, and take a copied
+    /// or moved data folder for this computer’s own.
+    Resume,
     /// Live sync introspection from the running engine: per-room connection
     /// state, last pushed-frame/ack ages, rejoin/probe/resync counters.
     Sync,
@@ -153,11 +166,11 @@ fn main() -> anyhow::Result<()> {
         halterio_update::windows::wait_for_exit(pid)?;
     } else if matches!(
         &cli.command,
-        None | Some(Command::Headless) | Some(Command::Engine)
+        None | Some(Command::Headless { .. }) | Some(Command::Engine)
     ) {
         halterio_update::windows::cleanup_previous_image();
     }
-    let long_running = matches!(&cli.command, None | Some(Command::Headless));
+    let long_running = matches!(&cli.command, None | Some(Command::Headless { .. }));
     let mode = if cli.command.is_some() {
         "headless"
     } else {
@@ -178,8 +191,12 @@ fn main() -> anyhow::Result<()> {
         halterio_app::long_running_setup();
     }
 
+    if cli.no_resume || matches!(cli.command, Some(Command::Headless { no_resume: true })) {
+        halterio_engine::boot_hold::ask(&engine_config_from_env().data_dir);
+    }
+
     match cli.command {
-        Some(Command::Headless) => {
+        Some(Command::Headless { .. }) => {
             let runtime = tokio::runtime::Runtime::new()?;
             runtime.block_on(async {
                 let engine = halterio_engine::Engine::new(engine_config_from_env());
@@ -197,6 +214,10 @@ fn main() -> anyhow::Result<()> {
         Some(Command::Status) => {
             let runtime = tokio::runtime::Runtime::new()?;
             runtime.block_on(auth_cli::status(engine_config_from_env()))
+        }
+        Some(Command::Resume) => {
+            let runtime = tokio::runtime::Runtime::new()?;
+            runtime.block_on(auth_cli::resume(engine_config_from_env()))
         }
         Some(Command::Sync) => {
             let runtime = tokio::runtime::Runtime::new()?;

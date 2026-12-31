@@ -48,6 +48,7 @@ use crate::settings::devices::DevicesPage;
 use crate::settings::files::{FilesSettingsEvent, FilesSettingsPage};
 use crate::settings::computer_use::ComputerUsePage;
 use crate::settings::projects::ProjectsPage;
+use crate::settings::remote_access::FinishSync;
 use crate::settings::harnesses::HarnessesPage;
 use crate::settings::notifications::{NotificationsEvent, NotificationsPage};
 use crate::settings::shortcuts::{ShortcutsEvent, ShortcutsPage};
@@ -67,6 +68,7 @@ use crate::theme::Theme;
 use crate::transcript::{self, Transcript, TranscriptEvent};
 
 mod actions_ui;
+mod agent_dialog;
 mod annotation;
 mod canvas_panels;
 mod chat_dropzone;
@@ -78,9 +80,12 @@ mod chat_pull_requests;
 mod chat_rename_tests;
 mod command_palette;
 mod commit_dialog;
+mod session_continued;
+mod continue_chat;
 mod copy_project;
 mod hand_off;
 mod import_sessions;
+mod local_work;
 mod message_forks;
 mod question_forks;
 #[cfg(test)]
@@ -120,6 +125,8 @@ use panel_layout::{AuxiliaryPanel, FitInputs, HorizontalPanelFit, panel_content_
 #[cfg(test)]
 mod cloud_screen_pane_tests;
 #[cfg(test)]
+mod agent_dialog_tests;
+#[cfg(test)]
 mod panel_interaction_tests;
 #[cfg(test)]
 mod sidebar_selection_tests;
@@ -130,9 +137,11 @@ mod notify_level_menu;
 mod session_git;
 mod session_info;
 mod session_servers;
+mod remote_page;
 // DAN-113: following a session's programs.
 mod chat_programs;
 mod regenerate_title;
+mod report_problem;
 mod session_limit_resume;
 mod session_auto_fix_ci;
 mod session_pull_requests;
@@ -163,7 +172,9 @@ mod sidebar_working;
 mod sidebar_model;
 mod hive;
 // A bug's face, for the composer's `@` list and the selection menu (H16).
-pub(crate) use hive::face::face_plate as hive_face;
+pub(crate) use hive::starters::{render_bug_starters, starters_for};
+pub(crate) use hive::face::Face as HiveFace;
+pub(crate) use hive::speaker::speaker as hive_speaker;
 mod search_warm;
 mod settings_search_ui;
 mod session_export;
@@ -221,6 +232,7 @@ actions!(
         PrevModel,
         NewSession,
         OpenSettings,
+        ReportProblem,
         NextSession,
         PrevSession,
         ArchiveSession,
@@ -278,7 +290,7 @@ pub(crate) fn restore_mounted_focus(
 /// Tab groups order their descendants but do not trap focus. The trailing
 /// non-tab-stop handle gives reverse traversal a stable end boundary even
 /// when a page adds or removes controls.
-fn move_settings_focus(
+pub(crate) fn move_settings_focus(
     start: &FocusHandle,
     end: &FocusHandle,
     reverse: bool,
@@ -328,6 +340,7 @@ const CHAT_MENU_ROW_SETTLE_ON_MERGE: u8 = 17;
 const CHAT_MENU_ROW_REGENERATE_TITLE: u8 = 18;
 const CHAT_MENU_ROW_LIMIT_RESUME: u8 = 19;
 const CHAT_MENU_ROW_EXPORT: u8 = 40;
+const CHAT_MENU_ROW_CONTINUE: u8 = 41;
 const CHAT_MENU_ROW_NOTIFY: u8 = 44;
 const CHAT_MENU_ROW_HAND_OFF: u8 = 45;
 
@@ -418,7 +431,11 @@ fn composer_target_width(panel_width: f32, content_width: f32, docked: bool) -> 
 fn titlebar_new_session_alpha(route: &Route, has_selected_chat: bool) -> f32 {
     if matches!(
         route,
-        Route::PullRequests | Route::Automations | Route::Cloud | Route::Customization(_)
+        Route::PullRequests
+            | Route::Automations
+            | Route::Cloud
+            | Route::Hive
+            | Route::Customization(_)
     ) || (matches!(route, Route::Chat) && has_selected_chat)
     {
         1.0
@@ -1006,6 +1023,8 @@ pub enum Route {
     /// Halterio: the Cloud page, everything that runs in the cloud
     /// (`crate::cloud_sandbox::page`).
     Cloud,
+    /// Every bug on one page (`shell/hive/page.rs`).
+    Hive,
     /// Halterio: a customization's page, from the item it adds to the
     /// sidebar nav (`shell/customization_pane.rs`, docs/customizations.md).
     Customization(u64),
@@ -1190,6 +1209,8 @@ pub enum NavEntry {
     Automations,
     /// Halterio: the Cloud page.
     Cloud,
+    /// The Hive page.
+    Hive,
     /// Halterio: a customization's page (docs/customizations.md).
     Customization(u64),
     /// One pull request's detail view over the board, and the device whose
@@ -2466,6 +2487,8 @@ pub struct Shell {
     working_shelf: sidebar_working::WorkingShelf,
     /// The Hive: its section, menus and dialog (`shell/hive.rs`).
     hive: hive::HiveState,
+    /// The open agent dialog (`shell/agent_dialog.rs`).
+    agent_dialog: agent_dialog::DialogHost,
     /// Settles and snoozes that ⌘Z or their toast can still undo.
     undo_stack: sidebar_undo::UndoStack,
     /// Sessions whose new title hasn't come back yet.
@@ -2648,8 +2671,13 @@ pub struct Shell {
     /// Settings → Projects' copy to another computer (T14).
     copy_project: Option<copy_project::CopyDialog>,
     hand_off: Option<hand_off::HandOffDialog>,
+    /// Continue a session on another computer (DAN-130).
+    continue_chat: Option<continue_chat::ContinueDialog>,
+    report_problem: Option<report_problem::ReportDialog>,
     /// Import a CLI session (Q10).
     import_sessions: Option<import_sessions::ImportSessionsDialog>,
+    /// Local's own work beside the synced workspace, and what waits.
+    local_work: local_work::LocalWork,
     /// Space-row context menu (dropdown rows): (space id, window position).
     space_menu: popover::Popup<(String, Point<Pixels>)>,
     /// Session tabs in the titlebar (`shell/session_tabs.rs`).
@@ -2944,6 +2972,7 @@ impl Shell {
         let simulators = simulators_pane::SimulatorsPane::new(state.clone(), cx);
         let observation = cx.observe(&state, |this: &mut Shell, state, cx| {
             this.on_state_changed(&state, cx);
+            this.recheck_stopped_chat(cx);
             this.sync_program_watches(cx);
             this.sync_design_host(cx);
             cx.notify();
@@ -3061,6 +3090,9 @@ impl Shell {
                     this.on_question_fork_event(event, cx)
                 }
                 ComposerEvent::HandedToBug { .. } => this.on_handed_to_bug(event, cx),
+                ComposerEvent::OpenDialog { asked } => {
+                    this.open_agent_dialog(this.state.clone(), asked.clone(), cx)
+                }
             }
         });
         // Spawn chips open their subagent's transcript as a right-pane tab.
@@ -3105,6 +3137,7 @@ impl Shell {
             Some("pull-requests") => Route::PullRequests,
             Some("automations") => Route::Automations,
             Some("cloud") => Route::Cloud,
+            Some("hive") => Route::Hive,
             Some(route) if route == "settings" || route.starts_with("settings/") => {
                 match settings_open_route(route, settings.settings_section) {
                     Some(section) => {
@@ -3157,6 +3190,7 @@ impl Shell {
             Route::PullRequests => NavEntry::PullRequests,
             Route::Automations => NavEntry::Automations,
             Route::Cloud => NavEntry::Cloud,
+            Route::Hive => NavEntry::Hive,
             Route::Customization(page) => NavEntry::Customization(page),
             Route::Settings(section) => NavEntry::Settings(section),
         });
@@ -3226,6 +3260,7 @@ impl Shell {
             working_open: false,
             working_shelf: Default::default(),
             hive: Default::default(),
+            agent_dialog: Default::default(),
             undo_stack: Default::default(),
             regenerating_titles: Default::default(),
             session_export: Default::default(),
@@ -3336,7 +3371,10 @@ impl Shell {
             commit_dialog: None,
             copy_project: None,
             hand_off: None,
+            continue_chat: None,
+            report_problem: None,
             import_sessions: None,
+            local_work: Self::new_local_work(&boot.data_dir),
             space_menu: popover::Popup::default(),
             session_tabs: session_tabs::SessionTabs::restore(&settings),
             rename_space_dialog: None,
@@ -3508,8 +3546,9 @@ impl Shell {
         }
         let next_sync_flow = {
             let state = state.read(cx);
-            sync_flow_after_auth(self.sync_flow, state.workspace_scope, state.auth.as_ref())
+            self.next_sync_flow(state.workspace_scope, state.auth.as_ref())
         };
+        self.follow_local_work(cx);
         if next_sync_flow != self.sync_flow {
             self.sync_flow = next_sync_flow;
             if matches!(
@@ -4690,6 +4729,11 @@ impl Shell {
                 LinkAction::External
             };
         }
+        if let Ok(url) = &activation.target.navigation
+            && self.open_remote_page(&source, url, resolved.action, window, cx)
+        {
+            return LinkOutcome::Internal;
+        }
         let outcome = resolved.web_outcome(cfg!(any(target_os = "macos", target_os = "linux", windows)));
         if outcome == LinkOutcome::Internal {
             self.set_surfaces_open(true, cx);
@@ -4736,16 +4780,19 @@ impl Shell {
     ) {
         self.sync_browser_profile(cx);
         let key = self.panel_key(cx);
-        let remote = {
-            let state = self.state.read(cx);
-            state.selected_chat_row().is_some_and(|chat| {
-                Some(chat.device_id.as_str()) != state.local_device_id.as_deref()
-            })
-        };
+        let computer = self.other_computer(cx);
+        #[cfg(windows)]
+        let reach = self.reach_other_computer(cx);
         self.browser_seq += 1;
         let id = self.browser_seq;
         let browser = cx.new(|cx| {
-            crate::browser::BrowserSurface::new(self.browser_context.clone(), remote, window, cx)
+            let context = self.browser_context.clone();
+            let mut browser =
+                crate::browser::BrowserSurface::new(context, computer.is_some(), window, cx);
+            browser.set_other_computer(computer);
+            #[cfg(windows)]
+            browser.set_reach(reach);
+            browser
         });
         // Previews are a chat's dev servers; the canvas has none yet.
         if !self.active_chat.is_empty()
@@ -4770,6 +4817,9 @@ impl Shell {
                 }
                 crate::browser::BrowserEvent::Close => {
                     this.close_right_surface(RightSurface::Browser(id), window, cx)
+                }
+                crate::browser::BrowserEvent::CloudBrowser(url) => {
+                    this.open_in_cloud_browser(url, window, cx)
                 }
                 // Staged on the session the tab belongs to, like design comments.
                 crate::browser::BrowserEvent::Comment(comment) => {
@@ -5201,6 +5251,13 @@ impl Shell {
             TranscriptEvent::ReviewProposedBug { proposal } => {
                 self.open_proposed_bug(proposal, cx)
             }
+            TranscriptEvent::OpenDialog { asked } => {
+                let state = transcript.read(cx).app_state().clone();
+                self.open_agent_dialog(state, asked.clone(), cx)
+            }
+            TranscriptEvent::SendStarter { chat_id, text } => {
+                self.send_bug_starter(chat_id, text, cx)
+            }
         }
     }
 
@@ -5435,6 +5492,7 @@ impl Shell {
                     let entries: Vec<halterio_doc::SessionMessageEntry> =
                         serde_json::from_str(value.get("text")?.as_str()?).ok()?;
                     let update = halterio_doc::TranscriptUpdate {
+                        prompt_suggestion: None,
                         replay_baseline: Some(halterio_doc::TranscriptBaseline::capture(&entries)),
                         frame: halterio_doc::TranscriptFrame::Reset { reset: entries },
                         context_usage: None,
@@ -6417,11 +6475,22 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Entity<crate::settings::remote_access::RemoteAccessPage> {
         let (state, model) = (self.state.clone(), self.remote_access.clone());
-        self.remote_access_page
+        let local_by_choice = self.chose_local();
+        let page = self
+            .remote_access_page
             .get_or_insert_with(|| {
-                cx.new(|cx| crate::settings::remote_access::RemoteAccessPage::new(state, model, cx))
+                let page = cx.new(|cx| {
+                    crate::settings::remote_access::RemoteAccessPage::new(state, model, cx)
+                });
+                cx.subscribe(&page, |shell, _, _: &FinishSync, cx| {
+                    shell.reopen_sync_notice(cx)
+                })
+                .detach();
+                page
             })
-            .clone()
+            .clone();
+        page.update(cx, |page, cx| page.set_local_by_choice(local_by_choice, cx));
+        page
     }
 
     pub(crate) fn open_settings(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
@@ -6661,6 +6730,7 @@ impl Shell {
             }
             NavEntry::Automations => self.set_route(Route::Automations, cx),
             NavEntry::Cloud => self.set_route(Route::Cloud, cx),
+            NavEntry::Hive => self.set_route(Route::Hive, cx),
             NavEntry::Customization(page) => self.set_route(Route::Customization(page), cx),
             NavEntry::Settings(section) => {
                 if !matches!(self.route, Route::Settings(_)) {
@@ -6937,6 +7007,12 @@ impl Shell {
                                 ShortcutsEvent::ComposerSendBehaviorChanged(behavior) => {
                                     this.settings.composer_send_behavior = *behavior;
                                 }
+                                ShortcutsEvent::RestartWithoutResuming => {
+                                    return this.restart_without_resuming(cx);
+                                }
+                                ShortcutsEvent::StartWaitingWork => {
+                                    return this.release_held_work(cx);
+                                }
                             }
                             apply_keymap(
                                 cx,
@@ -6951,7 +7027,9 @@ impl Shell {
                 }
                 match &self.shortcuts_page {
                     Some(page) => {
+                        let held = self.held_work();
                         page.update(cx, |page, _| {
+                            page.held = held;
                             page.show_section(section == SettingsSection::General)
                         });
                         page.clone().into_any_element()
@@ -7516,6 +7594,7 @@ impl Shell {
             || self.section_dialog.is_some()
             || self.section_menu.is_some()
             || self.hive.overlay_open()
+            || self.agent_dialog.is_open()
             || self.add_space.is_some()
             || self.composer.read(cx).pickers().read(cx).is_open()
             || self.open_side_chat_pickers(cx).is_some()
@@ -7802,6 +7881,7 @@ impl Shell {
             SyncFlow::RestartPending { .. } => {
                 self.sync_flow = SyncFlow::RestartPending { notice_open: false };
             }
+            SyncFlow::SwitchOffer { .. } if self.chose_local() => self.sync_flow = SyncFlow::Idle,
             SyncFlow::SwitchOffer { .. } => {
                 self.sync_flow = SyncFlow::SwitchOffer { notice_open: false };
             }
@@ -7825,6 +7905,8 @@ impl Shell {
             SyncFlow::ImportFailed { .. } => {
                 self.sync_flow = SyncFlow::ImportFailed { notice_open: true };
             }
+            // Local by choice has no switch waiting: this asks for it.
+            _ if self.staying_in_local(cx) => return self.open_synced_workspace(cx),
             _ => return,
         }
         cx.notify();
@@ -7845,6 +7927,9 @@ impl Shell {
             cx.notify();
             return;
         };
+        if !self.leave_local(import, cx) {
+            return;
+        }
         self.sync_flow = SyncFlow::Switching { import };
         self.runtime_change_error = None;
         self.import_current = None;
@@ -7947,10 +8032,11 @@ impl Shell {
         self.sync_flow = SyncFlow::Importing { done: 0, total: 0 };
         self.runtime_change_error = None;
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
+        let params = self.local_import_params();
         let stream = Tokio::spawn(cx, async move {
             let mut items = engine
                 .client()
-                .subscribe(methods::IMPORT_LOCAL_WORKSPACE, serde_json::json!({}))
+                .subscribe(methods::IMPORT_LOCAL_WORKSPACE, params)
                 .await
                 .map_err(|error| error.to_string())?;
             while let Some(item) = items.recv().await {
@@ -8017,6 +8103,7 @@ impl Shell {
             }
             Some("summary") => {
                 self.import_current = None;
+                self.load_local_work(cx);
                 // A summary with errors is a FAILED import, however normally
                 // the stream ended — never present a partial migration as
                 // complete (the engine keeps collecting per-item failures
@@ -8284,7 +8371,9 @@ impl Shell {
             SyncFlow::SwitchOffer { notice_open: true } => {
                 let subtitle: SharedString = match &work_phrase {
                     Some(phrase) => format!(
-                        "Bring {phrase} from this device into your synced workspace, or start it fresh."
+                        "Bring {phrase} from this device into your synced workspace, or start it \
+                         fresh. Whatever you don’t bring stays in Local, on this computer. With \
+                         “Later”, the next start opens the synced workspace."
                     )
                     .into(),
                     None => "Halterio can switch to your synced workspace now.".into(),
@@ -8864,7 +8953,7 @@ impl Shell {
     fn render_title_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         match self.route {
             Route::PullRequests => self.render_pull_request_title_bar(cx),
-            Route::Automations | Route::Cloud | Route::Customization(_) => {
+            Route::Automations | Route::Cloud | Route::Hive | Route::Customization(_) => {
                 let bar = div().w_full().h(px(Theme::TITLEBAR_HEIGHT)).flex_none();
                 self.titlebar_drag_region("page-titlebar", bar, cx)
                     .into_any_element()
@@ -11407,6 +11496,8 @@ impl Shell {
             .when_some(self.render_connection_pill(theme, cx), |el, pill| {
                 el.child(pill)
             })
+            // What only Local has, what waits, what was picked back up.
+            .children(self.render_local_work_card(theme, cx))
             // Update strip: above the user menu, below the lists.
             .when_some(update_strip, |el, strip| el.child(strip))
             .child(
@@ -11769,7 +11860,8 @@ impl Shell {
     ) -> AnyElement {
         let theme = &theme.for_popup();
         let open = self.user_menu.is_open();
-        let action = account_menu_action(self.state.read(cx).workspace_scope, self.sync_flow);
+        let action = account_menu_action(self.state.read(cx).workspace_scope, self.sync_flow)
+            .filter(|_| !self.staying_in_local(cx));
         // The profile pill hugs avatar + name (shrinking so long names fade
         // out); the gap between it and the settings button is not interactive.
         let initial: SharedString = user_line
@@ -11880,6 +11972,15 @@ impl Shell {
                         .truncate()
                         .child(menu_identity),
                 )
+                .children(self.local_work_menu_note(cx).map(|note| {
+                    div()
+                        .px(px(8.0))
+                        .pb(px(6.0))
+                        .text_size(crate::typography::ui_rems(11.5))
+                        .line_height(crate::typography::ui_rems(16.0))
+                        .text_color(theme.text_muted)
+                        .child(note)
+                }))
                 .when_some(action, |menu, action| {
                     let row = match action {
                         AccountMenuAction::EnableSync => {
@@ -11933,6 +12034,22 @@ impl Shell {
                     };
                     menu.child(row)
                 })
+                .children(self.local_work_menu_rows(theme, cx))
+                .child(
+                    popover::menu_row(theme, false, "user-menu-report-problem")
+                        .id("user-menu-report-problem")
+                        .debug_selector(|| "user-menu-report-problem".into())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.close_user_menu(cx);
+                            this.open_report_problem(window, cx);
+                        }))
+                        .child(
+                            icon(icons::DANGER_TRIANGLE)
+                                .size(px(16.0))
+                                .text_color(theme.text_muted),
+                        )
+                        .child(SharedString::from("Report a problem")),
+                )
                 // macOS keeps "Check for Updates…" in the app menu under
                 // About; elsewhere there is no app menu, so it lives here.
                 .when(!cfg!(target_os = "macos"), |menu| {
@@ -12181,8 +12298,21 @@ impl Shell {
             self.close_hand_off(cx);
             return true;
         }
+        if self.continue_chat.is_some() {
+            self.close_continue_chat(cx);
+            return true;
+        }
+        if self.close_report_problem(cx) {
+            return true;
+        }
         if self.import_sessions.is_some() {
             self.close_import_sessions(cx);
+            return true;
+        }
+        if self.close_local_import(cx) {
+            return true;
+        }
+        if self.dismiss_agent_dialog(cx) {
             return true;
         }
         if self.close_hive_overlay(cx) {
@@ -12345,7 +12475,7 @@ impl Shell {
             let archive_id = chat_id.clone();
             let delete_id = chat_id.clone();
             let menu = popover::popover_card(&theme)
-                .w(px(216.0))
+                .w(px(252.0))
                 .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                     // The Copy submenu floats outside this card: a press on
                     // it is inside the menu.
@@ -12442,6 +12572,9 @@ impl Shell {
                     let hand_off = self.render_hand_off_row(&chat_id, &theme, cx).map(|row| {
                         self.chat_menu_hover_row(CHAT_MENU_ROW_HAND_OFF, row, cx)
                     });
+                    let elsewhere = self
+                        .render_continue_chat_row(&chat_id, &theme, cx)
+                        .map(|row| self.chat_menu_hover_row(CHAT_MENU_ROW_CONTINUE, row, cx));
                     let snooze = self.render_snooze_menu_row(&chat_id, &theme, cx);
                     // A bug in the Hive never settles: no Settle, and no
                     // "Settle when merged" switch.
@@ -12469,6 +12602,7 @@ impl Shell {
                         .children(hand_off)
                         .child(self.chat_menu_hover_row(CHAT_MENU_ROW_COPY, copy, cx))
                         .child(self.chat_menu_hover_row(CHAT_MENU_ROW_EXPORT, export, cx))
+                        .children(elsewhere)
                 };
                 let delete = popover::menu_row(&theme, false, format!("chat-menu-delete-{chat_id}"))
                     .id("chat-menu-delete")
@@ -12542,6 +12676,7 @@ impl Shell {
         overlays.extend(self.render_session_export_overlay(viewport, window, cx));
         overlays.extend(self.render_section_overlays(viewport, window, cx));
         overlays.extend(self.render_hive_overlays(viewport, window, cx));
+        overlays.extend(self.render_agent_dialog(cx));
         if let Some(overlay) =
             self.with_sidebar_model(|this| this.render_command_palette(viewport, window, cx))
         {
@@ -12656,7 +12791,10 @@ impl Shell {
         overlays.extend(self.render_commit_dialog(viewport, window, cx));
         overlays.extend(self.render_copy_project(viewport, cx));
         overlays.extend(self.render_hand_off(viewport, cx));
+        overlays.extend(self.render_continue_chat(viewport, window, cx));
+        overlays.extend(self.render_report_problem(viewport, window, cx));
         overlays.extend(self.render_import_sessions(viewport, cx));
+        overlays.extend(self.render_local_import(viewport, cx));
 
         if let Some(sync) = self.render_sync_overlay(viewport, cx) {
             overlays.push(sync);
@@ -12802,6 +12940,7 @@ impl Shell {
         let nav_page = match self.route {
             Route::Automations => Some(self.render_automations_page(theme, cx)),
             Route::Cloud => Some(self.render_cloud_page(cx)),
+            Route::Hive => Some(self.render_hive_page(theme, cx)),
             Route::Customization(page) => Some(self.render_customization_page(page, theme, cx)),
             _ => None,
         };
@@ -15141,7 +15280,7 @@ impl Render for Shell {
             let state = self.state.read(cx);
             (state.workspace_scope, state.auth.clone())
         };
-        self.sync_flow = sync_flow_after_auth(self.sync_flow, workspace_scope, auth.as_ref());
+        self.sync_flow = self.next_sync_flow(workspace_scope, auth.as_ref());
         let restart_required = self.sync_flow == SyncFlow::SignedOutRestartRequired;
         let gate = self
             .debug_gate
@@ -15532,6 +15671,9 @@ impl Render for Shell {
             // Native Settings menu item and the platform convention (Cmd+, on
             // macOS, Ctrl+, elsewhere) toggle the modal from any section.
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| this.toggle_settings(cx)))
+            .on_action(cx.listener(|this, _: &ReportProblem, window, cx| {
+                this.open_report_problem(window, cx)
+            }))
             .on_action(cx.listener(|this, _: &NextSession, window, cx| {
                 this.cycle_navigation(true, window, cx)
             }))
@@ -16106,6 +16248,8 @@ mod tests {
             last_seen_at: None,
             room_gen: None,
             parent_chat_id: None,
+            continued_from: None,
+            continued_to: None,
         }
     }
 
@@ -16429,6 +16573,7 @@ mod tests {
             last_turn_outcome: None,
             terminal_activity: None,
             running_subagents: 0,
+            open_dialogs: Vec::new(),
         }
     }
 
@@ -19338,6 +19483,8 @@ mod exit_regressions {
                         space_id: Some("other".into()),
                         last_seen_at: None,
                         room_gen: None,
+                        continued_from: None,
+                        continued_to: None,
                     }]);
                     state.select_space(Some("mine".into()), cx);
                 });

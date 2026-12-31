@@ -1,6 +1,7 @@
 package dev.halterio.android.model
 
 import dev.halterio.android.R
+import dev.halterio.android.link.ffi.ContinuationLink
 import java.time.Instant
 
 /** The sidebar dot's state (`halterio_proto::view::ChatIndicator`). */
@@ -251,6 +252,9 @@ data class ThreadSummary(
     val archived: Boolean = false,
     /** The chat that started it (`parentChatId`): a side chat, kept out of the list. */
     val parentId: String? = null,
+    /** The session this one continues, on another computer (DAN-130), and where its own work last went on. */
+    val continuedFrom: ContinuationLink? = null,
+    val continuedTo: ContinuationLink? = null,
     /**
      * Set on a session that runs on a device the host relays: one of its Cloud
      * computers (MC1) or a Windows host's WSL distro. That device's id and

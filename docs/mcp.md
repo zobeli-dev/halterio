@@ -234,6 +234,8 @@ device).
 | `unlink_pull_request` | `Mutate unlinkChatPullRequest {chatId, url}` (origin chat) |
 | `list_pull_requests` | `WatchSidebarPreferences` snapshot, filtered to the origin chat |
 | `request_secret`   | `RequestSecret {chatId, label, reason, placeholder?, delivery?, timeoutMs?}` (origin chat; waits for the person; see [Secrets](#secrets)) |
+| `ask_with_dialog`  | `OpenDialog {chatId, dialog, images}` (origin chat; returns at once; see [Dialogs](#dialogs)) |
+| `close_dialog`     | `CloseDialog {chatId, dialogId?}` (origin chat) |
 | `waiting_on`       | `SetChatWaiting {chatId, on, needsYou?, link?}` or `{chatId, ended: true}` (origin chat; returns at once; see [Waiting on](#waiting-on)) |
 | `watch`            | `StartWatcher {chatId, on, link?, triggers, note?, expiresInHours?}` (origin chat; starts at once, no approval; see [Waiting on](#waiting-on)) |
 | `sandbox_run`      | `CloudSandboxRun {chatId, command, cwd?, timeoutSecs?, background?, needs?, env?}` → `SandboxRunResult` (origin chat; listed only when `CloudSandboxTools` says so; see [Cloud sandboxes](#cloud-sandboxes)) |
@@ -247,6 +249,7 @@ device).
 | `list_apps`        | `ComputerUseApps` (macOS, Windows)                        |
 | `get_app_state`    | `ComputerUseAppState` → text + image blocks (macOS, Windows) |
 | `click`, `type_text`, `press_key`, `set_value`, `scroll`, `perform_secondary_action` | `ComputerUseAppAction` (macOS, Windows) |
+| `drag`             | `ComputerUseAppAction` (Windows)                          |
 | `desktop`          | `ComputerUseDesktop`                                      |
 
 Watch streams are the engine's only read surface (there is no one-shot "get
@@ -509,6 +512,16 @@ Dismiss, or `waiting_on` with `done: true`, stops the conversation's watchers. N
 in an automation run. Recurring work still goes through `create_automation` and the
 person's approval ([design/waiting.md](design/waiting.md#watchers)).
 
+### Dialogs
+
+`ask_with_dialog {title, blocks, approval?}` asks the person something in a dialog the agent
+puts together from text, images, choices and fields; Halterio draws it. It returns at once,
+and the agent ends its turn: the answer arrives as the person's next message, now or days
+later. Images are files the MCP server reads as the agent, checked as `show_image`'s are.
+`close_dialog` takes one back, or all of the session's. Listed only when `HALTERIO_CHAT_ID`
+is set. `read_chat` and `get_chat` name a session's open ones; no tool answers them
+([design/agent-dialogs.md](design/agent-dialogs.md)).
+
 ### Cloud sandboxes
 
 `sandbox_run` runs a command in the session's **sandbox**: a short-lived Cloud machine of its
@@ -536,7 +549,9 @@ These tools operate this computer's screen and apps (ARCHITECTURE §10.4), and t
 owns every rule: nothing works until the user turns Computer Use on, the RPCs are local
 only, and protected apps refuse input. `screenshot` and `computer_action` work on the
 whole display on macOS and Windows; on Linux they point at `desktop`. App mode
-(`get_app_state` and the actions after it) uses one app in the background. `desktop` is
+(`get_app_state` and the actions after it) uses one app in the background; with the user's
+Hidden desktop switch on (Windows, experimental) it opens apps on a desktop the user doesn't
+see, and each state says where the app is. `desktop` is
 the bundled agent-desktop CLI ([design/agent-desktop.md](design/agent-desktop.md)).
 
 ### Mesh

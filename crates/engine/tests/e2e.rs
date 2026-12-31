@@ -3934,3 +3934,57 @@ async fn publish_image_lands_in_the_live_turn() {
     assert_eq!(chunk["mimeType"], "image/png");
     core.shutdown().await;
 }
+
+/// A suggested next prompt follows the turn's Done: it lands in the doc, tied
+/// to the reply, without waking the parked session or adding to the
+/// transcript. With the switch off it is dropped.
+#[tokio::test]
+async fn a_suggested_prompt_is_kept_beside_the_reply() {
+    for on in [true, false] {
+        let mut script = mock_script();
+        script.push(AgentEvent::PromptSuggestion {
+            text: " run the tests ".into(),
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let core = assemble(
+            dir.path(),
+            Arc::new(ScriptedHarness {
+                script,
+                step_delay: Duration::from_millis(5),
+                hang_until_interrupt: true,
+            }),
+        );
+        core.workspace.set_prompt_suggestions(on);
+        let handle = core.doc_host.open(CHAT).unwrap();
+        queue_as_viewer(
+            handle.doc(),
+            "cmd-suggest",
+            SessionCommandPayload::Run {
+                request: run_request("go"),
+                message_id: "m-suggest".into(),
+            },
+        );
+        wait_for(
+            || core.sessions.session_status(CHAT).map(|s| s.status) == Some(SessionStatus::Idle),
+            "session to complete",
+        )
+        .await;
+        if on {
+            wait_for(|| handle.doc().prompt_suggestion().is_some(), "a suggestion").await;
+        } else {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        let all = entries_now(&core);
+        assert_eq!(all.len(), 2, "user + one assistant entry");
+        let suggestion = handle.doc().prompt_suggestion();
+        assert_eq!(
+            halterio_doc::offered_suggestion(suggestion.as_ref(), &all),
+            on.then_some("run the tests")
+        );
+        assert_eq!(
+            core.sessions.session_status(CHAT).map(|s| s.status),
+            Some(SessionStatus::Idle)
+        );
+        core.sessions.shutdown().await;
+    }
+}

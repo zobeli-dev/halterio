@@ -326,7 +326,7 @@ fn write_parts(
             } => {
                 let copy = crate::fork_marker::copy(source_title, seam.as_ref());
                 out.push_str("---\n\n");
-                let _ = writeln!(out, "*{}: {}*\n", copy.caption, escape_inline(&copy.title));
+                let _ = writeln!(out, "*{}: {}*\n", escape_inline(&copy.caption), escape_inline(&copy.title));
                 if let Some(note) = copy.note {
                     let _ = writeln!(out, "*{}*\n", escape_inline(&note));
                 }
@@ -344,6 +344,16 @@ fn write_parts(
                             let _ = writeln!(out, "*Waiting on {on}*\n");
                         }
                     }
+                }
+            }
+            // What the agent asked with a dialog. The answer is the person's
+            // next message, so its end says only when there is none.
+            MessagePart::Dialog { dialog, .. } => {
+                let _ = writeln!(out, "*Asked: {}*\n", escape_inline(&dialog.title));
+            }
+            MessagePart::DialogDone { outcome, .. } => {
+                if *outcome == halterio_proto::dialogs::DialogOutcome::Withdrawn {
+                    out.push_str("*Took the question back*\n\n");
                 }
             }
             // A bug's proposal of another bug: the card's line, its purpose

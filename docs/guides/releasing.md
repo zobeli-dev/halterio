@@ -281,7 +281,7 @@ scripts/build-base-image.sh 0.5.0 --name halterio-base-test   # a test image bes
 
 It needs the `boat` CLI signed in to the Boat account that owns the shared snapshot (the
 Zobeli org), and takes about 6 minutes: it creates a builder with none of the account's
-secrets (`--no-env`), runs `scripts/base-image/provision.sh` there, stops it, saves it
+secrets (`--no-env`), runs `scripts/base-image/provision.sh` and `scrub.sh` there, stops it, saves it
 under the name (which replaces the old snapshot, so one is kept), and deletes the
 builder. `SKIP_BASE_IMAGE=1 scripts/publish-release.sh` leaves it out.
 
@@ -298,6 +298,12 @@ builder. `SKIP_BASE_IMAGE=1 scripts/publish-release.sh` leaves it out.
   runs, or any credential file, `gh` login or git identity is there. It clears installer
   caches, shell histories and the journal. `/etc/halterio-base.json` on every machine
   says what it was built from.
+- **Boat's own token** for the builder is taken off as the last thing before it is stopped
+  (`scripts/base-image/scrub.sh`). Boat puts one on every machine, also with `--no-env`: in
+  `~/.ascii/host-token` and in plain text in `~/.bashrc`, which Grok's installer copies. The build
+  then looks at the builder, and at its stopped disk, for the token and for every file of
+  `HOME_CREDENTIALS` (`crates/harness/src/sandbox.rs`), and saves nothing if one is there. A machine
+  made from the image gets a token of its own.
 - **Never** build it from a signed-in machine (such as a Claude worker's source), its
   snapshots or share codes: every person's Cloud computer would share that login.
 - **Order.** Save the snapshot, then share it, then set `BOAT_BASE_SHARE` on the edge.

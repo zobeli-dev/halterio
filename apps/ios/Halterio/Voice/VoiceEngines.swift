@@ -1,19 +1,19 @@
-@preconcurrency import AVFoundation
 import Foundation
 
 /// What a dictation runs on: the phone's microphone and recognizer and the
 /// computers (live), or a script (the demo).
 @MainActor
 protocol VoiceEngine: AnyObject {
-    /// Ready to record in `settings`' mode: asks for the microphone (and,
-    /// for this phone, speech recognition) the first time. Throws the
-    /// sentence to show.
-    func prepare(_ settings: VoiceSettings) async throws
-    func makeRecorder() -> any VoiceRecorder
-    /// The words in a recording, trimmed; `hostID` set: on that computer.
-    func transcribe(_ pcm: Data, hostID: String?) async throws -> String
+    /// Recorded and recognized on this phone.
+    func phone() -> DictationEngine
+    /// Recorded here, its words made by `transcribe` once it stops.
+    func computer(_ transcribe: @escaping @Sendable (Data) async throws -> String) -> DictationEngine
+    /// The words in a recording (mono 16-bit at `Dictation.sampleRate`), made on that computer.
+    func transcribe(_ pcm: Data, hostID: String) async throws -> String
     /// Whether an online computer can transcribe now. Never throws.
     func readiness(hostID: String) async -> VoiceReadiness
+    /// The audio session kept ready for another press isn't needed any more.
+    func releaseHold(_ reason: DictationHoldRelease)
 }
 
 /// The real thing. "This phone" is `OnDeviceSpeech`; a computer gets the
@@ -22,35 +22,27 @@ protocol VoiceEngine: AnyObject {
 final class LiveVoiceEngine: VoiceEngine {
     private weak var backend: LiveBackend?
     /// Debug builds: `-voiceInputFile <wav>` stands in for the microphone.
-    private let inputFile: URL?
+    private let feed: URL?
 
     /// `backend` nil: the demo with `-voiceInputFile`, this phone only.
     init(backend: LiveBackend?, defaults: UserDefaults = .standard) {
         self.backend = backend
         #if DEBUG
-        inputFile = defaults.string(forKey: "voiceInputFile").map { URL(fileURLWithPath: $0) }
+        feed = defaults.string(forKey: "voiceInputFile").map { URL(fileURLWithPath: $0) }
         #else
-        inputFile = nil
+        feed = nil
         #endif
     }
 
-    func prepare(_ settings: VoiceSettings) async throws {
-        if inputFile == nil, !(await Self.microphoneAllowed()) {
-            throw VoiceError(Dictation.microphoneDenied)
-        }
-        if settings.mode == .thisPhone {
-            guard await OnDeviceSpeech.authorize() else { throw VoiceError(Dictation.speechDenied) }
-            guard await OnDeviceSpeech.engine() != nil else { throw VoiceError(Dictation.onDeviceUnavailable) }
-        }
+    func phone() -> DictationEngine { .phone(feed: feed) }
+
+    func computer(_ transcribe: @escaping @Sendable (Data) async throws -> String) -> DictationEngine {
+        .computer(feed: feed, transcribe: transcribe)
     }
 
-    func makeRecorder() -> any VoiceRecorder {
-        if let inputFile { return FileFeedRecorder(url: inputFile) }
-        return MicrophoneRecorder()
-    }
-
-    func transcribe(_ pcm: Data, hostID: String?) async throws -> String {
-        guard let hostID else { return try await OnDeviceSpeech.transcribe(pcm) }
+    func transcribe(_ pcm: Data, hostID: String) async throws -> String {
+        // Nothing recorded: a press let go at once.
+        guard !pcm.isEmpty else { return "" }
         guard let link = backend?.connection(hostID)?.link else {
             let name = backend?.workspace?.host(hostID)?.name
             throw VoiceError(name.map(Dictation.computerOffline) ?? Dictation.noComputer)
@@ -70,20 +62,14 @@ final class LiveVoiceEngine: VoiceEngine {
         return VoiceReadiness(ready: reply.ready, needsUpdate: reply.needsUpdate, message: reply.message)
     }
 
-    private static func microphoneAllowed() async -> Bool {
-        switch AVAudioApplication.shared.recordPermission {
-        case .granted: true
-        case .denied: false
-        default: await AVAudioApplication.requestRecordPermission()
-        }
-    }
+    func releaseHold(_ reason: DictationHoldRelease) { DictationAudio.shared.endHold(reason) }
 }
 
-/// The demo: a recording with a timer and no microphone, then ~1 s of
-/// "Transcribing" and the same words every time.
+/// The demo: a recording with a pretend voice and no microphone, then ~1 s of
+/// finishing and the same words every time.
 @MainActor
 final class DemoVoiceEngine: VoiceEngine {
-    static let transcript = "Also check that the token refresh still works after sign-out."
+    nonisolated static let transcript = "Also check that the token refresh still works after sign-out."
     /// Each demo computer's answer (Settings → Voice captures).
     static let readiness: [String: VoiceReadiness] = [
         "studio": .isReady,
@@ -100,12 +86,17 @@ final class DemoVoiceEngine: VoiceEngine {
 
     init(speed: Double = 1) { self.speed = speed }
 
-    func prepare(_: VoiceSettings) async throws {}
+    func phone() -> DictationEngine {
+        .demo { [speed] _ in
+            if speed > 0 { try await Task.sleep(for: .seconds(speed)) }
+            return Self.transcript
+        }
+    }
 
-    func makeRecorder() -> any VoiceRecorder { SilentRecorder() }
+    func computer(_ transcribe: @escaping @Sendable (Data) async throws -> String) -> DictationEngine { .demo(transcribe: transcribe) }
 
-    func transcribe(_: Data, hostID _: String?) async throws -> String {
-        try await Task.sleep(for: .seconds(1))
+    func transcribe(_: Data, hostID _: String) async throws -> String {
+        if speed > 0 { try await Task.sleep(for: .seconds(speed)) }
         return Self.transcript
     }
 
@@ -113,4 +104,6 @@ final class DemoVoiceEngine: VoiceEngine {
         if speed > 0 { try? await Task.sleep(for: .seconds(0.6 * speed)) }
         return Self.readiness[hostID] ?? .isReady
     }
+
+    func releaseHold(_: DictationHoldRelease) {}
 }

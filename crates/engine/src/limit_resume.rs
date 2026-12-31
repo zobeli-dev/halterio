@@ -283,6 +283,20 @@ impl Book {
         })
     }
 
+    /// Whether `chat_id`'s stopped turn is sent again without the person: at
+    /// its reset time, or once the account says when that is.
+    pub fn pending(&self, chat_id: &str) -> bool {
+        lock(&self.entries).get(chat_id).is_some_and(|entry| {
+            entry.taken
+                || entry.resuming()
+                || match entry.state {
+                    LimitWaitState::Waiting => true,
+                    LimitWaitState::NoResetTime => !entry.looked_up,
+                    _ => false,
+                }
+        })
+    }
+
     /// Whether this device still keeps an entry for `chat_id`, shown or not.
     fn keeps(&self, chat_id: &str) -> bool {
         lock(&self.entries).contains_key(chat_id)
@@ -677,6 +691,13 @@ impl LimitResume {
             // Often many at once: they share a reset time.
             if self.shutdown.is_cancelled() {
                 return;
+            }
+            // A held boot (`boot_hold`) leaves the wait as it is.
+            // So does a workspace the session isn’t in.
+            if self.workspace.boot_hold().holds(&chat_id)
+                || self.workspace.chat_is_elsewhere(&chat_id)
+            {
+                continue;
             }
             let Some(entry) = self.book.entry(&chat_id).filter(|entry| !entry.taken) else {
                 continue;

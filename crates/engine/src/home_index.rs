@@ -8,12 +8,15 @@
 //! folders, hidden folders and dependency folders altogether. It holds no
 //! file contents, so home has no content search.
 
-use std::path::Path;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::workspace_search::{NameKinds, NameMatch, normalize_name_query};
+
+pub(crate) mod refresh;
 
 /// Paths kept at most; a larger home answers from the first ones walked.
 pub const MAX_ENTRIES: usize = 250_000;
@@ -42,34 +45,61 @@ const MACHINE_ROOTS: &[&str] = &["library", "appdata", "applications"];
 const SKIPPED_DIRS: &[&str] = &["node_modules", "__pycache__", "venv", "site-packages"];
 
 pub struct HomeIndex {
+    root: PathBuf,
     entries: Vec<HomePath>,
-    pub built: Instant,
+    /// When the walk began, and how long it took.
+    walked: SystemTime,
+    pub scan: Duration,
+    /// Of every path, in any order: the walk's threads finish in their own.
+    fingerprint: u64,
 }
 
-struct HomePath {
+pub(crate) struct HomePath {
     /// Home-relative, `/`-separated.
     path: String,
     lower: String,
     is_dir: bool,
 }
 
+impl HomePath {
+    fn new(entry: &ignore::DirEntry, home: &Path) -> Option<Self> {
+        let relative = entry.path().strip_prefix(home).ok()?;
+        let path = relative.to_string_lossy().replace('\\', "/");
+        Some(Self {
+            lower: path.to_lowercase(),
+            path,
+            is_dir: entry.file_type().is_some_and(|kind| kind.is_dir()),
+        })
+    }
+}
+
+/// A walk from `start`, home itself or a folder in it.
+fn walker(start: &Path, home: &Path) -> ignore::WalkBuilder {
+    let home = home.to_path_buf();
+    let mut walker = ignore::WalkBuilder::new(start);
+    walker
+        .hidden(true)
+        .follow_links(false)
+        .git_ignore(true)
+        .git_global(true)
+        .git_exclude(true)
+        .ignore(true)
+        .parents(false)
+        .filter_entry(move |entry| entry.depth() == 0 || !skipped(entry, &home));
+    walker
+}
+
 impl HomeIndex {
     /// Walk `home` (canonical). `cancelled` stops the walk early.
     pub fn build(home: &Path, cancelled: &AtomicBool) -> Self {
+        let walked = SystemTime::now();
+        let started = Instant::now();
         let threads = std::thread::available_parallelism()
             .map(|n| n.get().min(8))
             .unwrap_or(4);
         let collected: Mutex<Vec<HomePath>> = Mutex::new(Vec::new());
-        ignore::WalkBuilder::new(home)
-            .hidden(true)
-            .follow_links(false)
-            .git_ignore(true)
-            .git_global(true)
-            .git_exclude(true)
-            .ignore(true)
-            .parents(false)
+        walker(home, home)
             .threads(threads)
-            .filter_entry(|entry| entry.depth() == 0 || !skipped(entry))
             .build_parallel()
             .run(|| {
                 let collected = &collected;
@@ -87,15 +117,10 @@ impl HomeIndex {
                     if entry.depth() == 0 {
                         return ignore::WalkState::Continue;
                     }
-                    let Ok(relative) = entry.path().strip_prefix(home) else {
+                    let Some(path) = HomePath::new(&entry, home) else {
                         return ignore::WalkState::Continue;
                     };
-                    let path = relative.to_string_lossy().replace('\\', "/");
-                    batch.items.push(HomePath {
-                        lower: path.to_lowercase(),
-                        path,
-                        is_dir: entry.file_type().is_some_and(|kind| kind.is_dir()),
-                    });
+                    batch.items.push(path);
                     if batch.items.len() >= 512 && batch.flush() >= MAX_ENTRIES {
                         return ignore::WalkState::Quit;
                     }
@@ -106,17 +131,40 @@ impl HomeIndex {
             .into_inner()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         entries.truncate(MAX_ENTRIES);
+        let fingerprint = entries.iter().fold(0u64, |sum, entry| {
+            let mut hasher = DefaultHasher::new();
+            entry.path.hash(&mut hasher);
+            sum.wrapping_add(hasher.finish())
+        });
         Self {
+            root: home.to_path_buf(),
             entries,
-            built: Instant::now(),
+            walked,
+            scan: started.elapsed(),
+            fingerprint,
         }
+    }
+
+    /// Whether walking again brought nothing. A home past [`MAX_ENTRIES`]
+    /// gives other paths each time, and another walk no better ones.
+    pub(crate) fn same_as(&self, other: &Self) -> bool {
+        let full = |index: &Self| index.len() >= MAX_ENTRIES;
+        (full(self) && full(other))
+            || (self.len() == other.len() && self.fingerprint == other.fingerprint)
     }
 
     /// Case-insensitive substring match: the exact name, then names starting
     /// with the query, then names containing it, then paths containing it;
     /// shallower paths first within a tier. An empty query lists the
-    /// shallowest files, or no directories at all.
-    pub fn search(&self, query: &str, limit: usize, kinds: NameKinds) -> Vec<NameMatch> {
+    /// shallowest files, or no directories at all. `added` is searched along
+    /// ([`refresh`]). Paths that are gone by now are left out.
+    pub(crate) fn search(
+        &self,
+        added: &[HomePath],
+        query: &str,
+        limit: usize,
+        kinds: NameKinds,
+    ) -> Vec<NameMatch> {
         let query = normalize_name_query(query).trim().to_lowercase();
         let wanted = |is_dir: bool| match kinds {
             NameKinds::FilesAndDirectories => true,
@@ -129,6 +177,7 @@ impl HomeIndex {
         let mut found: Vec<(i64, &HomePath)> = self
             .entries
             .iter()
+            .chain(added)
             .filter(|entry| wanted(entry.is_dir) && (!query.is_empty() || !entry.is_dir))
             .filter_map(|entry| {
                 if query.is_empty() {
@@ -158,6 +207,8 @@ impl HomeIndex {
         });
         found
             .into_iter()
+            .take(limit.saturating_mul(4))
+            .filter(|(_, entry)| self.root.join(&entry.path).symlink_metadata().is_ok())
             .take(limit)
             .map(|(score, entry)| NameMatch {
                 path: entry.path.clone(),
@@ -204,7 +255,7 @@ fn depth(path: &str) -> usize {
 /// Folders the walk never enters. Only folders are checked: listing a
 /// cloud-only file's name downloads nothing, while listing a cloud-only
 /// folder fetches its contents.
-fn skipped(entry: &ignore::DirEntry) -> bool {
+fn skipped(entry: &ignore::DirEntry, home: &Path) -> bool {
     if !entry.file_type().is_some_and(|kind| kind.is_dir()) {
         return false;
     }
@@ -212,7 +263,7 @@ fn skipped(entry: &ignore::DirEntry) -> bool {
     if name == ".git" || SKIPPED_DIRS.contains(&name.as_str()) {
         return true;
     }
-    if entry.depth() == 1
+    if entry.path().parent() == Some(home)
         && (MACHINE_ROOTS.contains(&name.as_str())
             || CLOUD_ROOT_PREFIXES.iter().any(|prefix| {
                 name == *prefix
@@ -276,7 +327,7 @@ mod tests {
 
     fn paths(index: &HomeIndex, query: &str, kinds: NameKinds) -> Vec<String> {
         index
-            .search(query, 50, kinds)
+            .search(&[], query, 50, kinds)
             .into_iter()
             .map(|found| found.path)
             .collect()

@@ -44,7 +44,6 @@ import {
   type RowLayout,
 } from "./model";
 import { SessionTree } from "./SessionTree";
-import { BugDialog } from "../hive/BugDialog";
 import { HiveSection } from "../hive/HiveSection";
 import { stressCount, stressWorkspace } from "./stress";
 import "./sidebar.css";
@@ -255,7 +254,6 @@ export function Sidebar() {
       <SessionMenu target={menu} ws={ws} now={ws.now} canMutate={canMutate} api={api} onClose={closeMenu} />
       <DeleteDialog ids={deleting} ws={ws} busy={deleteBusy} onCancel={() => setDeleting(undefined)} onConfirm={confirmDelete} />
       <SectionDialog naming={naming} onClose={() => setNaming(undefined)} backend={backend} />
-      <BugDialog />
     </div>
   );
 }

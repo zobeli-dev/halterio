@@ -850,6 +850,11 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     }
     /// Stop idle frame callbacks until frame_requester is called again.
     fn pause_frame_requests(&self) {}
+    /// Whether the platform says that nothing of the window is on screen, for a platform that
+    /// keeps delivering frames then.
+    fn is_concealed(&self) -> bool {
+        false
+    }
     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>);
     fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>);
     fn on_hover_status_change(&self, callback: Box<dyn FnMut(bool)>);

@@ -41,6 +41,7 @@ fn view(what: &str) -> anyhow::Result<ComputerUseView> {
         app: showing.then(|| "TextEdit".to_string()),
         personal_data: false,
         clipboard_secrets: false,
+        hidden_desktop: None,
         permissions: vec![Permission {
             kind: PermissionKind::ScreenRecording,
             granted: what != "no-capture",

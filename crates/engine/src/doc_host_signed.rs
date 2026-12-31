@@ -291,6 +291,27 @@ impl DocHost {
         }
     }
 
+    /// The queue of a session handed off to another computer, as this host
+    /// would send it: the other one seals the rows as its own, so a row this
+    /// host wouldn't run doesn't go along. Why is said in the chat.
+    pub(crate) fn queue_to_hand_off(
+        &self,
+        handle: &Arc<ChatDocHandle>,
+    ) -> Result<Vec<QueuedMessage>, EngineError> {
+        let mut queue = handle.doc.read_queue()?;
+        queue.retain(|item| {
+            if self.queued_row_sent(handle, item) {
+                return false;
+            }
+            let refusal = self.refused_queued(handle, item);
+            if let Some(message) = &refusal {
+                self.show_refusal(handle, &item.id, message);
+            }
+            refusal.is_none()
+        });
+        Ok(queue)
+    }
+
     /// RC-5: the host-note key of a queued row this host sent. Host notes
     /// are apart from the command ledger (F1-2), so a command id can't make
     /// a row look sent.

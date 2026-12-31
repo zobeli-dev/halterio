@@ -30,6 +30,7 @@ use serde::de::DeserializeOwned;
 use crate::comments::ReviewComment;
 use halterio_doc::{SessionMessageEntry, TranscriptDesync, TranscriptFrame};
 use halterio_engine::{EngineConfig, EngineRuntime, InstanceLock};
+use halterio_proto::prompt_suggestion::PromptSuggestion;
 use halterio_proto::{
     AuthState, ChangeRequestSummary, Chat, ChatIndicator, CheckoutChangeRequestStatus, Device,
     EngineInfo, HarnessId, Session, SidebarPreferencesState, Space, WorkspaceScope,
@@ -52,6 +53,7 @@ struct CachedTranscript {
     chat_id: String,
     entries: Vec<SessionMessageEntry>,
     context_usage: Option<halterio_proto::ContextUsage>,
+    prompt_suggestion: Option<PromptSuggestion>,
     bytes: usize,
 }
 
@@ -1017,6 +1019,9 @@ pub struct AppState {
     /// chat's doc holds them (every device sees the same queue).
     pub queue: Vec<halterio_doc::QueuedMessage>,
     pub context_usage: Option<halterio_proto::ContextUsage>,
+    /// The selected chat's latest suggested next prompt, current or not
+    /// (`halterio_doc::offered_suggestion`).
+    pub prompt_suggestion: Option<PromptSuggestion>,
     /// The selected chat has a transcript from a `WatchDocMessages` reset
     /// (including a retained reset from an earlier visit). An
     /// empty transcript is otherwise indistinguishable from the pre-replay
@@ -1250,6 +1255,7 @@ impl AppState {
             transcript: Vec::new(),
             queue: Vec::new(),
             context_usage: None,
+            prompt_suggestion: None,
             transcript_replayed: false,
             transcript_resets: 0,
             unread_marker: None,
@@ -1538,6 +1544,7 @@ impl AppState {
             self.restore_canvas_target();
             self.transcript.clear();
             self.context_usage = None;
+            self.prompt_suggestion = None;
             self.transcript_revision = self.transcript_revision.wrapping_add(1);
             self.transcript_replayed = false;
             self.transcript_task = None;
@@ -2030,6 +2037,12 @@ impl AppState {
         matches!(self.auth, Some(AuthState::SignedIn { .. }))
     }
 
+    /// Signed in, and not in Local all the same (a sign-in the next start
+    /// opens, or Local by choice): what is made here reaches other devices.
+    pub fn synced(&self) -> bool {
+        self.signed_in() && self.workspace_scope != Some(WorkspaceScope::Local)
+    }
+
     /// The signed-in user, if the engine reports one.
     pub fn auth_user(&self) -> Option<&halterio_proto::UserProfile> {
         match self.auth.as_ref()? {
@@ -2142,6 +2155,10 @@ impl AppState {
         }
         if self.context_usage != update.context_usage {
             self.context_usage = update.context_usage;
+            cx.notify();
+        }
+        if self.prompt_suggestion != update.prompt_suggestion {
+            self.prompt_suggestion = update.prompt_suggestion;
             cx.notify();
         }
         Ok(())
@@ -3939,6 +3956,7 @@ impl AppState {
         self.transcript_cache.clear();
         self.prepared_transcripts.clear();
         self.context_usage = None;
+        self.prompt_suggestion = None;
         self.transcript_revision = self.transcript_revision.wrapping_add(1);
         self.transcript_replayed = false;
         self.echoes.clear();
@@ -4709,6 +4727,20 @@ impl AppState {
         self.unlisted_sent_chat = Some(chat_id);
     }
 
+    /// Select a chat the engine just made, often on another computer, whose
+    /// row may arrive after it: listed now, it stays selected until then.
+    pub fn select_new_chat(&mut self, chat: Chat, cx: &mut Context<Self>) {
+        if self.chats.iter().any(|known| known.id == chat.id) {
+            return self.select_chat(Some(chat.id), cx);
+        }
+        let chat_id = chat.id.clone();
+        let mut chats = self.chats.clone();
+        chats.push(chat);
+        self.apply_chats(chats);
+        self.select_sent_chat(chat_id, cx);
+        cx.notify();
+    }
+
     /// The project and device picks follow `chat_id`'s row, when it has one.
     fn follow_chat_target(&mut self, chat_id: &str) {
         let Some(chat) = self.chats.iter().find(|c| c.id == chat_id) else {
@@ -4791,6 +4823,7 @@ impl AppState {
                     chat_id: previous.clone(),
                     entries,
                     context_usage: self.context_usage,
+                    prompt_suggestion: self.prompt_suggestion.clone(),
                     bytes,
                 });
                 while self.transcript_cache.len() > TRANSCRIPT_CACHE_CAP
@@ -4823,6 +4856,7 @@ impl AppState {
         self.auto_selected = true;
         self.transcript.clear();
         self.context_usage = None;
+        self.prompt_suggestion = None;
         self.transcript_revision = self.transcript_revision.wrapping_add(1);
         self.transcript_replayed = false;
         if let Some(cached) = cached {
@@ -4841,6 +4875,7 @@ impl AppState {
             }
             self.transcript = cached.entries;
             self.context_usage = cached.context_usage;
+            self.prompt_suggestion = cached.prompt_suggestion;
             self.transcript_replayed = true;
         }
         self.transcript_task = None;
@@ -5313,8 +5348,7 @@ fn spawn_transcript_watch(
             let mut params = chat_watch_params(&chat_id, host.as_deref());
             params["openingTail"] = serde_json::json!(true);
             // The parts this build draws that older desktops can't decode.
-            params[halterio_doc::hive_proposal::KNOWN_PARTS_PARAM] =
-                serde_json::json!([halterio_doc::hive_proposal::KIND]);
+            halterio_doc::known_parts::ask_for_all(&mut params);
             let mut rx = match handle
                 .client()
                 .subscribe_checked(methods::WATCH_DOC_MESSAGES, params)
@@ -6163,6 +6197,8 @@ mod tests {
             space_id: None,
             last_seen_at: None,
             room_gen: None,
+            continued_from: None,
+            continued_to: None,
         }
     }
 
@@ -6195,6 +6231,7 @@ mod tests {
             last_turn_outcome: None,
             terminal_activity: None,
             running_subagents: 0,
+            open_dialogs: Vec::new(),
             chat_id: chat_id.into(),
             device_id: "dev".into(),
             status,
@@ -6223,6 +6260,7 @@ mod tests {
         let state = cx.new(|_| AppState::new());
         state.update(cx, |state, cx| {
             let update = |id: &str| halterio_doc::TranscriptUpdate {
+                prompt_suggestion: None,
                 frame: TranscriptFrame::reset(&[user_entry(id)]),
                 context_usage: None,
                 replay_baseline: None,
@@ -6465,6 +6503,7 @@ mod tests {
             last_turn_outcome: None,
             terminal_activity: None,
             running_subagents: 0,
+            open_dialogs: Vec::new(),
             chat_id: "chat".into(),
             device_id: "host".into(),
             status: SessionStatus::Working,
@@ -6499,6 +6538,7 @@ mod tests {
             last_turn_outcome: None,
             terminal_activity: None,
             running_subagents: 0,
+            open_dialogs: Vec::new(),
             chat_id: "chat".into(),
             device_id: "host".into(),
             status: SessionStatus::Working,

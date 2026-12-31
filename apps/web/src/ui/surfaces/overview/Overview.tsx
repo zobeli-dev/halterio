@@ -5,8 +5,8 @@
 // files are on the bug's host and come over `HiveFiles`, read again every few seconds while
 // the surface shows. A file card opens the file in the pane, with the way back.
 //
-// The order is the desktop's: Who · Needs you · Crew · Done · Hive’s mind. A later block goes
-// in its own file here and gets one line in `OverviewBody`.
+// The order: Who · Needs you · Outcome · Conversations · Crew · Done · Schedule · Hive’s mind ·
+// Settings. A later block goes in its own file here and gets one line in `OverviewBody`.
 
 import { useMemo, useRef, useState, useEffect } from "react";
 import { useBackend, useWorkspace } from "../../../app/hooks";
@@ -22,17 +22,19 @@ import { navigate } from "../../../app/router";
 import { setDrawerOpen } from "../../../app/layout";
 import { ConversationsBlock } from "./ConversationsBlock";
 import { bugName, crewConversation, crewRow, crewUnion, doneOf, type CrewRow } from "../../hive/logic";
-import { mergedNeeds } from "../../hive/needs";
+import { bugNeeds } from "../../hive/bugNeeds";
+import { NeedsYou } from "../../hive/NeedsYou";
+import { OutcomeBlock, useBugOutcome } from "../../hive/outcome/OutcomeBlock";
 import { hostLine } from "../../hive/where";
 import type { SurfaceProps } from "../types";
 import { CrewLine } from "./CrewLine";
 import { DoneBlock } from "./DoneBlock";
 import { EditButton, FileEditor, useDraft } from "./FileEditor";
 import { ScheduleBlock } from "./ScheduleBlock";
+import { SettingsBlock } from "./SettingsBlock";
 import { editable } from "../../../lib/model/hive-edit";
 import { place } from "../../hive/where";
 import type { OverviewParams } from "./index";
-import { NeedsBlock } from "./NeedsBlock";
 import { PausedCard, Who } from "./Who";
 import "./overview.css";
 
@@ -61,15 +63,16 @@ function OverviewBody({ chatId, onOpenFile }: { chatId: string; onOpenFile: (nam
   const crew = useMemo(() => crewViews.map((s) => crewRow(s, ws.now)), [crewViews, ws.now]);
   const threads = useMemo(() => bugThreads(ws, chatId).map((t) => ({ chatId: t.id, title: threadTitle(t), status: t.indicator, age: formatTimeAgo(t.sortAt, ws.now) })), [ws, chatId]);
   const done = useMemo(() => doneOf(ws, chatId, listing?.files), [ws, chatId, listing]);
+  // H20: its outcome, and what it asks as the first "Needs you" line.
+  const { shown: hasOutcomes, outcome, loading: outcomeLoading } = useBugOutcome(chatId);
+  const needs = useMemo(() => bugNeeds(ws, chatId, outcome), [ws, chatId, outcome]);
   if (!view || !bug) return null;
 
-  const needs = mergedNeeds(bug.needs ?? [], crew, { bug: chatId, ids: bug.needsFrom });
   const open = (crewId: string) => void openBeside(chatId, crewId);
   const openSession = (id: string) => {
     setDrawerOpen(false);
     navigate({ name: "session", chatId: id });
   };
-  const titleOf = (id: string) => threads.find((t) => t.chatId === id)?.title ?? (ws.byId.get(id) ? threadTitle(ws.byId.get(id) as NonNullable<ReturnType<typeof ws.byId.get>>) : undefined);
   const crewMenu = (row: CrewRow, x: number, y: number) => setMenu({ x, y, items: crewMenuItems(chatId, row.chatId, row.status, backend) });
   const host = view.deviceName;
 
@@ -78,8 +81,20 @@ function OverviewBody({ chatId, onOpenFile }: { chatId: string; onOpenFile: (nam
       <Who name={bugName(view)} bug={bug} crewCount={crew.length} host={hostLine(ws, view, crewViews)} />
       {bug.paused === true ? <PausedCard chatId={chatId} held={bug.held ?? 0} /> : null}
 
-      <Heading label="Needs you" count={needs.length} />
-      <NeedsBlock chatId={chatId} bug={bug} needs={needs} indicator={view.indicator} onOpenCrew={open} onCrewMenu={crewMenu} onOpenThread={openSession} threadTitle={titleOf} />
+      <Heading label="Needs you" count={needs.needs.length} />
+      <NeedsYou
+        bugs={[needs]}
+        onOpenCrew={(_bug, id) => open(id)}
+        onOpenThread={openSession}
+        crewRow={(_bug, row) => <CrewLine row={row} onOpen={() => open(row.chatId)} onMenu={(x, y) => crewMenu(row, x, y)} />}
+      />
+
+      {hasOutcomes && !outcomeLoading ? (
+        <>
+          {outcome ? <Heading label="Outcome" count={0} /> : null}
+          <OutcomeBlock chatId={chatId} outcome={outcome} />
+        </>
+      ) : null}
 
       <ConversationsBlock rows={threads} onOpen={openSession} onMenu={(row, x, y) => setMenu({ x, y, items: threadMenuItems(row.chatId, row.status, backend) })} />
 
@@ -125,6 +140,8 @@ function OverviewBody({ chatId, onOpenFile }: { chatId: string; onOpenFile: (nam
           Reading the hive’s mind…
         </p>
       )}
+
+      <SettingsBlock chatId={chatId} bug={bug} />
       <span ref={anchor} className="sb-menu-anchor" style={menu ? { left: menu.x, top: menu.y } : undefined} aria-hidden="true" />
       <Menu open={menu !== undefined} onClose={() => setMenu(undefined)} anchor={anchor} placement="bottom-start" offset={0} width={220} ariaLabel="Crew actions" items={menu?.items ?? []} />
     </ScrollArea>

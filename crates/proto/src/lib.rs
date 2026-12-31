@@ -14,6 +14,8 @@ pub mod chat_mentions;
 pub mod chat_programs;
 pub mod change_request_assessment;
 pub mod change_request_merge;
+// Continue on another computer (DAN-130).
+pub mod chat_continuation;
 pub mod chat_fork;
 pub mod chat_handoff;
 pub mod cloud;
@@ -26,6 +28,8 @@ pub mod commit_checkout;
 pub mod connectors;
 pub mod debug_mode;
 pub mod device_paths;
+// Dialogs an agent makes to ask the person something.
+pub mod dialogs;
 pub mod entities;
 pub mod file_mentions;
 pub mod goals;
@@ -46,6 +50,7 @@ pub mod preview;
 pub mod program_status;
 pub mod project_copy;
 pub mod projectless;
+pub mod prompt_suggestion;
 pub mod question_fork;
 pub mod providers;
 pub mod limit_resume;

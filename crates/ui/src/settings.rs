@@ -45,7 +45,9 @@ pub mod shortcuts;
 pub mod skills;
 pub(crate) mod shifted_keys;
 pub mod limit_resume;
+pub mod prompt_suggestions;
 pub mod turn_retry;
+pub mod unfinished_work;
 pub mod side_chats;
 pub mod session_settling;
 pub mod terminal_shell;
@@ -986,6 +988,16 @@ fn flush_latest(cx: &mut App) {
     }
 }
 
+/// The Hive page's order (docs/design/hive.md §4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum HiveSort {
+    #[default]
+    NeedsYouFirst,
+    /// As the sidebar lists them.
+    Sidebar,
+}
+
 /// The two sidebars (⋯ → Sidebar).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -1181,6 +1193,8 @@ pub struct UiSettings {
     pub sidebar_view: SidebarView,
     /// The Projects sidebar lists projects that have no open sessions.
     pub sidebar_projects_show_empty: bool,
+    /// How the Hive page orders its bugs.
+    pub hive_sort: HiveSort,
     /// The Projects sidebar's project order, as project keys
     /// (`halterio_proto::view::project_key`), set by dragging a project.
     /// Projects not listed follow, oldest first.
@@ -1469,6 +1483,7 @@ impl Default for UiSettings {
             session_tab_active: None,
             sidebar_view: SidebarView::Sessions,
             sidebar_projects_show_empty: true,
+            hive_sort: HiveSort::NeedsYouFirst,
             sidebar_project_order: Vec::new(),
             sidebar_organization: SidebarOrganization::InOneList,
             sidebar_sort: SidebarSort::LastUpdated,
@@ -2256,6 +2271,7 @@ impl UiSettings {
             session_tab_active,
             sidebar_view,
             sidebar_projects_show_empty,
+            hive_sort,
             sidebar_project_order,
             sidebar_organization,
             sidebar_sort,
@@ -3395,6 +3411,7 @@ mod tests {
             session_tab_active: Some("chat-1".into()),
             sidebar_view: SidebarView::Projects,
             sidebar_projects_show_empty: false,
+            hive_sort: HiveSort::Sidebar,
             sidebar_project_order: vec!["repo:commit:abc".into(), "space-1".into()],
             sidebar_organization: SidebarOrganization::ByDevice,
             sidebar_sort: SidebarSort::Created,

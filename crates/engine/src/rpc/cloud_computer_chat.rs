@@ -51,8 +51,6 @@ pub(super) fn handles(method: &str) -> bool {
 
 /// How long a just-made project may take to show in the computer's rows.
 const SPACE_SETTLE: Duration = Duration::from_secs(10);
-/// `ListHarnesses` / `ListAgentAccounts` on the computer.
-const CATALOG_DEADLINE: Duration = Duration::from_secs(30);
 /// Everything a Cloud `createChat` may take here: bringing the computer up,
 /// pairing, its link, the clone. Comfortably under what the apps wait (15
 /// minutes), so the chat is never made after the caller gave up on it.
@@ -623,7 +621,9 @@ impl EngineRpc {
     /// times, so a moment's trouble at the edge doesn't fail the chat. With
     /// nothing connected it is refused at once: connect a provider, or (where
     /// the edge has none to connect) there is no Cloud.
-    async fn cloud_computers_read(&self) -> Result<halterio_proto::CloudComputers, RpcError> {
+    pub(super) async fn cloud_computers_read(
+        &self,
+    ) -> Result<halterio_proto::CloudComputers, RpcError> {
         let cloud = self.cloud();
         let mut tries = 1;
         loop {
@@ -834,61 +834,9 @@ impl EngineRpc {
         computer: &str,
         retry: bool,
     ) -> Result<Vec<HarnessId>, RpcError> {
-        let target = serde_json::json!({ "targetDeviceId": device });
-        let unreachable = || RpcError::Failed(cloud_chats::unreachable(computer));
-        let harnesses = match self.computer_harnesses(device).await {
-            Some(harnesses) => harnesses,
-            None if retry => self
-                .computer_harnesses(device)
-                .await
-                .ok_or_else(unreachable)?,
-            None => return Err(unreachable()),
-        };
-        let mut accounts_params = target;
-        accounts_params["forceUsage"] = serde_json::json!(false);
-        let accounts = tokio::time::timeout(
-            CATALOG_DEADLINE,
-            self.call_computer(device, methods::LIST_AGENT_ACCOUNTS, accounts_params),
-        )
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .and_then(|v| serde_json::from_value::<halterio_proto::AgentAccountsSnapshot>(v).ok());
-        let keys = crate::cloud_accounts::ready_harnesses(&self.cloud())
-            .await
-            .unwrap_or_default();
-        Ok(harnesses
-            .iter()
-            .filter(|d| d.installed && crate::registry::descriptor_enabled(d))
-            .filter(|d| {
-                let Some(snapshot) = &accounts else {
-                    return true;
-                };
-                !halterio_proto::providers::signs_in(d.id)
-                    || keys.contains(&d.id)
-                    || snapshot
-                        .accounts
-                        .iter()
-                        .any(|a| a.harness == d.id && a.active)
-            })
-            .map(|d| d.id)
-            .collect())
-    }
-
-    /// The computer's own agent list; `None` when it didn't answer.
-    async fn computer_harnesses(
-        &self,
-        device: &str,
-    ) -> Option<Vec<crate::registry::HarnessDescriptor>> {
-        let target = serde_json::json!({ "targetDeviceId": device });
-        tokio::time::timeout(
-            CATALOG_DEADLINE,
-            self.call_computer(device, methods::LIST_HARNESSES, target),
-        )
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .and_then(|v| serde_json::from_value(v).ok())
+        let agents = self.agents_on(device, true, retry).await;
+        let agents = agents.map_err(|_| RpcError::Failed(cloud_chats::unreachable(computer)))?;
+        Ok(agents.ready())
     }
 
     /// The computer's clone of `repo` and its project there: cloned once
@@ -983,7 +931,7 @@ impl EngineRpc {
 
     /// The chat now lives on `device`: until the computer's rows show it,
     /// calls for it (a delete right after placement) still go there.
-    fn note_placed(&self, chat_id: &str, device: &str) {
+    pub(super) fn note_placed(&self, chat_id: &str, device: &str) {
         if let Some(peers) = &self.peers {
             peers.note_placed(chat_id, device);
         }
@@ -1005,7 +953,7 @@ impl EngineRpc {
     }
 
     /// One call to the computer over its Direct Link (woken if it slept).
-    async fn call_computer(
+    pub(super) async fn call_computer(
         &self,
         device: &str,
         method: &str,
@@ -1032,7 +980,7 @@ impl EngineRpc {
     }
 }
 
-fn rpc_message(error: &RpcError) -> String {
+pub(super) fn rpc_message(error: &RpcError) -> String {
     match error {
         RpcError::Failed(message) | RpcError::BadParams(message) | RpcError::Transport(message) => {
             message.clone()
@@ -1043,7 +991,7 @@ fn rpc_message(error: &RpcError) -> String {
 
 /// The computer `named` (a `CloudComputers` id, or a device id) as the edge
 /// lists it.
-fn named_computer<'a>(
+pub(super) fn named_computer<'a>(
     list: &'a halterio_proto::CloudComputers,
     named: Option<&str>,
 ) -> Option<&'a halterio_proto::CloudComputer> {
@@ -1055,7 +1003,7 @@ fn named_computer<'a>(
 
 /// A computer a chat can't go to: being deleted, or failed and not running
 /// (`error` after a failed stop or update can still run: then it's used).
-fn computer_refused(
+pub(super) fn computer_refused(
     computer: &halterio_proto::CloudComputer,
     peers: &crate::remote_peers::PeerView,
 ) -> bool {

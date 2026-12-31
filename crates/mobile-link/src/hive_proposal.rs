@@ -88,10 +88,10 @@ mod tests {
     /// a watcher that asks gets it.
     #[test]
     fn the_known_part_is_the_hosts_kind() {
-        use halterio_doc::hive_proposal::{KIND, KNOWN_PARTS_PARAM, watcher_knows};
+        use halterio_doc::{hive_proposal::KIND, known_parts::{KNOWN_PARTS_PARAM, unknown_to}};
         assert_eq!(hive_known_parts(), [KIND]);
         let params = serde_json::json!({ "chatId": "c", KNOWN_PARTS_PARAM: hive_known_parts() });
-        assert!(watcher_knows(&params));
-        assert!(!watcher_knows(&serde_json::json!({ "chatId": "c" })));
+        assert!(!unknown_to(&params).contains(&KIND));
+        assert!(unknown_to(&serde_json::json!({ "chatId": "c" })).contains(&KIND));
     }
 }

@@ -357,7 +357,7 @@ fn foreign_message(commands: &[SessionCommandEntry], since_ms: i64) -> bool {
 /// way. A new session's first prompt sits here when the composer sets the
 /// goal right behind it (DAN-108); the session still reads as idle, and a
 /// continuation sent now would race that prompt.
-fn turn_on_its_way(commands: &[SessionCommandEntry]) -> bool {
+pub(crate) fn turn_on_its_way(commands: &[SessionCommandEntry]) -> bool {
     commands.iter().any(|command| {
         matches!(command.status, SessionCommandStatus::Pending)
             && matches!(
@@ -375,6 +375,38 @@ fn latest_stop(commands: &[SessionCommandEntry], since_ms: i64) -> Option<DateTi
         .map(|command| command.issued_at)
         .max()
         .and_then(DateTime::from_timestamp_millis)
+}
+
+/// The Run of a turn the host starts by itself (a goal's next turn, an
+/// outcome's work, `crate::hive_outcome`): as a queued message goes, with the
+/// chat's config and the last run's approval setting and worktree. It never
+/// widens a session's permissions.
+pub(crate) fn host_turn_request(
+    workspace: &WorkspaceHost,
+    doc_host: &DocHost,
+    sessions: &SessionsEngine,
+    chat: &Chat,
+    prompt: &str,
+) -> Result<halterio_proto::RunRequest, String> {
+    let mut request = doc_host
+        .request_from_chat_row(&chat.id, prompt)
+        .ok_or("the session has no settings to run with")?;
+    if let Some(previous) = sessions.last_request(&chat.id) {
+        request.auto_approve = previous.auto_approve;
+        request.worktree = previous.worktree;
+    }
+    if request.cwd.is_empty() {
+        request.cwd = chat
+            .space_id
+            .as_deref()
+            .and_then(|space| workspace.space(space).ok().flatten())
+            .map(|space| space.path)
+            .ok_or("the session has no folder")?;
+    }
+    if let Some(account) = chat.config.as_ref().and_then(|c| c.account.clone()) {
+        request.account = Some(account);
+    }
+    Ok(request)
 }
 
 #[derive(Clone)]
@@ -416,7 +448,10 @@ impl Goals {
                 shutdown: CancellationToken::new(),
             }),
         };
-        service.pause_cut_off_turns(Utc::now());
+        // A held boot (`boot_hold`) touches no goal until it is released.
+        if !service.inner.workspace.boot_hold().held() {
+            service.pause_cut_off_turns(Utc::now());
+        }
         let watch = service.inner.sessions.watch_sessions();
         tokio::spawn(service.clone().run(watch));
         service
@@ -428,6 +463,8 @@ impl Goals {
 
     /// Carry out a `Goal` action, as the RPC does.
     pub fn act(&self, chat_id: &str, action: GoalAction) -> Result<Option<SessionGoal>, String> {
+        // The person's own word: a held boot (`boot_hold`) lets it go on.
+        self.inner.workspace.boot_hold().wake(chat_id);
         act(&self.inner.workspace, chat_id, action, Utc::now())
     }
 
@@ -440,7 +477,12 @@ impl Goals {
             .goals
             .clone();
         let mut tracks = lock(&self.inner.tracks);
-        for goal in goals.iter().filter(|goal| goal.is_active()) {
+        let hold = self.inner.workspace.boot_hold();
+        // One the person woke while the boot was held is this engine's own.
+        for goal in goals
+            .iter()
+            .filter(|goal| goal.is_active() && !hold.woken(&goal.session_id))
+        {
             let cut_off = tracks
                 .get(&goal.session_id)
                 .is_some_and(|track| track.epoch == Some(goal.started_at) && track.mid_turn());
@@ -473,6 +515,8 @@ impl Goals {
     }
 
     async fn run(self, mut sessions: watch::Receiver<Vec<Session>>) {
+        let hold = self.inner.workspace.boot_hold();
+        let mut held = hold.held();
         let mut preferences = self.inner.workspace.watch_sidebar_preferences();
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -482,6 +526,10 @@ impl Goals {
                 changed = sessions.changed() => if changed.is_err() { return },
                 changed = preferences.changed() => if changed.is_err() { return },
                 _ = tick.tick() => {}
+            }
+            if held && !hold.held() {
+                held = false;
+                self.pause_cut_off_turns(Utc::now());
             }
             let sessions = sessions.borrow_and_update().clone();
             let goals = preferences.borrow_and_update().goals.clone();
@@ -508,10 +556,7 @@ impl Goals {
     /// wrote, exactly as it wrote it. Anyone with the account's token can
     /// write the registry, and the turns a goal starts are this host's own.
     fn trusted(&self, goal: &SessionGoal) -> bool {
-        let Some(gate) = self.inner.doc_host.row_gate() else {
-            return true;
-        };
-        if gate.allow_older_apps() || self.inner.workspace.wrote_goal(goal) {
+        if self.inner.doc_host.trusts_goal(goal) {
             return true;
         }
         tracing::warn!(chat = %goal.session_id,
@@ -524,7 +569,11 @@ impl Goals {
         let mut tracks = lock(&self.inner.tracks);
         let before = tracks.clone();
         tracks.retain(|chat_id, _| goals.iter().any(|goal| &goal.session_id == chat_id));
-        for goal in goals.iter().filter(|goal| goal.is_active()) {
+        let hold = self.inner.workspace.boot_hold();
+        for goal in goals
+            .iter()
+            .filter(|goal| goal.is_active() && !hold.holds(&goal.session_id))
+        {
             let Some(chat) = self.hosts(&goal.session_id) else {
                 continue;
             };
@@ -661,28 +710,13 @@ impl Goals {
             return Ok(None);
         };
         let prompt = continuation_prompt(&goal, goal.turns_used, now);
-        // As a queued message goes: the chat's config, the last run's
-        // approval setting and worktree.
-        let mut request = self
-            .inner
-            .doc_host
-            .request_from_chat_row(&chat.id, &prompt)
-            .ok_or("the session has no settings to run with")?;
-        if let Some(previous) = self.inner.sessions.last_request(&chat.id) {
-            request.auto_approve = previous.auto_approve;
-            request.worktree = previous.worktree;
-        }
-        if request.cwd.is_empty() {
-            request.cwd = chat
-                .space_id
-                .as_deref()
-                .and_then(|space| self.inner.workspace.space(space).ok().flatten())
-                .map(|space| space.path)
-                .ok_or("the session has no folder")?;
-        }
-        if let Some(account) = chat.config.as_ref().and_then(|c| c.account.clone()) {
-            request.account = Some(account);
-        }
+        let request = host_turn_request(
+            &self.inner.workspace,
+            &self.inner.doc_host,
+            &self.inner.sessions,
+            chat,
+            &prompt,
+        )?;
         let message_id = uuid::Uuid::new_v4().to_string();
         let command_id = self
             .inner

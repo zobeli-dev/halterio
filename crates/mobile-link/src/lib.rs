@@ -13,7 +13,8 @@
 //!
 //! Shared screen rules live here too, so both apps say the same as the
 //! desktop: side chats ([`chat_families`]), the Hive ([`hive_rows`]),
-//! snoozed sessions ([`snoozed_shelf`]) and a Windows computer's WSL distros
+//! snoozed sessions ([`snoozed_shelf`]), a session continued on another
+//! computer ([`continuation_lines`]) and a Windows computer's WSL distros
 //! ([`project_sections`]).
 //!
 //! Swift and Kotlin own everything above that: keys and tokens in the
@@ -43,6 +44,7 @@ mod cloud_sandbox;
 mod cloud_sandbox_picture;
 mod cloud_sandbox_several;
 mod cloud_use;
+mod continuation;
 mod hive;
 mod hive_answers;
 mod hive_done;
@@ -95,6 +97,9 @@ pub use cloud_use::{
     CloudAgentUse, CloudUseChoice, CloudUsePage, CloudUseRow, CloudUseSetting,
     cloud_agent_maximum_text, cloud_first_maximum, cloud_maximum_bounds_text, cloud_use_page,
     cloud_use_with, parse_cloud_maximum, read_cloud_use,
+};
+pub use continuation::{
+    ContinuationLines, ContinuationLink, ContinuationNode, ContinuationOpen, continuation_lines,
 };
 pub use hive::{
     HiveBugRow, HiveChat, HiveCrewRow, HiveDot, HiveFace, HiveFaceTones, HiveFileContent,
@@ -187,6 +192,9 @@ impl From<halterio_remote::RemoteError> for LinkError {
             E::UnknownDevice => LinkError::Revoked,
             E::Io(_) | E::WebSocket(_) | E::Timeout => LinkError::Unreachable {
                 message: err.to_string(),
+            },
+            E::Pairing(halterio_remote::PairingError::LockRefused) => LinkError::Pairing {
+                message: account_lock::PAIRING_REFUSED.into(),
             },
             E::Pairing(_) | E::Offer(_) | E::HostKeyMismatch => LinkError::Pairing {
                 message: err.to_string(),

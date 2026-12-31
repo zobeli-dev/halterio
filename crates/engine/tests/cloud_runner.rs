@@ -1495,6 +1495,21 @@ async fn a_cloud_computer_uses_the_claude_sign_in_from_its_provider() {
     assert_eq!(accounts.len(), 1);
     assert!(accounts[0].active && !accounts[0].switchable);
 
+    // Boat also writes it to the CLI's file, without a refresh token. That is
+    // no sign-in made on the machine: the provider's stays the one in use.
+    std::fs::create_dir_all(rig.home.join(".claude")).unwrap();
+    std::fs::write(
+        rig.home.join(".claude/.credentials.json"),
+        json!({"claudeAiOauth": {"accessToken": "sk-ant-oat01-provider", "refreshToken": null, "expiresAt": null, "scopes": ["user:inference"]}})
+            .to_string(),
+    )
+    .unwrap();
+    assert_eq!(env(computer.clone()).await, given);
+    let mut accounts = Vec::new();
+    computer.add_accounts(&mut accounts, None).await;
+    assert_eq!(accounts.len(), 1);
+    assert!(accounts[0].active);
+
     // A session machine never asks its shell.
     let given = env(broker(BrokerMode::Runner)).await;
     assert_eq!(

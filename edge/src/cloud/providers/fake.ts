@@ -204,6 +204,10 @@ export class FakeProvider implements SandboxProvider {
       expiresAt: this.now() + 600_000
     };
   }
+
+  async openLink(sandboxId: string, url: string): Promise<void> {
+    await this.exec(sandboxId, { command: `open ${url}`, timeoutSeconds: 1 });
+  }
 }
 
 export const fake: ProviderDefinition = {

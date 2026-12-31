@@ -911,6 +911,12 @@ pub enum AgentEvent {
         tokens: Option<u64>,
         window: Option<u64>,
     },
+    /// What the provider thinks the person will say next, after the turn's
+    /// Done ([`crate::prompt_suggestion`]). The engine's run loop keeps the
+    /// latest in the session's doc; it never reaches a journal or a watcher.
+    PromptSuggestion {
+        text: String,
+    },
     /// Kept as a harness passthrough (rate-limit probes); never persisted to docs.
     #[serde(rename_all = "camelCase")]
     Usage {

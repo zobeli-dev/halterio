@@ -932,7 +932,7 @@ describe("edge proxy", () => {
 });
 
 describe("static files and headers", () => {
-  const SHELL_PATHS = ["/", "/c/anything", "/s/3f6c1f0e", "/settings/appearance", "/index.html"];
+  const SHELL_PATHS = ["/", "/c/anything", "/s/3f6c1f0e", "/hive", "/settings/appearance", "/index.html"];
 
   test("the app shell for every app path, with the CSP, revalidated", async () => {
     for (const path of SHELL_PATHS) {

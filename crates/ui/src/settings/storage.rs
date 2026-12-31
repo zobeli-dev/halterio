@@ -1,6 +1,6 @@
 //! Settings → Storage (IM25, `halterio_proto::storage`): what Halterio keeps
 //! on one computer (the session database, run journals, attachments, logs,
-//! each worktree) and the agents' own files it doesn't manage, measured on
+//! the agents it installed, each worktree) and the agents' own files it doesn't manage, measured on
 //! that computer when the page opens or someone asks again
 //! (`GetStorageUsage`, device-addressed like the worktree settings).
 //!
@@ -80,6 +80,7 @@ pub fn total_bytes(usage: &StorageUsage) -> u64 {
         + usage.journals.bytes
         + usage.uploads.bytes
         + usage.logs.bytes
+        + usage.agent_installs.bytes
         + usage.worktrees.iter().map(|w| w.bytes).sum::<u64>()
 }
 
@@ -126,6 +127,12 @@ pub fn cleanup_lines(usage: &StorageUsage) -> Vec<String> {
             staging.count,
             if staging.count == 1 { "" } else { "s" },
             format_bytes(staging.bytes)
+        ));
+    }
+    if !usage.unused_installs.is_empty() {
+        lines.push(format!(
+            "Old agent versions and install files ({})",
+            format_bytes(usage.unused_installs.bytes)
         ));
     }
     if usage.database_reclaimable > 0 {
@@ -634,7 +641,7 @@ impl Render for StoragePage {
                                                 .child(widgets::page_header(&theme, "Storage", None))
                                                 .child(widgets::page_subtitle(
                                                     &theme,
-                                                    "What Halterio keeps on each computer. Nothing is removed until you clean up.",
+                                                    "What Halterio keeps on each computer. Worktrees stay until you clean up.",
                                                 )),
                                         )
                                         .child(clean_up),
@@ -692,16 +699,16 @@ impl StoragePage {
                 )],
             );
         }
-        let mut journal_lines = vec![vec![usage.journals.path.clone()]];
+        let mut journal_lines = vec![
+            vec!["Halterio trims these on its own".to_string()],
+            vec![usage.journals.path.clone()],
+        ];
         if !usage.orphan_journals.is_empty() {
-            journal_lines.insert(
-                0,
-                vec![format!(
-                    "{} from sessions that no longer exist ({})",
-                    usage.orphan_journals.count,
-                    format_bytes(usage.orphan_journals.bytes)
-                )],
-            );
+            journal_lines[0].push(format!(
+                "{} from sessions that no longer exist ({})",
+                usage.orphan_journals.count,
+                format_bytes(usage.orphan_journals.bytes)
+            ));
         }
         let mut upload_lines = vec![
             vec!["Shared between sessions, so they stay".to_string()],
@@ -747,7 +754,28 @@ impl StoragePage {
                 "Logs".into(),
                 vec![vec![usage.logs.path.clone()]],
                 usage.logs.bytes,
-            ));
+            ))
+            // An older Halterio doesn't say.
+            .when(!usage.agent_installs.path.is_empty(), |card| {
+                let mut lines = vec![vec![usage.agent_installs.path.clone()]];
+                if !usage.unused_installs.is_empty() {
+                    lines.insert(
+                        0,
+                        vec![format!(
+                            "{} of old versions and install files can go",
+                            format_bytes(usage.unused_installs.bytes)
+                        )],
+                    );
+                }
+                card.child(size_row(
+                    theme,
+                    false,
+                    icons::DOWNLOAD,
+                    "Agents Halterio installed".into(),
+                    lines,
+                    usage.agent_installs.bytes,
+                ))
+            });
 
         let worktrees: AnyElement = if usage.worktrees.is_empty() {
             widgets::section_card(theme)
@@ -879,6 +907,11 @@ mod tests {
             uploads: SizedPath::default(),
             upload_staging: Cleanable::default(),
             logs: SizedPath::default(),
+            agent_installs: SizedPath::default(),
+            unused_installs: Cleanable {
+                count: 2,
+                bytes: 61_000_000,
+            },
             worktrees: vec![
                 worktree("/w/small-settled", WorktreeOwner::Settled, None, 1_000_000),
                 worktree("/w/live", WorktreeOwner::Active, None, 900_000_000),
@@ -916,6 +949,7 @@ mod tests {
                 "The worktree \u{201C}big-gone\u{201D} (3.0 GB)",
                 "The worktree \u{201C}small-settled\u{201D} (1.0 MB)",
                 "Run journals of 3 sessions that no longer exist (2.5 MB)",
+                "Old agent versions and install files (61.0 MB)",
                 "Free space in the session database (40.0 MB)",
             ]
         );
@@ -1046,7 +1080,7 @@ mod tests {
         sent.as_object_mut().unwrap().remove("targetDeviceId");
         let sent: CleanupRequest = serde_json::from_value(sent).unwrap();
         assert_eq!(sent.worktrees, ["/w/small-settled", "/w/big-gone"]);
-        assert!(sent.journals && sent.database && !sent.upload_staging);
+        assert!(sent.journals && sent.database && sent.unused_installs && !sent.upload_staging);
         window
             .update(cx, |_, _, cx| {
                 assert!(

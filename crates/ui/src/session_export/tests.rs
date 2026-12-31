@@ -262,6 +262,7 @@ fn fixture_session() -> Vec<SessionMessageEntry> {
                     resume: ForkResume::Summary,
                     harness: Some("codex".into()),
                     note: None,
+                    origin: None,
                 }),
             }],
         ),
@@ -568,6 +569,7 @@ fn an_export_never_contains_a_requested_secret() {
             last_turn_outcome: None,
             terminal_activity: None,
             running_subagents: 0,
+            open_dialogs: Vec::new(),
         }])
         .0,
     ));

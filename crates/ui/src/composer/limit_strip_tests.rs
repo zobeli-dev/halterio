@@ -36,6 +36,7 @@ fn session(limit: Option<LimitWait>) -> Session {
         started_at: None,
         updated_at: Utc::now(),
         running_subagents: 0,
+        open_dialogs: Vec::new(),
     }
 }
 

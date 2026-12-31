@@ -25,9 +25,9 @@ use halterio_proto::commit_checkout::{
 };
 use halterio_proto::session_pull_requests::PullRequestLinkSource;
 use halterio_proto::{Chat, HarnessId, SessionStatus};
-use tokio::io::AsyncWriteExt;
 
 use crate::diff_sync::capture_diff;
+use crate::git_command::{Output, git, run};
 use crate::registry::{HarnessRegistry, TitleSettings};
 use crate::repos::{CheckoutIdentity, Repos};
 use crate::sessions::SessionsEngine;
@@ -41,7 +41,6 @@ mod writing;
 
 const RECENT_SUBJECTS: usize = 20;
 const DRAFT_TIMEOUT: Duration = Duration::from_secs(90);
-const GIT_TIMEOUT: Duration = Duration::from_secs(60);
 /// Hooks (lint, tests) and signing can take a while.
 const COMMIT_TIMEOUT: Duration = Duration::from_secs(300);
 const PUSH_TIMEOUT: Duration = Duration::from_secs(180);
@@ -452,91 +451,6 @@ fn split_pull_request(text: &str) -> (String, String) {
 // ---------------------------------------------------------------------------
 // Git and gh
 // ---------------------------------------------------------------------------
-
-struct Output {
-    success: bool,
-    stdout: String,
-    stderr: String,
-}
-
-impl Output {
-    /// What to tell the person when the command failed: git's own last
-    /// lines, which name the hook, the rejection or the missing login.
-    fn failure(&self, what: &str) -> EngineError {
-        let text = if self.stderr.trim().is_empty() {
-            self.stdout.trim()
-        } else {
-            self.stderr.trim()
-        };
-        let tail: Vec<&str> = text.lines().rev().take(6).collect();
-        let tail: Vec<&str> = tail.into_iter().rev().collect();
-        if tail.is_empty() {
-            other(format!("{what} failed"))
-        } else {
-            other(tail.join("\n"))
-        }
-    }
-}
-
-async fn run(
-    program: &str,
-    root: &Path,
-    args: &[&str],
-    stdin: Option<&[u8]>,
-    timeout: Duration,
-) -> Result<Output, EngineError> {
-    let mut command = tokio::process::Command::new(program);
-    halterio_harness::compose_login_shell_path(&mut command);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.as_std_mut().creation_flags(0x08000000);
-    }
-    command
-        .args(args)
-        .current_dir(root)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_EDITOR", "true")
-        .env("GH_PROMPT_DISABLED", "1")
-        .env("GH_NO_UPDATE_NOTIFIER", "1")
-        .stdin(if stdin.is_some() {
-            std::process::Stdio::piped()
-        } else {
-            std::process::Stdio::null()
-        })
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
-    let mut child = command.spawn().map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            other(format!("{program} is not installed or not on PATH"))
-        } else {
-            other(format!("could not run {program}: {error}"))
-        }
-    })?;
-    if let (Some(mut pipe), Some(bytes)) = (child.stdin.take(), stdin) {
-        // A child that exits without reading reports through its status.
-        let _ = pipe.write_all(bytes).await;
-    }
-    let output = tokio::time::timeout(timeout, child.wait_with_output())
-        .await
-        .map_err(|_| {
-            other(format!(
-                "{program} {} timed out",
-                args.first().unwrap_or(&"")
-            ))
-        })?
-        .map_err(|error| other(format!("{program} failed: {error}")))?;
-    Ok(Output {
-        success: output.status.success(),
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-    })
-}
-
-async fn git(root: &Path, args: &[&str]) -> Result<Output, EngineError> {
-    run("git", root, args, None, GIT_TIMEOUT).await
-}
 
 /// `git config --get`, `None` when unset.
 async fn git_config(root: &Path, key: &str) -> Option<String> {

@@ -26,6 +26,7 @@ import type {
 } from "../../model/types";
 import type { Org, User } from "../backend";
 import type { HiveBug, HiveThread } from "../../model/hive";
+import { needKey } from "../../model/hive-needs";
 import { DEMO_PATCH } from "./patch";
 
 export const MIN = 60_000;
@@ -53,11 +54,14 @@ const CAPS = [
   "hive-threads-v1",
 ];
 
+/** Bugs' outcomes (H20): not on build-box, which is a version behind. */
+const OUTCOMES = "hive-outcomes-v1";
+
 export function demoDevices(t0: number): Device[] {
   return [
-    { id: MAC, name: "Mara’s MacBook Pro", platform: "macos", version: "0.5.0", createdAt: t0 - 70 * DAY, lastSeenAt: t0, capabilities: [...CAPS, "desktop-notifications-v1", "remote-link-v1"] },
+    { id: MAC, name: "Mara’s MacBook Pro", platform: "macos", version: "0.5.0", createdAt: t0 - 70 * DAY, lastSeenAt: t0, capabilities: [...CAPS, OUTCOMES, "desktop-notifications-v1", "remote-link-v1"] },
     { id: BOX, name: "build-box", platform: "linux", version: "0.5.0", createdAt: t0 - 41 * DAY, lastSeenAt: t0 - 19 * HOUR, capabilities: [...CAPS, "remote-link-v1"] },
-    { id: CLOUD, name: "Cloud computer", platform: "cloud", version: "0.5.0", createdAt: t0 - 6 * DAY, lastSeenAt: t0, capabilities: [...CAPS, "direct-link-host"] },
+    { id: CLOUD, name: "Cloud computer", platform: "cloud", version: "0.5.0", createdAt: t0 - 6 * DAY, lastSeenAt: t0, capabilities: [...CAPS, OUTCOMES, "direct-link-host"] },
     { id: "ios-91be22c0", name: "Mara’s iPhone", platform: "ios", version: "0.5.0", createdAt: t0 - 30 * DAY, lastSeenAt: t0 - 2 * HOUR, capabilities: [] },
   ];
 }
@@ -103,6 +107,8 @@ export const S = {
   v1routes: "0e6a5b83-settled",
   bench: "f2b47d06-cloud-working",
   coldStart: "64a0e9b1-host-offline",
+  // Continues coldStart on the MacBook, on its commit.
+  coldStartMac: "a71c5d20-continued",
   detox: "9d15c3fe-done",
   quickstart: "be72016c-pinned",
   links: "17e3aa40-interrupted",
@@ -128,6 +134,8 @@ export const S = {
   nightly: "8e4c2a17-hive-nightly",
 } as const;
 
+const COLD_START = "Crash on cold start when offline";
+
 export function demoChats(t0: number): Chat[] {
   const chat = (id: string, over: Partial<Chat> & Pick<Chat, "deviceId">): Chat => ({
     id,
@@ -148,7 +156,8 @@ export function demoChats(t0: number): Chat[] {
     chat(S.tokio, { deviceId: MAC, spaceId: SP_KESTREL, title: "Upgrade tokio to 1.48", config: CODEX, cwd: wt("pale-wren"), branch: "halterio/pale-wren", createdAt: t0 - 2 * DAY, lastMessageAt: t0 - 26 * HOUR, lastSeenAt: t0 - 25 * HOUR }),
     chat(S.v1routes, { deviceId: MAC, spaceId: SP_KESTREL, title: "Remove the legacy v1 routes", config: CLAUDE, archived: true, cwd: wt("dusty-lark"), branch: "halterio/dusty-lark", createdAt: t0 - 6 * DAY, lastMessageAt: t0 - 4 * DAY, lastSeenAt: t0 - 4 * DAY }),
     chat(S.bench, { deviceId: CLOUD, spaceId: SP_KESTREL_CLOUD, title: "Speed up the ingest benchmark", config: CLAUDE, cwd: "/home/halterio/kestrel", branch: "halterio/swift-plover", createdAt: t0 - 14 * MIN, lastMessageAt: t0 - 40_000, lastSeenAt: t0 - 10 * MIN }),
-    chat(S.coldStart, { deviceId: BOX, spaceId: SP_TIDEPOOL_BOX, title: "Crash on cold start when offline", config: CODEX, cwd: "/home/mara/tidepool-app", branch: "fix/cold-start", createdAt: t0 - 2 * DAY, lastMessageAt: t0 - 20 * HOUR, lastSeenAt: t0 - 19 * HOUR }),
+    chat(S.coldStart, { deviceId: BOX, spaceId: SP_TIDEPOOL_BOX, title: COLD_START, config: CODEX, cwd: "/home/mara/tidepool-app", branch: "fix/cold-start", createdAt: t0 - 2 * DAY, lastMessageAt: t0 - 20 * HOUR, lastSeenAt: t0 - 19 * HOUR, continuedTo: { chatId: S.coldStartMac, deviceId: MAC, deviceName: "Mara’s MacBook Pro", title: `${COLD_START} (continued)`, at: t0 - 19.5 * HOUR } }),
+    chat(S.coldStartMac, { deviceId: MAC, spaceId: SP_TIDEPOOL, title: `${COLD_START} (continued)`, config: CODEX, cwd: wt("still-godwit"), branch: "halterio/still-godwit", checkoutId: "co-still-godwit", createdAt: t0 - 19.5 * HOUR, lastMessageAt: t0 - 18 * HOUR, lastSeenAt: t0 - 17 * HOUR, continuedFrom: { chatId: S.coldStart, deviceId: BOX, deviceName: "build-box", title: COLD_START, at: t0 - 19.5 * HOUR } }),
     chat(S.detox, { deviceId: MAC, spaceId: SP_TIDEPOOL, title: "Write Detox tests for onboarding", config: CURSOR, cwd: "/Users/mara/.halterio/worktrees/mild-tern", branch: "halterio/mild-tern", createdAt: t0 - 4 * HOUR, lastMessageAt: t0 - 95 * MIN, lastSeenAt: t0 - 3 * HOUR }),
     chat(S.quickstart, { deviceId: MAC, spaceId: SP_DOCS, title: "Rewrite the quickstart for 0.5", config: CLAUDE, cwd: "/Users/mara/src/docs-site", branch: "main", createdAt: t0 - 3 * DAY, lastMessageAt: t0 - 7 * HOUR, lastSeenAt: t0 - 6 * HOUR }),
     chat(S.links, { deviceId: MAC, spaceId: SP_DOCS, title: "Broken links in the API reference", config: CODEX, cwd: "/Users/mara/src/docs-site", branch: "main", createdAt: t0 - 30 * HOUR, lastMessageAt: t0 - 28 * HOUR }),
@@ -192,6 +201,7 @@ export function demoSessions(t0: number): Session[] {
     row(S.tokio, MAC, { lastTurnOutcome: done(26 * 60) }),
     row(S.bench, CLOUD, { status: "working", startedAt: t0 - 3 * MIN }),
     row(S.coldStart, BOX, { updatedAt: t0 - 19 * HOUR, lastTurnOutcome: done(20 * 60) }),
+    row(S.coldStartMac, MAC, { lastTurnOutcome: done(18 * 60) }),
     row(S.detox, MAC, { lastTurnOutcome: done(95) }),
     row(S.quickstart, MAC, { lastTurnOutcome: done(7 * 60) }),
     row(S.links, MAC, { lastTurnOutcome: { status: "interrupted", finishedAt: t0 - 28 * HOUR } }),
@@ -214,10 +224,15 @@ export function demoSessions(t0: number): Session[] {
   ];
 }
 
+/** Two of Checkout's lines the person put off and let go (H19), after the ones that still ask. */
+const CHECKOUT_LATER = "Say which countries the new VAT rules start with";
+const CHECKOUT_LET_GO = "Look at the old checkout’s screenshots";
+
 /**
  * The Hive's rows, the oldest first: the docs keeper (paused, three things wait for it), the
- * nightly builds on build-box (offline), the lead (a purpose, and its digest asks two things,
- * one with answers), then the one just made.
+ * nightly builds on build-box (offline), the lead (a purpose, its digest asks two things, one
+ * with answers, and its other conversation a third; two more were put off and let go), then
+ * the one just made. The ones with an outcome are in fixtures/hive-outcomes.ts.
  */
 export function demoHive(t0: number): HiveBug[] {
   return [
@@ -231,9 +246,16 @@ export function demoHive(t0: number): HiveBug[] {
       createdAt: t0 - 2 * DAY,
       purpose: "The checkout flow in kestrel: correct totals, fewer abandoned carts",
       tidyNotes: true,
-      needs: ["VAT for EU orders: round per line or once per order? [Per line | Per order]", "Approve the cart rounding pull request #418 when CI is green", "Pick a retry budget for the payment webhooks [3 tries | 5 tries]"],
-      // The last line is the Morning check conversation's (H13): it opens there, with no buttons.
-      needsFrom: [S.lead, S.lead, S.leadThread],
+      needs: [
+        "VAT for EU orders: round per line or once per order? [Per line (suggested) | Per order]",
+        "Approve the cart rounding pull request #418 when CI is green",
+        "Pick a retry budget for the payment webhooks [3 tries | 5 tries]",
+        CHECKOUT_LATER,
+        CHECKOUT_LET_GO,
+      ],
+      // The third line is the Morning check conversation's (H13): it is answered there.
+      needsFrom: [S.lead, S.lead, S.leadThread, S.lead, S.lead],
+      snoozed: [{ item: needKey(CHECKOUT_LATER), untilMs: t0 + 20 * HOUR }, { item: needKey(CHECKOUT_LET_GO) }],
       needsAt: t0 - 8 * MIN,
     },
     { sessionId: S.fresh, species: "moth", spaceIds: [], githubRepos: [], createdAt: t0 - 20_000 },
@@ -274,6 +296,8 @@ export function demoPullRequests(t0: number): SessionPullRequestLink[] {
     link(S.v1routes, pr(197, "Remove the legacy v1 routes", "merged", "halterio/dusty-lark"), 4 * DAY),
     link(S.detox, pr(58, "Detox tests for onboarding", "open", "halterio/mild-tern", "tidepool-app"), 100 * MIN),
     link(S.runners, pr(51, "Bump CI runners to Ubuntu 24.04", "closed", "ci/ubuntu-24", "tidepool-app"), 8 * DAY),
+    // The one Checkout's second line names (H19): "Open pull request".
+    link(S.crewPrice, pr(418, "Round prices per line in the cart", "open", "halterio/tidy-shrike"), 20 * MIN),
     // A settled crew session's own pull request: Done shows "#409 · merged".
     link(S.crewCoupons, pr(409, "Coupon codes at checkout", "merged", "halterio/bold-crane"), 26 * HOUR),
   ];

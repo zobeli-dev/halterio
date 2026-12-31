@@ -118,17 +118,22 @@ nearly every read, which shows whether the app keeps each new pair across a rela
 
 ## Voice
 
-The mic beside Send dictates into the composer (docs/design/mobile-app.md §4.11): tap to
-record, tap to stop, and the words land in the draft as editable text; nothing is sent until
-Send. Settings → Voice picks where the words are made: **This phone** (on-device only:
-`SpeechAnalyzer` on iOS 26, else `SFSpeechRecognizer` with `requiresOnDeviceRecognition`)
-or **Another computer** (16 kHz mono PCM16, kept in memory, sent with
-`Link.transcribeAudio`). The rules for where the words go are `Dictation.outcome`
-(`Halterio/Voice/Dictation.swift`), the same as Android's.
+The mic beside Send dictates (docs/design/mobile-app.md §4.11): tap to record hands-free, or
+hold to talk and let go to send, sliding up to lock or left to cancel. Stop puts the words
+in the draft, Send sends them. Settings → Voice picks where the words are made:
+**This phone** (on-device only: `SpeechAnalyzer` on iOS 26, else `SFSpeechRecognizer` with
+`requiresOnDeviceRecognition`) or **Another computer** (16 kHz mono PCM16, kept in memory, sent
+with `Link.transcribeAudio`).
+
+The code is `Halterio/Voice/`; `Live/` is adapted from OpenCode's mobile app
+(`THIRD_PARTY_NOTICES.md`). `DictationController` holds the rules for a press and where the
+words go, the same as Android's; `LiveDictation` is one recording; `DictationAudio` owns the
+audio session. The scope is drawn with Metal (`DotScopeShaders.metal`): if Xcode says the Metal
+toolchain is missing, run `xcodebuild -downloadComponent MetalToolchain`.
 
 Simulators have no microphone that works. A debug build takes `-voiceInputFile <absolute
-path to a .wav>`: tapping the mic "plays" that file from the start, and stopping returns
-what played so far, converted as the microphone's audio would be. With `-demo YES` too, the
+path to a .wav>`: pressing the mic "plays" that file from the start, converted as the
+microphone's audio would be. With `-demo YES` too, the
 demo's composers use this phone's real recognizer (no computer needed):
 
 ```sh
@@ -148,7 +153,7 @@ enroll Face ID (Features → Face ID → Enrolled, or
 
 The app uses your paired computers. Like the desktop's fixtures, `-screen` switches to
 the scripted demo and opens a screen (`-demo YES` for the demo without one):
-`-screen threads|snoozed|snoozeSheet|wslComputers|wslNewThread|wslThreads|thread|changes|sideChats|sideChat|pullRequest|pullRequestReview|pullRequestBlocked|newThread|review|computers|computer|settings|appearance|pair|voice|dictating|dictated`,
+`-screen threads|snoozed|snoozeSheet|wslComputers|wslNewThread|wslThreads|thread|changes|sideChats|sideChat|continued|continuedOriginal|pullRequest|pullRequestReview|pullRequestBlocked|newThread|review|computers|computer|settings|appearance|pair|voice|dictating|dictated`,
 the composer `modelPicker|modelPickerAgent|composerAttachments|slashCommands|attachmentMessage`
 (the model picker on the favorites tab and on an agent's, files picked, the "/" list, a sent message with files),
 New session's project screen `projectPicker|projectPickerCloud|projectPickerWsl|addProject|addProjectBlocked|projectFolders|projectClone|projectGithub`

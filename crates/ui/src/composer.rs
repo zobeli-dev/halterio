@@ -79,6 +79,7 @@ pub(crate) use prompt_library::{
     ReadBack as LibraryReadBack, library_chips, read_back as library_read_back,
 };
 mod placeholder;
+mod prompt_suggestion;
 mod quote;
 mod recall_attachments;
 mod send_plate;
@@ -86,6 +87,8 @@ mod send_plate;
 mod send_later_time;
 mod unsent_drafts;
 mod send_menu;
+// H18: a new bug's starters send through here.
+mod starter;
 pub(crate) use chip::{
     CHIP_PAD_FAMILY, ChipIcon, chip_icon, chip_pad_ranges, chip_text, paint_chip,
     text_chip_label_offset,
@@ -678,7 +681,7 @@ fn retain_live_interrupts(pending: &mut HashSet<String>, mut is_live: impl FnMut
     pending.retain(|chat_id| is_live(chat_id));
 }
 
-fn interrupt_params(chat_id: &str) -> serde_json::Value {
+pub(crate) fn interrupt_params(chat_id: &str) -> serde_json::Value {
     serde_json::json!({
         "chatId": chat_id,
         "command": { "kind": "interrupt" },
@@ -1949,6 +1952,8 @@ pub enum ComposerInputEvent {
         range: Range<usize>,
         revision: u64,
     },
+    /// Tab or → in an empty composer that shows a suggested next prompt.
+    SuggestionTaken,
     /// An image chip was clicked: open its picture full size.
     OpenAttachment(u32),
     /// A paste card was clicked (its link): show the text.
@@ -2121,6 +2126,8 @@ pub struct ComposerInput {
     edit_revision: u64,
     pub(crate) read_only: bool,
     placeholder: SharedString,
+    /// The placeholder is a suggested next prompt, which Tab takes.
+    suggestion: Option<SharedString>,
     selected_range: Range<usize>,
     selection_reversed: bool,
     caret_affinity: CaretAffinity,
@@ -2181,6 +2188,8 @@ pub struct ComposerInput {
     mentions_enabled: bool,
     /// Secret entry (API keys): shown as bullets and never copied or cut.
     masked: bool,
+    /// Commands and code: drawn in the monospaced font.
+    monospace: bool,
     /// Bumped once per `layout_text` pass — the flip logic uses it to apply at
     /// most one compact↔expanded flip per layout (a flip is only re-evaluated
     /// after the input has been measured in the new mode).
@@ -2260,6 +2269,7 @@ impl ComposerInput {
             edit_revision: 0,
             read_only: false,
             placeholder: placeholder.into(),
+            suggestion: None,
             selected_range: 0..0,
             selection_reversed: false,
             caret_affinity: CaretAffinity::Downstream,
@@ -2303,6 +2313,7 @@ impl ComposerInput {
             ghost: None,
             mentions_enabled: false,
             masked: false,
+            monospace: false,
             layout_epoch: 0,
             display_is_placeholder: true,
             blink_anchor: Instant::now(),
@@ -2354,6 +2365,23 @@ impl ComposerInput {
     pub fn with_single_line(mut self) -> Self {
         self.single_line = true;
         self
+    }
+
+    /// Draw the text in the monospaced font.
+    pub(crate) fn with_monospace(mut self) -> Self {
+        self.monospace = true;
+        self
+    }
+
+    /// Put the caret, and with it the view, at the start: for text to read
+    /// from its first line.
+    pub(crate) fn caret_to_start(&mut self, cx: &mut Context<Self>) {
+        self.selected_range = 0..0;
+        self.selection_reversed = false;
+        self.scroll_top = 0.0;
+        self.scroll_left = 0.0;
+        self.needs_measure = true;
+        cx.notify();
     }
 
     /// Join the window's Tab order, for a field the keyboard must reach.
@@ -3455,6 +3483,9 @@ impl ComposerInput {
     }
 
     fn right(&mut self, _: &Right, _: &mut Window, cx: &mut Context<Self>) {
+        if self.take_suggestion(cx) {
+            return;
+        }
         if self.selected_range.is_empty() {
             let next = self.next_boundary(self.selected_range.end);
             self.move_to(next, cx);
@@ -3928,7 +3959,7 @@ impl ComposerInput {
     fn mention_tab(&mut self, _: &MentionTab, window: &mut Window, cx: &mut Context<Self>) {
         if self.mention_has_selection {
             cx.emit(ComposerInputEvent::MentionAccept);
-        } else if !self.indent_list(false, window, cx) {
+        } else if !self.take_suggestion(cx) && !self.indent_list(false, window, cx) {
             cx.propagate();
         }
     }
@@ -5715,7 +5746,11 @@ impl Render for ComposerInput {
             .text_size(crate::typography::ui_rems(self.text_size))
             .line_height(crate::typography::ui_rems(self.configured_line_height))
             .text_color(text_color)
-            .font_family(theme.font_sans.clone())
+            .font_family(if self.monospace {
+                theme.font_mono.clone()
+            } else {
+                theme.font_sans.clone()
+            })
             .child({
                 let input = cx.entity();
                 let ascent = self.max_ascent;
@@ -5791,6 +5826,11 @@ pub enum ComposerEvent {
     },
     /// `/design-canvas` was sent: show the chat's Design surface.
     DesignRequested,
+    /// The "Needs you" line of an open dialog: show it
+    /// (`agent_dialog/line.rs`).
+    OpenDialog {
+        asked: crate::agent_dialog::AskedDialog,
+    },
     /// The sandbox line was clicked: show the session's Sandbox surface, at
     /// `run_id` when one is named (`cloud_sandbox/line.rs`).
     OpenSandbox { run_id: Option<String> },
@@ -6560,7 +6600,7 @@ pub struct Composer {
     /// connected"). Chat-scoped failures survive navigation and render only
     /// under their own chat — a blanket clear-on-switch erased the one
     /// visible trace of a failed send (2026-08-19).
-    failure_key: Option<String>,
+    pub(crate) failure_key: Option<String>,
     /// The Claude plan sign-in a Cloud send's refusal offers
     /// ([`crate::cloud_plan_connect`]), and its task (dropping it stops the
     /// polling).
@@ -6718,6 +6758,8 @@ pub struct Composer {
     _dictation_events: Subscription,
     dictation_activation: Option<Subscription>,
     dictation_blur: Option<Subscription>,
+    /// The reply whose suggested next prompt Escape put away.
+    dismissed_suggestion: Option<String>,
     dictation_focus: FocusHandle,
     /// The last live frame of the voice pill, kept so it can settle away
     /// after the transcript lands instead of vanishing.
@@ -6893,6 +6935,7 @@ impl Composer {
                     this.dismiss_mention(cx)
                 }
             }
+            ComposerInputEvent::SuggestionTaken => this.take_suggestion(cx),
             ComposerInputEvent::OpenAttachment(index) => this.open_attachment(*index, cx),
             ComposerInputEvent::OpenPaste(link) => this.open_paste_preview(link.clone(), cx),
             ComposerInputEvent::Recall { older } => this.recall_prompt(*older, cx),
@@ -7056,6 +7099,7 @@ impl Composer {
             _dictation_events: dictation_events,
             dictation_activation: None,
             dictation_blur: None,
+            dismissed_suggestion: None,
             dictation_focus: cx.focus_handle(),
             voice_last: None,
             voice_tween: VoiceTween::default(),
@@ -7254,6 +7298,10 @@ impl Composer {
     /// vault. "Open the browser again" while it waits just reopens the page.
     fn connect_claude_plan(&mut self, cx: &mut Context<Self>) {
         use crate::cloud_plan_connect::{self as plan, PlanConnect};
+        if !plan::RUNS_HERE {
+            cx.defer(crate::cloud_providers::open_cloud_settings);
+            return;
+        }
         if let PlanConnect::Waiting { url: Some(url) } = &self.plan_connect {
             crate::settings::accounts::open_login_url(url, cx);
             return;
@@ -8559,10 +8607,6 @@ impl Composer {
             card.into_any_element(),
             None,
         ))
-    }
-
-    fn render_input_with_completion(&self) -> gpui::Div {
-        div().relative().child(self.input.clone())
     }
 
     // ---- slash commands ---------------------------------------------------
@@ -10749,11 +10793,8 @@ impl Composer {
                         // re-keyed to the canvas before this handler ran —
                         // no further swap will fire). Set the input directly.
                         composer.input.update(cx, |input, cx| {
-                            let text = if is_new || predecessor_failed.is_some() {
-                                merge(&restore_text, input.text())
-                            } else {
-                                restore_text
-                            };
+                            // A starter's send leaves the draft there.
+                            let text = merge(&restore_text, input.text());
                             input.set_text(text, cx);
                         });
                     }
@@ -12274,8 +12315,11 @@ impl Render for Composer {
             .children(cloud_hold)
             .when_some(failure.clone().filter(|_| offers_claude_plan), |el, _| {
                 // A Cloud send that needs the Claude plan: offer it here.
-                let step = self.plan_connect.clone();
-                let button = step.action_label().map(|label| {
+                let (message, label) = crate::cloud_plan_connect::offer(
+                    &self.plan_connect,
+                    crate::cloud_plan_connect::RUNS_HERE,
+                );
+                let button = label.map(|label| {
                     let this = cx.entity().downgrade();
                     crate::cloud_plan_connect::action_button(label, &theme, move |_, _, cx| {
                         this.update(cx, |composer, cx| composer.connect_claude_plan(cx))
@@ -12287,7 +12331,7 @@ impl Render for Composer {
                         &theme,
                         true,
                         crate::cloud_plan_connect::LABEL,
-                        step.message(),
+                        message,
                         NoticeChipIcon::Plain,
                         button,
                     )
@@ -12381,10 +12425,18 @@ impl Render for Composer {
             || self.has_limit_strip(cx)
             || self.has_retry_strip(cx)
             || self.has_goal_strip(cx);
+        // Where the work went on (DAN-130), above what the agent waits on.
+        let container = container.when_some(self.render_continued_line(cx), |el, line| {
+            el.child(motion::fade_quick("composer-continued-line", div().child(line)))
+        });
         // What the agent waits on (docs/design/waiting.md): a centered line
         // under the conversation, above every tray.
         let container = container.when_some(self.render_waiting_line(window, cx), |el, line| {
             el.child(motion::fade_quick("composer-waiting-line", div().child(line)))
+        });
+        // The dialog it asks with (docs/design/agent-dialogs.md).
+        let container = container.when_some(self.render_dialog_line(cx), |el, line| {
+            el.child(motion::fade_quick("composer-dialog-line", div().child(line)))
         });
         // The session's Cloud sandbox (docs/design/cloud-sandboxes.md), under
         // the wait it may be part of.
@@ -12461,6 +12513,14 @@ impl Render for Composer {
                 }))
             },
         );
+        // Escape puts a suggested next prompt away (the popups outrank it).
+        let container = container.when(self.input.read(cx).takeable_suggestion(), |el| {
+            el.on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if this.suggestion_escape(event, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+        });
         // Escape backs out of a queue-row edit (the row keeps its old text).
         // Bound here rather than in the input: the input's own Escape belongs
         // to the mention/slash popups, which outrank this while they're open.
@@ -12961,7 +13021,7 @@ impl Render for Composer {
                         .px(px(16.0))
                         .pt(px(text_pt))
                         .pb(px(4.0))
-                        .child(self.render_input_with_completion()),
+                        .child(self.render_input_with_suggestion(cx)),
                 )
                 .child(
                     div()
@@ -13056,7 +13116,7 @@ impl Render for Composer {
                                 // The draft waits under the voice track and
                                 // fades back as the transcript lands in it.
                                 .opacity(beneath_voice)
-                                .child(self.render_input_with_completion()),
+                                .child(self.render_input_with_suggestion(cx)),
                         )
                         .child(
                             div()
@@ -13311,6 +13371,8 @@ mod goal_mode_tests;
 mod limit_strip_tests;
 #[cfg(test)]
 mod retry_strip_tests;
+#[cfg(test)]
+mod prompt_suggestion_tests;
 #[cfg(test)]
 mod idle_resume_tests;
 #[cfg(test)]
@@ -14588,6 +14650,7 @@ mod tests {
                 last_turn_outcome: None,
                 terminal_activity: None,
                 running_subagents: 0,
+                open_dialogs: Vec::new(),
             }];
             state.selected_chat = Some("c".into());
             state.watch_clock_transitions(cx);
@@ -18524,7 +18587,10 @@ mod queue_edit_removal_tests {
     }
 }
 
-#[cfg(feature = "composer-flip-frames")]
+#[cfg(any(
+    feature = "composer-flip-frames",
+    feature = "prompt-suggestion-fixture"
+))]
 impl Composer {
     pub fn fixture_set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.input.update(cx, |input, cx| input.set_text(text, cx));

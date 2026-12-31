@@ -15,6 +15,7 @@
 | [design/mesh.md](design/mesh.md) | Mesh: one agent runs work on the user's other machines |
 | [design/hive.md](design/hive.md) | the Hive: long-lived lead sessions with a bug for a face, and their crews |
 | [design/hive-from-orca-bots.md](design/hive-from-orca-bots.md) | review of Orca's bots and what the Hive could take from them: proposed steps H6–H17 (nothing decided) |
+| [design/agent-dialogs.md](design/agent-dialogs.md) | dialogs an agent makes to ask the person: text, pictures, choices, fields, approvals |
 | [design/automations.md](design/automations.md) | Automations: triggers, missed runs, approval, the inbox, security |
 | [design/file-chips.md](design/file-chips.md) | file links and paths in chat as chips |
 | [design/design-canvas.md](design/design-canvas.md) | the Design surface: HTML designs written by agents, comments on elements, tweak sliders, design MCP tools |
@@ -25,7 +26,7 @@
 | [design/cloud-providers.md](design/cloud-providers.md) | bring your own cloud: Halterio is free, and Cloud runs in the person's own account at a cloud provider they connect; the providers, the credential, the edge's contract (Phase 17) |
 | [design/halterio-cloud.md](design/halterio-cloud.md) | Halterio Cloud: repository environments, the base image, how agents use machines, sign-ins (Phase 11). Its paid product and pricing are superseded by cloud-providers.md |
 | [design/halterio-bot.md](design/halterio-bot.md) | analysis and proposal for a bot: a message in Slack, Teams, GitHub or the web app starts work on the sender's Cloud computer (not scheduled) |
-| [design/account-deletion.md](design/account-deletion.md) | deleting an account: what a person sees, what is stored where, the list of rooms, the order of work (nothing deletes an account yet) |
+| [design/account-deletion.md](design/account-deletion.md) | deleting an account: what a person sees, what is stored where, the list of rooms, the order of work |
 | [design/agent-sign-in.md](design/agent-sign-in.md) | how agents sign in: each harness signs itself in on its own machine, as in T3 Code, and nothing keeps sign-in sessions; the one stored subscription credential is a Claude plan token for Cloud machines (Phase 13) |
 | [security/remote-control-review.md](security/remote-control-review.md) | security review of Direct Link |
 | [performance-budget.md](performance-budget.md) | the performance budget (Q1): what is measured, the baseline, how to run it before a release, and what it found |

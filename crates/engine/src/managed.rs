@@ -23,7 +23,9 @@ use async_trait::async_trait;
 use halterio_rpc::{RpcError, RpcReply, RpcService, methods};
 
 use crate::managed_tray::ManagedTray;
-use crate::{Engine, EngineConfig, InstanceLock, WorkspaceScope, deferred, desktop_notify};
+use crate::{
+    Engine, EngineConfig, InstanceLock, WorkspaceScope, boot_hold, deferred, desktop_notify,
+};
 
 /// The app binary's subcommand that runs the background engine, for
 /// installs without a separate engine executable (Windows; development runs
@@ -111,6 +113,7 @@ pub fn launch(config: &EngineConfig, app_exe: &Path) -> std::io::Result<Child> {
     if let Some(org) = &config.org_id {
         command.env("HALTERIO_ORG_ID", org);
     }
+    boot_hold::pass_on(&mut command, &config.data_dir);
     spawn_detached(&mut command)
 }
 
@@ -321,10 +324,11 @@ fn app_running(dir: &Path) -> bool {
 
 /// Relaunch this engine with its own arguments and environment; the new one
 /// waits for this one to release the data directory.
-fn relaunch_self() -> anyhow::Result<()> {
+fn relaunch_self(data_dir: &Path) -> anyhow::Result<()> {
     let exe = installed_executable(&std::env::current_exe()?, &halterio_update::detect_install());
     let mut command = Command::new(exe);
     command.args(std::env::args_os().skip(1));
+    boot_hold::pass_on(&mut command, data_dir);
     let child = spawn_detached(&mut command)?;
     reap(child);
     Ok(())
@@ -373,11 +377,12 @@ impl Engine {
         // this engine keeps serving the old version until then.
         #[cfg(target_os = "macos")]
         halterio_update::set_managed_restart_ready(app_starts_engine);
+        let restart_data_dir = config.data_dir.clone();
         halterio_update::set_managed_restart(move || {
             if cfg!(target_os = "macos") {
                 tracing::info!("restarting into the update: the app starts the new engine");
             } else {
-                relaunch_self()?;
+                relaunch_self(&restart_data_dir)?;
             }
             let _ = restart_stop.send(());
             Ok(())

@@ -55,6 +55,7 @@ struct ThreadScreen: View {
             let entries = workspace.transcripts[threadID] ?? []
             let family = workspace.family(threadID)
             let parent = thread.parentID.flatMap { workspace.thread($0) }
+            let continuation = workspace.continuation(threadID)
             let bug = workspace.bug(threadID)
             let greeting = workspace.hiveGreeting(threadID)
             // In the Hive (not settled): its crew is in its Overview.
@@ -109,7 +110,7 @@ struct ThreadScreen: View {
             .background(Palette.canvas)
             .screenHeader(ScreenHeader(
                 title: thread.title,
-                subtitle: (parent.map { ["Side chat of \($0.title)", thread.branch] } ?? placeLine(thread))
+                subtitle: (parent.map { ["Side chat of \($0.title)", thread.branch] } ?? [continuation?.from] + placeLine(thread))
                     .compactMap { $0 }.joined(separator: " · ")
             ) {
                 if let hiveRow {
@@ -188,6 +189,9 @@ struct ThreadScreen: View {
                     }
                     if let parent {
                         Button("Open \(parent.title)", systemImage: "arrow.turn.left.up") { app.openThread(parent.id) }
+                    }
+                    ForEach(continuation?.open ?? [], id: \.chatId) { other in
+                        Button(other.label, systemImage: "laptopcomputer.and.arrow.down") { app.openThread(other.chatId) }
                     }
                     if let number = thread.pullRequest, let url = thread.pullRequestURL {
                         Button("Pull request #\(number)", systemImage: "arrow.triangle.pull") {

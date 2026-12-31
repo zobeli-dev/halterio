@@ -1,0 +1,344 @@
+{
+  "cases": [
+    {
+      "ask": "approveMeasure",
+      "askLine": "Track “Flaky failures a week”? See how it’s measured first.",
+      "budgetLine": null,
+      "outcome": {
+        "baseline": null,
+        "better": "lower",
+        "command": "python scripts/flaky.py --days 7",
+        "every": "day",
+        "extraTurns": 0,
+        "failure": null,
+        "failures": 0,
+        "id": "o1",
+        "measuring": false,
+        "points": [],
+        "proposedAt": "2026-12-28T00:00:00Z",
+        "sessionId": "c1",
+        "status": "proposed",
+        "suggestedTarget": 5.0,
+        "suggestedWeeklyTurns": 1,
+        "target": null,
+        "timeoutSecs": 600,
+        "title": "Flaky failures a week",
+        "turnsUsed": 0,
+        "unit": null,
+        "week": null,
+        "weeklyTurns": null,
+        "why": "Counts test runs that failed and then passed."
+      },
+      "progressLine": null
+    },
+    {
+      "ask": null,
+      "askLine": null,
+      "budgetLine": null,
+      "outcome": {
+        "baseline": null,
+        "better": "lower",
+        "command": "python scripts/flaky.py --days 7",
+        "every": "day",
+        "extraTurns": 0,
+        "failure": null,
+        "failures": 0,
+        "id": "o1",
+        "measuring": false,
+        "points": [],
+        "proposedAt": "2026-12-28T00:00:00Z",
+        "sessionId": "c1",
+        "status": "tracking",
+        "suggestedTarget": 5.0,
+        "suggestedWeeklyTurns": 1,
+        "target": null,
+        "timeoutSecs": 600,
+        "title": "Flaky failures a week",
+        "turnsUsed": 0,
+        "unit": null,
+        "week": null,
+        "weeklyTurns": null,
+        "why": "Counts test runs that failed and then passed."
+      },
+      "progressLine": null
+    },
+    {
+      "ask": "setGoal",
+      "askLine": "Flaky failures a week: 14 now. Set where it should get to.",
+      "budgetLine": null,
+      "outcome": {
+        "baseline": 14.0,
+        "better": "lower",
+        "command": "python scripts/flaky.py --days 7",
+        "every": "day",
+        "extraTurns": 0,
+        "failure": null,
+        "failures": 0,
+        "id": "o1",
+        "measuring": false,
+        "points": [
+          {
+            "at": "2026-12-28T00:00:00Z",
+            "value": 14.0
+          }
+        ],
+        "proposedAt": "2026-12-28T00:00:00Z",
+        "sessionId": "c1",
+        "status": "tracking",
+        "suggestedTarget": 5.0,
+        "suggestedWeeklyTurns": 1,
+        "target": null,
+        "timeoutSecs": 600,
+        "title": "Flaky failures a week",
+        "turnsUsed": 0,
+        "unit": null,
+        "week": null,
+        "weeklyTurns": null,
+        "why": "Counts test runs that failed and then passed."
+      },
+      "progressLine": "14"
+    },
+    {
+      "ask": null,
+      "askLine": null,
+      "budgetLine": "31 of 60 turns this week",
+      "outcome": {
+        "baseline": 14.0,
+        "better": "lower",
+        "command": "python scripts/flaky.py --days 7",
+        "every": "day",
+        "extraTurns": 0,
+        "failure": null,
+        "failures": 0,
+        "id": "o1",
+        "measuring": false,
+        "points": [
+          {
+            "at": "2026-12-28T00:00:00Z",
+            "value": 14.0
+          },
+          {
+            "at": "2026-12-29T00:00:00Z",
+            "value": 8.0
+          }
+        ],
+        "proposedAt": "2026-12-28T00:00:00Z",
+        "sessionId": "c1",
+        "status": "active",
+        "suggestedTarget": 5.0,
+        "suggestedWeeklyTurns": 1,
+        "target": 5.0,
+        "timeoutSecs": 600,
+        "title": "Flaky failures a week",
+        "turnsUsed": 31,
+        "unit": null,
+        "week": "2026-12-28",
+        "weeklyTurns": 60,
+        "why": "Counts test runs that failed and then passed."
+      },
+      "progressLine": "8 · from 14 · target 5 or less"
+    },
+    {
+      "ask": "budgetSpent",
+      "askLine": "Flaky failures a week: this week’s 60 turns are used. Work on it waits until Monday.",
+      "budgetLine": "60 of 60 turns this week",
+      "outcome": {
+        "baseline": 14.0,
+        "better": "lower",
+        "command": "python scripts/flaky.py --days 7",
+        "every": "day",
+        "extraTurns": 0,
+        "failure": null,
+        "failures": 0,
+        "id": "o1",
+        "measuring": false,
+        "points": [
+          {
+            "at": "2026-12-28T00:00:00Z",
+            "value": 14.0
+          },
+          {
+            "at": "2026-12-29T00:00:00Z",
+            "value": 8.0
+          }
+        ],
+        "proposedAt": "2026-12-28T00:00:00Z",
+        "sessionId": "c1",
+        "status": "active",
+        "suggestedTarget": 5.0,
+        "suggestedWeeklyTurns": 1,
+        "target": 5.0,
+        "timeoutSecs": 600,
+        "title": "Flaky failures a week",
+        "turnsUsed": 60,
+        "unit": null,
+        "week": "2026-12-28",
+        "weeklyTurns": 60,
+        "why": "Counts test runs that failed and then passed."
+      },
+      "progressLine": "8 · from 14 · target 5 or less"
+    },
+    {
+      "ask": null,
+      "askLine": null,
+      "budgetLine": "0 of 60 turns this week",
+      "outcome": {
+        "baseline": 14.0,
+        "better": "lower",
+        "command": "python scripts/flaky.py --days 7",
+        "every": "day",
+        "extraTurns": 0,
+        "failure": null,
+        "failures": 0,
+        "id": "o1",
+        "measuring": false,
+        "points": [
+          {
+            "at": "2026-12-28T00:00:00Z",
+            "value": 14.0
+          },
+          {
+            "at": "2026-12-29T00:00:00Z",
+            "value": 8.0
+          }
+        ],
+        "proposedAt": "2026-12-28T00:00:00Z",
+        "sessionId": "c1",
+        "status": "active",
+        "suggestedTarget": 5.0,
+        "suggestedWeeklyTurns": 1,
+        "target": 5.0,
+        "timeoutSecs": 600,
+        "title": "Flaky failures a week",
+        "turnsUsed": 60,
+        "unit": null,
+        "week": "2026-12-21",
+        "weeklyTurns": 60,
+        "why": "Counts test runs that failed and then passed."
+      },
+      "progressLine": "8 · from 14 · target 5 or less"
+    },
+    {
+      "ask": "measureFailing",
+      "askLine": "Flaky failures a week: the last 3 measurements failed.",
+      "budgetLine": "0 of 60 turns this week",
+      "outcome": {
+        "baseline": 14.0,
+        "better": "lower",
+        "command": "python scripts/flaky.py --days 7",
+        "every": "day",
+        "extraTurns": 0,
+        "failure": "measurement timed out after 120s",
+        "failures": 3,
+        "id": "o1",
+        "measuring": false,
+        "points": [
+          {
+            "at": "2026-12-28T00:00:00Z",
+            "value": 14.0
+          },
+          {
+            "at": "2026-12-29T00:00:00Z",
+            "value": 8.0
+          }
+        ],
+        "proposedAt": "2026-12-28T00:00:00Z",
+        "sessionId": "c1",
+        "status": "active",
+        "suggestedTarget": 5.0,
+        "suggestedWeeklyTurns": 1,
+        "target": 5.0,
+        "timeoutSecs": 600,
+        "title": "Flaky failures a week",
+        "turnsUsed": 60,
+        "unit": null,
+        "week": "2026-12-21",
+        "weeklyTurns": 60,
+        "why": "Counts test runs that failed and then passed."
+      },
+      "progressLine": "8 · from 14 · target 5 or less"
+    },
+    {
+      "ask": "reached",
+      "askLine": "Flaky failures a week: reached 1,234.57%.",
+      "budgetLine": "0 of 60 turns this week",
+      "outcome": {
+        "baseline": 14.0,
+        "better": "higher",
+        "command": "python scripts/flaky.py --days 7",
+        "every": "day",
+        "extraTurns": 0,
+        "failure": null,
+        "failures": 0,
+        "id": "o1",
+        "measuring": false,
+        "points": [
+          {
+            "at": "2026-12-28T00:00:00Z",
+            "value": 14.0
+          },
+          {
+            "at": "2026-12-29T00:00:00Z",
+            "value": 8.0
+          },
+          {
+            "at": "2026-12-30T00:00:00Z",
+            "value": 1234.567
+          }
+        ],
+        "proposedAt": "2026-12-28T00:00:00Z",
+        "sessionId": "c1",
+        "status": "reached",
+        "suggestedTarget": 5.0,
+        "suggestedWeeklyTurns": 1,
+        "target": 92.5,
+        "timeoutSecs": 600,
+        "title": "Flaky failures a week",
+        "turnsUsed": 60,
+        "unit": "%",
+        "week": "2026-12-21",
+        "weeklyTurns": 60,
+        "why": "Counts test runs that failed and then passed."
+      },
+      "progressLine": "1,234.57% · from 14% · target 92.5% or more"
+    }
+  ],
+  "today": "2026-12-30",
+  "values": [
+    {
+      "text": "0",
+      "unit": null,
+      "value": 0.0
+    },
+    {
+      "text": "0",
+      "unit": null,
+      "value": -0.001
+    },
+    {
+      "text": "8 ms",
+      "unit": "ms",
+      "value": 8.0
+    },
+    {
+      "text": "4.25%",
+      "unit": "%",
+      "value": 4.25
+    },
+    {
+      "text": "4.26",
+      "unit": null,
+      "value": 4.255
+    },
+    {
+      "text": "1,000",
+      "unit": null,
+      "value": 999.999
+    },
+    {
+      "text": "-1,234,567.5 failures",
+      "unit": "failures",
+      "value": -1234567.5
+    }
+  ]
+}

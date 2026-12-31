@@ -35,7 +35,7 @@ use halterio_proto::goals::{GoalAction, SessionGoal};
 use halterio_proto::{Chat, Repo, SandboxLevel};
 
 use super::*;
-use crate::chat_handoff::{Package, Staging, known_commits, note, origin, pack, unpack};
+use crate::chat_handoff::{Package, Staging, Started, known_commits, note, origin, pack, unpack};
 
 /// What the session is told when it goes on at once. What changed around it
 /// is in the seam's note.
@@ -100,12 +100,24 @@ fn older_engine(error: RpcError) -> RpcError {
 /// (`PeerView::relayed`).
 fn out_of_reach(error: RpcError) -> RpcError {
     if error.to_string().contains("remote routing unavailable") {
-        return failed(
-            "The computer this session runs on can’t reach the one you picked. Sign in to the \
-             same account on both, or, if they’re paired, hand it off on the computer it runs on.",
-        );
+        return cant_reach();
     }
     error
+}
+
+fn cant_reach() -> RpcError {
+    failed(
+        "The computer this session runs on can’t reach the one you picked. Sign in to the \
+         same account on both, or, if they’re paired, hand it off on the computer it runs on.",
+    )
+}
+
+/// The paired computer whose call this is; `None` over the account relay.
+fn linked_computer() -> Option<String> {
+    match halterio_rpc::caller() {
+        halterio_rpc::Caller::DirectLink { device_id } => Some(device_id),
+        _ => None,
+    }
 }
 
 pub(super) fn handles(method: &str) -> bool {
@@ -134,6 +146,7 @@ impl EngineRpc {
             }
             methods::PUT_CHAT_HANDOFF_CHUNK => {
                 let p: PutChatHandoffChunkRequest = parse_params(params)?;
+                self.handoff_started(&p.handoff_id)?;
                 let bytes = BASE64
                     .decode(p.data_base64.as_bytes())
                     .map_err(|err| RpcError::BadParams(format!("dataBase64: {err}")))?;
@@ -185,6 +198,18 @@ impl EngineRpc {
                 "Sessions can’t be handed off to or from a Cloud computer yet",
             ));
         }
+        // The row is synced: the target takes its folder and level as given
+        // by this computer, so only what this one would run itself goes.
+        if let Some(cwd) = &chat.cwd {
+            self.doc_host
+                .guard_row_folder(chat_id, chat.space_id.as_deref(), cwd)
+                .map_err(|refusal| {
+                    failed(format!("This session can’t be handed off: {refusal}"))
+                })?;
+        }
+        if let Some(config) = &mut chat.config {
+            config.sandbox = self.doc_host.guard_row_level(chat_id, config.sandbox);
+        }
         // The hold on a session an automation or another agent started is
         // kept in this engine only. Read only is held everywhere, so it goes
         // along as the session's own level; "Can edit" wouldn't be held.
@@ -212,7 +237,35 @@ impl EngineRpc {
         Ok(chat)
     }
 
+    /// Whether paired device `caller` is the computer `id`.
+    fn is_computer(&self, caller: &str, id: &str) -> bool {
+        caller == id
+            || self
+                .pairings
+                .upgrade()
+                .and_then(|remote| remote.paired_device(caller))
+                .filter(|device| !device.revoked)
+                .is_some_and(|device| {
+                    self.peers
+                        .as_ref()
+                        .is_some_and(|peers| peers.is_key_of(id, &device.public_key))
+                })
+    }
+
     async fn hand_off_chat(&self, p: HandOffChatRequest) -> Result<HandOffChatResult, RpcError> {
+        // This computer sends the session as itself. A paired device may
+        // only have it sent to itself, or to one it reaches through here:
+        // it mustn't move files, or drive a computer, it couldn't alone.
+        if let Some(caller) = linked_computer()
+            && p.to_device_id != self.doc_host.device_id()
+            && !self.is_computer(&caller, &p.to_device_id)
+            && !self
+                .peers
+                .as_ref()
+                .is_some_and(|peers| peers.is_host(&p.to_device_id))
+        {
+            return Err(cant_reach());
+        }
         let chat = self.chat_to_hand_off(&p.chat_id, &p.to_device_id)?;
         let _under_way = UnderWay::begin(format!("from:{}", p.chat_id))?;
         let handle = self.doc_host.open(&chat.id).map_err(failed)?;
@@ -252,6 +305,7 @@ impl EngineRpc {
                 methods::PREPARE_CHAT_HANDOFF,
                 &PrepareChatHandoffRequest {
                     handoff_id: p.handoff_id.clone(),
+                    session_id: chat.id.clone(),
                     origin_url,
                     harness: config.map_or(HarnessId::ClaudeCode, |c| c.harness),
                     sandbox: config.map_or(SandboxLevel::WorkspaceWrite, |c| c.sandbox),
@@ -262,7 +316,12 @@ impl EngineRpc {
 
         // From here the session stands still. Its goal first: the loop must
         // not send the next turn once this one ends.
-        let goal = self.workspace.goal(&chat.id).filter(SessionGoal::is_active);
+        // A goal row this computer wouldn't work on (RC-3) stays behind: the
+        // target would write it as its own.
+        let goal = self
+            .workspace
+            .goal(&chat.id)
+            .filter(|goal| goal.is_active() && self.doc_host.trusts_goal(goal));
         if goal.is_some() {
             self.act_on_goal(&chat.id, GoalAction::Pause);
         }
@@ -358,12 +417,19 @@ impl EngineRpc {
             .await
             .map_err(failed)?;
         let doc = self.doc_host.open(&chat.id).map_err(failed)?;
+        let queue = self.doc_host.queue_to_hand_off(&doc).map_err(failed)?;
+        if queue.iter().any(|item| !item.attachments.is_empty()) {
+            return Err(failed(
+                "A message with files attached was queued meanwhile.",
+            ));
+        }
         let conversation = scratch.path().join("conversation.loro");
         std::fs::write(&conversation, doc.doc().export_snapshot().map_err(failed)?)
             .map_err(failed)?;
         let package = Package {
             chat: chat.clone(),
             goal,
+            queue,
             files,
             from: self.own_name(),
             keep_working,
@@ -407,7 +473,7 @@ impl EngineRpc {
         self.sessions.forget_status(&chat.id);
         self.workspace.import_chat_row(&there).map_err(failed)?;
         self.workspace.flush();
-        match self.start_on(to, p, &chat.id).await {
+        match self.start_handed_off_on(to, p, &chat.id).await {
             Ok(there) => Ok(there),
             Err(error) => {
                 if let Err(undo) = self.workspace.import_chat_row(&row_here) {
@@ -419,7 +485,7 @@ impl EngineRpc {
         }
     }
 
-    async fn start_on(
+    async fn start_handed_off_on(
         &self,
         to: &str,
         p: &HandOffChatRequest,
@@ -519,12 +585,17 @@ impl EngineRpc {
         p: PrepareChatHandoffRequest,
     ) -> Result<PrepareChatHandoffResult, RpcError> {
         self.can_run(p.harness, p.sandbox)?;
+        let started = Started {
+            session_id: p.session_id.clone(),
+            by: linked_computer(),
+        };
+        self.may_send(&started.session_id)?;
         let (repo, cloned) = match self.project_from(&p.origin_url).await {
             Some(repo) => (repo, false),
             None => {
                 let repo: Repo = self
                     .repos
-                    .clone_repo_owner_aware(&p.origin_url)
+                    .clone_repo_from_elsewhere(&p.origin_url)
                     .await
                     .map_err(|error| {
                         failed(format!(
@@ -535,7 +606,7 @@ impl EngineRpc {
                 (repo.path, true)
             }
         };
-        Staging::begin(self.repos.data_dir(), &p.handoff_id, &repo).map_err(failed)?;
+        Staging::begin(self.repos.data_dir(), &p.handoff_id, &repo, &started).map_err(failed)?;
         Ok(PrepareChatHandoffResult {
             cloned,
             commits: known_commits(Path::new(&repo)).await,
@@ -604,6 +675,7 @@ impl EngineRpc {
     async fn receive_chat_handoff(&self, p: ReceiveChatHandoffRequest) -> Result<Chat, RpcError> {
         let _under_way = UnderWay::begin(format!("to:{}", p.handoff_id))?;
         let staging = Staging::of(self.repos.data_dir(), &p.handoff_id).map_err(failed)?;
+        let started = self.handoff_started(&p.handoff_id)?;
         // Asked again: it is ready.
         if let Some(chat) = staging.ready() {
             return Ok(chat);
@@ -611,8 +683,14 @@ impl EngineRpc {
         let repo = staging.project().map_err(failed)?;
         let package = staging.package().map_err(failed)?;
         let conversation = staging.conversation().map_err(failed)?;
-        // A session of this computer's own is never written over.
-        self.not_hosted_here(&package.chat.id)?;
+        if package.chat.id != started.session_id {
+            return Err(failed("That isn’t the session of this handoff"));
+        }
+        self.may_send(&package.chat.id)?;
+        // What was agreed on before may have changed since.
+        if let Some(config) = &package.chat.config {
+            self.can_run(config.harness, config.sandbox)?;
+        }
         let (worktree, cwd) = unpack(
             &self.repos,
             &repo,
@@ -640,13 +718,43 @@ impl EngineRpc {
         }
     }
 
-    fn not_hosted_here(&self, chat_id: &str) -> Result<(), RpcError> {
-        match self.workspace.chat(chat_id).map_err(failed)? {
-            Some(chat) if chat.device_id == self.doc_host.device_id() => {
-                Err(failed("That session is already on that computer"))
-            }
-            _ => Ok(()),
+    /// Whether the calling computer may hand `chat_id` off to this one: a
+    /// session of this computer's own is never written over, and a paired
+    /// computer sends only its own, never one it knows from a third. Over
+    /// the account relay the caller is a full peer of the account.
+    fn may_send(&self, chat_id: &str) -> Result<(), RpcError> {
+        let owner = match self.workspace.chat(chat_id).map_err(failed)? {
+            Some(chat) => Some(chat.device_id),
+            None => self
+                .peers
+                .as_ref()
+                .and_then(|peers| peers.chat_host(chat_id)),
+        };
+        let Some(owner) = owner else {
+            return Ok(());
+        };
+        if owner == self.doc_host.device_id() {
+            return Err(failed("That session is already on that computer"));
         }
+        if linked_computer().is_some_and(|caller| !self.is_computer(&caller, &owner)) {
+            return Err(failed("That session runs on another computer"));
+        }
+        Ok(())
+    }
+
+    /// The handoff as it was started here. The paired computer that started
+    /// it is the only one that goes on with it; the account relay may take
+    /// over when their link drops.
+    fn handoff_started(&self, handoff_id: &str) -> Result<Started, RpcError> {
+        let started = Staging::of(self.repos.data_dir(), handoff_id)
+            .and_then(|staging| staging.started())
+            .map_err(failed)?;
+        if let Some(caller) = linked_computer()
+            && started.by.as_ref().is_some_and(|by| *by != caller)
+        {
+            return Err(failed("This handoff was never started here"));
+        }
+        Ok(started)
     }
 
     /// The session's row once it runs here. Everything a person set on it
@@ -688,8 +796,14 @@ impl EngineRpc {
                 .filter(|chat| chat.device_id == self.doc_host.device_id())
                 .ok_or_else(|| failed("This handoff was never started here"));
         };
-        if chat.id != p.session_id {
+        let started = self.handoff_started(&p.handoff_id)?;
+        if chat.id != p.session_id || chat.id != started.session_id {
             return Err(failed("That isn’t the session of this handoff"));
+        }
+        // By now the row may name this computer: the other one wrote it.
+        let owner = self.workspace.chat(&chat.id).map_err(failed)?;
+        if owner.is_none_or(|row| row.device_id != self.doc_host.device_id()) {
+            self.may_send(&chat.id)?;
         }
         let package = staging.package().map_err(failed)?;
         self.take_over(&p.handoff_id, &chat, &package)
@@ -737,6 +851,7 @@ impl EngineRpc {
                             cwd,
                             chat.branch.as_deref().unwrap_or_default(),
                         )),
+                        origin: None,
                     }),
                 }],
                 created_at: chrono::Utc::now().timestamp_millis(),
@@ -758,7 +873,8 @@ impl EngineRpc {
 
     /// Start the first turn, then the queue behind it and the goal.
     async fn go_on(&self, chat: &Chat, package: &Package) {
-        let queue = self
+        let queue = &package.queue;
+        let arrived = self
             .doc_host
             .open(&chat.id)
             .ok()
@@ -794,8 +910,9 @@ impl EngineRpc {
             }
         }
         // The rows are the other computer's: written again, they are this
-        // one's to send, and a scheduled one is in its book.
-        for item in &queue {
+        // one's to send, and a scheduled one is in its book. Written from the
+        // package, not from the conversation, whose rows nobody checked.
+        for item in queue {
             let again = self.doc_host.queue_message_at(
                 &chat.id,
                 &item.text,
@@ -803,15 +920,16 @@ impl EngineRpc {
                 item.hold_for_turn_end,
                 item.send_at,
             );
-            let removed = match again {
-                Ok(_) => self
-                    .doc_host
-                    .remove_queued_message(&chat.id, &item.id)
-                    .await
-                    .map(drop),
-                Err(error) => Err(error),
-            };
-            if let Err(error) = removed {
+            if let Err(error) = again {
+                tracing::warn!(chat = %chat.id, %error, "session handoff: a queued message didn’t come along");
+            }
+        }
+        for item in &arrived {
+            if let Err(error) = self
+                .doc_host
+                .remove_queued_message(&chat.id, &item.id)
+                .await
+            {
                 tracing::warn!(chat = %chat.id, %error, "session handoff: a queued message stayed as it was");
             }
         }

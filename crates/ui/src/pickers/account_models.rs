@@ -682,7 +682,7 @@ mod tests {
             let asked = seen.last().unwrap();
             assert_eq!(asked["account"], WORK);
             // Not the list the computer saved for it some time ago.
-            assert_eq!(asked["force"], true);
+            assert_eq!(asked["revalidate"], true);
         }
         cx.update(|cx| {
             pickers.read_with(cx, |pickers, cx| {

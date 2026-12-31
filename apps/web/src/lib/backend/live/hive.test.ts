@@ -16,7 +16,7 @@ import { overlayHive } from "./core";
 import { createLiveBackend } from "./index";
 
 const T0 = 1_800_000_000_000;
-const CAPS = ["composer-references-v1", "message-queue-v1", "message-queue-actions-v1", "message-queue-attachments-v1", "projectless-scratch-v1"];
+const CAPS = ["hive-outcomes-v1", "composer-references-v1", "message-queue-v1", "message-queue-actions-v1", "message-queue-attachments-v1", "projectless-scratch-v1"];
 const MOCK: ChatConfig = { harness: "mock", model: null, reasoning: null, modelOptions: {}, sandbox: "workspace-write" };
 
 function row(kind: string, id: string, fields: Record<string, unknown>): RegistryRow {
@@ -29,7 +29,7 @@ interface Call {
 }
 
 /** One desktop ("mac") online, its project and three sessions; the registry's hive rows. */
-function edge(hiveRows: RegistryRow[]) {
+function edge(hiveRows: RegistryRow[], caps: readonly string[] = CAPS) {
   const clock = new FakeClock(T0);
   const calls: Call[] = [];
   const answers: Record<string, (params: Record<string, unknown>) => unknown> = {
@@ -40,10 +40,10 @@ function edge(hiveRows: RegistryRow[]) {
     GetCommandStatus: () => ({ status: "pending", resolution: null }),
     HiveFiles: (p) => (p.file === undefined ? { home: "/data/hive/lead", files: [{ name: "RULES.md", bytes: 9, modifiedMs: T0, preview: "# Rules\n- one" }] } : { name: p.file, content: "# Rules\n- one\n" }),
   };
-  const streams: Record<string, unknown> = { WatchDevices: [{ id: "mac", name: "Studio", platform: "macos", capabilities: CAPS, lastSeenAt: new Date(T0).toISOString() }], WatchChats: [], WatchSessions: [], WatchSpaces: [] };
+  const streams: Record<string, unknown> = { WatchDevices: [{ id: "mac", name: "Studio", platform: "macos", capabilities: caps, lastSeenAt: new Date(T0).toISOString() }], WatchChats: [], WatchSessions: [], WatchSpaces: [] };
   const chat = (id: string, extra: Record<string, unknown> = {}) => row("chats", id, { id, deviceId: "mac", archived: false, cwd: "/work/app", spaceId: "sp1", config: MOCK, createdAt: T0 - 7e6, lastMessageAt: T0 - 6e6, lastSeenAt: T0, title: `Session ${id}`, ...extra });
   const rows = [
-    row("devices", "mac", { id: "mac", name: "Studio", platform: "macos", capabilities: CAPS, createdAt: T0 - 9e6, lastSeenAt: T0 - 9e6, version: "0.5.0" }),
+    row("devices", "mac", { id: "mac", name: "Studio", platform: "macos", capabilities: caps, createdAt: T0 - 9e6, lastSeenAt: T0 - 9e6, version: "0.5.0" }),
     row("spaces", "sp1", { id: "sp1", deviceId: "mac", path: "/work/app", gitDetected: true, createdAt: T0 - 8e6 }),
     chat("lead"),
     chat("plain"),
@@ -483,6 +483,111 @@ describe("LiveBackend: conversations (H13)", () => {
     expect(err?.message).toContain("Couldn’t start the conversation");
     await e.run(10);
     expect(e.calls.filter((c) => c.method === "Mutate").at(-1)?.params.op).toBe("deleteChat");
+    backend.dispose();
+  });
+});
+
+describe("LiveBackend: put off, templates of your own, outcomes (H18 to H20)", () => {
+  const outcome = { id: "o1", title: "Flaky failures a week", better: "lower", status: "proposed", command: "gh run list | count", every: "day", timeoutSecs: 180, proposedAt: "2027-01-15T08:00:00Z", points: [], turnsUsed: 0, extraTurns: 0, measuring: false, failures: 0 };
+  const COMMAND = "gh run list --limit 200 \\\n  | python scripts/flaky.py --days 7 --count  ";
+
+  test("put off, let go and bring back are snoozeHiveNeed on the home engine, shown at once and undone when refused", async () => {
+    const e = edge([hiveRow("lead", { needs: ["Pick Stripe or Adyen [Stripe | Adyen]", "Name it"], needsAt: "2027-01-15T08:00:00Z" })]);
+    const backend = boot(e);
+    await e.run(100);
+    const snoozed = () => backend.workspace.get().hive[0]?.snoozed;
+    const ops = () => e.calls.filter((c) => c.method === "Mutate").map((c) => c.params);
+    const until = T0 + 3_600_000;
+    const put = backend.hive.putOff("lead", "Pick Stripe or Adyen [Stripe | Adyen]", { until });
+    expect(snoozed()).toEqual([{ item: "pick stripe or adyen", untilMs: until }]);
+    await put;
+    await backend.hive.putOff("lead", "Name it", "letGo");
+    await backend.hive.putOff("lead", "Name it", "restore");
+    expect(ops()).toMatchObject([
+      { op: "snoozeHiveNeed", chatId: "lead", item: "Pick Stripe or Adyen [Stripe | Adyen]", untilMs: until },
+      { op: "snoozeHiveNeed", chatId: "lead", item: "Name it" },
+      { op: "snoozeHiveNeed", chatId: "lead", item: "Name it", restore: true },
+    ]);
+    expect("untilMs" in (ops()[1] ?? {}) || "restore" in (ops()[1] ?? {})).toBe(false);
+    expect(snoozed()).toEqual([{ item: "pick stripe or adyen", untilMs: until }]);
+    e.answers.Mutate = () => {
+      throw new Error("no");
+    };
+    await expect(backend.hive.putOff("lead", "Name it", "letGo")).rejects.toThrow("Couldn’t put the line off");
+    expect(snoozed()).toEqual([{ item: "pick stripe or adyen", untilMs: until }]);
+    backend.dispose();
+  });
+
+  test("a template is saved tidied and removed on the home engine; one with no name is refused before a call", async () => {
+    const e = edge([]);
+    const backend = boot(e);
+    await e.run(100);
+    const t = { id: "my-a", name: " Release  docs ", description: "", purpose: "", rules: ["One", "", "One"], crew: [] };
+    await backend.hive.saveTemplate(t);
+    await backend.hive.removeTemplate("my-a");
+    expect(e.calls.filter((c) => c.method === "Mutate").map((c) => c.params)).toMatchObject([
+      { op: "saveHiveTemplate", id: "my-a", name: "Release docs", description: "", purpose: "", rules: ["One"], crew: [] },
+      { op: "removeHiveTemplate", id: "my-a" },
+    ]);
+    await expect(backend.hive.saveTemplate({ ...t, name: " " })).rejects.toThrow("Give the template a name.");
+    expect(e.calls.filter((c) => c.method === "Mutate")).toHaveLength(2);
+    backend.dispose();
+  });
+
+  test("“Track it” sends the bug's host the command to the letter, and shows what the host answered", async () => {
+    const e = edge([hiveRow("lead", {}), row("preferences", "hive-outcome:lead", outcome)]);
+    e.answers.ApproveHiveOutcome = () => ({ outcome: { ...outcome, status: "tracking", measuring: true } });
+    const backend = boot(e);
+    await e.run(100);
+    expect(backend.workspace.get().hiveOutcomes[0]?.status).toBe("proposed");
+    await backend.hive.approveOutcome("lead", { id: "o1", command: COMMAND, every: "hour", timeoutSecs: 200 });
+    expect(e.calls.filter((c) => c.method === "ApproveHiveOutcome").map((c) => c.params)).toEqual([{ chatId: "lead", id: "o1", command: COMMAND, every: "hour", timeoutSecs: 200 }]);
+    expect(backend.workspace.get().hiveOutcomes[0]).toMatchObject({ status: "tracking", measuring: true });
+    backend.dispose();
+  });
+
+  test("a host that keeps them is asked while the Overview shows, for one that publishes no row", async () => {
+    const e = edge([hiveRow("lead", {})]);
+    e.answers.HiveOutcome = () => ({ outcome });
+    const backend = boot(e);
+    await e.run(100);
+    const store = backend.hive.outcome("lead");
+    const stop = store.subscribe(() => {});
+    await e.run(100);
+    expect(e.calls.find((c) => c.method === "HiveOutcome")?.params).toEqual({ chatId: "lead", action: { kind: "get" } });
+    expect(store.get().data?.outcome).toMatchObject({ id: "o1", status: "proposed" });
+    stop();
+    backend.dispose();
+  });
+
+  test("a caller without admin is told so by code, and what the person decides goes to the host", async () => {
+    const e = edge([hiveRow("lead", {}), row("preferences", "hive-outcome:lead", { ...outcome, status: "tracking", baseline: 14 })]);
+    e.answers.HiveOutcome = () => ({ outcome: { ...outcome, status: "active", target: 5, weeklyTurns: 40 } });
+    const backend = boot(e);
+    await e.run(100);
+    e.answers.ApproveHiveOutcome = () => {
+      throw new Error("this device needs the admin scope for ApproveHiveOutcome");
+    };
+    const refused = await backend.hive.approveOutcome("lead", { id: "o1", command: "x", every: "day", timeoutSecs: 1 }).then(() => undefined, (err: { code?: string }) => err);
+    expect(refused?.code).toBe("scope");
+    await backend.hive.changeOutcome("lead", { kind: "setGoal", id: "o1", target: 5, weeklyTurns: 40 });
+    expect(e.calls.filter((c) => c.method === "HiveOutcome").map((c) => c.params)).toEqual([{ chatId: "lead", action: { kind: "setGoal", id: "o1", target: 5, weeklyTurns: 40 } }]);
+    e.answers.HiveOutcome = () => ({ outcome: null });
+    await backend.hive.changeOutcome("lead", { kind: "end", id: "o1" });
+    expect(backend.workspace.get().hiveOutcomes).toEqual([]);
+    backend.dispose();
+  });
+
+  test("an outcome on a host that doesn't keep them isn't shown, nor asked for", async () => {
+    const e = edge([hiveRow("lead", {}), row("preferences", "hive-outcome:lead", outcome)], CAPS.filter((c) => c !== "hive-outcomes-v1"));
+    const backend = boot(e);
+    await e.run(100);
+    expect(backend.workspace.get().hive).toHaveLength(1);
+    expect(backend.workspace.get().hiveOutcomes).toEqual([]);
+    const stop = backend.hive.outcome("lead").subscribe(() => {});
+    await e.run(100);
+    expect(e.calls.some((c) => c.method === "HiveOutcome")).toBe(false);
+    stop();
     backend.dispose();
   });
 });

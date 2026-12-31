@@ -637,11 +637,11 @@ pub(super) fn check_box(theme: &Theme, ticked: bool) -> gpui::Div {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use halterio_proto::project_copy::ProjectCopyFile;
 
-    fn device(id: &str, platform: &str, capabilities: &[&str]) -> Device {
+    pub(in crate::shell) fn device(id: &str, platform: &str, capabilities: &[&str]) -> Device {
         serde_json::from_value(serde_json::json!({
             "id": id, "name": id, "platform": platform,
             "capabilities": capabilities,
@@ -811,14 +811,18 @@ mod tests {
 
     /// The engine side of a shell under test: requests come out of
     /// `requests`, answers go in through `reply`.
-    struct FakeEngine {
+    pub(in crate::shell) struct FakeEngine {
         runtime: tokio::runtime::Runtime,
         requests: tokio::sync::mpsc::Receiver<String>,
         replies: tokio::sync::mpsc::Sender<String>,
     }
 
     impl FakeEngine {
-        fn take(&mut self, method: &str, cx: &mut gpui::TestAppContext) -> Vec<serde_json::Value> {
+        pub(in crate::shell) fn take(
+            &mut self,
+            method: &str,
+            cx: &mut gpui::TestAppContext,
+        ) -> Vec<serde_json::Value> {
             let mut found = Vec::new();
             loop {
                 cx.run_until_parked();
@@ -834,11 +838,11 @@ mod tests {
             }
         }
 
-        fn reply(&self, request: &serde_json::Value, ok: serde_json::Value) {
+        pub(in crate::shell) fn reply(&self, request: &serde_json::Value, ok: serde_json::Value) {
             self.send(serde_json::json!({ "id": request["id"], "ok": ok }));
         }
 
-        fn fail(&self, request: &serde_json::Value, err: &str) {
+        pub(in crate::shell) fn fail(&self, request: &serde_json::Value, err: &str) {
             self.send(serde_json::json!({ "id": request["id"], "err": err }));
         }
 
@@ -852,7 +856,7 @@ mod tests {
         }
     }
 
-    fn shell(
+    pub(in crate::shell) fn shell(
         cx: &mut gpui::TestAppContext,
     ) -> (gpui::WindowHandle<Shell>, tempfile::TempDir, FakeEngine) {
         let runtime = tokio::runtime::Builder::new_current_thread()

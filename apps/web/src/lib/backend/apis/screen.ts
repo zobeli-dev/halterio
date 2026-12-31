@@ -47,6 +47,13 @@ export interface ScreenApi {
    * HTTP: `POST /cloud/{org}/computers/{id}/screen {view, theme}` (proxy).
    */
   page(computerId: string, view: ScreenView, theme: ScreenTheme): Promise<ScreenPage>;
+  /**
+   * Open an http(s) address in the browser that the `browser` view plays. Its stream takes
+   * no paste, so this is how a link gets there. The computer opens it: `localhost` is its
+   * own. Refused while that browser isn't running.
+   * HTTP: `POST /cloud/{org}/computers/{id}/open {url}` (proxy).
+   */
+  open(computerId: string, url: string): Promise<void>;
 }
 
 /** What a demo backend's page plays instead of a stream: no frame, a placeholder. */

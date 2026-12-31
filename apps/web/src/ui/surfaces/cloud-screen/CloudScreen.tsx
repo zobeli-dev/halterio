@@ -18,7 +18,9 @@ import { Button, Icon, IconButton, Pill, Spinner, toast, type IconName } from ".
 import { href } from "../../../app/router";
 import { openSurface } from "../open";
 import type { SurfaceContext, SurfaceProps } from "../types";
-import { busy, fitStage, ScreenController, type Phase } from "./machine";
+import { LinkField, LinkProblem } from "./LinkField";
+import { pendingLink, takeLink } from "./links";
+import { busy, fitStage, ScreenController, type Phase, type ScreenState } from "./machine";
 import "./cloud-screen.css";
 
 /** What the stream's page may use: sound and video without a click, full screen, and the clipboard. */
@@ -72,6 +74,14 @@ export function CloudScreen({ context, tab, view }: SurfaceProps & { view: Scree
     controller?.setShown(shown);
   }, [controller, shown]);
 
+  // A localhost link clicked in the session (./links.ts): the showing tab takes it.
+  const link = useStore(pendingLink);
+  useEffect(() => {
+    if (view !== "browser" || !tab.active || !controller || deviceId === undefined || link?.deviceId !== deviceId) return;
+    const url = takeLink(deviceId);
+    if (url !== undefined) controller.openLink(url);
+  }, [link, controller, deviceId, tab.active, view]);
+
   const state = useStore(controller?.state ?? IDLE);
   const phase = state.phase;
   const name = computerName(context);
@@ -114,10 +124,12 @@ export function CloudScreen({ context, tab, view }: SurfaceProps & { view: Scree
           <span className="cs-heading-what">{view === "desktop" ? "Desktop" : "Browser"}</span>
           <span className="cs-heading-name truncate">{name}</span>
         </div>
+        {view === "browser" ? <LinkField controller={controller} /> : null}
         <StatusPill phase={phase} />
         <IconButton icon="refresh" size={24} iconSize={13} label="Reconnect" disabled={!canReconnect} onClick={() => controller?.reconnect()} />
         <IconButton icon="arrow-up-right" size={24} iconSize={13} label="Open in a new tab" disabled={!canOpen} onClick={openNewTab} />
       </div>
+      {view === "browser" ? <LinkProblem controller={controller} /> : null}
       <Stage
         phase={phase}
         url={state.url}
@@ -133,7 +145,9 @@ export function CloudScreen({ context, tab, view }: SurfaceProps & { view: Scree
   );
 }
 
-const IDLE = { get: () => ({ phase: { kind: "paused" } as Phase, url: undefined, pageSeq: 0 }), subscribe: () => () => {} };
+/** Before the controller exists: one snapshot, so React's store reads stay stable. */
+const IDLE_STATE: ScreenState = { phase: { kind: "paused" }, url: undefined, pageSeq: 0 };
+const IDLE = { get: () => IDLE_STATE, subscribe: () => () => {} };
 
 export function StatusPill({ phase }: { phase: Phase }) {
   switch (phase.kind) {

@@ -298,38 +298,9 @@ impl ChangeRequestResolver {
         None
     }
 
-    /// `owner/name` for a remote on github.com. An SSH remote may name a
-    /// host alias from `~/.ssh/config` (`git@github-work:acme/halterio.git`);
-    /// `ssh -G` resolves it locally without connecting.
+    /// [`github_repository`], through this resolver's runner.
     async fn github_slug(&self, remote_url: &str) -> Option<String> {
-        let remote = parse_git_remote(remote_url)?;
-        let slug = format!("{}/{}", remote.owner, remote.repository);
-        if remote.host.eq_ignore_ascii_case("github.com") {
-            return Some(slug);
-        }
-        if !is_ssh_remote(remote_url) || !valid_ssh_alias(&remote.host) {
-            return None;
-        }
-        let output = self
-            .inspector
-            .runner
-            .run(ProcessRequest {
-                program: "ssh".into(),
-                args: vec!["-G".into(), remote.host.clone()],
-                stdin: None,
-                cwd: None,
-                env: Vec::new(),
-                timeout: SSH_CONFIG_TIMEOUT,
-                output_limit: GIT_OUTPUT_LIMIT,
-            })
-            .await
-            .ok()?;
-        if !output.success || output.stdout_truncated {
-            return None;
-        }
-        ssh_config_hostname(&String::from_utf8_lossy(&output.stdout))
-            .is_some_and(|host| host.eq_ignore_ascii_case("github.com"))
-            .then_some(slug)
+        github_slug(self.inspector.runner.as_ref(), remote_url).await
     }
 
     pub async fn resolve_github(
@@ -1610,6 +1581,42 @@ impl BranchHeadContext {
             head_selectors,
         }
     }
+}
+
+/// `owner/name` for a remote on github.com. An SSH remote may name a host
+/// alias from `~/.ssh/config` (`git@github-work:acme/halterio.git`); `ssh -G`
+/// resolves it locally without connecting.
+pub async fn github_repository(remote_url: &str) -> Option<String> {
+    github_slug(&SystemProcessRunner, remote_url).await
+}
+
+async fn github_slug(runner: &dyn ProcessRunner, remote_url: &str) -> Option<String> {
+    let remote = parse_git_remote(remote_url)?;
+    let slug = format!("{}/{}", remote.owner, remote.repository);
+    if remote.host.eq_ignore_ascii_case("github.com") {
+        return Some(slug);
+    }
+    if !is_ssh_remote(remote_url) || !valid_ssh_alias(&remote.host) {
+        return None;
+    }
+    let output = runner
+        .run(ProcessRequest {
+            program: "ssh".into(),
+            args: vec!["-G".into(), remote.host.clone()],
+            stdin: None,
+            cwd: None,
+            env: Vec::new(),
+            timeout: SSH_CONFIG_TIMEOUT,
+            output_limit: GIT_OUTPUT_LIMIT,
+        })
+        .await
+        .ok()?;
+    if !output.success || output.stdout_truncated {
+        return None;
+    }
+    ssh_config_hostname(&String::from_utf8_lossy(&output.stdout))
+        .is_some_and(|host| host.eq_ignore_ascii_case("github.com"))
+        .then_some(slug)
 }
 
 /// Parse the SSH scp-like, SSH URL, and HTTP(S) forms commonly used by GitHub.

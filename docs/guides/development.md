@@ -52,6 +52,8 @@ Computer Use app mode on Windows has live tests that drive windows of their own 
 window in the test process, a Windows Forms window in a PowerShell process, and
 Calculator when it is not already open) and check that none comes to the front:
 `cargo test -p halterio-engine --lib computer_use::windows -- --include-ignored --nocapture`.
+Those windows open on your desktop. The `computer_use::windows_hidden` tests use Chrome, Edge,
+VS Code and the character map on a hidden one, with throwaway profiles.
 
 The `desktop` tool needs the agent-desktop CLI. `scripts/run-macos-dev.sh` installs it in
 the dev bundle. Anywhere else, fetch it and point the engine at it:
@@ -75,6 +77,10 @@ Settings → Cloud → Cloud provider and what the composer says when a send to 
 have a fixture (every state is listed at the top of the file; without `--state`, `--capture`
 saves them all):
 `cargo run -p halterio-ui --example cloud-provider-fixture --features cloud-provider-fixture -- [--state <none|connect|several|reconnect|send-connect|…>] [--capture <dir>]`.
+
+Continue on another computer has a fixture with its menu row, every state of the dialog and the
+links on both sessions (`--only <name>` shows one of them):
+`cargo run -p halterio-ui --example continue-chat-fixture --features ui-fixture -- [--only <name>] [--capture <dir>]`.
 
 The Computer side pane has a fixture inside a real shell:
 `HALTERIO_COMPUTER_PANE=<app|working|empty|no-capture|off> cargo run -p halterio-ui --example computer-pane-fixture --features computer-pane-fixture -- [--capture <dir>]`.
@@ -196,6 +202,7 @@ UI work: extend or add a fixture under `crates/ui/examples/` (for example
 | `HALTERIO_DATA_DIR` | `%LOCALAPPDATA%\Halterio` / `~/.halterio` | profile, logs, journals, settings |
 | `HALTERIO_IPC_PORT` | `28654` | engine IPC port (`0` = in-process engine, no port) |
 | `HALTERIO_EMBED_ENGINE` | unset | `1` forces the in-process engine |
+| `HALTERIO_NO_RESUME` | unset | `1` starts nothing by itself (the same as `--no-resume`, [cli.md](cli.md)) |
 | `HALTERIO_HARNESS` | `claude-code` | default harness for new chats (`mock`, `codex`, `cursor`, `devin`, `grok`, `hermes`, `pi`, `antigravity`) |
 | `HALTERIO_EDGE_URL` | `https://api.halterio.com` | edge for optional sync and relay ([self-hosting-edge.md](self-hosting-edge.md)) |
 | `HALTERIO_WORKOS_CLIENT_ID` | placeholder | WorkOS client id. Empty string means dev-mode auth |

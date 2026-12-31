@@ -100,7 +100,8 @@ extension AccountMember {
         self.init(
             id: device.deviceId, name: device.name, kind: device.kind, platform: device.platform,
             isThisDevice: device.thisDevice,
-            status: device.status == "approved" ? .approved : device.status == "waiting" ? .waiting : .open
+            status: device.status == "approved" ? .approved : device.status == "waiting" ? .waiting : .open,
+            offline: device.offline
         )
     }
 }

@@ -79,8 +79,8 @@
     { "name": "halterio-cloud-computer", "binding": "CLOUD_COMPUTER", "class_name": "ComputerWorkflow" },
     // Cloud sandboxes (src/cloud/sandboxes.ts, sandbox-workflow.ts).
     { "name": "halterio-cloud-sandbox", "binding": "CLOUD_SANDBOX", "class_name": "SandboxWorkflow" },
-    // Deleting an account (src/deletion-workflow.ts), off without the var
-    // ACCOUNT_DELETION.
+    // Deleting an account (src/deletion-workflow.ts), while the var
+    // ACCOUNT_DELETION is "on".
     { "name": "halterio-account-delete", "binding": "ACCOUNT_DELETE", "class_name": "AccountDeletionWorkflow" }
   ],
   // The credential vault (edge/vault, deployed by its own job BEFORE this
@@ -174,6 +174,9 @@
     // may reach. Until this day (UTC) it may still name them itself, so many a
     // day; from then on it gets only what an app allowed (C-02).
     "OPEN_COMPUTER_REPOS_UNTIL": "2027-02-28",
+    // People may delete their account (docs/design/account-deletion.md).
+    // Anything but "on" lets no new one begin; what has begun goes on.
+    "ACCOUNT_DELETION": "on",
     // github.com/apps/halterio: `@halterio` summons the bot (off until BOT_INTAKE=on).
     "GITHUB_APP_SLUG": "halterio"
   },
@@ -229,6 +232,7 @@
         "CLOUD_RETURN_ORIGINS": "https://halterio-app-staging.up.railway.app http://localhost:3000",
         "CLOUD_EDGE_URL": "https://api-staging.halterio.com",
         "OPEN_COMPUTER_REPOS_UNTIL": "2027-02-28",
+        "ACCOUNT_DELETION": "on",
         "BOAT_API_BASE": "https://boat.dev/api/v1",
         // Staging has no releases of its own: Cloud computers install the
         // production edge's.

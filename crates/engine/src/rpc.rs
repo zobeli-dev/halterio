@@ -14,11 +14,12 @@
 //!   setChatArchived, deleteChat, renameDevice, removeDevice, markChatSeen, setChatSnooze,
 //!   setChatNotifyLevel, setHiveBug, removeHiveBug, setHiveNeeds, setHivePullRequestNews,
 //!   setHivePaused, setHivePurpose, setHiveThread, setHiveTidyNotes,
+//!   snoozeHiveNeed, saveHiveTemplate, removeHiveTemplate,
 //!   adoptIntoCrew, releaseFromCrew,
 //!   setSettleOnMerge, setChatSettleOnMerge, setSettleIdleDays, setAutoFixCi,
 //!   setChatAutoFixCi, setLimitResume,
 //!   setChatLimitResume,
-//!   linkChatPullRequest, unlinkChatPullRequest)
+//!   linkChatPullRequest, unlinkChatPullRequest, setChatContinuedTo)
 //! - `EngineInfo` → `{deviceId, workspaceScope}` — this runtime's fixed identity
 //!   and data boundary (never forwarded)
 //! - `LocalDevice` → `{deviceId}` — legacy engine identity (never forwarded)
@@ -68,9 +69,14 @@ mod design;
 mod html;
 // Images an agent shows in its chat (`show_image`).
 mod shown_images;
+// An agent asks the person in a dialog (docs/design/agent-dialogs.md).
+mod agent_dialogs;
 mod secret_requests;
 mod project_env;
 mod project_copy;
+// Continue on another computer (DAN-130).
+mod chat_continuation;
+mod computer_agents;
 // IM9: connectors (`crate::connectors`).
 mod connectors;
 mod chat_fork;
@@ -85,6 +91,7 @@ mod session_import;
 mod session_trash;
 mod storage;
 mod hive_crew;
+mod hive_outcome;
 mod hive_thread;
 mod hive_settle;
 mod simulators;
@@ -141,6 +148,9 @@ struct ListModelsParams {
     harness: HarnessId,
     #[serde(default)]
     force: bool,
+    /// The picker was opened: see [`crate::model_discovery::Ask::Opened`].
+    #[serde(default)]
+    revalidate: bool,
     /// Whose list, and in which shape: [`halterio_proto::model_list`].
     #[serde(default)]
     account: Option<String>,
@@ -164,7 +174,12 @@ async fn update_harness_enabled(
 ) -> Result<(), RpcError> {
     registry
         .set_enabled(harness, enabled)
-        .map_err(RpcError::Failed)
+        .map_err(RpcError::Failed)?;
+    // Turned on, often right after setting it up: ask it anew.
+    if enabled {
+        crate::model_discovery::credentials_changed(harness);
+    }
+    Ok(())
 }
 
 #[derive(Debug, Deserialize)]
@@ -853,6 +868,13 @@ enum MutateParams {
         #[serde(default)]
         takes_work: Option<bool>,
     },
+    /// Where a session's work went on (DAN-130), or that line dismissed:
+    /// the whole link with `dismissedAt`.
+    #[serde(rename_all = "camelCase")]
+    SetChatContinuedTo {
+        chat_id: String,
+        to: halterio_proto::ChatLink,
+    },
     /// Hide a session from the active list until `until` (epoch ms); `None`
     /// wakes it now (docs/design/inbox.md, T1).
     #[serde(rename_all = "camelCase")]
@@ -883,6 +905,10 @@ enum MutateParams {
         /// doesn't know the field never wipes it; blank clears it.
         #[serde(default)]
         purpose: Option<String>,
+        /// The colour of its face (H18), in whole degrees; -1 is the
+        /// species' own. Missing leaves it as it is.
+        #[serde(default)]
+        hue: Option<i64>,
         /// The template a new bug was made from (H7), and the time zone of
         /// the computer that made it. Written once: a row that has one keeps
         /// it. Its host seeds the home and proposes its timer from them.
@@ -934,6 +960,34 @@ enum MutateParams {
     /// `crate::hive_threads`). For life: there is no op to undo it.
     #[serde(rename_all = "camelCase")]
     SetHiveThread { chat_id: String, bug_chat_id: String },
+    /// Put off one of a bug's "Needs you" lines (H19): until `untilMs`, with
+    /// none until its words change, or bring it back with `restore`. This
+    /// account's view of the line; the bug's digest keeps it.
+    #[serde(rename_all = "camelCase")]
+    SnoozeHiveNeed {
+        chat_id: String,
+        item: String,
+        #[serde(default)]
+        until_ms: Option<i64>,
+        #[serde(default)]
+        restore: bool,
+    },
+    /// Keep a template of the person's own (H18), or save it again.
+    #[serde(rename_all = "camelCase")]
+    SaveHiveTemplate {
+        id: String,
+        name: String,
+        #[serde(default)]
+        description: String,
+        #[serde(default)]
+        purpose: String,
+        #[serde(default)]
+        rules: Vec<String>,
+        #[serde(default)]
+        crew: Vec<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    RemoveHiveTemplate { id: String },
     /// What a bug's digest says needs the person, published by its host
     /// when the digest changes (`crate::hive`, docs/design/hive.md §5).
     #[serde(rename_all = "camelCase")]
@@ -968,6 +1022,9 @@ enum MutateParams {
     /// Retry turns that fail on provider errors: the account's switch (IM20).
     #[serde(rename_all = "camelCase")]
     SetTurnRetry { on: bool },
+    /// Suggest the next prompt after a turn: the account's switch.
+    #[serde(rename_all = "camelCase")]
+    SetPromptSuggestions { on: bool },
     /// Attach a pull request to a session (docs/design/inbox.md). `by_agent`
     /// marks the `link_pull_request` tool; otherwise a person linked it.
     #[serde(rename_all = "camelCase")]
@@ -1019,6 +1076,14 @@ pub struct EngineRpc {
     /// IM9: MCP servers every new session here gets (`rpc/connectors.rs`).
     connectors: Option<crate::connectors::Connectors>,
     parent_wake: Option<crate::parent_wake::ParentWake>,
+    hive_outcomes: Option<crate::hive_outcome::HiveOutcomes>,
+    agent_dialogs: Option<crate::agent_dialogs::AgentDialogs>,
+    /// DAN-130: sessions that go on here, and those this engine sends on
+    /// (`rpc/chat_continuation.rs`).
+    continuations: Option<(
+        crate::chat_continuation::target::ContinuationTarget,
+        std::sync::Arc<crate::chat_continuation::attempts::Attempts>,
+    )>,
     /// This device's `ui-settings.json`, for the delegation limits (O7).
     ui_settings: Option<std::path::PathBuf>,
     previews: Option<halterio_preview::PreviewService>,
@@ -1039,6 +1104,9 @@ pub struct EngineRpc {
     /// Direct Link host management (IPC only; absent on the service paired
     /// devices are served).
     remote: Option<std::sync::Arc<crate::remote_host::RemoteAccess>>,
+    /// Who is paired, for the service paired devices get: it has no
+    /// `remote` and can't manage it. Weak, as remote access holds the service.
+    pairings: std::sync::Weak<crate::remote_host::RemoteAccess>,
     /// Direct Link hosts this engine paired with: their rows join the views,
     /// and calls addressed to them go over the link. The IPC service sees
     /// them all; the one paired devices are served sees only the WSL distros
@@ -1123,6 +1191,9 @@ impl EngineRpc {
             transcriber: None,
             connectors: None,
             parent_wake: None,
+            hive_outcomes: None,
+            agent_dialogs: None,
+            continuations: None,
             ui_settings: None,
             previews: None,
             change_requests,
@@ -1138,6 +1209,7 @@ impl EngineRpc {
             credentials: None,
             viewport_focus: Default::default(),
             remote: None,
+            pairings: std::sync::Weak::new(),
             peers: None,
             wsl: None,
             engine_info,
@@ -1209,6 +1281,16 @@ impl EngineRpc {
         self
     }
 
+    pub fn with_hive_outcomes(mut self, outcomes: crate::hive_outcome::HiveOutcomes) -> Self {
+        self.hive_outcomes = Some(outcomes);
+        self
+    }
+
+    pub fn with_agent_dialogs(mut self, dialogs: crate::agent_dialogs::AgentDialogs) -> Self {
+        self.agent_dialogs = Some(dialogs);
+        self
+    }
+
     /// Where the app keeps this device's settings (`ui-settings.json`).
     pub fn with_ui_settings(mut self, path: std::path::PathBuf) -> Self {
         self.ui_settings = Some(path);
@@ -1243,6 +1325,15 @@ impl EngineRpc {
                 self.engine_info.capabilities.push(capability.to_string());
             }
         }
+        self
+    }
+
+    /// Let this service look up who a paired caller is, and nothing else.
+    pub(crate) fn with_pairings(
+        mut self,
+        remote: &std::sync::Arc<crate::remote_host::RemoteAccess>,
+    ) -> Self {
+        self.pairings = std::sync::Arc::downgrade(remote);
         self
     }
 
@@ -1425,7 +1516,8 @@ impl EngineRpc {
             // here even when the bug's session is a paired computer's.
             "setHiveBug" | "removeHiveBug" | "setHiveNeeds" | "setHivePullRequestNews"
             | "setHivePaused" | "setHivePurpose" | "setHiveThread"
-            | "setHiveTidyNotes" => None,
+            | "setHiveTidyNotes" | "snoozeHiveNeed" | "saveHiveTemplate"
+            | "removeHiveTemplate" => None,
             // A crew is this account's too: its sessions are in this
             // registry, never sent on to a paired computer.
             "adoptIntoCrew" | "releaseFromCrew" => {
@@ -1796,6 +1888,16 @@ impl EngineRpc {
         self.harness_updates
             .as_ref()
             .ok_or_else(|| RpcError::Failed("agent updates unavailable".into()))
+    }
+
+    fn boot_status(&self) -> crate::boot_hold::BootStatus {
+        self.workspace.boot_hold().status(|chat_id| {
+            self.workspace
+                .chat(chat_id)
+                .ok()
+                .flatten()
+                .and_then(|chat| chat.title)
+        })
     }
 
     fn local_importer(&self) -> Result<&crate::local_import::LocalImporter, RpcError> {
@@ -2809,6 +2911,14 @@ impl EngineRpc {
                     )),
                 }
             }
+            MutateParams::SetChatContinuedTo { chat_id, to } => {
+                let to = chat_continuation::checked_link(to)?;
+                match self.workspace.set_chat_continued_to(&chat_id, &to) {
+                    Ok(true) => Ok(()),
+                    Ok(false) => Err(RpcError::Failed("That session no longer exists".into())),
+                    Err(error) => Err(failed(error)),
+                }
+            }
             MutateParams::SetChatSnooze { chat_id, until } => self
                 .workspace
                 .set_chat_snooze(&chat_id, until)
@@ -2823,6 +2933,7 @@ impl EngineRpc {
                 space_ids,
                 github_repos,
                 purpose,
+                hue,
                 template,
                 template_tz,
                 rejoin,
@@ -2835,6 +2946,10 @@ impl EngineRpc {
             })
             .and_then(|()| match purpose {
                 Some(purpose) => self.workspace.set_hive_purpose(&chat_id, &purpose),
+                None => Ok(()),
+            })
+            .and_then(|()| match hue {
+                Some(hue) => self.workspace.set_hive_hue(&chat_id, hue),
                 None => Ok(()),
             })
             .map(|()| {
@@ -2870,6 +2985,44 @@ impl EngineRpc {
                 .workspace
                 .set_hive_purpose(&chat_id, &purpose)
                 .map_err(failed),
+            MutateParams::SnoozeHiveNeed {
+                chat_id,
+                item,
+                until_ms,
+                restore,
+            } => {
+                use halterio_doc::NeedPutOff;
+                let put_off = match (restore, until_ms) {
+                    (true, _) => NeedPutOff::Restore,
+                    (false, Some(until)) => NeedPutOff::Until(until),
+                    (false, None) => NeedPutOff::LetGo,
+                };
+                self.workspace
+                    .snooze_hive_need(&chat_id, &item, put_off)
+                    .map_err(failed)
+            }
+            MutateParams::SaveHiveTemplate {
+                id,
+                name,
+                description,
+                purpose,
+                rules,
+                crew,
+            } => self
+                .workspace
+                .save_hive_template(&halterio_proto::hive::own_templates::OwnTemplate {
+                    id,
+                    name,
+                    description,
+                    purpose,
+                    rules,
+                    crew,
+                    created_at: chrono::Utc::now(),
+                })
+                .map_err(failed),
+            MutateParams::RemoveHiveTemplate { id } => {
+                self.workspace.remove_hive_template(&id).map_err(failed)
+            }
             MutateParams::AdoptIntoCrew {
                 chat_id,
                 bug_chat_id,
@@ -2923,6 +3076,10 @@ impl EngineRpc {
                 .map_err(failed),
             MutateParams::SetTurnRetry { on } => {
                 self.workspace.set_turn_retry(on);
+                Ok(())
+            }
+            MutateParams::SetPromptSuggestions { on } => {
+                self.workspace.set_prompt_suggestions(on);
                 Ok(())
             }
             MutateParams::LinkChatPullRequest {
@@ -3233,6 +3390,9 @@ fn forward_deadline(method: &str) -> std::time::Duration {
     if method == methods::NEGOTIATE_VOICE_V2 {
         return Duration::from_secs(95);
     }
+    if let Some(deadline) = chat_continuation::deadline(method) {
+        return deadline;
+    }
     use std::time::Duration;
     match method {
         methods::CLONE_REPO
@@ -3306,6 +3466,10 @@ pub(crate) fn forwardable(method: &str) -> bool {
     if chat_programs::forwardable(method) {
         return true;
     }
+    // A continuation's steps run on the two computers it names (DAN-130).
+    if chat_continuation::forwardable(method) {
+        return true;
+    }
     matches!(
         method,
         methods::FORK_SIDE_CHAT
@@ -3354,6 +3518,7 @@ pub(crate) fn forwardable(method: &str) -> bool {
             | methods::GOAL
             // Only the host writes the chat's messages.
             | methods::SET_CHAT_WAITING
+            | methods::RESOLVE_DIALOG
             | methods::TAKE_PROJECT_ACTION_SETUP
             | methods::WATCH_DOC_MESSAGES
             // The queue lives on the chat doc, and only its host may send from
@@ -3414,6 +3579,9 @@ pub(crate) fn forwardable(method: &str) -> bool {
             // A bug's home is on the bug's host.
             | methods::HIVE_FILES
             | methods::WRITE_HIVE_FILE
+            // Its host measures a bug's outcome and counts its turns (H20).
+            | methods::HIVE_OUTCOME
+            | methods::APPROVE_HIVE_OUTCOME
             | methods::REMOVE_CHAT_WORKTREE
             // Settings → Storage measures and cleans the computer it names.
             | methods::GET_STORAGE_USAGE
@@ -3602,10 +3770,10 @@ fn doc_messages_stream(
             rx,
             None::<crate::doc_host::TranscriptSnapshot>,
             doc,
-            None,
+            (None, None),
             halterio_doc::TranscriptBaseline::default(),
         ),
-        |(mut rx, mut prev, doc, mut previous_usage, mut opening_baseline)| async move {
+        |(mut rx, mut prev, doc, mut previous_meta, mut opening_baseline)| async move {
             loop {
                 if prev.is_some() {
                     rx.changed().await.ok()?;
@@ -3649,17 +3817,20 @@ fn doc_messages_stream(
                 // No-op commits (a second watcher attaching, command-only
                 // changes) produce empty deltas — skip the frame entirely.
                 let usage = doc.context_usage();
-                if frame.is_empty_delta() && usage == previous_usage && replay_baseline.is_none() {
+                let suggestion = doc.prompt_suggestion();
+                let meta = (usage, suggestion.clone());
+                if frame.is_empty_delta() && meta == previous_meta && replay_baseline.is_none() {
                     continue;
                 }
-                previous_usage = usage;
+                previous_meta = meta;
                 let value = serde_json::to_value(halterio_doc::TranscriptUpdate {
                     frame,
                     context_usage: usage,
+                    prompt_suggestion: suggestion,
                     replay_baseline,
                 })
                 .ok()?;
-                return Some((value, (rx, prev, doc, previous_usage, opening_baseline)));
+                return Some((value, (rx, prev, doc, previous_meta, opening_baseline)));
             }
         },
     )
@@ -3678,6 +3849,7 @@ async fn opening_doc_messages_stream(
         let mut preview = serde_json::to_value(halterio_doc::TranscriptUpdate {
             frame: halterio_doc::TranscriptFrame::reset(&entries),
             context_usage: handle.doc().context_usage(),
+            prompt_suggestion: handle.doc().prompt_suggestion(),
             replay_baseline: Some(halterio_doc::TranscriptBaseline::capture(&entries)),
         })
         .map_err(|e| crate::EngineError::Other(e.to_string()))?;
@@ -3960,6 +4132,9 @@ impl RpcService for EngineRpc {
         if shown_images::handles(method) {
             return self.shown_images(method, params).await;
         }
+        if agent_dialogs::handles(method) {
+            return Box::pin(self.agent_dialogs(method, params)).await;
+        }
         if pull_request_tool::handles(method) {
             return Box::pin(self.pull_request_tool(params)).await;
         }
@@ -3977,6 +4152,9 @@ impl RpcService for EngineRpc {
         }
         if chat_programs::handles(method) {
             return Box::pin(self.chat_programs(method, params)).await;
+        }
+        if crate::preview_links::handles(method) {
+            return crate::preview_links::dispatch(self.previews.as_ref(), method, params).await;
         }
         if message_search::handles(method) {
             return self.message_search(params).await;
@@ -4041,6 +4219,9 @@ impl RpcService for EngineRpc {
         }
         if project_copy::handles(method) {
             return self.project_copy_call(method, params).await;
+        }
+        if chat_continuation::handles(method) {
+            return Box::pin(self.chat_continuation(method, params)).await;
         }
         if crate::connectors::handles(method) {
             return self.connectors_call(method, params).await;
@@ -4233,7 +4414,11 @@ impl RpcService for EngineRpc {
                 let catalog = crate::model_catalogs::list_with_lease(
                     self.repos.data_dir(),
                     harness,
-                    p.force,
+                    match (p.force, p.revalidate) {
+                        (true, _) => crate::model_discovery::Ask::Refresh,
+                        (false, true) => crate::model_discovery::Ask::Opened,
+                        (false, false) => crate::model_discovery::Ask::Prefetch,
+                    },
                     Some(lease),
                 )
                 .await
@@ -4380,6 +4565,10 @@ impl RpcService for EngineRpc {
                         .map_err(RpcError::Failed)?,
                 )
             }
+            methods::HIVE_OUTCOME | methods::APPROVE_HIVE_OUTCOME => {
+                self.hive_outcome(method, params)
+            }
+            methods::ASK_HIVE_BUG => self.ask_hive_bug(params),
             methods::GET_CHAT_CHECKOUT | methods::REMOVE_CHAT_WORKTREE => {
                 Box::pin(self.chat_checkout(method, params)).await
             }
@@ -4533,6 +4722,7 @@ impl RpcService for EngineRpc {
                 chat.harness_session_id = None;
                 chat.harness_session_cwd = None;
                 chat.room_gen = Some(2);
+                chat.clear_continuation();
                 // Missing rows open on chat2. Persist history before publishing
                 // the registry row so a crash cannot leave a discoverable empty fork.
                 let target = self.doc_host.open(&chat.id).map_err(failed)?;
@@ -4540,7 +4730,7 @@ impl RpcService for EngineRpc {
                     .doc()
                     .read_entries()
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
-                for entry in entries[..=boundary]
+                for entry in crate::chat_continuation::carried::kept(&entries, boundary + 1)
                     .iter()
                     .filter(|entry| !existing.iter().any(|e| e.id == entry.id))
                 {
@@ -4615,9 +4805,9 @@ impl RpcService for EngineRpc {
                     .get("openingTail")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
-                // A watcher that didn't name `hiveProposal` gets empty text
-                // in its place: v0.8.0 desktops can't decode the kind.
-                let older_watcher = !halterio_doc::hive_proposal::watcher_knows(&params);
+                // Kinds this watcher didn't name go as text: v0.8.0 desktops
+                // can't decode them.
+                let unknown = halterio_doc::known_parts::unknown_to(&params);
                 let p: ChatParams = parse_params(params)?;
                 // An open transcript keeps its chat's checkout diff live (and
                 // discardable) even when the chat is archived; the guard lives
@@ -4636,8 +4826,8 @@ impl RpcService for EngineRpc {
                     stream
                         .map(move |mut frame| {
                             let _held = &interest;
-                            if older_watcher {
-                                halterio_doc::hive_proposal::fold_for_older_watcher(&mut frame);
+                            if !unknown.is_empty() {
+                                halterio_doc::known_parts::fold(&mut frame, &unknown);
                             }
                             frame
                         })
@@ -4861,11 +5051,15 @@ impl RpcService for EngineRpc {
             ))),
             methods::WATCH_PREVIEWS => {
                 let p: halterio_proto::WatchPreviewsParams = parse_params(params)?;
+                // A chat on a paired computer has no row in this workspace;
+                // it comes with that computer's.
+                let chats = self.with_overlay(self.workspace.watch_chats(), |o| &o.chats, |c| &c.id);
                 if self
                     .workspace
                     .chat(&p.chat_id)
                     .map_err(|e| RpcError::Failed(e.to_string()))?
                     .is_none()
+                    && !chats.borrow().iter().any(|c| c.id == p.chat_id)
                 {
                     return Err(RpcError::Failed("Project session not found".into()));
                 }
@@ -4875,7 +5069,6 @@ impl RpcService for EngineRpc {
                     .ok_or_else(|| RpcError::Failed("Preview discovery unavailable".into()))?;
                 let catalog = previews.catalog().clone();
                 let changes = catalog.subscribe();
-                let chats = self.workspace.watch_chats();
                 let workspace = self.workspace.clone();
                 // This subscription stays on the viewing device. A remote chat
                 // selects advertised services, but its URL uses our local proxy.
@@ -4889,8 +5082,12 @@ impl RpcService for EngineRpc {
                             }
                         }
                         let mut snapshot = changes.borrow_and_update().clone();
-                        chats.borrow_and_update();
-                        let chat = workspace.chat(&chat_id).ok().flatten();
+                        let listed = chats
+                            .borrow_and_update()
+                            .iter()
+                            .find(|c| c.id == chat_id)
+                            .cloned();
+                        let chat = workspace.chat(&chat_id).ok().flatten().or(listed);
                         let device = chat
                             .as_ref()
                             .map(|c| c.device_id.clone())
@@ -4912,9 +5109,10 @@ impl RpcService for EngineRpc {
                             .map(|s| s.to_string_lossy().into_owned());
                         snapshot.services.retain(|service| {
                             service.device_id == device
-                                && cwd.as_ref().is_some_and(|cwd| {
+                                && (cwd.as_ref().is_some_and(|cwd| {
                                     cwd == std::path::Path::new(&service.project_cwd)
-                                })
+                                }) || snapshot.remote
+                                    && service.chat_id.as_ref() == Some(&chat_id))
                         });
                         let value = serde_json::to_value(snapshot).ok()?;
                         Some((value, (changes, chats, false, workspace, catalog, chat_id)))
@@ -4970,7 +5168,37 @@ impl RpcService for EngineRpc {
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 RpcReply::value(&status)
             }
+            methods::DISMISS_LOCAL_WORK => {
+                let importer = self.local_importer()?.clone();
+                tokio::task::spawn_blocking(move || importer.dismiss())
+                    .await
+                    .map_err(|e| RpcError::Failed(e.to_string()))?
+                    .map_err(|e| RpcError::Failed(e.to_string()))?;
+                RpcReply::value(&serde_json::json!({}))
+            }
+            methods::BOOT_STATUS => RpcReply::value(&self.boot_status()),
+            methods::BOOT_ACT => {
+                use crate::boot_hold::{BootActParams, BootAction};
+                let BootActParams { action } = serde_json::from_value(params)
+                    .map_err(|e| RpcError::BadParams(e.to_string()))?;
+                let hold = self.workspace.boot_hold();
+                match action {
+                    BootAction::Release => hold
+                        .release()
+                        .map_err(|e| RpcError::Failed(e.to_string()))?,
+                    BootAction::Seen => hold.seen(),
+                }
+                RpcReply::value(&self.boot_status())
+            }
             methods::IMPORT_LOCAL_WORKSPACE => {
+                #[derive(serde::Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Params {
+                    #[serde(default)]
+                    chat_ids: Option<std::collections::HashSet<String>>,
+                }
+                let Params { chat_ids } = serde_json::from_value(params)
+                    .map_err(|e| RpcError::BadParams(e.to_string()))?;
                 let importer = self.local_importer()?.clone();
                 // Progress rides an unbounded channel: the importer is
                 // blocking (sqlite + fs) and must never wedge on a slow
@@ -4982,7 +5210,7 @@ impl RpcService for EngineRpc {
                             let _ = tx.send(item);
                         }
                     };
-                    if let Err(err) = importer.run(emit) {
+                    if let Err(err) = importer.run_for(chat_ids.as_ref(), emit) {
                         tracing::error!(error = %err, "local import failed");
                         let _ = tx.send(serde_json::json!({
                             "kind": "summary",
@@ -6191,42 +6419,15 @@ impl RpcService for EngineRpc {
                     worktree_include,
                 };
                 if let Some((space, project_root)) = setup_space {
-                    match self
-                        .project_actions
-                        .setup_action(&space.id, std::path::Path::new(&space.path))
-                    {
-                        Ok(Some(action)) => {
-                            let worktree_root = std::fs::canonicalize(&outcome.worktree.path)
-                                .unwrap_or_else(|_| outcome.worktree.path.clone().into());
-                            match crate::project_actions::launch_project_setup_action(
-                                &self.terminals,
-                                &action,
-                                &project_root,
-                                &worktree_root,
-                                80,
-                                24,
-                            ) {
-                                Ok(run) => outcome.setup_action = Some(run),
-                                Err(err) => {
-                                    tracing::warn!(
-                                        space_id = %space.id,
-                                        worktree = %outcome.worktree.path,
-                                        error = %err,
-                                        "failed to start project setup Action"
-                                    );
-                                    outcome.setup_error = Some(err.to_string());
-                                }
-                            }
-                        }
-                        Ok(None) => {}
-                        Err(err) => {
-                            tracing::warn!(
-                                space_id = %space.id,
-                                error = %err,
-                                "failed to resolve project setup Action"
-                            );
-                            outcome.setup_error = Some(err.to_string());
-                        }
+                    match crate::project_actions::start_worktree_setup(
+                        &self.project_actions,
+                        &self.terminals,
+                        &space,
+                        &project_root,
+                        std::path::Path::new(&outcome.worktree.path),
+                    ) {
+                        Ok(run) => outcome.setup_action = run,
+                        Err(err) => outcome.setup_error = Some(err.to_string()),
                     }
                 }
                 RpcReply::value(&outcome)
@@ -6443,6 +6644,7 @@ impl RpcService for EngineRpc {
                     .forget(p.harness, &p.account_id)
                     .await
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
+                crate::model_discovery::credentials_changed(p.harness);
                 self.registry.add_accounts(&mut snapshot.accounts).await;
                 RpcReply::value(&snapshot)
             }
@@ -6708,6 +6910,10 @@ mod tests {
             methods::CREATE_WORKTREE,
             methods::CLONE_REPO,
             methods::INSTALL_HARNESS,
+            // Continuing a session from or on one (DAN-130).
+            methods::PREPARE_CHAT_CONTINUATION,
+            methods::PREPARE_CONTINUATION_TARGET,
+            methods::START_CHAT_CONTINUATION,
         ] {
             assert!(wakes_cloud_computer(action), "{action} must wake");
         }
@@ -7649,6 +7855,15 @@ mod tests {
             forward_deadline(methods::LIST_CHANGE_REQUEST_PAGE),
             Duration::from_secs(30)
         );
+        for (method, minutes) in [
+            (methods::PREPARE_CHAT_CONTINUATION, 4),
+            (methods::PREPARE_CONTINUATION_TARGET, 15),
+            (methods::START_CHAT_CONTINUATION, 3),
+        ] {
+            assert!(forwardable(method), "{method}");
+            assert_eq!(forward_deadline(method), Duration::from_secs(minutes * 60));
+        }
+        assert!(!forwardable(methods::CONTINUE_CHAT), "it runs here");
         // WA15: the commit RPCs outlast the host's own timeouts.
         assert_eq!(
             forward_deadline(methods::DRAFT_COMMIT_MESSAGE),

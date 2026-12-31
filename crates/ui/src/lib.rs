@@ -14,6 +14,7 @@
 
 pub mod account_lock;
 mod account_usage;
+pub mod agent_dialog;
 pub mod agent_usage;
 pub mod app_menus;
 pub mod app_update;
@@ -74,6 +75,7 @@ pub(crate) mod image_viewer;
 pub mod links;
 pub mod open_folder_link;
 pub mod loaders;
+pub mod log_report;
 pub mod markdown;
 pub mod motion;
 mod new_thread_background_effects;
@@ -92,6 +94,7 @@ pub mod performance;
 pub mod pickers;
 pub mod popover;
 pub mod confirm_dialog;
+mod continued;
 pub mod project_removal;
 pub mod project_actions;
 pub mod prompt_library;

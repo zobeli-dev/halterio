@@ -15,6 +15,7 @@ import type { ScreenView } from "../../../lib/backend/apis/screen";
 import { useStore } from "../../../lib/store";
 import { Icon, IconButton, ToastHost } from "../../primitives";
 import { Stage, StatusPill, usePageVisible } from "./CloudScreen";
+import { LinkField, LinkProblem } from "./LinkField";
 import { busy, ScreenController, tabTitle, type ScreenState } from "./machine";
 import "./cloud-screen.css";
 
@@ -62,12 +63,14 @@ export default function ScreenPage({ computerId, view }: { computerId: string; v
           <span className="cs-heading-what">{view === "desktop" ? "Desktop" : "Browser"}</span>
           <span className="cs-heading-name truncate">{name}</span>
         </div>
+        {view === "browser" ? <LinkField controller={controller} /> : null}
         <StatusPill phase={phase} />
         <IconButton icon="refresh" size={24} iconSize={13} label="Reconnect" disabled={!canReconnect} onClick={() => controller?.reconnect()} />
         <Link to={{ name: "computers" }} className="btn btn-ghost btn-sm csp-open">
           Open Halterio
         </Link>
       </header>
+      {view === "browser" ? <LinkProblem controller={controller} /> : null}
       <Stage
         phase={phase}
         url={state.url}

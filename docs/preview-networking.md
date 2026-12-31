@@ -83,6 +83,10 @@ X-Forwarded-Host, and rewrites absolute localhost redirects. Set-Cookie and othe
 end-to-end headers remain intact. WebSocket upgrades retain their byte stream,
 subprotocol and close handshake, allowing Vite HMR through the same URL.
 
+A computer paired over Direct Link without an account (a Cloud computer) is reached over
+that link instead of the mesh below: see "Pages the session runs" in
+[cloud-computer.md](design/cloud-computer.md).
+
 ## Presence and P2P
 
 The Worker authenticates the existing access token, verifies the organization
@@ -104,7 +108,7 @@ The initial transport uses host candidates and public STUN, without a TURN
 service or a cloud byte-relay fallback. Networks that prohibit direct ICE
 connectivity return a bounded connection error. Deploy the Worker with its v4
 PreviewRoom migration to enable cross-device coordination; local previews work
-independently of edge availability. macOS and Linux currently provide discovery.
+independently of edge availability. macOS, Linux and Windows provide discovery.
 
 ## Validation
 

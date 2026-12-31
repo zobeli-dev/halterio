@@ -21,6 +21,8 @@ pub(crate) enum Frame {
     ControlResponse(ControlResponseFrame),
     /// Where the CLI has taken one of our stdin user messages.
     CommandLifecycle(CommandLifecycleFrame),
+    /// The next prompt the CLI predicts, after a turn's `result`.
+    PromptSuggestion(PromptSuggestionFrame),
     /// control_cancel_request / anything unknown.
     Other,
 }
@@ -73,6 +75,15 @@ pub(crate) struct CommandLifecycleFrame {
     pub command_uuid: String,
     #[serde(default)]
     pub state: String,
+}
+
+/// `{"type":"prompt_suggestion","suggestion":…}`: sent about a second after
+/// the `result` of a turn, from the session's second reply on, to a host
+/// that asked for it ([`initialize_request_line`]; seen live, 2.1.346).
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct PromptSuggestionFrame {
+    #[serde(default)]
+    pub suggestion: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -432,6 +443,7 @@ fn typed_frame(value: Value) -> Result<Frame, serde_json::Error> {
         "result" => Frame::Result(serde_json::from_value(value)?),
         "control_request" => Frame::ControlRequest(serde_json::from_value(value)?),
         "control_response" => Frame::ControlResponse(serde_json::from_value(value)?),
+        "prompt_suggestion" => Frame::PromptSuggestion(serde_json::from_value(value)?),
         "command_lifecycle" => Frame::CommandLifecycle(serde_json::from_value(value)?),
         _ => Frame::Other,
     };
@@ -600,12 +612,18 @@ fn content_blocks(text: &str, images: &[ImageBlock]) -> Vec<Value> {
 /// this host stops tasks individually, so an interrupt ends the turn and
 /// spares background agents — without it the CLI stops every background
 /// agent on interrupt (verified live against 2.1.285; background shells
-/// survive either way).
-pub(crate) fn initialize_request_line(request_id: &str) -> String {
+/// survive either way). `suggestions` asks for a predicted next prompt after
+/// each turn: said here and not with `--prompt-suggestions`, which a CLI from
+/// before the option would refuse to start with.
+pub(crate) fn initialize_request_line(request_id: &str, suggestions: bool) -> String {
+    let mut request = json!({ "subtype": "initialize", "perTaskStopAffordance": true });
+    if suggestions {
+        request["promptSuggestions"] = true.into();
+    }
     json!({
         "type": "control_request",
         "request_id": request_id,
-        "request": { "subtype": "initialize", "perTaskStopAffordance": true },
+        "request": request,
     })
     .to_string()
 }
@@ -710,6 +728,21 @@ mod tests {
         assert_eq!(now["priority"], "now");
         assert_eq!(next["priority"], "next");
         assert_eq!(next["uuid"], "u2");
+    }
+
+    #[test]
+    fn suggestions_are_asked_for_in_initialize_and_read_after_a_result() {
+        let request = |on| -> serde_json::Value {
+            serde_json::from_str(&initialize_request_line("i", on)).unwrap()
+        };
+        assert_eq!(request(true)["request"]["promptSuggestions"], true);
+        assert!(request(false)["request"].get("promptSuggestions").is_none());
+        // As 2.1.346 sends it.
+        let line = r#"{"type":"prompt_suggestion","suggestion":"yes, write it","uuid":"u","session_id":"s"}"#;
+        assert!(matches!(
+            parse_frame(line).unwrap(),
+            Frame::PromptSuggestion(f) if f.suggestion == "yes, write it"
+        ));
     }
 
     #[test]

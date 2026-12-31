@@ -79,6 +79,31 @@ paired each have their own: the source removes its row once the target's shows u
 
 An agent can't hand off a session: the methods aren't on the agents' allowlist.
 
+## Trust
+
+The target seals the queue and writes the goal as its own, so the source vouches for them.
+It sends only what it would run itself:
+
+- the folder must be one this computer gave the session, and full access that only the synced
+  row claims goes down to "Can edit";
+- queued messages pass the same seal check as before a send. A refused one stays behind, and
+  the chat says why;
+- a goal this computer didn’t write stays behind.
+
+On the target, a handoff is for the one session it was started with. A paired computer can
+only send a session it runs, and only it goes on with that handoff. One paired with a code
+calls under an id its host made up, so its key says which computer it is. A clone address is
+another computer’s: a folder or a command is refused.
+
+A paired device that asks for a handoff can have the session sent to itself or to a device it
+reaches through that computer. It needs both `drive` and `workspace`.
+
+## Beside "Continue on another computer"
+
+[Continue on another computer](continue-on-another-computer.md) makes a second session from
+finished, pushed work and leaves the first as it is. A handoff moves the one session, also
+while it works and with uncommitted files. The menu has both.
+
 ## Not there yet
 
 - The button is on the desktop only; the phones and the web app show the result.

@@ -10,7 +10,8 @@ import { NothingToHand, bugRows, handOff } from "./handoff";
 describe("handing a message to a bug (H16)", () => {
   test("the @ list: the Hive's bugs, oldest first, by name, not its own nor its conversation's bug", () => {
     const ws = createDemoBackend({ speed: 0 }).workspace.get();
-    expect(bugRows(ws, undefined, "").map((r) => r.name)).toEqual(["Docs keeper", "Nightly builds", "Checkout", "Release train"]);
+    expect(bugRows(ws, undefined, "").map((r) => r.name)).toEqual(["Docs keeper", "Nightly builds", "Checkout", "Flaky tests", "Page load"]);
+    expect(bugRows(ws, undefined, "release").map((r) => r.name)).toEqual(["Release train"]);
     expect(bugRows(ws, undefined, "CHECK").map((r) => r.chatId)).toEqual([S.lead]);
     expect(bugRows(ws, S.lead, "check")).toEqual([]);
     expect(bugRows(ws, S.leadThread, "check")).toEqual([]);

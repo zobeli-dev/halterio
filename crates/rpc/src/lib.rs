@@ -53,6 +53,21 @@ pub mod methods {
     pub const STOP_VOICE_V2: &str = "StopVoiceV2";
     pub const CANCEL_VOICE_ATTEMPT_V2: &str = "CancelVoiceAttemptV2";
     pub const WATCH_PREVIEWS: &str = "WatchPreviews";
+    // Pages a paired computer runs, opened on this one (engine
+    // `preview_links`). Only over Direct Link.
+    /// `{}` → stream of `{services: PreviewService[]}`: the dev servers the
+    /// answering computer discovered in its own projects.
+    pub const WATCH_HOST_PREVIEWS: &str = "WatchHostPreviews";
+    /// `{tunnelId}` → stream of `{data}` (base64 preview frames; the first is
+    /// empty and says the tunnel is open). Closing the stream closes it.
+    pub const OPEN_PREVIEW_TUNNEL: &str = "OpenPreviewTunnel";
+    /// `{tunnelId, data}` → `{ok}`: frames the other way.
+    pub const SEND_PREVIEW_TUNNEL: &str = "SendPreviewTunnel";
+    /// `{deviceId}` → one `{port, username, password}`: the HTTP proxy on
+    /// this computer's loopback through which a browser sees that paired
+    /// computer's `localhost` as its own. It is open for as long as a stream
+    /// is. The app only.
+    pub const OPEN_COMPUTER_PROXY: &str = "OpenComputerProxy";
     pub const LIST_HARNESSES: &str = "ListHarnesses";
     pub const CANCEL_INSTALL: &str = "CancelInstall";
     pub const INSTALL_HARNESS: &str = "InstallHarness";
@@ -206,6 +221,12 @@ pub mod methods {
     /// wait showed the parent the child's state, or `{op: "report", chatId, report}` for
     /// `create_chat { report }` → `{ok}`.
     pub const PARENT_WAKE: &str = "ParentWake";
+    /// A bug in the Hive asks another bug (H22, `ask_bug`): `{chatId, bug,
+    /// message, agentOrigin?}` → `{bug, chatId}` of the bug asked, `bug` in
+    /// the params being its name or its session's id. On the asker's engine,
+    /// never forwarded: it sends the message, and the answer comes back to
+    /// `chatId` as a report. An agent's token may only name its own session.
+    pub const ASK_HIVE_BUG: &str = "AskHiveBug";
     /// How the host resolved a queued command, read from this device's copy
     /// of the chat doc: `{chatId, commandId}` → `{status: pending | applied |
     /// rejected | expired | superseded | cancelled | null (not here yet),
@@ -228,6 +249,19 @@ pub mod methods {
     /// ended: true}` ends the one that is on → `{entryId, waiting}`. Appends
     /// a `waiting` part to the chat's doc; clients read it from there.
     pub const SET_CHAT_WAITING: &str = "SetChatWaiting";
+    /// An agent asks the person in a dialog (docs/design/agent-dialogs.md),
+    /// on its chat's host, from its own MCP server: `{chatId, dialog,
+    /// images?: [{name, data}]}` (base64), where each picture's `path` in
+    /// the dialog is an index into `images` → `{dialogId}`. Appends a
+    /// `dialog` part to the chat's doc and lists it on the session's row.
+    pub const OPEN_DIALOG: &str = "OpenDialog";
+    /// The agent takes back a dialog it opened, or all of them: `{chatId,
+    /// dialogId?}` → `{closed}`.
+    pub const CLOSE_DIALOG: &str = "CloseDialog";
+    /// The person answers or skips a dialog, on the chat's host: `{chatId,
+    /// dialogId, response | skip: true}`. The answer becomes their next
+    /// message. Refused once it ended, and from an agent.
+    pub const RESOLVE_DIALOG: &str = "ResolveDialog";
     /// A bug proposes another bug (docs/design/hive.md §7), on the bug's
     /// host, from its own MCP server: `{chatId, name, purpose?, species?,
     /// spaceIds?, githubRepos?}` → `{entryId}`. Appends a `hiveProposal`
@@ -249,6 +283,16 @@ pub mod methods {
     /// `{name, bytes, modifiedMs, preview}`. Refused when the file no longer
     /// reads `base` (the text the edit started from).
     pub const WRITE_HIVE_FILE: &str = "WriteHiveFile";
+    /// A bug's outcome (H20, docs/design/hive.md §10), on the bug's host:
+    /// `{chatId, action: {kind: get|propose|suggestGoal|setGoal|addTurns|
+    /// measureNow|end, …}}` (`halterio_proto::hive::OutcomeAction`) →
+    /// `{outcome}`, null for none. Outcomes ride `WatchSidebarPreferences`.
+    pub const HIVE_OUTCOME: &str = "HiveOutcome";
+    /// The person approves the command that measures a bug's outcome, on the
+    /// bug's host: `{chatId, id, command, every?, timeoutSecs?}`
+    /// (`halterio_proto::hive::ApproveOutcome`) → `{outcome}`. The host runs
+    /// exactly this `command` from then on. Never an agent's to call.
+    pub const APPROVE_HIVE_OUTCOME: &str = "ApproveHiveOutcome";
     /// Remove a chat's own worktree (O6), on the chat's host: `{chatId,
     /// force?}` → `{path, branch, branchDeleted, checkout}`. Refused for the
     /// project checkout, and without `force` while the worktree has
@@ -266,10 +310,10 @@ pub mod methods {
     /// Entity mutations against the workspace doc (feature-inventory §2 DataRpc).
     /// Params are tagged `{op: createChat|createSpace|renameSpace|deleteSpace|
     /// renameChat|setChatArchived|deleteChat|trashChat|restoreChat|purgeChat|renameDevice|removeDevice|markChatSeen|setChatSnooze|setChatNotifyLevel|
-    /// setHiveBug|removeHiveBug|setHivePullRequestNews|setHivePaused|setHivePurpose|adoptIntoCrew|releaseFromCrew|
+    /// setHiveBug|removeHiveBug|setHivePullRequestNews|setHivePaused|setHivePurpose|snoozeHiveNeed|saveHiveTemplate|removeHiveTemplate|adoptIntoCrew|releaseFromCrew|
     /// setSettleOnMerge|setChatSettleOnMerge|setSettleIdleDays|setAutoFixCi|
     /// setChatAutoFixCi|setLimitResume|
-    /// setChatLimitResume|linkChatPullRequest|unlinkChatPullRequest|setMesh, …}`.
+    /// setChatLimitResume|linkChatPullRequest|unlinkChatPullRequest|setChatContinuedTo|setMesh, …}`.
     /// A call an agent makes through the MCP server carries
     /// `agentOrigin: {deviceId?, chatId?}`; the engine refuses one that would
     /// start work on another device when the Mesh switches say so.
@@ -326,7 +370,16 @@ pub mod methods {
     /// One-time local→synced profile import: what's importable (unary).
     pub const LOCAL_IMPORT_STATUS: &str = "LocalImportStatus";
     /// One-time local→synced profile import: run it (stream of progress items).
+    /// `chatIds` picks sessions; without it, everything missing. An engine
+    /// from before `chatIds` imports everything missing.
     pub const IMPORT_LOCAL_WORKSPACE: &str = "ImportLocalWorkspace";
+    /// Say nothing more about Local work until there is newer (unary).
+    pub const DISMISS_LOCAL_WORK: &str = "DismissLocalWork";
+    /// What this boot did about unfinished work: the sessions it picked back
+    /// up, or why it starts nothing (`halterio_engine::boot_hold`; unary).
+    pub const BOOT_STATUS: &str = "BootStatus";
+    /// Start waiting work, or note that the resumed sessions were seen.
+    pub const BOOT_ACT: &str = "BootAct";
     // Repos / worktrees / folders (ControlRpc, relay-forwardable).
     pub const LIST_REPOS: &str = "ListRepos";
     pub const ADD_REPO: &str = "AddRepo";
@@ -411,6 +464,22 @@ pub mod methods {
     /// `{spaceId, sourceDeviceId?, targetDeviceId, parent, files}` →
     /// `ProjectCopyResult`: the whole copy, run by this device's engine.
     pub const COPY_PROJECT: &str = "CopyProject";
+    // Continue on another computer (DAN-130,
+    // `halterio_proto::chat_continuation`). Each answers its result or
+    // `{refusal}`.
+    /// `{chatId, toDeviceId?, toComputerId?, startOver?}` → `{chat, linked}`:
+    /// the whole continuation, run by this device's engine.
+    pub const CONTINUE_CHAT: &str = "ContinueChat";
+    /// `{chatId, expectedCommit?, history}` → `{plan, entries?, omitted}`,
+    /// on the session's computer.
+    pub const PREPARE_CHAT_CONTINUATION: &str = "PrepareChatContinuation";
+    /// `{originUrl, githubRepo?, subfolder?, commit}` → `{spaceId,
+    /// repoPath}`: the project with that commit, cloned when it isn't there,
+    /// on the target computer.
+    pub const PREPARE_CONTINUATION_TARGET: &str = "PrepareContinuationTarget";
+    /// `StartChatContinuationRequest` → `{chat?}`: the new session, on the
+    /// target computer. The same id again answers with the same session.
+    pub const START_CHAT_CONTINUATION: &str = "StartChatContinuation";
     // Terminals (ControlRpc, relay-forwardable; SubscribeTerminal streams).
     pub const OPEN_TERMINAL: &str = "OpenTerminal";
     pub const SUBSCRIBE_TERMINAL: &str = "SubscribeTerminal";
@@ -532,6 +601,10 @@ pub mod methods {
     /// clipboard marked as a password. Needs `SET_COMPUTER_USE_PERSONAL_DATA`
     /// on, and goes off with it. For the user's own UI, never for agents.
     pub const SET_COMPUTER_USE_CLIPBOARD_SECRETS: &str = "SetComputerUseClipboardSecrets";
+    /// `{enabled}` → `ComputerUseView` without the frame. Agents open apps on
+    /// a desktop of their own, out of sight (Windows, experimental); off
+    /// closes what is open there. For the user's own UI, never for agents.
+    pub const SET_COMPUTER_USE_HIDDEN_DESKTOP: &str = "SetComputerUseHiddenDesktop";
     /// Stream: the current `ComputerUseView` (latest frame included), then every change.
     pub const WATCH_COMPUTER_USE: &str = "WatchComputerUse";
     /// `{caller?}` → observation (frame, base64 PNG image, note).
@@ -846,6 +919,11 @@ pub mod methods {
     /// `CloudComputerScreen`. Never starts a machine. The URL in the reply
     /// carries a short-lived secret.
     pub const CLOUD_COMPUTER_SCREEN: &str = "CloudComputerScreen";
+    /// Open an address in the browser that `view: "browser"` streams:
+    /// `{id, url}` → `{ok}`. The stream takes no paste, so this is how a link
+    /// gets there. The address is opened on the computer, so `localhost` is
+    /// the computer's own.
+    pub const CLOUD_COMPUTER_OPEN_LINK: &str = "CloudComputerOpenLink";
     /// Where a "Cloud" chat runs (HC11, docs/design/cloud-computer.md §2):
     /// one of the user's Cloud computers, never a new machine. `{deviceId?,
     /// harness?, wake?}` → `CloudComputerTarget`: the named computer (device

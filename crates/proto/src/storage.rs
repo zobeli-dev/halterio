@@ -10,6 +10,7 @@
 //!   branch is listed with the reason and kept);
 //! - run journals of sessions that no longer exist;
 //! - abandoned upload staging (the uploads sweep's own rule);
+//! - agent installs of Halterio's own that nothing runs any more;
 //! - free pages in the session database (its own VACUUM thresholds).
 //!
 //! Uploads themselves are shared files, not per session: shown as a total,
@@ -124,6 +125,13 @@ pub struct StorageUsage {
     pub upload_staging: Cleanable,
     /// The engine's and the app's logs.
     pub logs: SizedPath,
+    /// The agents and tools Halterio installed itself. An older engine doesn't
+    /// send it (an empty path).
+    #[serde(default)]
+    pub agent_installs: SizedPath,
+    /// Replaced versions in there, and npm's download cache.
+    #[serde(default)]
+    pub unused_installs: Cleanable,
     #[serde(default)]
     pub worktrees: Vec<WorktreeUsage>,
     #[serde(default)]
@@ -152,6 +160,7 @@ impl StorageUsage {
             journals: !self.orphan_journals.is_empty(),
             upload_staging: !self.upload_staging.is_empty(),
             database: self.database_reclaimable > 0,
+            unused_installs: !self.unused_installs.is_empty(),
         }
     }
 
@@ -167,6 +176,7 @@ impl StorageUsage {
             + self.orphan_journals.bytes
             + self.upload_staging.bytes
             + self.database_reclaimable
+            + self.unused_installs.bytes
     }
 }
 
@@ -183,11 +193,17 @@ pub struct CleanupRequest {
     pub upload_staging: bool,
     #[serde(default)]
     pub database: bool,
+    #[serde(default)]
+    pub unused_installs: bool,
 }
 
 impl CleanupRequest {
     pub fn is_empty(&self) -> bool {
-        self.worktrees.is_empty() && !self.journals && !self.upload_staging && !self.database
+        self.worktrees.is_empty()
+            && !self.journals
+            && !self.upload_staging
+            && !self.database
+            && !self.unused_installs
     }
 }
 
@@ -274,14 +290,15 @@ mod tests {
             ],
             orphan_journals: Cleanable { count: 2, bytes: 5 },
             database_reclaimable: 100,
+            unused_installs: Cleanable { count: 1, bytes: 7 },
             ..Default::default()
         };
         let request = usage.cleanup_request();
         assert_eq!(request.worktrees, ["/w/Settled-10", "/w/Gone-80"]);
         assert!(request.journals);
         assert!(!request.upload_staging);
-        assert!(request.database);
-        assert_eq!(usage.cleanable_bytes(), 10 + 80 + 5 + 100);
+        assert!(request.database && request.unused_installs);
+        assert_eq!(usage.cleanable_bytes(), 10 + 80 + 5 + 100 + 7);
         assert!(StorageUsage::default().cleanup_request().is_empty());
     }
 

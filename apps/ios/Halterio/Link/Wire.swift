@@ -93,10 +93,13 @@ struct WireChat: Decodable, Sendable, Hashable {
     var lastSeenAt: Date?
     var spaceId: String?
     var parentChatId: String?
+    var continuedFrom: ContinuationLink?
+    var continuedTo: ContinuationLink?
 
     enum CodingKeys: String, CodingKey {
         case id, deviceId, title, archived, cwd, branch, checkoutId, config, lastMessagePreview
         case lastMessageAt, createdAt, lastSeenAt, spaceId, parentChatId
+        case continuedFrom, continuedTo
     }
 
     init(from decoder: Decoder) throws {
@@ -115,6 +118,30 @@ struct WireChat: Decodable, Sendable, Hashable {
         lastSeenAt = Wire.date(try c.decodeIfPresent(String.self, forKey: .lastSeenAt))
         spaceId = try c.decodeIfPresent(String.self, forKey: .spaceId)
         parentChatId = try c.decodeIfPresent(String.self, forKey: .parentChatId)
+        // A link this build can't read costs the link, not the session.
+        continuedFrom = (try? c.decodeIfPresent(WireChatLink.self, forKey: .continuedFrom))?.link
+        continuedTo = (try? c.decodeIfPresent(WireChatLink.self, forKey: .continuedTo))?.link
+    }
+}
+
+/// One end of a continuation (`ChatLink`, crates/proto/src/entities.rs).
+struct WireChatLink: Decodable {
+    var link: ContinuationLink
+
+    enum CodingKeys: String, CodingKey { case chatId, deviceName, title, at, dismissedAt }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        guard let at = Wire.date(try c.decode(String.self, forKey: .at)) else {
+            throw DecodingError.dataCorruptedError(forKey: .at, in: c, debugDescription: "not a date")
+        }
+        link = ContinuationLink(
+            chatId: try c.decode(String.self, forKey: .chatId),
+            deviceName: try c.lenient(.deviceName, ""),
+            title: try c.lenient(.title, ""),
+            atMs: Int64((at.timeIntervalSince1970 * 1000).rounded()),
+            dismissed: try c.decodeIfPresent(String.self, forKey: .dismissedAt) != nil
+        )
     }
 }
 

@@ -3036,6 +3036,37 @@ export class CloudAccount extends DurableObject<Env> {
     return { ok: true, value: { view, url: screen.url, expiresAt: screen.expiresAt } };
   }
 
+  /** `POST /cloud/{org}/computers/{id}/open` {url}: open an address in the
+   * browser the computer's `browser` view plays. That stream takes no paste,
+   * so a link gets there this way. Never starts a machine. `url` was checked
+   * by the route (`openableLink`) and is not stored or logged. */
+  async openComputerLink(caller: CloudCaller, id: string, url: string): Promise<CloudResult<{ readonly ok: true }>> {
+    if (this.acct.orgId !== undefined && !this.matches(caller)) return fail(403, "forbidden", "Not your Cloud.");
+    const c = this.computers.get(id);
+    if (!c) return fail(404, "unknown_computer", "No such Cloud computer.");
+    if (c.state !== "ready" || !c.sandboxId) {
+      return fail(409, "not_ready", c.state === "stopped" ? "Start this Cloud computer first." : `This Cloud computer is ${c.state}.`);
+    }
+    const provider = this.connections.provider(c);
+    if (!provider) return this.connections.unreachable(c);
+    if (!provider.capabilities.screen || !provider.openLink) return fail(501, "no_screen", "This Cloud computer's browser can't be shown.");
+    try {
+      await provider.openLink(c.sandboxId, url);
+    } catch (e) {
+      if (e instanceof SandboxError && e.providerCode === "screen_not_ready") {
+        return fail(409, "browser_not_ready", "The Cloud browser isn't running yet. Open it, then try again.");
+      }
+      return providerRefusal(e) ?? fail(502, "open_failed", sandboxUserMessage(e, "open the link"));
+    }
+    // Someone is using it, as when its screen is asked for.
+    const now = Date.now();
+    c.lastActiveAt = now;
+    c.idleCheckAt = this.computerCheckAt(now);
+    await this.saveComputer(c);
+    await this.saveAccount();
+    return { ok: true, value: { ok: true } };
+  }
+
   /** `POST /cloud/{org}/computers/{id}/start|stop|update` and `DELETE …/{id}`.
    * `releasesUrl`: where start and update install from (the route's). */
   async computerAction(

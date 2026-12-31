@@ -54,6 +54,10 @@ pub mod capabilities {
     /// It came in the same release as a bug's pause (H11) and upkeep (H14),
     /// so the engine also reads it as "knows `paused` and `tidyNotes`".
     pub const HIVE_THREADS_V1: &str = "hive-threads-v1";
+    /// The host keeps a bug's outcome (H20): `HiveOutcome` and
+    /// `ApproveHiveOutcome`. It came with own templates, a face's colour and
+    /// lines put off (H18, H19), so it also reads as "knows those".
+    pub const HIVE_OUTCOMES_V1: &str = "hive-outcomes-v1";
     /// The host starts a Hive lead's next turn in a fresh provider session,
     /// handed its home, once its context passes 100k tokens, instead of
     /// letting it grow to a compact. The composer doesn't offer to compact
@@ -105,6 +109,19 @@ pub mod capabilities {
     /// The engine takes a session another computer hands off
     /// ([`crate::chat_handoff`]) and can hand one off itself.
     pub const CHAT_HANDOFF_V1: &str = "chat-handoff-v1";
+    /// The engine lists its dev servers to computers paired with it over
+    /// Direct Link and tunnels their pages (`WatchHostPreviews`,
+    /// `OpenPreviewTunnel`, `SendPreviewTunnel`;
+    /// docs/design/cloud-computer.md, "Pages the session runs").
+    pub const HOST_PREVIEWS_V1: &str = "host-previews-v1";
+    /// Those tunnels also reach any loopback port, not only the servers
+    /// listed.
+    pub const HOST_PORTS_V1: &str = "host-ports-v1";
+    /// The engine lets its sessions go on elsewhere and takes those of other
+    /// computers: `PrepareChatContinuation`, `PrepareContinuationTarget`,
+    /// `StartChatContinuation`, `ContinueChat` and the `setChatContinuedTo`
+    /// op (DAN-130, docs/design/continue-on-another-computer.md).
+    pub const CONTINUE_CHAT_V1: &str = "continue-chat-v1";
 
     pub const CURRENT: &[&str] = &[
         COMPOSER_REFERENCES_V1,
@@ -122,12 +139,16 @@ pub mod capabilities {
         SEND_LATER_V1,
         HIVE_V1,
         HIVE_THREADS_V1,
+        HIVE_OUTCOMES_V1,
         HIVE_FRESH_SESSION_V1,
         TRANSCRIBE_AUDIO_V1,
         crate::voice::remote::CAPABILITY,
         SIGNED_ROWS_V2,
         CHAT_PROGRAMS_V1,
         CHAT_HANDOFF_V1,
+        HOST_PREVIEWS_V1,
+        HOST_PORTS_V1,
+        CONTINUE_CHAT_V1,
     ];
 
     pub fn current() -> Vec<String> {
@@ -253,12 +274,16 @@ mod tests {
                     "send-later-v1",
                     "hive-v1",
                     "hive-threads-v1",
+                    "hive-outcomes-v1",
                     "hive-fresh-session-v1",
                     "transcribe-audio-v1",
                     "voice-client-media-v1",
                     "signed-rows-v2",
                     "chat-programs-v1",
-                    "chat-handoff-v1"
+                    "chat-handoff-v1",
+                    "host-previews-v1",
+                    "host-ports-v1",
+                    "continue-chat-v1"
                 ],
                 "version": "0.7.1",
             })

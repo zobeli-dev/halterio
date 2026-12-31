@@ -537,7 +537,7 @@ function CompletionPopup({ popup, listId, active, onHover, onAccept }: { popup: 
             <div className="cmp-popup-heading">Hive</div>
             {popup.bugs.map((bug, i) => (
               <div key={`bug-${bug.chatId}`} id={`${listId}-${i}`} role="option" aria-selected={i === active} className="cmp-popup-row" data-testid={`mention-bug-${bug.chatId}`} onPointerMove={() => i !== active && onHover(i)} onClick={() => onAccept(i)}>
-                <FacePlate species={bug.species} side={18} pitch={2} />
+                <FacePlate species={bug.species} hue={bug.hue} side={18} pitch={2} />
                 <span className="cmp-popup-name">{bug.name}</span>
                 <span className="cmp-popup-detail truncate">Send this message to {bug.name}</span>
               </div>

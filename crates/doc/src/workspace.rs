@@ -297,6 +297,15 @@ impl WorkspaceDoc {
         set_opt_str(&row, "parentChatId", chat.parent_chat_id.as_deref())?;
         set_opt_ms(&row, "lastSeenAt", chat.last_seen_at)?;
         set_opt_str(&row, "parentChatId", chat.parent_chat_id.as_deref())?;
+        for (key, link) in [
+            ("continuedFrom", &chat.continued_from),
+            ("continuedTo", &chat.continued_to),
+        ] {
+            match link {
+                Some(link) => row.insert(key, LoroValue::from(serde_json::to_value(link)?))?,
+                None => row.delete(key)?,
+            }
+        }
         self.doc.commit();
         Ok(())
     }
@@ -393,6 +402,21 @@ impl WorkspaceDoc {
         )?;
         row.insert("branch", context.branch.as_str())?;
         row.insert("checkoutId", context.checkout_id.as_str())?;
+        self.doc.commit();
+        Ok(true)
+    }
+
+    /// Where the chat's work went on (LWW as a whole). `false` when no such
+    /// row.
+    pub fn set_chat_continued_to(
+        &self,
+        chat_id: &str,
+        link: &halterio_proto::ChatLink,
+    ) -> Result<bool, DocError> {
+        let Some(row) = self.existing_row("chats", chat_id) else {
+            return Ok(false);
+        };
+        row.insert("continuedTo", LoroValue::from(serde_json::to_value(link)?))?;
         self.doc.commit();
         Ok(true)
     }
@@ -498,6 +522,14 @@ impl WorkspaceDoc {
         set_opt_ms(&row, "startedAt", session.started_at)?;
         row.insert("updatedAt", session.updated_at.timestamp_millis())?;
         row.insert("runningSubagents", i64::from(session.running_subagents))?;
+        if session.open_dialogs.is_empty() {
+            row.delete("openDialogs")?;
+        } else {
+            row.insert(
+                "openDialogs",
+                LoroValue::from(serde_json::to_value(&session.open_dialogs)?),
+            )?;
+        }
         match session.last_turn_outcome {
             Some(outcome) => row.insert(
                 "lastTurnOutcome",
@@ -751,6 +783,33 @@ pub(crate) struct RawChat {
     room_gen: Option<u32>,
     #[serde(default)]
     parent_chat_id: Option<String>,
+    /// Lenient like `config`: a link this build can't read costs the link.
+    #[serde(default, deserialize_with = "lenient_chat_link")]
+    continued_from: Option<halterio_proto::ChatLink>,
+    #[serde(default, deserialize_with = "lenient_chat_link")]
+    continued_to: Option<halterio_proto::ChatLink>,
+}
+
+fn lenient_chat_link<'de, D>(deserializer: D) -> Result<Option<halterio_proto::ChatLink>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
+}
+
+/// Whether this process meets `error` for the first time. Rows are decoded on
+/// every change, so one unreadable row filled an engine's log (150,000 lines,
+/// 40 MB, in a month).
+fn first_seen(error: &str) -> bool {
+    /// Errors remembered; past this many, new ones aren't logged.
+    const MAX: usize = 64;
+    static SEEN: std::sync::Mutex<std::collections::BTreeSet<String>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let mut seen = SEEN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    seen.len() < MAX && seen.insert(error.to_owned())
 }
 
 /// Decode a chat row's `config` leniently: unknown enum values (a newer
@@ -765,7 +824,9 @@ where
     Ok(value.and_then(|value| match serde_json::from_value::<ChatConfig>(value) {
         Ok(config) => Some(config),
         Err(err) => {
-            tracing::warn!(error = %err, "chat config from a newer peer; showing the row without it");
+            if first_seen(&err.to_string()) {
+                tracing::warn!(error = %err, "chat config from a newer peer; showing the row without it");
+            }
             None
         }
     }))
@@ -793,6 +854,8 @@ impl From<RawChat> for Chat {
             last_seen_at: raw.last_seen_at.map(dt),
             room_gen: raw.room_gen,
             parent_chat_id: raw.parent_chat_id,
+            continued_from: raw.continued_from,
+            continued_to: raw.continued_to,
         }
     }
 }
@@ -815,6 +878,9 @@ pub(crate) struct RawSession {
     updated_at: i64,
     #[serde(default)]
     running_subagents: u32,
+    /// Lenient: a shape this build can't read must not lose the row.
+    #[serde(default)]
+    open_dialogs: serde_json::Value,
 }
 
 impl From<RawSession> for Session {
@@ -829,6 +895,7 @@ impl From<RawSession> for Session {
             last_turn_outcome: raw.last_turn_outcome,
             terminal_activity: raw.terminal_activity,
             running_subagents: raw.running_subagents,
+            open_dialogs: serde_json::from_value(raw.open_dialogs).unwrap_or_default(),
         }
     }
 }
@@ -913,6 +980,8 @@ mod tests {
             space_id: None,
             last_seen_at: None,
             room_gen: None,
+            continued_from: None,
+            continued_to: None,
         }
     }
 
@@ -942,6 +1011,7 @@ mod tests {
             last_turn_outcome: None,
             terminal_activity: None,
             running_subagents: 0,
+            open_dialogs: Vec::new(),
         }
     }
 
@@ -1000,6 +1070,29 @@ mod tests {
         assert_eq!(row.source_context, Some(context));
         assert_eq!(row.branch.as_deref(), Some("feature/sidebar"));
         assert_eq!(row.checkout_id.as_deref(), Some("checkout-a"));
+    }
+
+    #[test]
+    fn continuation_links_round_trip_and_clear() {
+        let ws = WorkspaceDoc::new();
+        let link = halterio_proto::ChatLink {
+            chat_id: "after".into(),
+            device_id: "dev-b".into(),
+            device_name: "Studio".into(),
+            title: "First chat".into(),
+            at: ts(4_000),
+            dismissed_at: None,
+        };
+        let mut row = chat("chat-1", "dev-a");
+        row.continued_from = Some(link.clone());
+        ws.upsert_chat(&row).unwrap();
+        assert!(ws.set_chat_continued_to("chat-1", &link).unwrap());
+        assert!(!ws.set_chat_continued_to("nope", &link).unwrap());
+        row.continued_to = Some(link);
+        assert_eq!(ws.chat("chat-1").unwrap().unwrap(), row);
+        row.clear_continuation();
+        ws.upsert_chat(&row).unwrap();
+        assert_eq!(ws.chat("chat-1").unwrap().unwrap(), row);
     }
 
     #[test]

@@ -63,17 +63,22 @@ struct CopyParams {
     files: Vec<String>,
 }
 
+/// Whether the engine that answered doesn't know the method.
+pub(super) fn unknown_method(err: &RpcError) -> bool {
+    let text = err.to_string();
+    matches!(err, RpcError::UnknownMethod(_))
+        || text.contains("unknown method")
+        // An older host's policy rules an unknown method local-only.
+        || text.contains("is not available to paired devices")
+}
+
 /// A computer whose engine predates T14 answers the copy's calls with
 /// "unknown method" (or its policy refuses a method it doesn't know): say
 /// what to do instead of passing that on. Nothing was cloned by then, the
 /// plan and the clone being the first call on each computer.
 fn older_engine(device: &str, err: RpcError) -> RpcError {
     let text = err.to_string();
-    let unknown = matches!(err, RpcError::UnknownMethod(_))
-        || text.contains("unknown method")
-        // An older host's policy rules an unknown method local-only.
-        || text.contains("is not available to paired devices");
-    if unknown && text.contains("ProjectCopy") {
+    if unknown_method(&err) && text.contains("ProjectCopy") {
         tracing::info!(device, error = %text, "project copy: the other engine is older");
         RpcError::Failed(
             "That computer’s Halterio is too old to copy projects. Update it, then try again."

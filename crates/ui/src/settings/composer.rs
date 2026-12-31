@@ -23,6 +23,11 @@ const FILE_NAME: &str = "composer-defaults.json";
 /// effort level).
 pub const ULTRACODE_OPTION: &str = "ultracode";
 
+/// Codex's `persistent` effort. It travels as an on/off option, because apps
+/// up to 0.13.0 can't read a level they don't know, but it takes the level's
+/// place: the pickers list it as the last reasoning level, not as a switch.
+pub const PERSISTENT_OPTION: &str = "persistent";
+
 /// Model option picks: option id → choice id (the `ChatConfig` shape).
 pub type ModelOptions = serde_json::Map<String, serde_json::Value>;
 

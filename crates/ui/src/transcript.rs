@@ -55,6 +55,8 @@ use crate::syntax_cache::{DocumentHighlightKey, SyntaxHighlightCache};
 use crate::theme::Theme;
 use halterio_syntax::LanguageId as Lang;
 
+/// A dialog the agent asks with: a card that opens it.
+pub(crate) mod agent_dialog;
 /// Find in chat (Q7): the bar, the doc-model index and the match washes.
 pub mod find;
 /// A bug's proposal of another bug: a card that opens the New bug dialog.
@@ -68,7 +70,7 @@ mod sandbox_card;
 // DAN-113: the agent's terminal calls.
 mod program_card;
 /// Images the agent opened, kept in view under their tool group.
-mod viewed_images;
+pub(crate) mod viewed_images;
 #[cfg(feature = "composer-polish-fixture")]
 pub use selection_actions::FIXTURE_COMMENT;
 #[cfg(feature = "composer-polish-fixture")]
@@ -1161,6 +1163,8 @@ pub enum RowKind {
     HandoffCard(Arc<crate::handoff_card::HandoffCard>),
     /// A bug's proposal of another bug, drawn by [`hive_proposal`].
     HiveProposal(Arc<hive_proposal::ProposalCard>),
+    /// A dialog the agent asks with, drawn by [`agent_dialog`].
+    AgentDialog(Arc<agent_dialog::DialogCard>),
     /// Thumbnails of the images the agent opened in the tool group above,
     /// shown while that group is collapsed ([`viewed_images`]).
     ViewedImages { paths: Arc<[SharedString]> },
@@ -1664,8 +1668,28 @@ pub fn rows_for_entry(
                 }
                 match other {
                     // What the agent waits on shows under the conversation
-                    // (`waiting_line.rs`), not as a row.
-                    MessagePart::Waiting { .. } => {}
+                    // (`waiting_line.rs`), not as a row. How a dialog ended
+                    // shows on its card.
+                    MessagePart::Waiting { .. } | MessagePart::DialogDone { .. } => {}
+                    MessagePart::Dialog {
+                        id: part_id,
+                        dialog,
+                    } => {
+                        let card = agent_dialog::DialogCard {
+                            id: part_id.clone().into(),
+                            dialog: Arc::new(dialog.as_ref().clone()),
+                        };
+                        rows.push(Row {
+                            id: format!("{}#{}", entry.id, part_id).into(),
+                            version: fnv1a(format!("{card:?}").as_bytes()),
+                            turn_start: false,
+                            kind: RowKind::AgentDialog(Arc::new(card)),
+                            entry_id: entry_id.clone(),
+                            timestamp: None,
+                            copy_text: None,
+                            compact_fold: None,
+                        });
+                    }
                     MessagePart::Text { id: part_id, text } => {
                         if text.trim().is_empty() {
                             continue;
@@ -2047,6 +2071,7 @@ pub fn rows_for_entry(
                 | RowKind::ResultCard(_)
                 | RowKind::HandoffCard(_)
                 | RowKind::HiveProposal(_)
+                | RowKind::AgentDialog(_)
         )
     {
         last.timestamp = Some(entry.created_at);
@@ -3753,6 +3778,16 @@ pub enum TranscriptEvent {
     /// filled in from the proposal. Nothing is made until its Create.
     ReviewProposedBug {
         proposal: halterio_doc::hive_proposal::Proposal,
+    },
+    /// A dialog card's "Answer" or "View".
+    OpenDialog {
+        asked: crate::agent_dialog::AskedDialog,
+    },
+    /// A new bug's starter (`shell/hive/starters.rs`): send it as the
+    /// person's message.
+    SendStarter {
+        chat_id: String,
+        text: &'static str,
     },
 }
 
@@ -7640,6 +7675,16 @@ impl Transcript {
         Some(format!("Setting up {name}"))
     }
 
+    /// The first jobs a new bug offers under its first reply.
+    fn render_bug_starters(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.doc_override.is_some() {
+            return None;
+        }
+        let chat_id = self.chat_id.as_deref()?;
+        let starters = crate::shell::starters_for(self.state.read(cx), chat_id);
+        crate::shell::render_bug_starters(starters, chat_id, theme, cx)
+    }
+
     fn render_row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(row) = self.rows.get(ix).cloned() else {
             return gpui::Empty.into_any_element();
@@ -7682,7 +7727,10 @@ impl Transcript {
         // Live-run loader rides under the LAST row's content (above its
         // clearance pad), so it sits right beneath the working reply.
         let trailer = (ix + 1 == self.rows.len())
-            .then(|| self.render_working_trailer(cx))
+            .then(|| {
+                self.render_working_trailer(cx)
+                    .or_else(|| self.render_bug_starters(&theme, cx))
+            })
             .flatten();
 
         let inner: AnyElement = match &row.kind {
@@ -7975,7 +8023,25 @@ impl Transcript {
                 source_title,
                 seam,
             } => {
-                let open = (seam.is_some() && !source_chat_id.is_empty()).then(|| {
+                // One continued from another computer (DAN-130) is named as it
+                // is now, and is no link when this app doesn't have it.
+                let mut seam = seam.clone();
+                let mut title = source_title.clone();
+                let mut missing = false;
+                if let Some(origin) = seam.as_mut().and_then(|seam| seam.origin.as_mut()) {
+                    let other = crate::continued::other_session(
+                        self.state.read(cx),
+                        source_chat_id,
+                        &origin.device_id,
+                        &origin.device_name,
+                        source_title,
+                    );
+                    title = other.title.into();
+                    origin.device_name = other.computer;
+                    missing = !other.known;
+                }
+                let linked = seam.is_some() && !source_chat_id.is_empty() && !missing;
+                let open = linked.then(|| {
                     let chat_id = source_chat_id.to_string();
                     let handler: Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App)> =
                         Box::new(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
@@ -7987,9 +8053,10 @@ impl Transcript {
                 });
                 crate::fork_marker::fork_marker(
                     row.id.clone(),
-                    source_title.clone(),
+                    title,
                     seam.as_ref(),
                     open,
+                    missing,
                     &theme,
                 )
             }
@@ -8025,6 +8092,7 @@ impl Transcript {
                 )
             }
             RowKind::HiveProposal(card) => self.render_hive_proposal(card, &theme, cx),
+            RowKind::AgentDialog(card) => self.render_agent_dialog(card, &theme, cx),
         };
         // Diagram fences this row just requested start rendering after layout.
         self.ensure_diagram_worker(cx);
@@ -11402,6 +11470,7 @@ mod tests {
                     state
                         .receive_transcript_update(
                             halterio_doc::TranscriptUpdate {
+                                prompt_suggestion: None,
                                 frame,
                                 replay_baseline,
                                 context_usage: None,
@@ -11515,6 +11584,7 @@ mod tests {
         ];
         let first = worker
             .prepare(&halterio_doc::TranscriptUpdate {
+                prompt_suggestion: None,
                 frame: halterio_doc::TranscriptFrame::reset(&original),
                 context_usage: None,
                 replay_baseline: Some(halterio_doc::TranscriptBaseline::capture(&original)),
@@ -11527,6 +11597,7 @@ mod tests {
         }];
         let next = worker
             .prepare(&halterio_doc::TranscriptUpdate {
+                prompt_suggestion: None,
                 frame: halterio_doc::diff_transcript(&original, &changed),
                 context_usage: None,
                 replay_baseline: None,
@@ -11550,6 +11621,7 @@ mod tests {
                 }).collect())]
             };
             let update = halterio_doc::TranscriptUpdate {
+                prompt_suggestion: None,
                 replay_baseline: Some(halterio_doc::TranscriptBaseline::capture(&entries)),
                 frame: halterio_doc::TranscriptFrame::Reset { reset: entries },
                 context_usage: None,
@@ -11634,6 +11706,7 @@ mod tests {
                     state
                         .receive_opening_transcript_update(
                             halterio_doc::TranscriptUpdate {
+                                prompt_suggestion: None,
                                 frame: halterio_doc::TranscriptFrame::reset(entries),
                                 replay_baseline: Some(halterio_doc::TranscriptBaseline::capture(
                                     entries,
@@ -11690,6 +11763,7 @@ mod tests {
                 state
                     .receive_transcript_update(
                         halterio_doc::TranscriptUpdate {
+                            prompt_suggestion: None,
                             frame: halterio_doc::diff_transcript(&full, &live),
                             replay_baseline: None,
                             context_usage: None,
@@ -11730,6 +11804,7 @@ mod tests {
                 state
                     .receive_transcript_update(
                         halterio_doc::TranscriptUpdate {
+                            prompt_suggestion: None,
                             frame,
                             context_usage: None,
                             replay_baseline: Some(halterio_doc::TranscriptBaseline::capture(&history)),
@@ -11741,6 +11816,7 @@ mod tests {
                 state
                     .receive_transcript_update(
                         halterio_doc::TranscriptUpdate {
+                            prompt_suggestion: None,
                             frame: halterio_doc::diff_transcript(&history, &live),
                             context_usage: None,
                             replay_baseline: None,
@@ -11776,6 +11852,7 @@ mod tests {
                     state
                         .receive_transcript_update(
                             halterio_doc::TranscriptUpdate {
+                                prompt_suggestion: None,
                                 frame,
                                 replay_baseline: baseline,
                                 context_usage: None,
@@ -11833,6 +11910,7 @@ mod tests {
                 state
                     .receive_transcript_update(
                         halterio_doc::TranscriptUpdate {
+                            prompt_suggestion: None,
                             frame: halterio_doc::TranscriptFrame::reset(&[]),
                             context_usage: None,
                             replay_baseline: Some(Default::default()),
@@ -11851,6 +11929,7 @@ mod tests {
                 state
                     .receive_transcript_update(
                         halterio_doc::TranscriptUpdate {
+                            prompt_suggestion: None,
                             frame: halterio_doc::diff_transcript(&[], &live),
                             context_usage: None,
                             replay_baseline: None,
@@ -11885,6 +11964,7 @@ mod tests {
                 state
                     .receive_transcript_update(
                         halterio_doc::TranscriptUpdate {
+                            prompt_suggestion: None,
                             frame,
                             context_usage: None,
                             replay_baseline: None,
@@ -14250,6 +14330,7 @@ mod tests {
                         state
                             .receive_transcript_update(
                                 halterio_doc::TranscriptUpdate {
+                                    prompt_suggestion: None,
                                     frame: halterio_doc::TranscriptFrame::reset(&history),
                                     context_usage: None,
                                     replay_baseline: Some(halterio_doc::TranscriptBaseline::capture(
@@ -14278,6 +14359,7 @@ mod tests {
                         state
                             .receive_transcript_update(
                                 halterio_doc::TranscriptUpdate {
+                                    prompt_suggestion: None,
                                     frame: halterio_doc::diff_transcript(&history, &next),
                                     context_usage: None,
                                     // The RPC must retain its opening cutoff when
@@ -14333,6 +14415,7 @@ mod tests {
                         state
                             .receive_transcript_update(
                                 halterio_doc::TranscriptUpdate {
+                                    prompt_suggestion: None,
                                     frame: halterio_doc::TranscriptFrame::reset(&history),
                                     context_usage: None,
                                     replay_baseline: Some(halterio_doc::TranscriptBaseline::capture(
@@ -14345,6 +14428,7 @@ mod tests {
                         state
                             .receive_transcript_update(
                                 halterio_doc::TranscriptUpdate {
+                                    prompt_suggestion: None,
                                     frame: halterio_doc::diff_transcript(&history, &live),
                                     context_usage: None,
                                     replay_baseline: None,
@@ -14395,6 +14479,7 @@ mod tests {
                         state
                             .receive_transcript_update(
                                 halterio_doc::TranscriptUpdate {
+                                    prompt_suggestion: None,
                                     frame: halterio_doc::diff_transcript(&live, &next),
                                     context_usage: None,
                                     replay_baseline: Some(halterio_doc::TranscriptBaseline::capture(
@@ -14502,6 +14587,7 @@ mod tests {
                             state
                                 .receive_transcript_update(
                                     halterio_doc::TranscriptUpdate {
+                                        prompt_suggestion: None,
                                         frame,
                                         context_usage: None,
                                         replay_baseline: Some(
@@ -14747,6 +14833,7 @@ mod tests {
                             last_turn_outcome: None,
                             terminal_activity: None,
                             running_subagents: 0,
+                            open_dialogs: Vec::new(),
                             chat_id: "chat".into(),
                             device_id: "test".into(),
                             status: halterio_proto::SessionStatus::Working,

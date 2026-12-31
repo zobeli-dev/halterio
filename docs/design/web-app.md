@@ -204,6 +204,11 @@ The server must run as one replica (the single-flight map is in memory).
   meanwhile. The
   browser view's stream that never comes up (Boat's `browser_not_ready` after a stop
   of more than 10 minutes) fails with Try again and "Open the desktop instead".
+  Cloud browser has a field that opens a link on the computer (`backend.screen.open`,
+  `POST …/computers/{id}/open {url}`), and localhost links in a reply, a terminal or
+  Servers open there for a session on a Cloud computer (`cloud-screen/links.ts`). The
+  address stays in memory: never in tab params or storage
+  ([cloud-computer.md](cloud-computer.md) "Pages the session runs").
   Boat's page plays in an iframe in a 16:9 stage the surface sizes in whole pixels, so
   Boat's lighter letterbox never shows; Expand panel gives it the whole window. "Open in
   a new tab" asks for a fresh page and moves the stream there (one window plays a view
@@ -293,6 +298,10 @@ The desktop's layout, in the browser:
   arrives with the tab closed, and Android Chrome, which allows notifications only from a
   service worker, shows none. Web push is a separate task: VAPID keys, an edge route and a
   deploy. Per-session notification levels (IM15) aren't read here yet.
+- **Continued sessions** ([design](continue-on-another-computer.md)). A session that went on
+  as a new one on another computer says so above its composer, with Dismiss, and the new one
+  has "Continued from {computer}" in its transcript. Each title opens the other session while
+  it is in this app. Continuing starts on the desktop.
 - **Offline states.** A session whose host is offline stays readable from what the app has
   loaded and says "{computer} is offline". With no computer online the list still loads and
   the app offers Cloud.
@@ -651,6 +660,41 @@ words:
   except a chip naming the composer's own session, which sends as usual. Calls that may
   start a stopped Cloud computer wait 120 s for it. An older engine answers each new call
   with the Outdated message; nothing new is sent at startup.
+- **You talk to the bug (H19).** A bug's session and its conversations show its face in the
+  header (`bugFace`) and "Message Checkout…" in the composer (`talksTo`,
+  `replyPlaceholder`).
+- **Needs you (H19)** is one component (`src/ui/hive/NeedsYou.tsx`) for the Overview and the
+  Hive page; `bugNeeds.ts` makes its rows from the workspace. The outcome's ask comes first,
+  then the digest's lines (`hive-needs.ts`, ported from `crates/proto/src/hive/needs.rs`
+  with its cases), then crew sessions that wait and no line names. The suggested answer has
+  the filled button and keeps its place; without one, none is filled. A line's answer goes to
+  the conversation it came from, or to the bug when that conversation is gone. "Later" offers
+  the sidebar's snooze presets and "Let it go" (`snoozeHiveNeed`); `buildWorkspace` drops a
+  put-off whose time is up, so the line returns by itself, and rings (`src/lib/notify/hive.ts`).
+  Nothing put off is counted: not in the section, the Overview, the page or the bell. A crew
+  session that still waits is listed as itself when the line that named it is put off.
+- **Outcome (H20).** `src/lib/model/hive-outcome.ts` is checked against
+  `crates/proto/src/hive/outcome.golden.json`; its test for a command's unseen characters goes
+  by Unicode property and is stricter than the proto's list. The Overview's card and its
+  dialogs are in `src/ui/hive/outcome/`. The trend is inline SVG with its geometry in
+  `trend.ts`, a text alternative and the numbers in a table under it. A list only ever says
+  "Review…": the approval dialog is the one place that calls `ApproveHiveOutcome`. It shows
+  the whole command (the box grows, the dialog scrolls) and sends exactly the text shown. A
+  refusal for want of `admin` says to approve it on that computer. Goals, measuring and ending
+  are `HiveOutcome`; both calls go to the bug's host. The block hides when the host doesn't
+  advertise `hive-outcomes-v1`. Without an outcome, "Track a number…" fills an empty composer.
+- **New bug (H18)** asks "What should it take care of?" first. The templates are in view, the
+  person's own first (`TemplateList.tsx`, `pickTemplate.ts`: a typed purpose or name is never
+  overwritten); face, hue and name are the preview beside them, under them on a phone, and
+  Create stays in reach. "Save as template…" in the bug's menu (`SaveTemplateDialog.tsx`) shows
+  each rule that goes in with a tick to leave it out. The dialogs are mounted in the shell
+  (`HiveDialogs.tsx`), so they work with the phone's drawer closed. The template's first jobs
+  are buttons under the bug's first reply (`starters.ts`) until the person sends something. The
+  Overview ends with Settings: pull request news, tidying, pause and Edit….
+- **The Hive page (H21)**, `/hive` (`src/ui/hive/page`), opens from the section's title; the
+  chevron beside it folds the section. Needs you across all bugs, answered in place, then a
+  card a bug, in one to three columns. "Needs you first" or "Oldest first", the sidebar's
+  order, is kept in the browser.
 
 Theme: Halterio Dark and Light with the desktop's resolved values. A page has no window
 vibrancy, so the shell uses the opaque rendition (`#0d0d0d` shell, `#060606` right pane);

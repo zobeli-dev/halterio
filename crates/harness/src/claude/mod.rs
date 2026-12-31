@@ -1255,7 +1255,10 @@ impl ClaudeHarness {
 
         let lock_dir = refresh_lock::config_dir_for(&request.env);
         if !title_only {
-            stdin.line(wire::initialize_request_line("halterio_initialize"));
+            stdin.line(wire::initialize_request_line(
+                "halterio_initialize",
+                crate::wants_prompt_suggestions(&request),
+            ));
         }
 
         // The initial prompt as the first stdin user line (streaming-input

@@ -86,6 +86,69 @@ mod tests {
     use super::*;
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
+    /// What moves while a session works: the hairline, the working wings of
+    /// the transcript's line and the sidebar's row, and nothing else.
+    struct Working {
+        hairline: Entity<ActivityHairline>,
+        draws: std::rc::Rc<std::cell::Cell<usize>>,
+    }
+
+    impl Render for Working {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.draws.set(self.draws.get() + 1);
+            let glyph = Theme::of(cx).glyph;
+            div()
+                .size_full()
+                .child(crate::loaders::wing_spinner_square("line", 2.5, glyph))
+                .child(crate::loaders::wing_spinner(
+                    "row",
+                    2.0,
+                    glyph,
+                    cx.entity_id(),
+                    cx,
+                ))
+                .child(self.hairline.clone())
+        }
+    }
+
+    /// DAN-151: a covered window redrew at the display's rate for as long as
+    /// a session worked.
+    #[gpui::test]
+    fn a_working_session_barely_draws_a_window_nobody_works_in(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_global(Theme::default()));
+        let draws = std::rc::Rc::new(std::cell::Cell::new(0));
+        let (_, cx) = cx.add_window_view(|_, cx| Working {
+            hairline: cx.new(|_| ActivityHairline),
+            draws: draws.clone(),
+        });
+        let mut two_seconds = |active: bool| {
+            if active {
+                cx.update(|window, _| window.activate_window());
+            } else {
+                cx.deactivate_window();
+            }
+            cx.run_until_parked();
+            draws.set(0);
+            // A 120 Hz display.
+            for _ in 0..240 {
+                cx.update(|window, cx| window.simulate_next_frame(cx));
+                cx.background_executor
+                    .advance_clock(std::time::Duration::from_micros(8_333));
+                cx.run_until_parked();
+            }
+            draws.get()
+        };
+        let active = two_seconds(true);
+        assert!(active >= 230, "{active} draws in the active window");
+        let inactive = two_seconds(false);
+        assert!(
+            (4..=8).contains(&inactive),
+            "{inactive} draws behind others"
+        );
+        let back = two_seconds(true);
+        assert!(back >= 230, "{back} draws after coming back");
+    }
+
     /// The session titlebar over a wide window, with the palette overlay.
     struct TitlebarHost(Entity<Shell>);
 

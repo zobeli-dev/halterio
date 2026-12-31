@@ -53,6 +53,8 @@ pub struct HandOffChatResult {
 #[serde(rename_all = "camelCase")]
 pub struct PrepareChatHandoffRequest {
     pub handoff_id: String,
+    /// The session to come: the handoff takes no other.
+    pub session_id: String,
     pub origin_url: String,
     pub harness: HarnessId,
     pub sandbox: SandboxLevel,

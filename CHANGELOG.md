@@ -4,6 +4,70 @@
 
 - **Hand off a session to another computer.** Going to bed and want to turn your PC off? Right-click a session and pick Hand off to another computer…: it goes on there with its conversation, its branch and its uncommitted changes, and if the agent was working, it keeps working. If the project isn’t on that computer yet, Halterio clones it. It stays the same session in your list, which now says where it runs (“Running on Studio”), so you can keep following it from any of your devices. The files on your PC stay as they are. Files git ignores, such as `.env`, don’t go along, and both computers need this version. On the desktop, and not for Cloud computers yet.
 
+- **Continue a session on another computer.** Pick “Continue on another computer…” in a session’s menu or the command palette, then one of your computers, one you paired, or a Cloud computer. A new session opens there with the conversation, on exactly the same commit, in a new branch and worktree, and waits for your next message. If the project isn’t there yet, Halterio clones it. The first session stays as it is, and each one links to the other. The work has to be committed and pushed: if it isn’t, Halterio says so and can ask the agent to do it. Attached files and files Git ignores, such as `.env`, stay where they are. Both computers need this version. You start it from the desktop; the web app and the phones show the links between the two sessions.
+
+- **Copying a project needs an origin on a Git server.** A project whose origin is a folder, a mounted share or an address only its own computer can use is no longer copied to another computer, and the dialog says so before it starts. Another device can’t ask a computer to clone from such an address either. Cloning a folder on your own computer works as before. Both computers need this version.
+
+- **Report a problem from the app.** Open the account menu, Settings → About or the command palette, write what happened, and choose where it goes: a public issue on GitHub, or a private email to Halterio. It opens filled in with your version and system in your browser or email app, and nothing is sent until you send it there. No sessions or files are included. With the email you can turn on Add logs: Halterio puts its recent logs in one file for you to attach, with tokens, email addresses and your home folder taken out. Desktop only for now.
+
+- **Computer Use on Windows works in the background like on a Mac.** Agents can now right-click and pick from the menu, drag, draw, double-click, select several items with Ctrl or Shift, use any of an app’s shortcuts and type into web pages, all in a window behind yours, even one that is fully covered, while your pointer and keyboard stay with you. The agent decides which way fits each step and takes your pointer only when an app leaves no other. Apps it opens go below the window you’re in, minimized windows open again behind your others, and if you’re busy in the same app it waits for a pause. Dragging files from one place to another still needs your pointer, and so do the custom-drawn parts of some apps, such as those built with WPF.
+
+- **A hidden desktop for your agents (experimental, Windows).** Turn on Hidden desktop in Settings → Computer Use, and the apps an agent opens start on a desktop of their own that you don’t see, so nothing appears over your work. You can watch in the side pane. Apps you already have open are used where they are, and Store apps still open on your desktop. Turning it off closes everything on it, without saving.
+
+- **Agents can ask with a dialog.** When a question is easier to answer by looking, your agent puts together a dialog: what you need to know, pictures of the options, choices, fields, or something to approve. It never pops up: the session says it needs you, and you open it when you like. Close it and what you filled in stays, and your answer is the agent’s next message. On the desktop for now.
+
+- **New bug starts from the job.** Say what the bug should take care of, or pick one of nine templates: each shows its rules and an example of what it would tell you before you create anything. “Save as template…” keeps one of your own bugs as a template on all your devices, without the rules you untick. A bug made from a template offers its first jobs as buttons, and its face can wear any of nine colors.
+
+- **Outcomes: a number your bug works on.** A bug can propose one number and the command that measures it, such as flaky failures a week. Nothing runs until you approve that exact command; after that the computer the bug lives on measures it, not the bug. Set a target and how many turns a week it may use, and it works toward it a step a day. When the week’s turns are used it stops and asks you. Your own messages always go through.
+
+- **“Needs you” is quicker to answer.** The bug marks the answer it suggests, a line about a pull request opens it, and “Later” puts a line off or lets it go. An answer goes to the conversation that asked.
+
+- **A page for the whole Hive.** Click “Hive” in the sidebar to see everything that waits on you, then every bug with its crew and its outcome.
+
+- **Bugs can ask each other.** A bug asks another one a question and gets the answer when it’s done. The question says that another bug asked, not you.
+
+- **A message that fails to send no longer replaces your draft.** Its text comes back together with what you’ve written since.
+
+- **A suggestion for your next message.** After a reply, the empty composer shows what you might want to say next. Tab or → puts it in the composer, where you can change it or send it; type to ignore it, or press Escape to put it away. It works with Claude Code, from the second reply on, and with Codex. Each suggestion is a small extra request on your plan, and Settings → General → Suggest the next prompt turns it off. Desktop only for now.
+
+- **Talk to your agent by holding the microphone.** On the phones, hold the microphone, speak and let go: your message is sent. Slide up to keep recording hands-free, or left to cancel. A tap records hands-free too, with Stop to put the words in your draft and Send to send them right away. It listens from the moment you touch it, so the first word isn’t lost, and the composer shows your voice while you speak. A hands-free recording goes on when you leave the app. As before, This phone turns speech into text on the phone, and nothing leaves it.
+
+- **Persistent is a reasoning level in the model picker.** For GPT-6.3-Astra it’s now the last choice under Reasoning, after Ultra, and no longer a separate switch, because Codex runs at Persistent instead of the level you picked. The button in the composer says Persistent too. Pick any other level to leave it. Desktop, web app and phones.
+
+- **New Cloud computers really start signed in.** A new Cloud computer at Boat now gets the Claude, ChatGPT and GitHub sign-ins you have there. Until now it came up without them and asked you to sign in again. A computer you already have can’t get them later: sign in on it once, or add a new one.
+
+- **Open the page your agent runs on another computer.** Click a localhost link in a session on a Cloud computer or any computer you paired, in the reply or in the terminal, and the page opens. On Windows it opens in Halterio’s browser at its own address, on any port: in that session localhost is the other computer, so signing in to the page, its API on another port and live reload work as they do there. Type a port such as 3000 to open any other server. On the desktop it opens in Halterio’s browser or yours, over the pairing you already have, with no other sign-in. That needs this version on both computers; until then, and in the web app, it opens in the Cloud browser. The Cloud browser also has a field now: paste a link there and the computer opens it.
+
+- **Halterio takes less disk space.** It kept a second, much longer record of every turn an agent ever ran, and nothing read it again. It now keeps only each session’s last turn, and less of that after a quiet week. Your messages and the agents’ work in a session stay as they are. This happens by itself, a few minutes after the update. Logs stay smaller too.
+
+- **Settings → Storage counts the agents Halterio installed.** They were missing from the list, and can be the largest thing on it. Clean up now also removes their old versions and leftover install files.
+
+- **Quieter while nothing changes.** Halterio kept asking Git about projects and sessions in folders that aren’t repositories, several times a second on some computers. It now asks once, and again when the folder becomes one. And while a build writes files Git ignores, or nothing happens at all, it checks whether a repository changed before it computes the whole diff again.
+
+- **Less writing to disk while agents work.** Every few seconds, each working session made Halterio save its whole list of sessions again just to note that it was still working. That now waits for the next real change, or five minutes. Other devices still see right away that a session is working.
+
+- **“Sign in to Claude” only when you need to.** Settings → Cloud asked for it on every running Cloud computer, even one where Claude was already signed in. Now that computer shows “Agent sign-ins” instead. And on Windows, where “Connect Claude plan” could never work, the composer now says to sign in on the Cloud computer and takes you there.
+
+- **Work you did in Local no longer drops out of sight after you sign in.** The synced workspace now says in the sidebar when Local has sessions or projects it doesn’t, even if you imported before. “Import…” lets you pick sessions and says what comes along and what stays: Hive bugs come with their crew, automations and goals stay. “Open Local” takes you back without signing out or uploading anything, and Halterio stays there until you open the synced workspace. Before the first switch, the account menu says what the next start opens, and you can choose “Stay in Local”.
+
+- **A copy of your Halterio folder doesn’t start your agents.** Copy the data folder or move it, and Halterio opens without picking up cut-off turns, scheduled messages, goals or automations. It says why, and “This is my Halterio now” starts them. For a copy you made before this version, open it with `halterio --no-resume`.
+
+- **Start Halterio without resuming anything.** Use Settings → General → Restart without resuming, or `--no-resume` on the command line. Sessions that were cut off show as interrupted, and everything else waits until you start it. When Halterio does pick sessions back up, the sidebar now says which.
+
+- **Back no longer closes the Android app.** Going back from a computer, a setting or a session while its screen was still sliding could close Halterio. Quick taps back and forth, another tab while a screen slides and unfolding the phone are safe now too.
+
+- **The Android app no longer closes by itself after it opens.** It could happen when your computers sent their sessions just as the list was being drawn.
+
+- **A phone that can’t pair says why.** When a computer’s account lock refuses a phone, the phone now says that the lock hasn’t approved it yet and where to do that, instead of that the computer rejected the pairing. That needs this version on both.
+
+- **“Restart Halterio to finish sync” is in Settings.** A computer you signed in on but didn’t restart yet isn’t connected to your account, so no request to approve a device ever showed there. Settings → Remote access now says so, with a button to restart. A device that waits for approval also stops sending you to a computer that isn’t connected, or tells you to open or restart Halterio there first. Desktop, iPhone and Android.
+
+- **Halterio uses much less of your computer while you work in another app.** A window you aren’t working in kept drawing its indicators at full speed, even behind other windows on Windows. They now move a few times a second there, new text and status still show up, and everything runs at full speed again as soon as you come back. “Pause animations in background” still keeps them completely still.
+
+- **Fewer agents start by themselves.** Halterio started every agent to ask for its models whenever the app opened or came to the front. It now reuses each list for half an hour, asks two agents at a time at most, and doesn’t keep asking an agent you aren’t signed in to. After you sign in, switch accounts or install an update, the list is new at once. Retry in the model picker always asks again.
+
+- **Searching your home folder reads the disk far less.** While a session or project used your home folder, Halterio went through all of it every minute. It now waits at least ten minutes, and up to an hour when nothing changes. Files you just created still turn up: it checks the folders near the top every minute, and looks again when a search finds nothing.
+
 ## 0.14.0
 
 - **Signing in is enough.** Sign in on a new computer, phone or browser and your other computers are there, with no approval on another device. Until now a new account turned on account lock by itself, so every new device had to be approved first. Your computers still tell you when a device joins, and Settings → Remote access lists it for a week with Remove. If you already have account lock on, turn it off there, or on the phone and in the web app under Settings → Account. If you’d like to approve each new device, leave it on or turn it on in the same place: without it, someone who gets into your sign-in can reach your computers.

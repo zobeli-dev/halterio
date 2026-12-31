@@ -5020,6 +5020,306 @@ public func FfiConverterTypeComputerAgents_lower(_ value: ComputerAgents) -> Rus
 
 
 /**
+ * What one session says about its continuations.
+ */
+public struct ContinuationLines: Equatable, Hashable {
+    public var id: String
+    /**
+     * `Continued from Mac mini`, for the header.
+     */
+    public var from: String?
+    /**
+     * The original first, then where the work went on. Only sessions this
+     * phone has.
+     */
+    public var `open`: [ContinuationOpen]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, 
+        /**
+         * `Continued from Mac mini`, for the header.
+         */from: String?, 
+        /**
+         * The original first, then where the work went on. Only sessions this
+         * phone has.
+         */`open`: [ContinuationOpen]) {
+        self.id = id
+        self.from = from
+        self.`open` = `open`
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ContinuationLines: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeContinuationLines: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ContinuationLines {
+        return
+            try ContinuationLines(
+                id: FfiConverterString.read(from: &buf), 
+                from: FfiConverterOptionString.read(from: &buf), 
+                open: FfiConverterSequenceTypeContinuationOpen.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ContinuationLines, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterOptionString.write(value.from, into: &buf)
+        FfiConverterSequenceTypeContinuationOpen.write(value.`open`, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeContinuationLines_lift(_ buf: RustBuffer) throws -> ContinuationLines {
+    return try FfiConverterTypeContinuationLines.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeContinuationLines_lower(_ value: ContinuationLines) -> RustBuffer {
+    return FfiConverterTypeContinuationLines.lower(value)
+}
+
+
+/**
+ * One end of a continuation as a session's row stores it.
+ */
+public struct ContinuationLink: Equatable, Hashable {
+    public var chatId: String
+    /**
+     * The computer's name as of the continuation.
+     */
+    public var deviceName: String
+    public var title: String
+    /**
+     * When it was continued, in ms since the epoch.
+     */
+    public var atMs: Int64
+    /**
+     * The person dismissed it (the original's link only).
+     */
+    public var dismissed: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(chatId: String, 
+        /**
+         * The computer's name as of the continuation.
+         */deviceName: String, title: String, 
+        /**
+         * When it was continued, in ms since the epoch.
+         */atMs: Int64, 
+        /**
+         * The person dismissed it (the original's link only).
+         */dismissed: Bool) {
+        self.chatId = chatId
+        self.deviceName = deviceName
+        self.title = title
+        self.atMs = atMs
+        self.dismissed = dismissed
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ContinuationLink: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeContinuationLink: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ContinuationLink {
+        return
+            try ContinuationLink(
+                chatId: FfiConverterString.read(from: &buf), 
+                deviceName: FfiConverterString.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                atMs: FfiConverterInt64.read(from: &buf), 
+                dismissed: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ContinuationLink, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.chatId, into: &buf)
+        FfiConverterString.write(value.deviceName, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterInt64.write(value.atMs, into: &buf)
+        FfiConverterBool.write(value.dismissed, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeContinuationLink_lift(_ buf: RustBuffer) throws -> ContinuationLink {
+    return try FfiConverterTypeContinuationLink.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeContinuationLink_lower(_ value: ContinuationLink) -> RustBuffer {
+    return FfiConverterTypeContinuationLink.lower(value)
+}
+
+
+/**
+ * One session as the app knows it.
+ */
+public struct ContinuationNode: Equatable, Hashable {
+    public var id: String
+    /**
+     * The title the app shows for it.
+     */
+    public var title: String
+    /**
+     * The computer it runs on, as the app names it.
+     */
+    public var computer: String?
+    public var continuedFrom: ContinuationLink?
+    public var continuedTo: ContinuationLink?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, 
+        /**
+         * The title the app shows for it.
+         */title: String, 
+        /**
+         * The computer it runs on, as the app names it.
+         */computer: String?, continuedFrom: ContinuationLink?, continuedTo: ContinuationLink?) {
+        self.id = id
+        self.title = title
+        self.computer = computer
+        self.continuedFrom = continuedFrom
+        self.continuedTo = continuedTo
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ContinuationNode: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeContinuationNode: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ContinuationNode {
+        return
+            try ContinuationNode(
+                id: FfiConverterString.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                computer: FfiConverterOptionString.read(from: &buf), 
+                continuedFrom: FfiConverterOptionTypeContinuationLink.read(from: &buf), 
+                continuedTo: FfiConverterOptionTypeContinuationLink.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ContinuationNode, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterOptionString.write(value.computer, into: &buf)
+        FfiConverterOptionTypeContinuationLink.write(value.continuedFrom, into: &buf)
+        FfiConverterOptionTypeContinuationLink.write(value.continuedTo, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeContinuationNode_lift(_ buf: RustBuffer) throws -> ContinuationNode {
+    return try FfiConverterTypeContinuationNode.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeContinuationNode_lower(_ value: ContinuationNode) -> RustBuffer {
+    return FfiConverterTypeContinuationNode.lower(value)
+}
+
+
+/**
+ * A More menu row that opens the session at the other end.
+ */
+public struct ContinuationOpen: Equatable, Hashable {
+    public var chatId: String
+    public var label: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(chatId: String, label: String) {
+        self.chatId = chatId
+        self.label = label
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ContinuationOpen: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeContinuationOpen: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ContinuationOpen {
+        return
+            try ContinuationOpen(
+                chatId: FfiConverterString.read(from: &buf), 
+                label: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ContinuationOpen, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.chatId, into: &buf)
+        FfiConverterString.write(value.label, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeContinuationOpen_lift(_ buf: RustBuffer) throws -> ContinuationOpen {
+    return try FfiConverterTypeContinuationOpen.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeContinuationOpen_lower(_ value: ContinuationOpen) -> RustBuffer {
+    return FfiConverterTypeContinuationOpen.lower(value)
+}
+
+
+/**
  * A device signed in to the account, for Settings → Account → Devices.
  */
 public struct DirectoryDevice: Equatable, Hashable {
@@ -5040,6 +5340,12 @@ public struct DirectoryDevice: Equatable, Hashable {
      * joins).
      */
     public var status: String
+    /**
+     * A computer that isn't connected to the account now, as the phone last
+     * read it: off, or signed in and still to be restarted. It can't show a
+     * join request. False when the phone doesn't know.
+     */
+    public var offline: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5054,13 +5360,19 @@ public struct DirectoryDevice: Equatable, Hashable {
          * `approved` (the lock approves it), `waiting` (the lock is on and it
          * isn't approved yet) or `open` (the lock is off: any signed-in device
          * joins).
-         */status: String) {
+         */status: String, 
+        /**
+         * A computer that isn't connected to the account now, as the phone last
+         * read it: off, or signed in and still to be restarted. It can't show a
+         * join request. False when the phone doesn't know.
+         */offline: Bool) {
         self.deviceId = deviceId
         self.name = name
         self.kind = kind
         self.platform = platform
         self.thisDevice = thisDevice
         self.status = status
+        self.offline = offline
     }
 
     
@@ -5084,7 +5396,8 @@ public struct FfiConverterTypeDirectoryDevice: FfiConverterRustBuffer {
                 kind: FfiConverterString.read(from: &buf), 
                 platform: FfiConverterString.read(from: &buf), 
                 thisDevice: FfiConverterBool.read(from: &buf), 
-                status: FfiConverterString.read(from: &buf)
+                status: FfiConverterString.read(from: &buf), 
+                offline: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -5095,6 +5408,7 @@ public struct FfiConverterTypeDirectoryDevice: FfiConverterRustBuffer {
         FfiConverterString.write(value.platform, into: &buf)
         FfiConverterBool.write(value.thisDevice, into: &buf)
         FfiConverterString.write(value.status, into: &buf)
+        FfiConverterBool.write(value.offline, into: &buf)
     }
 }
 
@@ -12336,6 +12650,30 @@ fileprivate struct FfiConverterOptionTypeCloudComputerNeed: FfiConverterRustBuff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeContinuationLink: FfiConverterRustBuffer {
+    typealias SwiftType = ContinuationLink?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeContinuationLink.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeContinuationLink.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeEdgeSandbox: FfiConverterRustBuffer {
     typealias SwiftType = EdgeSandbox?
 
@@ -13062,6 +13400,81 @@ fileprivate struct FfiConverterSequenceTypeComputerAgents: FfiConverterRustBuffe
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeComputerAgents.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeContinuationLines: FfiConverterRustBuffer {
+    typealias SwiftType = [ContinuationLines]
+
+    public static func write(_ value: [ContinuationLines], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeContinuationLines.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ContinuationLines] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ContinuationLines]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeContinuationLines.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeContinuationNode: FfiConverterRustBuffer {
+    typealias SwiftType = [ContinuationNode]
+
+    public static func write(_ value: [ContinuationNode], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeContinuationNode.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ContinuationNode] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ContinuationNode]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeContinuationNode.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeContinuationOpen: FfiConverterRustBuffer {
+    typealias SwiftType = [ContinuationOpen]
+
+    public static func write(_ value: [ContinuationOpen], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeContinuationOpen.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ContinuationOpen] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ContinuationOpen]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeContinuationOpen.read(from: &buf))
         }
         return seq
     }
@@ -14946,6 +15359,17 @@ public func readCloudUse(json: String) -> CloudAgentUse?  {
 })
 }
 /**
+ * One [`ContinuationLines`] per session that has something to say.
+ */
+public func continuationLines(sessions: [ContinuationNode]) -> [ContinuationLines]  {
+    return try!  FfiConverterSequenceTypeContinuationLines.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_halterio_mobile_link_fn_func_continuation_lines(
+        FfiConverterSequenceTypeContinuationNode.lower(sessions),uniffiCallStatus
+    )
+})
+}
+/**
  * The bugs in a `WatchSidebarPreferences` item (`SidebarPreferencesState`),
  * oldest first. Empty for an item without any, or one that doesn't parse.
  */
@@ -15829,6 +16253,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_halterio_mobile_link_checksum_func_read_cloud_use() != 15911) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_halterio_mobile_link_checksum_func_continuation_lines() != 60059) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_halterio_mobile_link_checksum_func_hive_bugs() != 15182) {

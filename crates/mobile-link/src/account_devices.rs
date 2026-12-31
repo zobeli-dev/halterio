@@ -29,6 +29,10 @@ const STATUS_ASKS: usize = 8;
 /// off, each poll would ask again.
 const STATUS_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// How long the last list says which computers aren't connected (the apps
+/// read it again well inside this while they are open).
+const DISCONNECTED_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// A computer of the account the phone can reach through the relay.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AccountDevice {
@@ -135,6 +139,33 @@ impl RegistryMirror {
             .is_some_and(|at| now_ms - at <= PRESENCE_FRESH_MS)
     }
 
+    /// The computers known not to be connected at `now_ms`: no fresh beat,
+    /// and the relay said so or they were last seen too long ago to ask it.
+    /// One this registry doesn't list (it's in another of the person's
+    /// workspaces) or the relay didn't answer for isn't known.
+    fn disconnected(&self, now_ms: i64) -> std::collections::HashSet<String> {
+        self.devices
+            .iter()
+            .filter(|(id, fields)| dialable(id, fields) && !self.fresh(id, now_ms))
+            .filter(|(id, fields)| match self.connected.get(*id) {
+                Some(connected) => !connected,
+                None => self
+                    .last_seen(id, fields)
+                    .is_none_or(|seen| now_ms - seen > STATUS_WINDOW_MS),
+            })
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    fn last_seen(&self, id: &str, fields: &DeviceFields) -> Option<i64> {
+        [fields.last_seen_at, fields.created_at]
+            .into_iter()
+            .flatten()
+            .map(|ms| ms as i64)
+            .chain(self.presence.get(id).copied())
+            .max()
+    }
+
     /// The computers to list at `now_ms` (the edge's clock): the ones an
     /// engine can be reached on, online first, then the most recently seen.
     pub(crate) fn computers(&self, now_ms: i64) -> Vec<AccountDevice> {
@@ -142,25 +173,17 @@ impl RegistryMirror {
             .devices
             .iter()
             .filter(|(id, fields)| dialable(id, fields))
-            .map(|(id, fields)| {
-                let seen = [fields.last_seen_at, fields.created_at]
-                    .into_iter()
-                    .flatten()
-                    .map(|ms| ms as i64)
-                    .chain(self.presence.get(id).copied())
-                    .max();
-                AccountDevice {
-                    id: id.clone(),
-                    name: fields
-                        .name
-                        .clone()
-                        .filter(|name| !name.trim().is_empty())
-                        .unwrap_or_else(|| "Computer".into()),
-                    platform: fields.platform.clone().unwrap_or_default(),
-                    version: fields.version.clone().filter(|v| !v.is_empty()),
-                    last_seen_ms: seen,
-                    online: self.fresh(id, now_ms),
-                }
+            .map(|(id, fields)| AccountDevice {
+                id: id.clone(),
+                name: fields
+                    .name
+                    .clone()
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or_else(|| "Computer".into()),
+                platform: fields.platform.clone().unwrap_or_default(),
+                version: fields.version.clone().filter(|v| !v.is_empty()),
+                last_seen_ms: self.last_seen(id, fields),
+                online: self.fresh(id, now_ms),
             })
             .filter(|device| {
                 device.online
@@ -206,6 +229,18 @@ fn server_now(response: &reqwest::Response) -> i64 {
         .and_then(|value| chrono::DateTime::parse_from_rfc2822(value).ok())
         .map(|date| date.timestamp_millis())
         .unwrap_or_else(|| chrono::Utc::now().timestamp_millis())
+}
+
+impl crate::account::Inner {
+    /// The computers known not to be connected to the account when they were
+    /// last listed; none when that was too long ago to say anything about now.
+    pub(crate) fn disconnected_computers(&self) -> std::collections::HashSet<String> {
+        crate::account::lock(&self.disconnected)
+            .as_ref()
+            .filter(|(at, _)| at.elapsed() < DISCONNECTED_FOR)
+            .map(|(_, disconnected)| disconnected.clone())
+            .unwrap_or_default()
+    }
 }
 
 #[uniffi::export]
@@ -258,12 +293,15 @@ impl Account {
                                 crate::account::send(http().get(url).bearer_auth(token))
                                     .await
                                     .ok()
-                                    .and_then(|value| value.get("hostConnected")?.as_bool())
-                                    .unwrap_or(false);
-                            (id, connected)
+                                    .and_then(|value| value.get("hostConnected")?.as_bool())?;
+                            Some((id, connected))
                         }
                     });
-                mirror.connected = futures::future::join_all(asks).await.into_iter().collect();
+                mirror.connected = futures::future::join_all(asks)
+                    .await
+                    .into_iter()
+                    .flatten()
+                    .collect();
                 mirror.asked_at = Some(std::time::Instant::now());
             }
             for computer in &mut computers {
@@ -272,6 +310,8 @@ impl Account {
                 }
             }
             computers.sort_by_key(|computer| !computer.online);
+            *crate::account::lock(&inner.disconnected) =
+                Some((std::time::Instant::now(), mirror.disconnected(now)));
             Ok(computers)
         })
         .await
@@ -322,6 +362,34 @@ mod tests {
         // A beat is newer than the row's own last-seen.
         assert_eq!(computers[0].last_seen_ms, Some(NOW - 5_000));
         assert_eq!(mirror.cursor, Some(9));
+    }
+
+    /// "Isn't connected there now" is only said of a computer the account
+    /// knows it of: otherwise one that does show the request is left out.
+    #[test]
+    fn only_a_computer_known_to_be_off_counts_as_disconnected() {
+        let mut mirror = RegistryMirror::default();
+        let seen = |ago: i64| serde_json::json!({ "platform": "macos", "lastSeenAt": NOW - ago });
+        mirror.apply(rows(serde_json::json!({
+            "seq": 1, "full": true,
+            "rows": [
+                device("beating", seen(3_600_000)),
+                device("relay-yes", seen(3_600_000)),
+                device("relay-no", seen(3_600_000)),
+                device("no-answer", seen(3_600_000)),
+                device("long-gone", seen(40 * 86_400_000)),
+                device("never-seen", serde_json::json!({ "platform": "macos" })),
+                device("wsl", serde_json::json!({ "platform": "linux", "capabilities": ["relayed-device"] })),
+            ],
+            "presence": { "beating": NOW - 5_000 }
+        })));
+        // A stale "no" gives way to a fresh beat.
+        mirror.connected = [("relay-yes", true), ("relay-no", false), ("beating", false)]
+            .map(|(id, connected)| (id.to_string(), connected))
+            .into();
+        let mut off: Vec<_> = mirror.disconnected(NOW).into_iter().collect();
+        off.sort();
+        assert_eq!(off, ["long-gone", "never-seen", "relay-no"]);
     }
 
     #[test]

@@ -28,6 +28,8 @@ mod design;
 // Halterio: a session's persistent goal (IM3).
 mod goals;
 mod html;
+// Halterio: dialogs an agent makes to ask the person (`ask_with_dialog`).
+mod dialogs;
 // Halterio: images an agent shows in its chat (`show_image`).
 mod images;
 mod jsonrpc;

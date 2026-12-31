@@ -122,6 +122,12 @@ final class AppModel {
         self.lock = lock
         lock.wallpaper = wallpaper
         lock.onUnlock = { [weak self] in self?.releaseHeld() }
+        // A dictation whose session was left lands in that session's draft.
+        voice.editDraft = { [weak self] key, edit in
+            guard let self else { return }
+            let text = edit(drafts[key] ?? "")
+            drafts[key] = text.isEmpty ? nil : text
+        }
     }
 
     func path(_ tab: Tab) -> Binding<[Route]> {
@@ -243,6 +249,8 @@ final class AppModel {
         case "changes": openThread("fix-auth", showChanges: true)
         case "sideChats": push(.thread("settings-split", showSideChats: true))
         case "sideChat": openSideChat("settings-tests", parent: "settings-split")
+        case "continued": openThread("docs-search-air")
+        case "continuedOriginal": openThread("docs-search")
         case "pullRequest": push(.pullRequest(url: DemoData.pr54, hostID: "studio"))
         case "pullRequestReview": tab = .threads; push(.pullRequest(url: DemoData.pr214, hostID: "studio"))
         case "pullRequestBlocked": tab = .threads; push(.pullRequest(url: DemoData.pr219, hostID: "build-box"))
@@ -315,6 +323,16 @@ final class AppModel {
             account.lock = AccountLockState(
                 available: true, enabled: true, joinCode: "9061-4046-3567-8594", devices: 4,
                 approvers: DemoData.accountMembers(waiting: false).filter { !$0.isThisDevice && $0.kind != "cloud" }
+            )
+            tab = .settings
+        case "accountLockOffline":
+            account.lock = AccountLockState(
+                available: true, enabled: true, joinCode: "9061-4046-3567-8594", devices: 4,
+                approvers: DemoData.accountMembers(waiting: false).filter { $0.id == "studio" }.map {
+                    var member = $0
+                    member.offline = true
+                    return member
+                }
             )
             tab = .settings
         case "accountLockCode":

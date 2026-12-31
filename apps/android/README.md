@@ -114,24 +114,26 @@ own slide, not a system sheet.
 
 ## Voice
 
-The mic beside Send (session composer and New session) dictates into the composer: tap to
-record, tap to stop (it stops by itself at a minute). The words are added to the draft as
-editable text, never sent; a draft or session that changed while it recorded keeps its
-text. Settings → **Voice** picks where speech becomes text:
+The mic beside Send (session composer and New session) dictates
+(docs/design/mobile-app.md §4.11): tap to record hands-free, or hold to talk and let go to
+send, sliding up to lock or left to cancel. Stop puts the words in the draft, Send sends
+them. Settings → **Voice** picks where speech becomes text:
 
 - **This phone**: `SpeechRecognizer.createOnDeviceSpeechRecognizer` (Android 12 and
   later, when the phone has on-device recognition). Never a cloud recognizer: without
   on-device recognition it says so and points to a computer.
 - **Another computer**: the phone records 16 kHz mono PCM16 into memory (`AudioRecord`)
   and the chosen computer transcribes it with its speech model (mobile-link's
-  `transcribeAudio`). The audio is never written to disk.
+  `transcribeAudio`), a minute at most. The audio is never written to disk.
 
 The microphone permission is asked for at the first recording. The code is `voice/`;
-the insertion rules (`DictationToken`) are the same as the iOS app's.
+`voice/live/` is adapted from OpenCode's mobile app (`THIRD_PARTY_NOTICES.md`).
+`DictationController` holds the rules for a press and where the words go, the same as the iOS
+app's. A hands-free recording goes on while the app is away (`DictationRecordingService`).
 
 Emulators have no usable microphone, so debug builds take a WAV file instead
 (`voiceInputFile` intent extra, or `&voiceInput=` on a demo link; a release build ignores
-both). The mic then "records" the file in real time from the tap, and stop ends it. A bare
+both). The mic then "records" the file in real time from the touch, and stop ends it. A bare
 name is a file in the app's own files, where the app can read it:
 
 ```sh
@@ -220,7 +222,7 @@ The app uses your paired computers. Debug builds also open the scripted demo fro
 the counterpart of the iOS `-screen` argument:
 `halterio://demo?screen=<name>&effect=<effect>&speed=0&prTab=Activity`, with
 `screen` one of
-`threads|thread|changes|pullRequest|pullRequestReview|pullRequestBlocked|newThread|review|computers|computer|settings|appearance|pair|parentThread|sideChats|sideChat`,
+`threads|thread|changes|pullRequest|pullRequestReview|pullRequestBlocked|newThread|review|computers|computer|settings|appearance|pair|parentThread|sideChats|sideChat|continued|continuedOriginal`,
 voice mode `voice|dictating|dictated` (Settings → Voice with a computer chosen, a recording,
 words added to a draft; scripted, no microphone),
 or for Cloud through a computer that relays it (MC1)

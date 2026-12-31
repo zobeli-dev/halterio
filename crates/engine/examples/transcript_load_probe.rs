@@ -15,6 +15,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let tail_materialize = t.elapsed();
         let t = Instant::now();
         let preview = halterio_doc::TranscriptUpdate {
+            prompt_suggestion: None,
             frame: halterio_doc::TranscriptFrame::reset(&tail),
             context_usage: doc.context_usage(),
             replay_baseline: Some(halterio_doc::TranscriptBaseline::capture(&tail)),
@@ -51,6 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         let t = Instant::now();
         let update = halterio_doc::TranscriptUpdate {
+            prompt_suggestion: None,
             frame: halterio_doc::TranscriptFrame::reset(&entries),
             context_usage: doc.context_usage(),
             replay_baseline: Some(halterio_doc::TranscriptBaseline::capture(&entries)),

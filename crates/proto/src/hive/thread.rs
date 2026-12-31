@@ -167,6 +167,8 @@ mod tests {
             paused: false,
             held: 0,
             tidy_notes: false,
+            hue: None,
+            template: None,
         }
     }
 

@@ -1,6 +1,7 @@
-//! The bug dialog (docs/design/hive.md §4): a face, a name and the projects
-//! the bug works in. It makes a new bug, turns the open session into one, or
-//! edits one.
+//! The bug dialog (docs/design/hive.md §4): what a bug is for, its face and
+//! name, and the projects it works in. It makes a new bug, turns the open
+//! session into one, or edits one. Here are its rules and what it sends;
+//! [`panes`] draws it, with [`templates`], [`look`] and [`projects`].
 //!
 //! Nobody picks a computer. With Halterio Cloud on, a new bug lives on the
 //! Cloud computer, so every device reaches it; without it, on the computer
@@ -18,28 +19,17 @@ use halterio_proto::view::project_key;
 use std::cell::Cell;
 use std::rc::Rc;
 
+mod look;
+mod naming;
+mod panes;
+mod projects;
 mod templates;
+
+pub(super) use look::focus_ring;
+use templates::Start;
 
 /// A name is a session title: the sidebar's own limit.
 const MAX_NAME_CHARS: usize = 120;
-const CARD_WIDTH: f32 = 420.0;
-/// The picked face, large, and the nine to pick from.
-const FACE_LARGE: f32 = 96.0;
-const FACE_LARGE_PITCH: f32 = 8.0;
-const FACE_TILE: f32 = 34.0;
-const FACE_TILE_PITCH: f32 = 3.0;
-/// The menu's list scrolls past this, or past what the window leaves room
-/// for, down to [`MENU_LIST_MIN`].
-const MENU_LIST_HEIGHT: f32 = 264.0;
-const MENU_LIST_MIN: f32 = 96.0;
-/// The menu around its list: the search row and the card's own padding, the
-/// "Select multiple" row, the Done row, and the air kept from the window.
-const MENU_CHROME: f32 = 58.0;
-const MENU_TOGGLE_HEIGHT: f32 = 36.0;
-const MENU_FOOTER_HEIGHT: f32 = 40.0;
-const MENU_MARGIN: f32 = 12.0;
-/// The menu is at least this wide, and as wide as its trigger.
-const MENU_MIN_WIDTH: f32 = 320.0;
 
 #[derive(Clone, PartialEq)]
 pub(super) enum Mode {
@@ -68,10 +58,32 @@ pub(super) struct PickRow {
     pub note: Option<SharedString>,
 }
 
+/// Where the keyboard goes on the next frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FocusOn {
+    /// What the dialog starts from: a new bug's job, else the name.
+    First,
+    Name,
+    /// The projects trigger.
+    Projects,
+    /// The same, once its menu closed: unless a press already took the
+    /// keyboard elsewhere in the dialog.
+    MenuClosed,
+    Search,
+}
+
 pub(in crate::shell) struct BugDialog {
     mode: Mode,
     species: Species,
+    /// The face it opened with, and the colour ([`look::hue_to_send`]).
+    opened_species: Species,
+    hue: Option<u16>,
+    opened_hue: Option<u16>,
     input: Entity<ComposerInput>,
+    /// The name the dialog gave itself ([`naming`]); once the field holds
+    /// anything else it is the person's.
+    name_default: String,
+    name_edited: bool,
     /// What it is for (H6), optional: one line the row keeps.
     purpose: Entity<ComposerInput>,
     /// The purpose the field opened with, cleaned ([`purpose_to_send`]).
@@ -88,16 +100,30 @@ pub(in crate::shell) struct BugDialog {
     search: Entity<ComposerInput>,
     /// Where the trigger was painted: the menu opens under it.
     trigger: Rc<Cell<gpui::Bounds<Pixels>>>,
+    /// The menu's row the arrows are on, and its list's scroll.
+    menu_active: Option<usize>,
+    menu_scroll: gpui::ScrollHandle,
     /// What a new bug starts from (H7, [`templates`]): `None` is "Blank".
-    template: Option<&'static halterio_proto::hive::templates::BugTemplate>,
-    template_menu_open: bool,
-    /// Where the "Start from" trigger was painted.
-    template_trigger: Rc<Cell<gpui::Bounds<Pixels>>>,
+    template: Option<Start>,
+    list_scroll: gpui::ScrollHandle,
+    /// The picked template's row, to bring into view on the next frame.
+    reveal: Option<usize>,
+    /// Opened by "New bug": closed unmade, what was typed waits there.
+    keeps_draft: bool,
     /// The session being made, while its calls run.
     creating: Option<String>,
     error: Option<SharedString>,
-    focus_pending: bool,
-    search_focus_pending: bool,
+    focus_pending: Option<FocusOn>,
+    /// The card and its last stop: Tab stays between them.
+    root_focus: FocusHandle,
+    end_focus: FocusHandle,
+    menu_focus: FocusHandle,
+    menu_end_focus: FocusHandle,
+    /// The dialog's own tab stops.
+    list_focus: FocusHandle,
+    faces_focus: FocusHandle,
+    hues_focus: FocusHandle,
+    trigger_focus: FocusHandle,
     _events: [Subscription; 3],
 }
 
@@ -382,7 +408,7 @@ pub(super) fn home_line(state: &AppState, plan: &BugPlan) -> String {
                     .unwrap_or("that computer")
                     .to_owned()
             };
-            let reach = if state.signed_in() {
+            let reach = if state.synced() {
                 " Your other computers reach it while that one is on."
             } else {
                 ""
@@ -414,7 +440,7 @@ pub(super) fn fresh_species(state: &AppState) -> Species {
 }
 
 /// A label over a part of the card or the menu.
-fn group_label(theme: &Theme, label: &'static str) -> gpui::Div {
+pub(super) fn group_label(theme: &Theme, label: &'static str) -> gpui::Div {
     div()
         .text_size(crate::typography::ui_rems(12.0))
         .font_weight(gpui::FontWeight::MEDIUM)
@@ -423,7 +449,7 @@ fn group_label(theme: &Theme, label: &'static str) -> gpui::Div {
 }
 
 /// A check box, ticked or not.
-fn check_box(theme: &Theme, ticked: bool) -> gpui::Div {
+pub(in crate::shell) fn check_box(theme: &Theme, ticked: bool) -> gpui::Div {
     let on_accent = gpui::hsla(0.66, 0.6, 0.14, 1.0);
     div()
         .flex_none()
@@ -449,9 +475,28 @@ fn hive_unsupported_message(state: &AppState) -> Option<String> {
     (!state.engine_supports_hive()).then(|| state.engine_behind_message("it can’t keep a Hive yet"))
 }
 
+/// Whether this computer's engine keeps a bug's colour and the person's own
+/// templates (H18). With none yet, the dialog is drawn as it will be.
+pub(super) fn knows_looks(state: &AppState) -> bool {
+    state.engine().is_none_or(|engine| {
+        engine
+            .engine_info()
+            .supports(halterio_proto::capabilities::HIVE_OUTCOMES_V1)
+    })
+}
+
 impl BugDialog {
     pub(super) fn picks(&self) -> &[Pick] {
         &self.picks
+    }
+
+    /// Something in it the person would have to do again.
+    fn worth_keeping(&self, cx: &App) -> bool {
+        self.keeps_draft
+            && self.creating.is_none()
+            && (self.name_edited
+                || self.template.is_some()
+                || !self.purpose.read(cx).text().trim().is_empty())
     }
 }
 
@@ -468,36 +513,69 @@ impl Shell {
     ) {
         self.close_sidebar_view_menu(cx);
         self.hive.menu = None;
+        let is_new = mode == Mode::New;
+        // A new bug's name follows its job until the person gives it one; a
+        // name it opened with is one.
+        let name_edited = !is_new || !name.trim().is_empty();
         let input = cx.new(|cx| ComposerInput::new("Name", cx).with_tab_stop());
         input.update(cx, |input, cx| input.set_text(name, cx));
-        let submitted = cx.subscribe(&input, |this: &mut Shell, _, event, cx| {
-            if matches!(event, ComposerInputEvent::Submitted) {
-                this.submit_bug_dialog(cx);
-            } else {
-                cx.notify();
+        let submitted = cx.subscribe(&input, |this: &mut Shell, input, event, cx| {
+            match event {
+                ComposerInputEvent::Submitted => this.submit_bug_dialog(cx),
+                ComposerInputEvent::Edited => {
+                    if let Some(dialog) = this.hive.dialog.as_mut()
+                        && dialog.input == input
+                    {
+                        dialog.name_edited |= input.read(cx).text() != dialog.name_default;
+                    }
+                }
+                _ => {}
             }
+            cx.notify();
         });
         let opened_purpose = halterio_proto::hive::clean_purpose(&purpose).unwrap_or_default();
-        let purpose_input =
-            cx.new(|cx| ComposerInput::new("What is it for? (optional)", cx).with_tab_stop());
+        let ask = if is_new {
+            "Describe it, or pick one to start from"
+        } else {
+            "What is it for? (optional)"
+        };
+        let purpose_input = cx.new(|cx| ComposerInput::new(ask, cx).with_tab_stop());
         purpose_input.update(cx, |input, cx| input.set_text(purpose, cx));
         let purpose_submitted = cx.subscribe(&purpose_input, |this: &mut Shell, _, event, cx| {
-            if matches!(event, ComposerInputEvent::Submitted) {
-                this.submit_bug_dialog(cx);
-            } else {
-                cx.notify();
+            match event {
+                ComposerInputEvent::Submitted => this.submit_bug_dialog(cx),
+                ComposerInputEvent::Edited => this.follow_bug_name(cx),
+                _ => {}
             }
+            cx.notify();
         });
-        let search = cx.new(|cx| ComposerInput::new("Search projects", cx));
-        let searched = cx.subscribe(&search, |_: &mut Shell, _, _: &ComposerInputEvent, cx| {
-            cx.notify()
+        // Up, down and Enter are the menu's (`projects.rs`).
+        let search = cx.new(|cx| {
+            ComposerInput::with_context("Search projects", "PaletteSearch", cx).with_tab_stop()
+        });
+        let searched = cx.subscribe(&search, |this: &mut Shell, _, event, cx| {
+            if matches!(event, ComposerInputEvent::Edited) {
+                this.bug_search_edited(cx);
+            }
+            cx.notify();
         });
         // More than one thing to tick: start with the boxes showing.
-        let multiple = mode != Mode::New || picks.len() > 1;
+        let multiple = !is_new || picks.len() > 1;
+        // The row's own, for Edit; the others start with the species'.
+        let hue = match &mode {
+            Mode::Edit(chat_id) => bug(&self.state.read(cx).sidebar_preferences.hive, chat_id)
+                .and_then(|row| row.hue),
+            Mode::New | Mode::Adopt(_) => None,
+        };
         self.hive.dialog = Some(BugDialog {
             mode,
             species,
+            opened_species: species,
+            hue,
+            opened_hue: hue,
             input,
+            name_default: String::new(),
+            name_edited,
             purpose: purpose_input,
             opened_purpose,
             picks,
@@ -506,21 +584,96 @@ impl Shell {
             menu_open: false,
             search,
             trigger: Rc::new(Cell::new(gpui::Bounds::default())),
+            menu_active: None,
+            menu_scroll: gpui::ScrollHandle::new(),
             template: None,
-            template_menu_open: false,
-            template_trigger: Rc::new(Cell::new(gpui::Bounds::default())),
+            list_scroll: gpui::ScrollHandle::new(),
+            reveal: None,
+            keeps_draft: false,
             creating: None,
             error: None,
-            focus_pending: true,
-            search_focus_pending: false,
+            focus_pending: Some(FocusOn::First),
+            root_focus: cx.focus_handle(),
+            end_focus: cx.focus_handle(),
+            menu_focus: cx.focus_handle(),
+            menu_end_focus: cx.focus_handle(),
+            list_focus: cx.focus_handle().tab_stop(true),
+            faces_focus: cx.focus_handle().tab_stop(true),
+            hues_focus: cx.focus_handle().tab_stop(true),
+            trigger_focus: cx.focus_handle().tab_stop(true),
             _events: [submitted, searched, purpose_submitted],
         });
         cx.notify();
     }
 
+    /// The name follows the job, the template's or the first words typed,
+    /// until the person edits it.
+    fn follow_bug_name(&mut self, cx: &mut Context<Self>) {
+        let taken: Vec<String> = {
+            let state = self.state.read(cx);
+            state
+                .sidebar_preferences
+                .hive
+                .iter()
+                .filter_map(|row| state.chats.iter().find(|chat| chat.id == row.session_id))
+                .filter_map(|chat| chat.title.clone())
+                .collect()
+        };
+        let Some(dialog) = self.hive.dialog.as_mut() else {
+            return;
+        };
+        if dialog.name_edited {
+            return;
+        }
+        let base = match &dialog.template {
+            Some(template) => template.name().to_owned(),
+            None => naming::name_from(dialog.purpose.read(cx).text()),
+        };
+        let name = naming::free_name(&base, &taken);
+        if name != dialog.name_default {
+            dialog.name_default = name.clone();
+            dialog
+                .input
+                .update(cx, |input, cx| input.set_text(name, cx));
+        }
+    }
+
+    /// The New bug dialog closed unmade, as it was. A project removed or a
+    /// template deleted since is let go, and a face nobody picked is the
+    /// next free one again.
+    fn reopen_new_bug(&mut self, mut draft: BugDialog, cx: &mut Context<Self>) {
+        self.close_sidebar_view_menu(cx);
+        self.hive.menu = None;
+        let state = self.state.read(cx);
+        draft.picks.retain(|pick| match pick {
+            Pick::Project(key) => !members(state, key).is_empty(),
+            Pick::Repo(_) => state.cloud_ready(),
+        });
+        if draft.species == draft.opened_species {
+            draft.species = fresh_species(state);
+            draft.opened_species = draft.species;
+        }
+        let gone = draft
+            .template
+            .as_ref()
+            .is_some_and(|start| !templates::offered(state, start.id()));
+        draft.menu_open = false;
+        draft.error = None;
+        draft.focus_pending = Some(FocusOn::First);
+        self.hive.dialog = Some(draft);
+        if gone {
+            self.pick_bug_template(None, cx);
+        }
+        cx.notify();
+    }
+
     /// A new bug, on the project the canvas is on when there is one, else
-    /// the only project there is.
+    /// the only project there is. One closed unmade comes back as it was.
     pub(in crate::shell) fn open_new_bug(&mut self, cx: &mut Context<Self>) {
+        if let Some(draft) = self.hive.new_draft.take() {
+            self.reopen_new_bug(draft, cx);
+            return;
+        }
         let (species, picks) = {
             let state = self.state.read(cx);
             let rows = project_rows(state);
@@ -543,6 +696,9 @@ impl Shell {
             Vec::new(),
             cx,
         );
+        if let Some(dialog) = self.hive.dialog.as_mut() {
+            dialog.keeps_draft = true;
+        }
     }
 
     /// The open session becomes a bug: it keeps its name unless changed here.
@@ -598,70 +754,6 @@ impl Shell {
         self.open_bug_dialog(Mode::Edit(chat_id), species, name, purpose, picks, kept, cx);
     }
 
-    /// Open or close the projects menu.
-    pub(super) fn set_bug_menu_open(&mut self, open: bool, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.hive.dialog.as_mut()
-            && dialog.menu_open != open
-        {
-            dialog.menu_open = open;
-            dialog.template_menu_open &= !open;
-            dialog
-                .search
-                .update(cx, |search, cx| search.set_text("", cx));
-            dialog.search_focus_pending = open;
-            // Closed, the keyboard goes back to the name.
-            dialog.focus_pending = !open;
-            // Cloud's reach may have changed (GitHub connected, the GitHub
-            // App installed on another repository), as the composer's
-            // picker reads it again on every open.
-            if open {
-                self.state
-                    .update(cx, |state, cx| state.refresh_cloud_repos(cx));
-            }
-        }
-        cx.notify();
-    }
-
-    /// "Connect GitHub" in the menu: the dialog closes for Settings → Cloud,
-    /// where GitHub is connected.
-    pub(super) fn connect_github_from_bug_dialog(&mut self, cx: &mut Context<Self>) {
-        self.dismiss_bug_dialog(cx);
-        self.open_settings(crate::shell::SettingsSection::Cloud, cx);
-    }
-
-    /// "Select multiple": off, only the first pick stays.
-    pub(super) fn set_bug_multiple(&mut self, multiple: bool, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.hive.dialog.as_mut() {
-            dialog.multiple = multiple;
-            if !multiple {
-                dialog.picks.truncate(1);
-            }
-        }
-        cx.notify();
-    }
-
-    /// A click on a row of the menu: with "Select multiple" it ticks or
-    /// unticks; without, it is the pick and the menu closes.
-    pub(super) fn pick_bug_project(&mut self, pick: Pick, cx: &mut Context<Self>) {
-        let Some(dialog) = self.hive.dialog.as_mut() else {
-            return;
-        };
-        dialog.error = None;
-        if !dialog.multiple {
-            dialog.picks = vec![pick];
-            self.set_bug_menu_open(false, cx);
-            return;
-        }
-        match dialog.picks.iter().position(|picked| *picked == pick) {
-            Some(ix) => {
-                dialog.picks.remove(ix);
-            }
-            None if dialog.picks.len() <= MAX_EXTRA_SPACES => dialog.picks.push(pick),
-            None => {}
-        }
-        cx.notify();
-    }
-
     fn fail_bug_dialog(&mut self, message: String, cx: &mut Context<Self>) {
         if let Some(dialog) = self.hive.dialog.as_mut() {
             dialog.creating = None;
@@ -679,11 +771,17 @@ impl Shell {
         }
         let name = dialog.input.read(cx).text().trim().to_string();
         if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
+            if !name.is_empty() {
+                let message = format!("A name has at most {MAX_NAME_CHARS} characters.");
+                self.fail_bug_dialog(message, cx);
+            }
+            self.focus_bug_field(FocusOn::Name, cx);
             return;
         }
         // Optional; the row cuts what is too long (`clean_purpose`).
         let purpose = dialog.purpose.read(cx).text().trim().to_string();
         let opened_purpose = dialog.opened_purpose.clone();
+        let hue = look::hue_to_send(dialog.opened_hue, dialog.hue);
         let (mode, species, picks, kept) = (
             dialog.mode.clone(),
             dialog.species,
@@ -704,6 +802,7 @@ impl Shell {
         match mode {
             Mode::New => {
                 let Some(plan) = plan_new_bug(self.state.read(cx), &picks) else {
+                    self.focus_bug_field(FocusOn::Projects, cx);
                     return;
                 };
                 let purpose = halterio_proto::hive::clean_purpose(&purpose);
@@ -767,6 +866,9 @@ impl Shell {
                     if let Some(purpose) = purpose {
                         join["purpose"] = purpose.into();
                     }
+                    if let Some(hue) = hue {
+                        join["hue"] = hue.into();
+                    }
                     if failed.is_none()
                         && let Err(error) = engine.client().call(methods::MUTATE, join).await
                     {
@@ -786,6 +888,14 @@ impl Shell {
         }
     }
 
+    /// Create with something missing: the keyboard goes to it.
+    fn focus_bug_field(&mut self, field: FocusOn, cx: &mut Context<Self>) {
+        if let Some(dialog) = self.hive.dialog.as_mut() {
+            dialog.focus_pending = Some(field);
+        }
+        cx.notify();
+    }
+
     /// Make the bug: an empty session where the plan says, its name, and its
     /// place in the Hive. On Cloud the computer may have to start, be set up
     /// and clone first, which takes minutes: the dialog closes at once and
@@ -803,7 +913,10 @@ impl Shell {
     ) {
         let chat_id = uuid::Uuid::new_v4().to_string();
         // H7: what it starts from, and where its timer's hours are.
-        let template = self.hive.dialog.as_ref().and_then(|dialog| dialog.template);
+        let (template, hue) = match self.hive.dialog.as_ref() {
+            Some(dialog) => (dialog.template.clone(), dialog.hue),
+            None => (None, None),
+        };
         let tz = crate::automations::local_tz();
         let mut create = serde_json::json!({ "op": "createChat", "chatId": chat_id });
         // The agent and model a new session would get now: the bug's first
@@ -889,7 +1002,7 @@ impl Shell {
                     chat_id.clone(),
                     PendingBug {
                         name: name.clone(),
-                        species,
+                        face: face::Face { species, hue },
                         computer,
                         boot,
                         made: false,
@@ -971,7 +1084,10 @@ impl Shell {
                             if let Some(purpose) = &purpose {
                                 join["purpose"] = purpose.clone().into();
                             }
-                            templates::with_template(&mut join, template, &tz);
+                            if let Some(hue) = look::hue_to_send(None, hue) {
+                                join["hue"] = hue.into();
+                            }
+                            templates::with_template(&mut join, template.as_ref(), &tz);
                             join
                         })
                         .await
@@ -984,7 +1100,7 @@ impl Shell {
                     if failed.is_none() && greets {
                         let mut kickoff = serde_json::json!({
                             "chatId": chat_id,
-                            "text": templates::kickoff_text(&name, purpose.as_deref(), template),
+                            "text": templates::kickoff_text(&name, purpose.as_deref(), template.as_ref()),
                             "holdForTurnEnd": true,
                         });
                         if let Some(device) = &device
@@ -1101,6 +1217,8 @@ impl Shell {
                                 held: 0,
                                 purpose: purpose.clone(),
                                 tidy_notes: false,
+                                hue,
+                                template: template.as_ref().map(|t| t.id().to_owned()),
                             });
                     }
                 });
@@ -1121,610 +1239,20 @@ impl Shell {
         .detach();
     }
 
-    /// The dialog, and its projects menu over it when that is open.
-    pub(in crate::shell) fn render_bug_dialog(
-        &mut self,
-        viewport: gpui::Size<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let theme = Theme::of(cx).for_popup();
-        let Some(dialog) = self.hive.dialog.as_mut() else {
-            return Vec::new();
-        };
-        if std::mem::take(&mut dialog.search_focus_pending) {
-            window.focus(&dialog.search.focus_handle(cx), cx);
-        } else if std::mem::take(&mut dialog.focus_pending) {
-            window.focus(&dialog.input.focus_handle(cx), cx);
-        }
-        let (mode, species, input, purpose, busy) = (
-            dialog.mode.clone(),
-            dialog.species,
-            dialog.input.clone(),
-            dialog.purpose.clone(),
-            dialog.creating.is_some(),
-        );
-        let (picks, error, menu_open, trigger) = (
-            dialog.picks.clone(),
-            dialog.error.clone(),
-            dialog.menu_open,
-            dialog.trigger.clone(),
-        );
-        let name = input.read(cx).text().trim().to_string();
-        let is_new = mode == Mode::New;
-        let (plan, line, labels) = {
-            let state = self.state.read(cx);
-            let plan = is_new.then(|| plan_new_bug(state, &picks)).flatten();
-            let line = plan.as_ref().map(|plan| home_line(state, plan));
-            let labels: Vec<SharedString> =
-                picks.iter().map(|pick| pick_name(state, pick)).collect();
-            (plan, line, labels)
-        };
-        // This computer's engine predates the Hive: the dialog says so and
-        // offers the restart in place of its button.
-        let (behind, restarting) = {
-            let state = self.state.read(cx);
-            (hive_unsupported_message(state), state.engine_restarting())
-        };
-        let error = behind.clone().map(SharedString::from).or(error);
-        let valid = !name.is_empty()
-            && name.chars().count() <= MAX_NAME_CHARS
-            && (!is_new || plan.is_some())
-            && !busy;
-        let (title, confirm) = match (&mode, busy) {
-            (Mode::New, false) => ("New bug", "Create"),
-            (Mode::New, true) => ("New bug", "Creating…"),
-            (Mode::Adopt(_), _) => ("Add to the Hive", "Add"),
-            (Mode::Edit(_), _) => ("Edit bug", "Save"),
-        };
-
-        let faces = div()
-            .mt(px(12.0))
-            .flex()
-            .flex_row()
-            .justify_between()
-            .children(Species::ALL.into_iter().map(|option| {
-                let ring = (option == species).then_some(theme.accent);
-                face::face_plate(option, FACE_TILE, FACE_TILE_PITCH, ring)
-                    .id(SharedString::from(format!("bug-face-{}", option.as_str())))
-                    .debug_selector(move || format!("bug-face-{}", option.as_str()))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(dialog) = this.hive.dialog.as_mut() {
-                            dialog.species = option;
-                        }
-                        cx.notify();
-                    }))
-            }));
-
-        // The trigger: what is picked, and the menu under it.
-        let summary: (SharedString, bool) = match labels.as_slice() {
-            [] if is_new => ("Choose a project".into(), true),
-            [] => ("None".into(), true),
-            [only] => (only.clone(), false),
-            [first, rest @ ..] => (format!("{first} + {} more", rest.len()).into(), false),
-        };
-        let measured = trigger.clone();
-        let projects = div()
-            .id("bug-projects")
-            .debug_selector(|| "bug-projects".into())
-            .relative()
-            .w_full()
-            .h(px(36.0))
-            .px(px(12.0))
-            .gap(px(8.0))
-            .flex()
-            .flex_row()
-            .items_center()
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(if menu_open {
-                theme.accent
-            } else {
-                crate::theme::hairline(0.08)
-            })
-            .bg(crate::theme::ink(0.04))
-            .cursor_pointer()
-            .child(
-                gpui::canvas(move |bounds, _, _| measured.set(bounds), |_, _, _, _| {})
-                    .absolute()
-                    .inset_0(),
-            )
-            .child(
-                icon(icons::FOLDER)
-                    .size(px(14.0))
-                    .flex_none()
-                    .text_color(theme.text_muted),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(crate::typography::ui_rems(14.0))
-                    .text_color(if summary.1 {
-                        theme.text_muted
-                    } else {
-                        theme.text
-                    })
-                    .child(summary.0),
-            )
-            .child(
-                icon(icons::ALT_ARROW_DOWN)
-                    .size(px(12.0))
-                    .flex_none()
-                    .text_color(theme.text_muted),
-            )
-            .when(!busy, |el| {
-                el.on_click(cx.listener(|this, _, _, cx| {
-                    let open = this
-                        .hive
-                        .dialog
-                        .as_ref()
-                        .is_some_and(|dialog| dialog.menu_open);
-                    this.set_bug_menu_open(!open, cx);
-                }))
-            });
-
-        let mut card = popover::dialog_card(&theme)
-            .w(px(CARD_WIDTH))
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    this.close_hive_overlay(cx);
-                    cx.stop_propagation();
-                }
-            }))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(popover::dialog_title(&theme, title))
-                    .child(
-                        div()
-                            .id("bug-dialog-close")
-                            .size(px(24.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| this.dismiss_bug_dialog(cx)))
-                            .child(
-                                icon(icons::CLOSE)
-                                    .size(px(16.0))
-                                    .text_color(theme.text_muted),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .mt(px(12.0))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(face::face_plate(
-                        species,
-                        FACE_LARGE,
-                        FACE_LARGE_PITCH,
-                        None,
-                    ))
-                    .child(
-                        div()
-                            .text_size(crate::typography::ui_rems(12.0))
-                            .text_color(theme.text_muted)
-                            .child(species.label()),
-                    ),
-            )
-            .child(faces)
-            .child(
-                div()
-                    .mt(px(16.0))
-                    .child(popover::dialog_field(input.into_any_element())),
-            )
-            .children(self.render_bug_start_from(&theme, cx))
-            .child(div().mt(px(10.0)).child(popover::dialog_field(purpose.into_any_element())))
-            .child(div().mt(px(16.0)).mb(px(6.0)).child(group_label(
-                &theme,
-                if is_new { "Projects" } else { "Other projects" },
-            )))
-            .child(projects);
-        if let Some(note) = line {
-            card = card.child(div().mt(px(10.0)).child(popover::dialog_body(&theme, note)));
-        }
-        if let Some(error) = error {
-            card = card.child(
-                div()
-                    .mt(px(12.0))
-                    .text_size(crate::typography::ui_rems(13.0))
-                    .text_color(theme.danger)
-                    .child(error),
-            );
-        }
-        card = card.child(
-            div()
-                .mt(px(16.0))
-                .flex()
-                .justify_end()
-                .gap(px(8.0))
-                .child(
-                    popover::btn_ghost(
-                        &theme,
-                        if busy { "Close" } else { "Cancel" },
-                        "bug-dialog-cancel",
-                    )
-                    .id("bug-dialog-cancel")
-                    .on_click(cx.listener(|this, _, _, cx| this.dismiss_bug_dialog(cx))),
-                )
-                .child(if behind.is_some() {
-                    popover::btn_primary(
-                        &theme,
-                        if restarting {
-                            "Restarting…"
-                        } else {
-                            "Restart background service"
-                        },
-                    )
-                    .id("bug-dialog-restart-engine")
-                    .debug_selector(|| "bug-dialog-restart-engine".into())
-                    .opacity(if restarting { 0.5 } else { 1.0 })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.state
-                            .update(cx, |state, cx| state.restart_background_engine(cx));
-                    }))
-                } else {
-                    popover::btn_primary(&theme, confirm)
-                        .id("bug-dialog-confirm")
-                        .debug_selector(|| "bug-dialog-confirm".into())
-                        .opacity(if valid { 1.0 } else { 0.5 })
-                        .on_click(cx.listener(|this, _, _, cx| this.submit_bug_dialog(cx)))
-                }),
-        );
-        let mut overlays = vec![popover::modal(
-            "bug-dialog",
-            viewport,
-            card.into_any_element(),
-        )];
-        if menu_open {
-            overlays.push(self.render_bug_menu(&theme, is_new, viewport, cx));
-        }
-        overlays.extend(self.render_bug_template_menu(&theme, viewport, cx));
-        overlays
-    }
-
-    /// The projects menu, under its trigger and over the dialog.
-    fn render_bug_menu(
-        &mut self,
-        theme: &Theme,
-        is_new: bool,
-        viewport: gpui::Size<Pixels>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Some(dialog) = self.hive.dialog.as_ref() else {
-            return div().into_any_element();
-        };
-        let (picks, multiple, search, trigger) = (
-            dialog.picks.clone(),
-            dialog.multiple,
-            dialog.search.clone(),
-            dialog.trigger.clone(),
-        );
-        let query = search.read(cx).text().to_string();
-        // What the lists show. A bug already has its own project: it isn't
-        // one of the others.
-        let (selected, projects, repos, connect) = {
-            let state = self.state.read(cx);
-            let own = match self.hive.dialog.as_ref().map(|dialog| &dialog.mode) {
-                Some(Mode::Adopt(chat_id) | Mode::Edit(chat_id)) => state
-                    .chats
-                    .iter()
-                    .find(|chat| chat.id == *chat_id)
-                    .and_then(|chat| state.space_for_chat(chat))
-                    .map(|space| Pick::Project(project_key(space))),
-                _ => None,
-            };
-            let listed = |row: &PickRow| {
-                Some(&row.pick) != own.as_ref() && !(multiple && picks.contains(&row.pick))
-            };
-            let projects: Vec<PickRow> = matching(project_rows(state), &query)
-                .into_iter()
-                .filter(listed)
-                .collect();
-            let repos: Vec<PickRow> = repo_rows(state, &query)
-                .into_iter()
-                .filter(listed)
-                .collect();
-            let selected: Vec<PickRow> = if multiple {
-                picks
-                    .iter()
-                    .map(|pick| PickRow {
-                        pick: pick.clone(),
-                        name: pick_name(state, pick),
-                        note: None,
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            (selected, projects, repos, offers_github_connect(state))
-        };
-        let empty = selected.is_empty() && projects.is_empty() && repos.is_empty() && !connect;
-        let row = |row: PickRow, cx: &mut Context<Self>| -> AnyElement {
-            let ticked = picks.contains(&row.pick);
-            let glyph = match &row.pick {
-                Pick::Project(_) => icons::FOLDER,
-                Pick::Repo(_) => icons::GITHUB_MARK,
-            };
-            let key = match &row.pick {
-                Pick::Project(key) => format!("bug-pick-project-{key}"),
-                Pick::Repo(name) => format!("bug-pick-repo-{name}"),
-            };
-            let selector = key.clone();
-            let pick = row.pick.clone();
-            div()
-                .id(SharedString::from(key))
-                .debug_selector(move || selector.clone())
-                .flex_none()
-                .h(px(32.0))
-                .px(px(8.0))
-                .gap(px(10.0))
-                .flex()
-                .flex_row()
-                .items_center()
-                .rounded(px(6.0))
-                .cursor_pointer()
-                .hover(|el| el.bg(crate::theme::ink(0.06)))
-                .child(
-                    icon(glyph)
-                        .size(px(14.0))
-                        .flex_none()
-                        .text_color(theme.text_muted),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(crate::typography::ui_rems(13.0))
-                        .text_color(theme.text)
-                        .child(row.name),
-                )
-                .when_some(row.note, |el, note| {
-                    el.child(
-                        div()
-                            .flex_none()
-                            .text_size(crate::typography::ui_rems(12.0))
-                            .text_color(theme.text_muted)
-                            .child(note),
-                    )
-                })
-                .map(|el| {
-                    if multiple {
-                        el.child(check_box(theme, ticked))
-                    } else if ticked {
-                        el.child(
-                            icon(icons::CHECK)
-                                .size(px(13.0))
-                                .flex_none()
-                                .text_color(theme.accent),
-                        )
-                    } else {
-                        el
-                    }
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.pick_bug_project(pick.clone(), cx);
-                }))
-                .into_any_element()
-        };
-        let heading = |label: &'static str| {
-            div()
-                .flex_none()
-                .px(px(8.0))
-                .pt(px(8.0))
-                .pb(px(4.0))
-                .child(group_label(theme, label))
-                .into_any_element()
-        };
-        let mut list: Vec<AnyElement> = Vec::new();
-        if !selected.is_empty() {
-            list.push(heading("Selected"));
-            list.extend(selected.into_iter().map(|picked| row(picked, cx)));
-        }
-        if !projects.is_empty() {
-            list.push(heading("Projects"));
-            list.extend(projects.into_iter().map(|project| row(project, cx)));
-        }
-        if !repos.is_empty() || connect {
-            list.push(heading("GitHub"));
-            list.extend(repos.into_iter().map(|repo| row(repo, cx)));
-        }
-        if connect {
-            list.push(
-                div()
-                    .id("bug-pick-github-connect")
-                    .debug_selector(|| "bug-pick-github-connect".into())
-                    .flex_none()
-                    .h(px(32.0))
-                    .px(px(8.0))
-                    .gap(px(10.0))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .rounded(px(6.0))
-                    .cursor_pointer()
-                    .hover(|el| el.bg(crate::theme::ink(0.06)))
-                    .child(
-                        icon(icons::GITHUB_MARK)
-                            .size(px(14.0))
-                            .flex_none()
-                            .text_color(theme.text_muted),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(crate::typography::ui_rems(13.0))
-                            .text_color(theme.text)
-                            .child("Connect GitHub"),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.connect_github_from_bug_dialog(cx);
-                    }))
-                    .into_any_element(),
-            );
-        }
-        if empty {
-            list.push(
-                div()
-                    .flex_none()
-                    .px(px(8.0))
-                    .py(px(12.0))
-                    .text_size(crate::typography::ui_rems(13.0))
-                    .text_color(theme.text_muted)
-                    .child(if query.trim().is_empty() {
-                        "No projects yet"
-                    } else {
-                        "No project matches"
-                    })
-                    .into_any_element(),
-            );
-        }
-        let bounds = trigger.get();
-        let inside_trigger = trigger.clone();
-        // The menu opens under its trigger with the list as tall as the
-        // window leaves room for, or over it when there is more room there.
-        let chrome = MENU_CHROME
-            + if is_new { MENU_TOGGLE_HEIGHT } else { 0.0 }
-            + if multiple { MENU_FOOTER_HEIGHT } else { 0.0 };
-        let below = f32::from(viewport.height - bounds.bottom()) - MENU_MARGIN;
-        let above = f32::from(bounds.top()) - MENU_MARGIN;
-        let upward = below < chrome + MENU_LIST_MIN && above > below;
-        let list_height =
-            (if upward { above } else { below } - chrome).clamp(MENU_LIST_MIN, MENU_LIST_HEIGHT);
-        let mut card = popover::popover_card(theme)
-            .w(px(f32::from(bounds.size.width).max(MENU_MIN_WIDTH)))
-            .flex()
-            .flex_col()
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    this.set_bug_menu_open(false, cx);
-                    cx.stop_propagation();
-                }
-            }))
-            // A press on the trigger is its own toggle.
-            .on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                if !inside_trigger.get().contains(&event.position) {
-                    this.set_bug_menu_open(false, cx);
-                }
-            }))
-            .child(
-                div()
-                    .px(px(8.0))
-                    .py(px(6.0))
-                    .gap(px(8.0))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .child(
-                        icon(icons::MAGNIFER)
-                            .size(px(14.0))
-                            .flex_none()
-                            .text_color(theme.text_muted),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(crate::typography::ui_rems(13.0))
-                            .child(search),
-                    ),
-            );
-        // Editing lists the others a bug works in: always more than one.
-        if is_new {
-            card = card.child(
-                div()
-                    .id("bug-select-multiple")
-                    .debug_selector(|| "bug-select-multiple".into())
-                    .h(px(MENU_TOGGLE_HEIGHT))
-                    .px(px(8.0))
-                    .gap(px(10.0))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .rounded(px(6.0))
-                    .bg(crate::theme::ink(0.04))
-                    .cursor_pointer()
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(crate::typography::ui_rems(13.0))
-                            .text_color(theme.text)
-                            .child("Select multiple"),
-                    )
-                    .child(crate::settings::widgets::toggle_switch(
-                        theme,
-                        multiple,
-                        "bug-select-multiple",
-                    ))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_bug_multiple(!multiple, cx);
-                    })),
-            );
-        }
-        card = card.child(
-            div()
-                .id("bug-pick-list")
-                .max_h(px(list_height))
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .children(list),
-        );
-        if multiple {
-            card = card.child(
-                div()
-                    .h(px(MENU_FOOTER_HEIGHT))
-                    .flex()
-                    .items_end()
-                    .justify_end()
-                    .child(
-                        popover::btn_primary(theme, "Done")
-                            .id("bug-pick-done")
-                            .debug_selector(|| "bug-pick-done".into())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.set_bug_menu_open(false, cx);
-                            })),
-                    ),
-            );
-        }
-        // Over the dialog, whose own layer is 2.
-        let (position, anchor) = if upward {
-            (
-                gpui::point(bounds.left(), bounds.top() - px(4.0)),
-                gpui::Anchor::BottomLeft,
-            )
-        } else {
-            (
-                gpui::point(bounds.left(), bounds.bottom() + px(4.0)),
-                gpui::Anchor::TopLeft,
-            )
-        };
-        gpui::deferred(
-            gpui::anchored()
-                .position(position)
-                .anchor(anchor)
-                .snap_to_window_with_margin(px(8.0))
-                .child(div().occlude().child(card)),
-        )
-        .priority(3)
-        .into_any_element()
-    }
-
-    /// Cancel, Close and the ✕: the menu first, then the dialog. A bug being
+    /// The ✕ and Escape: what was typed into New bug waits there. A bug being
     /// made on Cloud carries on, and shows up in the Hive when it is there.
     fn dismiss_bug_dialog(&mut self, cx: &mut Context<Self>) {
+        self.hive.new_draft = self
+            .hive
+            .dialog
+            .take()
+            .filter(|dialog| dialog.worth_keeping(cx))
+            .or(self.hive.new_draft.take());
+        cx.notify();
+    }
+
+    /// Cancel: nothing is kept.
+    fn cancel_bug_dialog(&mut self, cx: &mut Context<Self>) {
         self.hive.dialog = None;
         cx.notify();
     }
@@ -1735,10 +1263,6 @@ impl Shell {
             None => false,
             Some(dialog) if dialog.menu_open => {
                 self.set_bug_menu_open(false, cx);
-                true
-            }
-            Some(dialog) if dialog.template_menu_open => {
-                self.set_bug_template_menu_open(false, cx);
                 true
             }
             Some(_) => {

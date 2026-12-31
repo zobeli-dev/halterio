@@ -39,6 +39,8 @@ pub const KIND_SPACES: &str = "spaces";
 pub const KIND_CHATS: &str = "chats";
 pub const KIND_SESSIONS: &str = "sessions";
 pub const KIND_PREFERENCES: &str = "preferences";
+/// The field of a `sessions` row that says its engine still runs it.
+const UPDATED_AT: &str = "updatedAt";
 
 /// Readiness only; membership and order live on individual pins.
 pub const SIDEBAR_PINS_STATE_ID: &str = "sidebarPins";
@@ -47,6 +49,7 @@ mod auto_fix_ci;
 mod cloud_sandbox;
 mod goals;
 mod hive;
+pub use hive::NeedPutOff;
 mod hive_template;
 mod hive_crew;
 pub use hive_crew::CrewError;
@@ -55,6 +58,9 @@ mod mesh;
 mod notify_level;
 mod pull_requests;
 mod limit_resume;
+mod local_import;
+pub use local_import::HiveRows;
+mod prompt_suggestions;
 mod settle;
 mod sidebar_pins;
 mod sidebar_sections;
@@ -104,7 +110,26 @@ impl HlcClock {
         }
         encode_hlc(self.last_ms, self.counter, device)
     }
+
+    /// `hlc` is one this device gave out before: never go below it again.
+    fn catch_up(&mut self, hlc: &str, now_ms: i64) {
+        let mut parts = hlc.splitn(3, '-');
+        let (Some(Ok(ms)), Some(Ok(counter))) = (
+            parts.next().map(str::parse::<i64>),
+            parts.next().map(str::parse::<u32>),
+        ) else {
+            return;
+        };
+        // One far in the future isn't ours, and taking it would leave every
+        // later write of this device stamped with it.
+        if ms <= now_ms + MAX_CATCH_UP_MS && (ms, counter) > (self.last_ms, self.counter) {
+            (self.last_ms, self.counter) = (ms, counter);
+        }
+    }
 }
+
+/// How far ahead of the wall clock [`HlcClock::catch_up`] follows.
+const MAX_CATCH_UP_MS: i64 = 24 * 60 * 60 * 1000;
 
 // ── rows and ops (wire-compatible with edge/src/registry-core.ts) ───────────
 
@@ -485,6 +510,10 @@ pub struct PendingBatch {
     /// restart implies a fresh connection.
     #[serde(default, skip_serializing)]
     pub in_flight: bool,
+    /// Holds session keepalives only (see [`RegistryDoc::changes`]). A batch
+    /// read from disk counts as more.
+    #[serde(skip)]
+    pub keepalive: bool,
 }
 
 // ── the doc ─────────────────────────────────────────────────────────────────
@@ -550,6 +579,8 @@ pub struct RegistryDoc {
     /// Bumped on every mutation (local or applied) — the engine host converts
     /// this into watch-channel publishes and snapshot debounces.
     generation: u64,
+    /// See [`Self::changes`].
+    changes: u64,
 }
 
 impl RegistryDoc {
@@ -564,6 +595,7 @@ impl RegistryDoc {
             local_only: false,
             local_writes: false,
             generation: 0,
+            changes: 0,
         }
     }
 
@@ -579,6 +611,25 @@ impl RegistryDoc {
     /// Monotonic local change counter (any mutation bumps it).
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// Like [`Self::generation`], without what only keeps a running session
+    /// alive: its `updatedAt` moving and nothing else, written here or
+    /// received, and the acknowledgement of such a write. Those come every
+    /// few seconds for as long as an agent works, and a snapshot that misses
+    /// them loses nothing (DAN-161): after a crash the row's older `updatedAt`
+    /// only makes it stale sooner, the older cursor fetches it again, and a
+    /// replayed keepalive loses to the newer clock the room holds.
+    pub fn changes(&self) -> u64 {
+        self.changes
+    }
+
+    /// Note a mutation; `keepalive` as [`Self::changes`] has it.
+    fn mutated(&mut self, keepalive: bool) {
+        self.generation += 1;
+        if !keepalive {
+            self.changes += 1;
+        }
     }
 
     pub fn pending_len(&self) -> usize {
@@ -610,7 +661,7 @@ impl RegistryDoc {
                 ops,
                 "registry: folded queued writes into the local-only replica"
             );
-            self.generation += 1;
+            self.mutated(false);
             self.local_writes = true;
             for batch in pending {
                 for op in &batch.ops {
@@ -723,7 +774,8 @@ impl RegistryDoc {
         gc_floor: u64,
         rows: Vec<RegistryRow>,
     ) -> StateOutcome {
-        self.generation += 1;
+        self.mutated(!full && gc_floor == self.gc_floor && self.only_keepalives(&rows));
+        self.catch_up_clock(&rows);
         if !full {
             for row in rows {
                 self.put_authoritative(row);
@@ -788,7 +840,8 @@ impl RegistryDoc {
     /// rows permanently invisible.
     #[must_use]
     pub fn apply_rows(&mut self, seq: u64, rows: Vec<RegistryRow>) -> bool {
-        self.generation += 1;
+        self.mutated(self.only_keepalives(&rows));
+        self.catch_up_clock(&rows);
         for row in rows {
             self.put_authoritative(row);
         }
@@ -814,14 +867,12 @@ impl RegistryDoc {
     /// advances with actual row payloads (state/pull/contiguous broadcasts);
     /// re-pulling our own batch is an idempotent LWW no-op.
     pub fn ack_batch(&mut self, batch: &str, _seq: u64) -> bool {
-        let before = self.pending.len();
-        self.pending.retain(|b| b.batch != batch);
-        if self.pending.len() != before {
-            self.generation += 1;
-            true
-        } else {
-            false
-        }
+        let Some(at) = self.pending.iter().position(|b| b.batch == batch) else {
+            return false;
+        };
+        let acked = self.pending.remove(at);
+        self.mutated(acked.keepalive);
+        true
     }
 
     /// Batches to push: everything not already in flight on this connection.
@@ -840,6 +891,42 @@ impl RegistryDoc {
     pub fn mark_disconnected(&mut self) {
         for batch in &mut self.pending {
             batch.in_flight = false;
+        }
+    }
+
+    /// Whether `rows` change nothing here but the `updatedAt` of sessions.
+    fn only_keepalives(&self, rows: &[RegistryRow]) -> bool {
+        rows.iter().all(|row| {
+            let held = self
+                .authoritative
+                .get(KIND_SESSIONS)
+                .and_then(|m| m.get(&row.id));
+            let rest = |row: &'_ RegistryRow| {
+                let mut fields = row.fields.clone();
+                fields.remove(UPDATED_AT);
+                fields
+            };
+            row.kind == KIND_SESSIONS
+                && held.is_some_and(|held| {
+                    held.deleted == row.deleted
+                        && held.del_hlc == row.del_hlc
+                        && rest(held) == rest(row)
+                })
+        })
+    }
+
+    /// The room holds clocks of this device that its own snapshot may not:
+    /// after a crash the snapshot misses the last keepalives. Were the wall
+    /// clock set back meanwhile, the next write to such a row would lose to
+    /// them.
+    fn catch_up_clock(&mut self, rows: &[RegistryRow]) {
+        let now_ms = Self::now_ms();
+        for hlc in rows
+            .iter()
+            .flat_map(|row| row.clocks.values().chain(&row.del_hlc))
+            .filter(|hlc| hlc.splitn(3, '-').nth(2) == Some(self.device_id.as_str()))
+        {
+            self.clock.catch_up(hlc, now_ms);
         }
     }
 
@@ -862,11 +949,16 @@ impl RegistryDoc {
     }
 
     fn enqueue_ops(&mut self, ops: Vec<RowOp>) {
+        self.enqueue(ops, false);
+    }
+
+    /// `keepalive`: `ops` is one, as [`Self::changes`] has it.
+    fn enqueue(&mut self, ops: Vec<RowOp>, keepalive: bool) {
         if ops.is_empty() {
             return;
         }
         if self.local_only {
-            self.generation += 1;
+            self.mutated(keepalive);
             self.local_writes = true;
             for op in &ops {
                 self.fold_op(op);
@@ -883,7 +975,7 @@ impl RegistryDoc {
         // writer can ever produce one; chunks apply in order, each
         // atomically (only cross-chunk atomicity is given up).
         const MAX_OPS_PER_BATCH: usize = 400;
-        self.generation += 1;
+        self.mutated(keepalive);
         while !ops.is_empty() {
             let tail = if ops.len() > MAX_OPS_PER_BATCH {
                 ops.split_off(MAX_OPS_PER_BATCH)
@@ -897,6 +989,7 @@ impl RegistryDoc {
                 batch,
                 ops,
                 in_flight: false,
+                keepalive,
             });
             ops = tail;
         }
@@ -943,11 +1036,15 @@ impl RegistryDoc {
         if self.pending.len().saturating_sub(start) < 2 {
             return 0;
         }
-        let mut tail: Vec<(String, Vec<Option<RowOp>>, bool)> = self
+        // (id, ops, gained content, keepalive).
+        let mut tail: Vec<(String, Vec<Option<RowOp>>, bool, bool)> = self
             .pending
             .split_off(start)
             .into_iter()
-            .map(|b| (b.batch, b.ops.into_iter().map(Some).collect(), false))
+            .map(|b| {
+                let ops = b.ops.into_iter().map(Some).collect();
+                (b.batch, ops, false, b.keepalive)
+            })
             .collect();
         // (kind, id) → (position of that row's latest live op in the tail,
         // whether that op heads a session-signal run).
@@ -990,6 +1087,9 @@ impl RegistryDoc {
                     tail[at.0].1[at.1] = None;
                     tail[bi].1[oi] = Some(merged);
                     tail[bi].2 = true;
+                    // A status and the keepalive after it, as one write, are
+                    // still the status.
+                    tail[bi].3 &= tail[at.0].3;
                     folded += 1;
                 }
                 let op = tail[bi].1[oi].as_ref().expect("op stays live");
@@ -1001,14 +1101,15 @@ impl RegistryDoc {
         }
         if folded == 0 {
             self.pending
-                .extend(tail.into_iter().map(|(batch, ops, _)| PendingBatch {
+                .extend(tail.into_iter().map(|(batch, ops, _, keepalive)| PendingBatch {
                     batch,
                     ops: ops.into_iter().flatten().collect(),
                     in_flight: false,
+                    keepalive,
                 }));
             return 0;
         }
-        for (batch, ops, gained) in tail {
+        for (batch, ops, gained, keepalive) in tail {
             let ops: Vec<RowOp> = ops.into_iter().flatten().collect();
             if ops.is_empty() {
                 continue;
@@ -1022,6 +1123,7 @@ impl RegistryDoc {
                 batch,
                 ops,
                 in_flight: false,
+                keepalive,
             });
         }
         self.generation += 1;
@@ -1029,15 +1131,24 @@ impl RegistryDoc {
     }
 
     fn write(&mut self, kind: &str, id: &str, op: OpKind, set: BTreeMap<String, Value>) {
+        // A session's row as it is, but for the time.
+        let keepalive = kind == KIND_SESSIONS
+            && op == OpKind::Upsert
+            && self.overlay_fields(kind, id, &set).is_some_and(|row| {
+                set.iter().all(|(field, value)| {
+                    field == UPDATED_AT || row.fields.get(field).unwrap_or(&Value::Null) == value
+                })
+            });
         let hlc = self.next_hlc();
-        self.enqueue_ops(vec![RowOp {
+        let op = RowOp {
             kind: kind.to_string(),
             id: id.to_string(),
             op,
             set: Some(set),
             hlc,
             clocks: None,
-        }]);
+        };
+        self.enqueue(vec![op], keepalive);
     }
 
     fn delete_row_ops(&mut self, keys: &[(&str, &str)]) {
@@ -1077,6 +1188,37 @@ impl RegistryDoc {
             self.authoritative.get(kind).and_then(|m| m.get(id)),
             self.pending_ops()
                 .filter(|op| op.kind == kind && op.id == id),
+        )
+    }
+
+    /// [`Self::overlay_row`], right for the fields of `set` only: queued ops
+    /// older than one that wrote all of them don't count, so a long queue of
+    /// one row's writes isn't replayed for each new one.
+    fn overlay_fields(
+        &self,
+        kind: &str,
+        id: &str,
+        set: &BTreeMap<String, Value>,
+    ) -> Option<RegistryRow> {
+        let mut ops = Vec::new();
+        for op in self.pending.iter().rev().flat_map(|b| b.ops.iter().rev()) {
+            if op.kind != kind || op.id != id {
+                continue;
+            }
+            ops.push(op);
+            let whole = op.op == OpKind::Upsert
+                && op.clocks.is_none()
+                && op
+                    .set
+                    .as_ref()
+                    .is_some_and(|wrote| set.keys().all(|field| wrote.contains_key(field)));
+            if whole {
+                break;
+            }
+        }
+        overlay(
+            self.authoritative.get(kind).and_then(|m| m.get(id)),
+            ops.into_iter().rev(),
         )
     }
 
@@ -1361,6 +1503,8 @@ impl RegistryDoc {
                 chat.room_gen.map(|g| json!(g)).unwrap_or(Value::Null),
             ),
             ("parentChatId", opt_str(chat.parent_chat_id.as_deref())),
+            ("continuedFrom", opt_link(chat.continued_from.as_ref())?),
+            ("continuedTo", opt_link(chat.continued_to.as_ref())?),
         ]);
         self.write(KIND_CHATS, &chat.id.clone(), OpKind::Upsert, set);
         Ok(())
@@ -1510,6 +1654,24 @@ impl RegistryDoc {
         Ok(true)
     }
 
+    /// Where the chat's work went on (DAN-130), from any device.
+    pub fn set_chat_continued_to(
+        &mut self,
+        chat_id: &str,
+        link: &halterio_proto::ChatLink,
+    ) -> Result<bool, DocError> {
+        if !self.row_exists(KIND_CHATS, chat_id) {
+            return Ok(false);
+        }
+        self.write(
+            KIND_CHATS,
+            chat_id,
+            OpKind::Update,
+            fields([("continuedTo", opt_link(Some(link))?)]),
+        );
+        Ok(true)
+    }
+
     /// Retarget the chat onto another folder — the mid-session "switch to an
     /// existing worktree" move. Harness resume is cwd-scoped, so the next run
     /// in the new folder starts a fresh harness conversation by design.
@@ -1634,6 +1796,7 @@ impl RegistryDoc {
             ("startedAt", opt_ms(session.started_at)),
             ("updatedAt", json!(session.updated_at.timestamp_millis())),
             ("runningSubagents", json!(session.running_subagents)),
+            ("openDialogs", json!(session.open_dialogs)),
         ]);
         self.write(KIND_SESSIONS, &session.chat_id.clone(), OpKind::Upsert, set);
         Ok(())
@@ -1827,6 +1990,7 @@ impl RegistryDoc {
                     ("startedAt", opt_ms(session.started_at)),
                     ("updatedAt", json!(session.updated_at.timestamp_millis())),
                     ("runningSubagents", json!(session.running_subagents)),
+                    ("openDialogs", json!(session.open_dialogs)),
                 ]),
             );
         }
@@ -1877,6 +2041,13 @@ fn opt_str(value: Option<&str>) -> Value {
         Some(v) => json!(v),
         None => Value::Null,
     }
+}
+
+fn opt_link(value: Option<&halterio_proto::ChatLink>) -> Result<Value, DocError> {
+    Ok(match value {
+        Some(link) => serde_json::to_value(link)?,
+        None => Value::Null,
+    })
 }
 
 fn opt_ms(value: Option<DateTime<Utc>>) -> Value {

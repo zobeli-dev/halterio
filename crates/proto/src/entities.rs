@@ -50,7 +50,7 @@ pub struct SidebarSection {
 
 /// Watch payload for pins. `initialized` records known cached state, including
 /// an empty list; `synced` records receipt of an authoritative registry state.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SidebarPreferencesState {
     /// Monotonic within one engine attachment, not a cross-device order key.
@@ -82,6 +82,10 @@ pub struct SidebarPreferencesState {
     /// ([`crate::turn_retry`]).
     #[serde(default)]
     pub turn_retry: crate::turn_retry::TurnRetryPreferences,
+    /// Whether providers predict the next prompt
+    /// ([`crate::prompt_suggestion`]).
+    #[serde(default)]
+    pub prompt_suggestions: crate::prompt_suggestion::PromptSuggestionPreferences,
     /// Whether a session is asked to fix its pull request's failing checks
     /// ([`crate::auto_fix_ci`]), and how far it got.
     #[serde(default)]
@@ -110,6 +114,13 @@ pub struct SidebarPreferencesState {
     /// the oldest first. A view shows those of bugs it lists.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hive_threads: Vec<crate::hive::HiveThread>,
+    /// The bugs' outcomes (H20, [`crate::hive::HiveOutcome`]), as each one's
+    /// host publishes it; only of bugs in the Hive.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hive_outcomes: Vec<crate::hive::HiveOutcome>,
+    /// The person's own templates for new bugs (H18), the oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hive_templates: Vec<crate::hive::own_templates::OwnTemplate>,
 }
 
 impl SidebarPreferencesState {
@@ -313,6 +324,41 @@ pub struct Chat {
     /// deleted) is tolerated rather than cascaded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_chat_id: Option<String>,
+    /// The session this one continues, on another computer
+    /// ([`crate::chat_continuation`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continued_from: Option<ChatLink>,
+    /// Where this session's work last went on. Continuing again overwrites it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continued_to: Option<ChatLink>,
+}
+
+/// One end of a continuation (DAN-130). The name and the title are stored
+/// because the other session may be in another registry, unpaired or deleted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatLink {
+    pub chat_id: String,
+    pub device_id: String,
+    /// The computer's name as of the continuation.
+    #[serde(default)]
+    pub device_name: String,
+    /// The session's title as of the continuation.
+    #[serde(default)]
+    pub title: String,
+    pub at: DateTime<Utc>,
+    /// The person dismissed the line ([`Chat::continued_to`] only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dismissed_at: Option<DateTime<Utc>>,
+}
+
+impl Chat {
+    /// A copy of a session isn't the one that was continued, nor the one the
+    /// work went on in.
+    pub fn clear_continuation(&mut self) {
+        self.continued_from = None;
+        self.continued_to = None;
+    }
 }
 
 impl Chat {
@@ -384,6 +430,10 @@ pub(crate) fn chat_indicator_inner(
                 && terminal.is_some_and(|a| a.report.state == crate::ProgramState::Error) =>
         {
             ChatIndicator::Errored
+        }
+        // An open dialog waits on the person however long ago the turn ended.
+        _ if terminal_activity && live.is_some_and(|s| !s.open_dialogs.is_empty()) => {
+            ChatIndicator::AwaitingInput
         }
         _ if terminal_unseen
             && terminal.is_some_and(|a| a.report.state == crate::ProgramState::Done) =>
@@ -457,6 +507,12 @@ pub struct Session {
     /// has not opened; read it through `view::running_subagents`.
     #[serde(default)]
     pub running_subagents: u32,
+    /// Dialogs its agent asked the person with that nobody answered yet,
+    /// oldest first (docs/design/agent-dialogs.md). They outlive the turn, so
+    /// they never change `status`: the session is idle and can take a
+    /// message. Missing on older peers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open_dialogs: Vec<crate::dialogs::OpenDialog>,
 }
 
 impl Session {

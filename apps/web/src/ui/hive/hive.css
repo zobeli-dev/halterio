@@ -86,6 +86,15 @@
 .hive-header:hover {
   color: var(--text-muted);
 }
+.hive-toggle:hover,
+.hive-toggle[aria-current] {
+  color: var(--text);
+}
+.hive-toggle:focus-visible {
+  border-radius: var(--radius-xs);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
 .hive-add,
 .hive-header-more,
 .hive-chevron {
@@ -353,30 +362,120 @@
   font-size: var(--text-13);
 }
 
-/* ── the dialog ── */
-.bug-dialog-hero {
+/* ── the dialog: who it is beside what it takes care of; stacked on a phone ── */
+.dialog:has(.bug-dialog) {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  align-items: center;
-  margin-top: 4px;
+  max-height: calc(100dvh - 32px);
 }
-.bug-dialog-species {
-  color: var(--text-muted);
-  font-size: var(--text-12);
+.dialog:has(.bug-dialog) > .dialog-body {
+  min-height: 0;
+  margin-right: -8px;
+  padding-right: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.dialog:has(.bug-dialog) > .dialog-actions {
+  flex: none;
+  align-items: center;
+  margin-top: 16px;
+}
+.bug-dialog {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+  padding: 6px 2px 2px;
+}
+/* The question comes first, for the keyboard and on a phone; who it is stands at its left. */
+.bug-dialog-who {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  order: -1;
+  padding: 18px 14px;
+  border-radius: var(--radius-panel);
+  background: var(--ink-04);
+}
+.bug-dialog-hero {
+  display: flex;
+  justify-content: center;
 }
 .bug-dialog-faces {
-  display: flex;
-  justify-content: space-between;
-  margin: 12px 0 16px;
+  display: grid;
+  grid-template-columns: repeat(5, 32px);
+  gap: 8px;
+  justify-content: center;
 }
 .bug-dialog-face {
   display: inline-flex;
   border-radius: 9px;
 }
-.bug-dialog-face:focus-visible {
+.bug-dialog-hues {
+  display: flex;
+  gap: 2px;
+  justify-content: center;
+}
+.bug-dialog-hue {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+}
+.bug-dialog-hue > span {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: hsl(var(--bug-h) 78% 62%);
+}
+[data-theme="light"] .bug-dialog-hue > span {
+  background: hsl(var(--bug-h) 72% 42%);
+}
+.bug-dialog-hue[aria-checked="true"] {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.bug-dialog-face:focus-visible,
+.bug-dialog-hue:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
+}
+.bug-dialog-job {
+  min-width: 0;
+}
+.bug-dialog-question {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--text);
+  font-size: var(--text-14);
+  font-weight: 500;
+}
+.bug-dialog-purpose {
+  display: block;
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-row);
+  background: var(--ink-04);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--text-14);
+  line-height: 20px;
+  resize: vertical;
+}
+.bug-dialog-purpose::placeholder {
+  color: var(--text-faint);
+}
+.bug-dialog-purpose:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+.bug-dialog-missing {
+  margin-right: auto;
+  color: var(--text-muted);
+  font-size: var(--text-12);
 }
 .bug-dialog-label {
   display: block;
@@ -419,26 +518,177 @@
   font-size: var(--text-13);
   line-height: 19px;
 }
-/* Air between "Start from" (and its line) and the purpose field. */
-.bug-dialog-gap {
-  display: block;
-  height: 4px;
+/* The templates, in view: a name over its line; the picked one opens. */
+.bug-templates {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
-/* A "Start from" row: its name over its line. */
-.bug-template-row {
-  align-items: flex-start;
+.bug-template {
+  border-radius: var(--radius-row);
+}
+.bug-template[data-on] {
+  background: var(--ink-04);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.bug-template-head {
+  display: flex;
+  align-items: center;
+}
+.bug-template-pick {
+  display: flex;
+  flex: 1;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+  min-height: 44px;
+  padding: 5px 10px;
+  border-radius: var(--radius-row);
+  color: var(--text);
+  text-align: left;
+}
+.bug-template-pick:hover,
+.bug-template-remove:hover {
+  background: var(--hover);
+}
+.bug-template-pick:focus-visible,
+.bug-template-remove:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.bug-template-pick > .icon {
+  flex: none;
+  color: var(--accent);
 }
 .bug-template-text {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   min-width: 0;
 }
+.bug-template-name {
+  font-size: var(--text-13);
+  font-weight: 500;
+  line-height: 18px;
+}
 .bug-template-line {
-  color: var(--text-subline);
+  color: var(--text-muted);
   font-size: var(--text-12);
   line-height: 16px;
+}
+.bug-template-own {
+  flex: none;
+  color: var(--text-faint);
+  font-size: var(--text-11);
+}
+.bug-template-remove {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-right: 6px;
+  border-radius: var(--radius-chip);
+  color: var(--text-muted);
+}
+.bug-template-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px 10px 10px;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  line-height: 17px;
+}
+.bug-template-heading {
+  margin-top: 4px;
+  color: var(--text-faint);
+}
+.bug-template-example {
+  margin: 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--border-strong);
+  color: var(--text);
+}
+.bug-template-rules {
+  margin: 0;
+  padding-left: 16px;
+  list-style: disc;
+}
+.bug-template-timer {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin: 4px 0 0;
+}
+.bug-template-timer > .icon {
+  flex: none;
+  margin-top: 2px;
+}
+.bug-template-removed {
+  scroll-margin: 40px;
+  margin: 4px 0;
+  padding: 0 10px;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  line-height: 18px;
+}
+.bug-template-removed button {
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.bug-template-more {
+  min-height: 28px;
+  margin-top: 4px;
+  padding: 0 10px;
+  border-radius: var(--radius-row);
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.bug-template-more:hover {
+  background: var(--hover);
+}
+@media (max-width: 640px) {
+  .bug-dialog {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+  .bug-dialog-who {
+    position: static;
+    order: 0;
+  }
+  .bug-dialog-faces {
+    grid-template-columns: repeat(auto-fit, 32px);
+    gap: 12px;
+  }
+  .bug-dialog-hues {
+    justify-content: space-around;
+  }
+  .bug-template-more,
+  .bug-template-removed button {
+    min-height: 44px;
+  }
+}
+@media (pointer: coarse) {
+  .bug-dialog-hue {
+    width: 32px;
+    height: 44px;
+    border-radius: 16px;
+  }
+  .bug-dialog-hue > span {
+    width: 18px;
+    height: 18px;
+  }
+  .bug-template-remove {
+    width: 44px;
+    height: 44px;
+  }
 }
 .bug-dialog-error {
   margin-top: 12px;
@@ -604,4 +854,90 @@
     transform: translate(-50%, -50%);
     content: "";
   }
+}
+
+/* ── a new bug's first jobs, under its first reply ── */
+.hive-starters {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+  margin: 12px 0 4px;
+}
+.hive-starter {
+  max-width: 100%;
+  min-height: 34px;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  color: var(--text);
+  font-size: var(--text-13);
+  line-height: 18px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  transition: background-color var(--dur-hover) var(--ease-tailwind);
+}
+.hive-starter:hover:not(:disabled) {
+  background: var(--hover);
+}
+.hive-starter:disabled {
+  opacity: 0.5;
+}
+@media (pointer: coarse) {
+  .hive-starter {
+    min-height: 44px;
+  }
+}
+
+/* ── "Save as template…" ── */
+.dialog:has(.bug-save) {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 32px);
+}
+.dialog:has(.bug-save) > .dialog-body {
+  min-height: 0;
+  overflow-y: auto;
+}
+.bug-save {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.bug-save p {
+  margin: 0;
+}
+.bug-save-rules {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.bug-save-rule {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 6px 4px;
+  border-radius: var(--radius-chip);
+  color: var(--text);
+  cursor: pointer;
+}
+.bug-save-rule:hover {
+  background: var(--ink-04);
+}
+.bug-save-rule input {
+  flex: none;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+.bug-save-rule input:not(:checked) + span {
+  color: var(--text-faint);
+  text-decoration: line-through;
+}
+.bug-save-rule span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }

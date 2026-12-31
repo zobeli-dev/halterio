@@ -230,7 +230,7 @@ fn create_log(path: &std::path::Path) -> std::io::Result<std::fs::File> {
 /// How large a log grows before it moves to `.old`: the background engine
 /// and `halterio headless` run for weeks, and rotating only at launch would let
 /// their logs fill the disk.
-const LOG_LIMIT: u64 = 64 * 1024 * 1024;
+const LOG_LIMIT: u64 = 16 * 1024 * 1024;
 
 /// A long-running process's log, kept to a bounded size: past `limit` bytes
 /// the file moves to `.old` (replacing the previous one) and a fresh one

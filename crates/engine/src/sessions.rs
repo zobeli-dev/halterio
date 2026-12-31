@@ -36,6 +36,7 @@ use halterio_proto::{
 
 mod limit_wait;
 mod subagent_control;
+mod suggestion;
 mod turn_retry;
 mod unheld;
 
@@ -47,6 +48,7 @@ pub(crate) use unheld::{
 };
 use unheld::unenforced_refusal;
 
+use crate::boot_hold::BootHold;
 use crate::doc_host::{ChatDocHandle, DocHost};
 
 #[path = "session_activity.rs"]
@@ -329,6 +331,9 @@ struct Inner {
     /// to read `statuses`; terminal activity is merged at this boundary.
     activity_tx: OnceLock<watch::Sender<Vec<Session>>>,
     activity_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// What this engine's agents ask the person (`crate::agent_dialogs`),
+    /// projected onto the rows like terminal activity.
+    open_dialogs: OnceLock<watch::Receiver<crate::agent_dialogs::OpenDialogs>>,
     /// Last dispatched request per chat — the steer→new-turn fallback re-derives its
     /// run config from this (chat config rows land with the workspace doc in M4).
     last_requests: Mutex<HashMap<String, RunRequest>>,
@@ -430,6 +435,7 @@ impl SessionsEngine {
                 forget_after_run: Mutex::new(std::collections::HashSet::new()),
                 sessions_tx,
                 activity_tx: OnceLock::new(),
+                open_dialogs: OnceLock::new(),
                 activity_task: Mutex::new(None),
                 last_requests: Mutex::new(HashMap::new()),
                 harness_sessions: Mutex::new(HashMap::new()),
@@ -550,7 +556,21 @@ impl SessionsEngine {
         else {
             return Vec::new();
         };
-        crate::hive::forget_gone(&data_dir, |chat_id| workspace.chat_gone_for_good(chat_id))
+        // Local and the synced workspace read a bug's one home, and each may
+        // have its own copy of the bug: the home goes with the last of them.
+        let others = std::cell::OnceCell::new();
+        crate::hive::forget_gone(&data_dir, |chat_id| {
+            workspace.chat_gone_for_good(chat_id)
+                && !others
+                    .get_or_init(|| {
+                        crate::other_workspaces::sessions(
+                            &data_dir,
+                            self.inner.journal.dir().parent(),
+                            &self.inner.device_id,
+                        )
+                    })
+                    .has(chat_id)
+        })
     }
 
     /// Wire the doc host (called once at engine assembly; the two services are mutually
@@ -701,6 +721,13 @@ impl SessionsEngine {
         lock(&self.inner.runs)
             .get(chat_id)
             .is_some_and(|h| h.turn.background_live())
+    }
+
+    /// Whether the person is in a voice call with the chat's agent.
+    pub(crate) fn voice_live(&self, chat_id: &str) -> bool {
+        lock(&self.inner.runs)
+            .get(chat_id)
+            .is_some_and(|run| run.voice_active.live())
     }
 
     /// How many chats have a turn in flight (the Cloud runner heartbeat's
@@ -867,6 +894,13 @@ impl SessionsEngine {
         .await
     }
 
+    /// A voice call in `chat_id`'s running agent, until this is dropped.
+    #[cfg(test)]
+    pub(crate) fn test_voice_call(&self, chat_id: &str) -> Option<VoiceCall> {
+        let runs = lock(&self.inner.runs);
+        Some(runs.get(chat_id)?.voice_active.call())
+    }
+
     pub(crate) fn take_voice_bridge(
         &self,
         chat_id: &str,
@@ -953,6 +987,9 @@ impl SessionsEngine {
             if stops_seen.is_none() {
                 lock(&self.inner.stops_at_send)
                     .insert(chat_id.to_owned(), self.inner.user_stop_count(chat_id));
+            }
+            if let Some(host) = self.inner.doc_host() {
+                host.boot_hold().wake(chat_id);
             }
             let _taken = self.inner.take_limit_wait(chat_id, message_id.as_deref());
             let _retry_taken = self.inner.take_turn_retry(chat_id, message_id.as_deref());
@@ -2002,9 +2039,17 @@ impl SessionsEngine {
     /// carry on), a turn parked on an unanswered question, a turn that had
     /// already finished, and one the user had stopped (its run had not
     /// settled yet when the engine died).
+    ///
+    /// On a held boot ([`crate::boot_hold`]) nothing is revived: every turn
+    /// reads as interrupted, and a message continues it.
     pub fn recover_stale(&self) -> Result<usize, EngineError> {
         const MAX_AUTO_RESUME: u32 = 3;
         const RESUME_FRESH_MS: i64 = 12 * 60 * 60 * 1000;
+        let hold = self
+            .inner
+            .doc_host()
+            .map(|host| host.boot_hold())
+            .unwrap_or_else(BootHold::none);
 
         // chat → `Some(shutdown time)` for a shutdown's mark, `None` for a
         // crash. A stale journal wins: the engine died before its shutdown
@@ -2110,6 +2155,8 @@ impl SessionsEngine {
                         Pickup::AwaitingAnswer
                     } else if attempts >= MAX_AUTO_RESUME {
                         Pickup::Exhausted
+                    } else if hold.held() {
+                        Pickup::Held
                     } else {
                         Pickup::Resume
                     }
@@ -2126,6 +2173,9 @@ impl SessionsEngine {
                     "Run interrupted by engine restart — not resumed automatically after \
                      {MAX_AUTO_RESUME} tries in a row; send a message to continue"
                 ),
+                Pickup::Held => "Run interrupted by engine restart — Halterio opened without \
+                                 resuming; send a message to continue"
+                    .to_owned(),
                 Pickup::Skip => "Run interrupted by engine restart".to_owned(),
             };
             if crashed {
@@ -2157,6 +2207,9 @@ impl SessionsEngine {
                 "recovered interrupted session"
             );
             recovered += 1;
+            if pickup == Pickup::Held {
+                hold.note_interrupted(&chat_id);
+            }
 
             let (Pickup::Resume, Some((user_id, prompt_text)), Some((mut request, harness_id))) =
                 (pickup, prompt, request)
@@ -2185,6 +2238,7 @@ impl SessionsEngine {
             request.resume = None; // dispatch re-injects the remembered session
             request.attachments = Vec::new();
             let sessions = self.clone();
+            let hold = hold.clone();
             tokio::spawn(async move {
                 let Some(host) = sessions.inner.doc_host() else {
                     return;
@@ -2210,6 +2264,7 @@ impl SessionsEngine {
                     // Empty: dispatch found the chat had moved on.
                     Ok(run_id) if run_id.is_empty() => {}
                     Ok(_) => {
+                        hold.note_resumed(&chat_id);
                         tracing::info!(chat = %chat_id, attempt, "auto-resumed interrupted run")
                     }
                     Err(err) => {
@@ -2557,6 +2612,7 @@ impl Inner {
                     last_turn_outcome: None,
                     terminal_activity: None,
                     running_subagents: 0,
+                    open_dialogs: Vec::new(),
                 });
             // `started_at` is the elapsed-timer base and must only ever mean
             // "this turn". Entering Working from a settled state always
@@ -3330,10 +3386,13 @@ impl Inner {
             return;
         };
         let before = pending.before.clone();
+        let origin = pending.origin.clone();
         let checkout = std::path::PathBuf::from(cwd);
-        let mut brief = tokio::task::spawn_blocking(move || handoff_brief::facts(&before, &checkout))
-            .await
-            .unwrap_or_default();
+        let mut brief = tokio::task::spawn_blocking(move || {
+            handoff_brief::facts(&before, &checkout, origin.as_ref())
+        })
+        .await
+        .unwrap_or_default();
         brief.note = pending.note.clone();
         let from = pending.from_harness.as_deref().and_then(HarnessId::from_slug);
         if let (Some(from), Some(titles)) = (from, self.titles.get())
@@ -3419,9 +3478,11 @@ impl Inner {
         current: Option<&str>,
         provider: ProviderSession<'_>,
     ) -> Option<String> {
-        let side_chat = self
+        let chat = self
             .workspace()
-            .and_then(|ws| ws.chat(chat_id).ok().flatten())
+            .and_then(|ws| ws.chat(chat_id).ok().flatten());
+        let side_chat = chat
+            .as_ref()
             .is_some_and(|chat| chat.parent_chat_id.is_some());
         let switched = doc.provider_switched();
         // A fork or edit whose harness couldn't fork its own session (Q12).
@@ -3524,6 +3585,13 @@ impl Inner {
         } else {
             "Continue this conversation using the following prior conversation as context."
         };
+        // What ran on another computer (DAN-130) says so, and where. One
+        // coming back has worked here before.
+        let intro = watermark
+            .is_none()
+            .then(|| crate::chat_continuation::carried::intro(&entries, end, chat.as_ref(), intro))
+            .flatten()
+            .unwrap_or_else(|| intro.to_owned());
         let omitted_note = if omitted > 0 {
             format!("({omitted} earlier messages omitted for length.)\n")
         } else {
@@ -3588,6 +3656,8 @@ enum Pickup {
     AwaitingAnswer,
     /// Revived too many times in a row (a crash loop must not spend forever).
     Exhausted,
+    /// Would be re-dispatched, but this boot starts nothing by itself.
+    Held,
     /// Stale, a native command, already finished, or nothing to send.
     Skip,
 }
@@ -4258,6 +4328,12 @@ async fn drive_run(
         halterio_proto::STARTED_BY_CHAT_ENV.to_owned(),
         chat_id.clone(),
     );
+    if inner.suggests_prompts(&chat_id) {
+        request.env.insert(
+            halterio_proto::prompt_suggestion::PROMPT_SUGGESTIONS_ENV.to_owned(),
+            "1".to_owned(),
+        );
+    }
     // This run starts a lead's fresh session: its brief stands in for the
     // replayed history a provider switch would otherwise add.
     let mut hive_fresh = false;
@@ -4874,6 +4950,9 @@ async fn drive_run(
     // never timed out, however quiet.
     let mut start_watch = turn_retry::StartWatch::new(resume_state.idle);
     let mut start_timed_out = false;
+    // The reply of the turn that completed last, for the prompt suggested
+    // after it.
+    let mut completed_reply: Option<String> = None;
     let mut final_completed_turn = None;
     let mut final_outcome = None;
     let final_status = loop {
@@ -5391,6 +5470,16 @@ async fn drive_run(
             }
             continue;
         }
+        // The predicted next prompt follows its turn's Done, and is no
+        // activity either. One that lost to a new turn has nothing to offer.
+        if let AgentEvent::PromptSuggestion { text } = &event {
+            if idle_since.is_some()
+                && let Some(after) = &completed_reply
+            {
+                inner.keep_suggestion(&chat_id, doc_ref, after, text);
+            }
+            continue;
+        }
         // PARKED: a steer boundary, a terminal Done, or SELF-CONTINUED OUTPUT
         // re-opens the session; everything else stays gated. The ACP child
         // keeps forwarding `session/update` frames after a turn completes,
@@ -5828,6 +5917,10 @@ async fn drive_run(
                 }
                 inner.note_message(&chat_id, &folded_text(&folded));
             }
+            if turn_was_active {
+                completed_reply = (*status == DoneStatus::Completed && !nothing_streamed)
+                    .then(|| entry_id.clone());
+            }
             // The turn's session has now seen the transcript through its reply.
             if let Some((session_id, cwd)) = &run_session {
                 Inner::note_provider_session(&doc, harness_id, session_id, cwd, None);
@@ -5859,6 +5952,7 @@ async fn drive_run(
                 // A cleanly completed turn resets the auto-resume revival
                 // budget: only consecutive crash-revive-crash cycles spend it.
                 inner.journal.clear_resume_attempts(&chat_id);
+                crate::model_discovery::worked(harness_id);
             }
             // A lead's turn leaves an entry in its journal: its own, or a
             // plain one from what was asked and answered (`hive_journal`).
@@ -7012,6 +7106,82 @@ mod tests {
             next_assistant_message_id: None,
         };
         assert!(tail_of(vec![done(DoneStatus::Completed), steered], false).reached_provider);
+    }
+
+    /// Trimming a journal (`run_journal::trim`) changes nothing recovery
+    /// reads: every mix of a few events, three turns of them.
+    #[test]
+    fn a_trimmed_journal_recovers_the_same() {
+        use crate::run_journal::trim::Keep;
+        let named = |id: &str| AgentEvent::Done {
+            status: DoneStatus::Interrupted,
+            result: None,
+            error: Some(SHUTDOWN_NOTE.into()),
+            session_id: Some(id.into()),
+        };
+        let mut unnamed = started();
+        if let AgentEvent::SessionStarted { session_id, cwd, .. } = &mut unnamed {
+            session_id.clear();
+            *cwd = "/unnamed".into();
+        }
+        let sub = |event| AgentEvent::Subagent {
+            parent_tool_use_id: "t".into(),
+            event: Box::new(event),
+        };
+        let kinds = [
+            started(),
+            unnamed,
+            text("out"),
+            text(" "),
+            sub(text("theirs")),
+            AgentEvent::Usage { input_tokens: 1, output_tokens: 1 },
+            AgentEvent::InputRequested { request_id: "q".into(), questions: vec![] },
+            AgentEvent::InputResolved { request_id: "q".into() },
+            done(DoneStatus::Completed),
+            named("hs2"),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let journal = Arc::new(RunJournal::open(dir.path()).unwrap());
+        let sessions = SessionsEngine::new(
+            "device".into(),
+            journal.clone(),
+            Arc::new(crate::HarnessRegistry::new()),
+        );
+        let read = |chat: &str| {
+            let tail = |closed| {
+                let events = journal.events_rev(chat).unwrap();
+                turn_tail(events.map(|e| e.unwrap().1), closed)
+            };
+            (
+                tail(true),
+                tail(false),
+                sessions.inner.journal_harness_session(chat),
+                sessions.inner.ended_by_shutdown(chat),
+                journal.last_event(chat).unwrap(),
+            )
+        };
+        let mut state = 7u64;
+        let mut next = |n: usize| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (state >> 33) as usize % n
+        };
+        let mut trimmed = 0;
+        for case in 0..300 {
+            let chat = format!("c{case}");
+            // Something to cut, whatever follows.
+            journal.append(&chat, &sub(text(&"x".repeat(40_000)))).unwrap();
+            journal.append(&chat, &done(DoneStatus::Completed)).unwrap();
+            for _ in 0..next(12) {
+                journal.append(&chat, &kinds[next(kinds.len())]).unwrap();
+            }
+            journal.append(&chat, &kinds[8 + next(2)]).unwrap();
+            let before = read(&chat);
+            for keep in [Keep::LastTurn, Keep::Outline] {
+                trimmed += usize::from(journal.trim(&chat, keep).unwrap() > 0);
+                assert_eq!(read(&chat), before, "{chat} {keep:?}");
+            }
+        }
+        assert!(trimmed >= 300, "{trimmed}");
     }
 
     #[test]

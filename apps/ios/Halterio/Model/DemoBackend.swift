@@ -863,7 +863,22 @@ enum DemoData {
             ThreadSummary(
                 id: "docs-search", hostID: "studio", project: docs, title: "Search results page layout",
                 branch: "main", additions: 0, deletions: 0, model: ModelChoice(harness: .pi, model: "Default", harnessID: "pi", modelID: "default"),
-                access: .acceptEdits, indicator: .idle, activity: nil, updatedAt: now.addingTimeInterval(-3 * 86400)
+                access: .acceptEdits, indicator: .idle, activity: nil, updatedAt: now.addingTimeInterval(-3 * 86400),
+                continuedTo: ContinuationLink(
+                    chatId: "docs-search-air", deviceName: "Air", title: "Search results page layout (continued)",
+                    atMs: Snooze.millis(now.addingTimeInterval(-2 * 86400)), dismissed: false
+                )
+            ),
+            // The same work, continued on Air (DAN-130).
+            ThreadSummary(
+                id: "docs-search-air", hostID: "air", project: docs, title: "Search results page layout (continued)",
+                branch: "halterio/still-lark", additions: 0, deletions: 0,
+                model: ModelChoice(harness: .pi, model: "Default", harnessID: "pi", modelID: "default"),
+                access: .acceptEdits, indicator: .idle, activity: nil, updatedAt: now.addingTimeInterval(-2 * 86400),
+                continuedFrom: ContinuationLink(
+                    chatId: "docs-search", deviceName: "Studio", title: "Search results page layout",
+                    atMs: Snooze.millis(now.addingTimeInterval(-2 * 86400)), dismissed: false
+                )
             ),
             // A lead agent and the side chats it started (O4): one asks the
             // person a question, which puts the lead in Needs you.
@@ -1004,6 +1019,10 @@ enum DemoData {
         workspace.transcripts["docs-search"] = [
             .user(id: "u1", text: "Why does the search results page jump when results load?"),
             .assistant(id: "a1", text: "The skeleton rows are 48pt and real rows are 56pt. Matching the heights removes the jump."),
+        ]
+        workspace.transcripts["docs-search-air"] = (workspace.transcripts["docs-search"] ?? []) + [
+            .user(id: "u2", text: "Check it on the small laptop screen too."),
+            .assistant(id: "a2", text: "At 1280 points wide the rows are the same height, so nothing jumps there either."),
         ]
 
         workspace.diffs["fix-auth"] = [

@@ -17,9 +17,11 @@ bun run dev          # Vite on http://127.0.0.1:5173
 ```
 
 Open **http://127.0.0.1:5173/?demo=1**. Demo mode needs no server and no account: a
-`DemoBackend` plays 14 scripted sessions across three projects and three computers.
+`DemoBackend` plays 16 scripted sessions across three projects and three computers.
 The working one, “Fix flaky relay reconnect test”, has two side chats (one waits on a
-question) and a running subagent, for the side chat and subagent surfaces. The Hive has
+question) and a running subagent, for the side chat and subagent surfaces. “Crash on cold
+start when offline” went on as a new session on the MacBook, for the links between the two
+(`src/lib/model/continuation.ts`). The Hive has
 three bugs: Checkout leads a crew of five (one needs you, two run) and has files for its
 Overview, Docs keeper is alone, and Release train was just made (its greeting is running,
 so it shows "Setting up Release train…").

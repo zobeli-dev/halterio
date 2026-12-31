@@ -58,7 +58,7 @@ fn workspace_footer_row() -> gpui::Div {
 use crate::composer::{ComposerInput, ComposerInputEvent};
 use crate::motion;
 use crate::popover::{self, Loadable, MenuKey};
-use crate::settings::composer::{ComposerDefaults, ULTRACODE_OPTION};
+use crate::settings::composer::{ComposerDefaults, PERSISTENT_OPTION, ULTRACODE_OPTION};
 use crate::state::{AppState, EngineHandle};
 use crate::theme::Theme;
 
@@ -1004,6 +1004,9 @@ pub struct Pickers {
     /// Agents whose last model load failed because they aren't signed in on
     /// the device: their error row offers the sign-in instead of Retry.
     models_need_sign_in: HashSet<HarnessId>,
+    /// Retry was pressed: the agents are asked even if they just failed.
+    /// Until the agent list it reloads is back and its models are asked for.
+    retrying_models: bool,
     /// The loaded harness list belongs to the previous device: reload it
     /// once, keeping its rows on screen meanwhile (see the state observer).
     harnesses_stale: bool,
@@ -1147,6 +1150,7 @@ impl Pickers {
             | ComposerInputEvent::ViewportChanged
             | ComposerInputEvent::MentionNavigate(_)
             | ComposerInputEvent::MentionAccept
+            | ComposerInputEvent::SuggestionTaken
             | ComposerInputEvent::MentionDismiss => {}
         });
         // Chat selection / config changes must re-render the chips (child views
@@ -1356,6 +1360,7 @@ impl Pickers {
             account_models: Default::default(),
             model_refresh_errors: HashMap::new(),
             models_need_sign_in: HashSet::new(),
+            retrying_models: false,
             harnesses_stale: false,
             harnesses_revalidating: false,
             stale_models: HashSet::new(),
@@ -2006,7 +2011,8 @@ impl Pickers {
                 self.ensure_harnesses(true, cx);
                 // Model discovery can recover after a slow/plugin-heavy ACP
                 // cold start. Revalidate on every open instead of pinning a
-                // timeout/fallback result until the application restarts.
+                // timeout/fallback result until the application restarts. The
+                // computer asks an agent only when its list is old (DAN-152).
                 self.prefetch_models(true, cx);
             }
             // Projects and devices are already synced state — nothing to load.
@@ -2085,6 +2091,7 @@ impl Pickers {
                     Err(err) => Loadable::Error(crate::user_error::describe("load the agents", &err)),
                 };
                 pickers.prefetch_models(false, cx);
+                pickers.retrying_models = false;
                 cx.notify();
             })
             .ok();
@@ -2107,10 +2114,10 @@ impl Pickers {
         };
         // The committed chat's harness may be outside the offered set (e.g.
         // disabled after the chat was created) — its models still matter.
-        if let Some(effective) = self.effective_harness(cx)
-            && !targets.contains(&effective)
-        {
-            targets.push(effective);
+        if let Some(effective) = self.effective_harness(cx) {
+            // First in line: the computer asks two agents at a time.
+            targets.retain(|harness| *harness != effective);
+            targets.insert(0, effective);
         }
         for harness in targets {
             self.ensure_models(harness, force, cx);
@@ -2147,7 +2154,11 @@ impl Pickers {
             self.models.insert(harness, Loadable::Loading);
             self.catalog_rev += 1;
         }
-        let mut params = serde_json::json!({ "harness": harness, "force": force });
+        let mut params = serde_json::json!({
+            "harness": harness,
+            "force": self.retrying_models,
+            "revalidate": force,
+        });
         if let Some(object) = params.as_object_mut() {
             self.name_list_account(harness, object, cx);
         }
@@ -4838,6 +4849,7 @@ impl Pickers {
                             this.models.clear();
                             this.model_refresh_errors.clear();
                             this.models_need_sign_in.clear();
+                            this.retrying_models = true;
                             this.catalog_rev += 1;
                             this.ensure_harnesses(false, cx);
                         }
@@ -6704,6 +6716,14 @@ impl Pickers {
         cx.notify();
     }
 
+    /// The last reasoning level: Persistent, on a model that has it.
+    pub fn fixture_pick_last_level(&mut self, cx: &mut Context<Self>) {
+        if let Some(effort) = self.compact_effort(cx) {
+            let last = effort.labels.len().saturating_sub(1);
+            self.pick_compact_effort(effort, last, cx);
+        }
+    }
+
     pub fn fixture_compact_state(&self, cx: &App) -> CompactPickerFixtureState {
         let focused = self
             .compact_model_list
@@ -7420,7 +7440,14 @@ impl Render for Pickers {
         // None for the title picker (titles always run at minimal reasoning).
         let chip_suffix = effort
             .filter(|_| self.title.is_none())
-            .map(|level| (SharedString::from(reasoning_label(level)), None))
+            .map(|level| {
+                let label = if self.persistent_picked(cx) {
+                    compact::PERSISTENT_LABEL
+                } else {
+                    reasoning_label(level)
+                };
+                (SharedString::from(label), None)
+            })
             .or_else(|| {
                 self.title
                     .is_none()
@@ -7922,6 +7949,7 @@ mod tests {
             started_at: Some(chrono::Utc::now()),
             updated_at: chrono::Utc::now(),
             running_subagents: 0,
+            open_dialogs: Vec::new(),
             last_turn_outcome: None,
             terminal_activity: None,
         }
@@ -11092,6 +11120,62 @@ mod tests {
                     picker.model_rows(cx)[picker.active].harness,
                     HarnessId::ClaudeCode
                 );
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn persistent_is_the_last_reasoning_level_not_a_switch(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        cx.update(|cx| {
+            cx.set_global(Theme::dark());
+            crate::settings::init(crate::settings::UiSettings::default(), dir.path(), cx);
+        });
+        let handle = cx.add_window(|_, cx| {
+            let state = cx.new(|_| AppState::new());
+            Pickers::new(state, cx)
+        });
+        handle
+            .update(cx, |picker, _, cx| {
+                let mut astra = bare_model("gpt-6.3-astra", "GPT-6.3-Astra");
+                astra.reasoning_levels = vec![ReasoningLevel::High, ReasoningLevel::Ultra];
+                astra.options = vec![ModelOption {
+                    id: "persistent".into(),
+                    label: "Persistent".into(),
+                    default_choice: "off".into(),
+                    choices: [("off", "Off"), ("on", "On")]
+                        .iter()
+                        .map(|(id, label)| ModelOptionChoice {
+                            id: (*id).into(),
+                            label: (*label).into(),
+                        })
+                        .collect(),
+                }];
+                picker.config.harness = Some(HarnessId::Codex);
+                picker.harnesses = Loadable::Ready(vec![descriptor(HarnessId::Codex, "Codex")]);
+                picker
+                    .models
+                    .insert(HarnessId::Codex, Loadable::Ready(vec![astra]));
+                picker.pick_model("gpt-6.3-astra".into(), cx);
+                let effort = picker.compact_effort(cx).unwrap();
+                assert_eq!(effort.labels, ["High", "Ultra", "Persistent"]);
+                assert_eq!((effort.selected, effort.default_index()), (0, Some(0)));
+                assert!(picker.panel_switches(cx).is_empty());
+                assert!(picker.panel_setting_groups(cx).is_empty());
+                assert_eq!(picker.panel_footer_height(cx), 0.0);
+
+                picker.pick_compact_effort(effort, 2, cx);
+                assert_eq!(picker.compact_effort(cx).unwrap().selected, 2);
+                assert!(picker.persistent_picked(cx));
+                let sent = picker.resolved(cx);
+                assert_eq!(sent.model_options["persistent"], "on");
+                assert_eq!(sent.reasoning, Some(ReasoningLevel::High));
+
+                // Any level turns it off, the one kept underneath too.
+                let effort = picker.compact_effort(cx).unwrap();
+                picker.pick_compact_effort(effort, 0, cx);
+                assert_eq!(picker.compact_effort(cx).unwrap().selected, 0);
+                assert!(picker.resolved(cx).model_options.is_empty());
             })
             .unwrap();
     }

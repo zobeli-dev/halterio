@@ -279,9 +279,13 @@ enum Command {
     ArchiveThread,
     NextNeedsYou,
     Shortcuts,
+    /// Write to Halterio: a public issue or an email.
+    ReportProblem,
     OpenIn(crate::external_apps::OpenApp),
     /// Export the focused session to a file (IM7).
     ExportSession,
+    /// Continue the focused session on another computer (DAN-130).
+    ContinueElsewhere,
     /// Search sent prompts and put one in the draft (IM21).
     PromptLibrary,
     /// One setting, by its index in `settings_search::entries` (IM18).
@@ -295,6 +299,7 @@ impl Command {
         match self {
             Self::NextNeedsYou => "Go to next session that needs you",
             Self::Shortcuts => "Show keyboard shortcuts",
+            Self::ReportProblem => "Report a problem",
             Self::OpenIn(app) => app.palette_label(),
             Self::NewChat => "New session",
             Self::NewProject => "New project",
@@ -306,6 +311,7 @@ impl Command {
             Self::Theme(AppearanceMode::Dark) => "Switch to dark theme",
             Self::ArchiveThread => "Settle session",
             Self::ExportSession => "Export session…",
+            Self::ContinueElsewhere => "Continue on another computer…",
             Self::PromptLibrary => "Open prompt library",
             Self::Setting(ix) => crate::settings_search::entries()[*ix].title,
             Self::SidebarView(SidebarView::Projects) => "Show projects in the sidebar",
@@ -324,8 +330,10 @@ impl Command {
             Self::ArchiveThread => icons::CHECK,
             Self::NextNeedsYou => icons::BELL,
             Self::Shortcuts => icons::KEYBOARD,
+            Self::ReportProblem => icons::DANGER_TRIANGLE,
             Self::OpenIn(app) => app.icon(),
             Self::ExportSession => icons::DOWNLOAD,
+            Self::ContinueElsewhere => icons::MONITOR,
             Self::PromptLibrary => icons::CLOCK_CIRCLE,
             Self::Setting(ix) => crate::settings_search::entries()[*ix].page.icon(),
             Self::SidebarView(SidebarView::Projects) => icons::FOLDER,
@@ -441,7 +449,11 @@ fn commands_for(
     ]
     .into_iter()
     .chain(can_archive.then_some(Command::ArchiveThread))
-    .chain([Command::NextNeedsYou, Command::Shortcuts])
+    .chain([
+        Command::NextNeedsYou,
+        Command::Shortcuts,
+        Command::ReportProblem,
+    ])
     .chain(open_in.iter().copied().map(Command::OpenIn))
     .filter(|command| matches_query(query, command.label()))
     .collect()
@@ -741,6 +753,9 @@ impl Shell {
         );
         let can_export = self.state.read(cx).selected_chat.is_some()
             && matches_query(&query, Command::ExportSession.label());
+        let can_continue = matches_query(&query, Command::ContinueElsewhere.label())
+            && (self.state.read(cx).selected_chat.as_deref())
+                .is_some_and(|chat_id| self.can_continue_elsewhere(chat_id, cx));
         let can_open_prompts = self.can_open_prompt_library(cx)
             && matches_query(&query, Command::PromptLibrary.label());
         let other_sidebar = Command::SidebarView(if self.sidebar_projects_view() {
@@ -760,6 +775,7 @@ impl Shell {
                 )
                 .into_iter()
                 .chain(can_export.then_some(Command::ExportSession))
+                .chain(can_continue.then_some(Command::ContinueElsewhere))
                 .chain(can_open_prompts.then_some(Command::PromptLibrary))
                 .chain(other_sidebar.clone())
                 .chain(settings.iter().copied().map(Command::Setting))
@@ -1026,12 +1042,18 @@ impl Shell {
             RowKind::Command(Command::ArchiveThread) => self.archive_selected_chat(cx),
             RowKind::Command(Command::NextNeedsYou) => self.open_next_needs_you(cx),
             RowKind::Command(Command::Shortcuts) => self.toggle_shortcut_sheet(window, cx),
+            RowKind::Command(Command::ReportProblem) => self.open_report_problem(window, cx),
             RowKind::Command(Command::PromptLibrary) => self.open_prompt_library(cx),
             RowKind::Command(Command::Setting(ix)) => self.open_setting_entry(ix, cx),
             RowKind::Command(Command::SidebarView(view)) => self.set_sidebar_view(view, cx),
             RowKind::Command(Command::ExportSession) => {
                 if let Some(chat_id) = self.state.read(cx).selected_chat.clone() {
                     self.open_export_session(chat_id, cx);
+                }
+            }
+            RowKind::Command(Command::ContinueElsewhere) => {
+                if let Some(chat_id) = self.state.read(cx).selected_chat.clone() {
+                    self.open_continue_chat(&chat_id, cx);
                 }
             }
             RowKind::Command(Command::OpenIn(app)) => {
@@ -1139,8 +1161,10 @@ impl Shell {
             Command::PromptLibrary => ShortcutId::OpenPromptLibrary,
             Command::OpenIn(_)
             | Command::NewBug
+            | Command::ReportProblem
             | Command::ImportCliSession
             | Command::ExportSession
+            | Command::ContinueElsewhere
             | Command::SidebarView(_)
             | Command::Setting(_) => return None,
             Command::Theme(_) => return None,
@@ -3145,6 +3169,7 @@ mod tests {
                 Command::Theme(AppearanceMode::Light),
                 Command::NextNeedsYou,
                 Command::Shortcuts,
+                Command::ReportProblem,
             ]
         );
         assert_eq!(

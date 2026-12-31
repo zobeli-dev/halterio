@@ -179,7 +179,7 @@ fn inspect(root: &Path, rel: &str) -> Result<u64, (u64, IncludeSkipReason)> {
 
 /// `rel` as a path of plain names that stays inside the checkout and out
 /// of `.git`.
-fn plain_relative(rel: &str) -> Result<&Path, IncludeSkipReason> {
+pub(crate) fn plain_relative(rel: &str) -> Result<&Path, IncludeSkipReason> {
     let path = Path::new(rel);
     let plain = !rel.is_empty()
         && path.components().all(|component| match component {

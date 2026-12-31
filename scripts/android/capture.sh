@@ -4,7 +4,7 @@
 #   scripts/android/capture.sh [out-dir] [screen ...]
 # Screens: threads thread changes pullRequest pullRequestReview pullRequestBlocked
 #          newThread computers computer settings appearance pair
-#          parentThread sideChats sideChat (Phase 7 O4)
+#          parentThread sideChats sideChat (Phase 7 O4) continued continuedOriginal (DAN-130)
 #          cloudNewThread cloudMissing cloudThread cloudAsleep cloudWaking (MC1)
 #          accountComputers accountSettings accountCloudComputer accountComputer
 #          accountThread (signed in to the demo's Halterio account, MC2)
@@ -19,7 +19,7 @@
 #          hiveBug hiveSettingUp hiveOverview (the Hive, H5) hivePaused hiveAway hiveProposal (H6–H17) snoozed snoozeSheet (T21) wslComputers wslNewThread wslThreads (W7c)
 #          notifications notificationsDenied (Settings → Notifications, §4.9)
 #          lock lockSettings lockUnavailable (Settings → Security, the app lock)
-#          accountLockRequests accountLockWaiting accountLockCode (account lock, P5)
+#          accountLockRequests accountLockWaiting accountLockOffline accountLockCode (account lock, P5)
 #          modelPicker newModelPicker codexPicker attachments newAttachments slashCommands (the phone composer)
 #          sandboxLine sandboxCreating sandboxStarting sandboxSyncing sandboxReady sandboxStopped sandboxError
 #          sandboxHeld sandboxKeyboard sandboxSheet sandboxSheetHeld sandboxSheetAsleep sandboxSheetError

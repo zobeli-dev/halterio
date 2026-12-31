@@ -24,6 +24,19 @@ pub use thread::*;
 pub mod templates;
 mod edit;
 pub use edit::*;
+// H19: what else a person can do with a "Needs you" line.
+mod needs;
+pub use needs::*;
+// H20: one number a bug is trying to move.
+mod outcome;
+pub use outcome::*;
+mod outcome_work;
+pub use outcome_work::*;
+// H22: a bug asks another bug.
+mod ask;
+pub use ask::*;
+// H18: templates of the person's own.
+pub mod own_templates;
 mod upkeep;
 mod journal;
 pub use journal::*;
@@ -198,9 +211,24 @@ pub struct FacePalette {
     pub plate: Hsla,
 }
 
+/// The hues the dialog offers for a face of any species: the species' own,
+/// round the wheel.
+pub const FACE_HUES: [u16; 9] = [18, 44, 96, 132, 168, 192, 228, 262, 356];
+
+/// `hue` as a row keeps it: a whole degree, 0 to 359. `None` for anything
+/// else, which is the species' own.
+pub fn clean_hue(hue: i64) -> Option<u16> {
+    u16::try_from(hue).ok().filter(|hue| *hue < 360)
+}
+
 /// `species`' colours: its own hue, with its own tones on dark and on light.
 pub fn face_palette(species: Species, dark: bool) -> FacePalette {
-    let h = face_hue(species);
+    face_palette_in(species, None, dark)
+}
+
+/// [`face_palette`] in the hue the person picked, else the species' own.
+pub fn face_palette_in(species: Species, hue: Option<u16>, dark: bool) -> FacePalette {
+    let h = hue.map_or_else(|| face_hue(species), f32::from);
     if dark {
         FacePalette {
             body: hsla(h, 0.78, 0.62, 1.0),
@@ -257,6 +285,15 @@ pub struct HiveBug {
     /// Off unless the person turned it on for this bug.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tidy_notes: bool,
+    /// The face's colour, when the person picked one of its own (H18,
+    /// [`face_palette_in`]). `None` is the species'.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hue: Option<u16>,
+    /// The template it was made from (H7): a built-in one's id
+    /// ([`templates::find`]) or one of the person's own. A view offers its
+    /// starters with the bug's first message (H18).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
 }
 
 fn is_zero(count: &u32) -> bool {
@@ -375,9 +412,15 @@ pub struct HiveNeeds {
     /// when all are the bug's own ([`need_from`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub from: Vec<String>,
+    /// The items the person put off or let go (H19). A view counts and
+    /// lists [`open_needs`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub snoozed: Vec<NeedSnooze>,
 }
 
-/// `session_id`'s items, empty when nothing needs the person.
+/// `session_id`'s items, empty when nothing needs the person. All of them,
+/// the ones put off too: what the bug's host publishes. A view asks
+/// [`open_needs`].
 pub fn needs<'a>(all: &'a [HiveNeeds], session_id: &str) -> &'a [String] {
     all.iter()
         .find(|needs| needs.session_id == session_id)
@@ -627,6 +670,8 @@ mod tests {
         assert!(!json.contains("purpose"));
         assert!(!bug.tidy_notes, "tidying is off until the person turns it on");
         assert!(!json.contains("tidyNotes"));
+        assert_eq!((bug.hue, &bug.template), (None, &None));
+        assert!(!json.contains("hue") && !json.contains("template"));
         let tidying = HiveBug {
             tidy_notes: true,
             ..bug.clone()
@@ -657,6 +702,24 @@ mod tests {
         assert_eq!(json["paused"], true);
         assert_eq!(json["held"], 3);
         assert_eq!(serde_json::from_value::<HiveBug>(json).unwrap(), paused);
+    }
+
+    #[test]
+    fn a_face_wears_the_hue_the_person_picked() {
+        for dark in [true, false] {
+            for species in Species::ALL {
+                let own = face_palette(species, dark);
+                assert_eq!(face_palette_in(species, None, dark), own);
+                let blue = face_palette_in(species, Some(228), dark);
+                assert_eq!(blue.body.h, 228.0);
+                assert_eq!((blue.body.s, blue.body.l), (own.body.s, own.body.l));
+                assert_eq!(blue.glow, own.glow, "a firefly still glows yellow");
+                assert!(FACE_HUES.contains(&(face_hue(species) as u16)));
+            }
+        }
+        assert_eq!(clean_hue(0), Some(0));
+        assert_eq!(clean_hue(359), Some(359));
+        assert_eq!((clean_hue(360), clean_hue(-1)), (None, None));
     }
 
     #[test]

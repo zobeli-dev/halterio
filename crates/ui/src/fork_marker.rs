@@ -5,7 +5,7 @@
 //! tested without a window.
 
 use gpui::{AnyElement, ClickEvent, SharedString, Window, div, prelude::*, px};
-use halterio_doc::{ForkKind, ForkResume, ForkSeam};
+use halterio_doc::{ContinuedOrigin, ForkKind, ForkResume, ForkSeam};
 use halterio_proto::HarnessId;
 
 use crate::theme::Theme;
@@ -13,15 +13,15 @@ use crate::theme::Theme;
 /// What the divider says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MarkerCopy {
-    /// Over the rule: "Forked from", "Edited", ….
-    pub caption: &'static str,
+    /// Over the rule: "Forked from", "Edited", "Continued from Mac mini", ….
+    pub caption: SharedString,
     /// Under it, the other chat: its title, or a sentence naming it.
     pub title: String,
     /// The line about the harness session, when it isn't the native one.
     pub note: Option<String>,
 }
 
-fn harness_name(slug: Option<&str>) -> &'static str {
+pub(crate) fn harness_name(slug: Option<&str>) -> &'static str {
     match slug.and_then(HarnessId::from_slug) {
         Some(HarnessId::ClaudeCode) => "Claude Code",
         Some(HarnessId::Codex) => "Codex",
@@ -43,11 +43,14 @@ fn harness_name(slug: Option<&str>) -> &'static str {
 pub(crate) fn copy(source_title: &str, seam: Option<&ForkSeam>) -> MarkerCopy {
     let Some(seam) = seam else {
         return MarkerCopy {
-            caption: "Forked from",
+            caption: "Forked from".into(),
             title: source_title.to_owned(),
             note: None,
         };
     };
+    if let (ForkKind::Continued, Some(origin)) = (seam.kind, &seam.origin) {
+        return continued(source_title, seam.harness.as_deref(), origin);
+    }
     let (caption, title) = match seam.kind {
         ForkKind::Edited => (
             "Edited",
@@ -55,7 +58,9 @@ pub(crate) fn copy(source_title: &str, seam: Option<&ForkSeam>) -> MarkerCopy {
         ),
         ForkKind::Kept => ("Kept before an edit", source_title.to_owned()),
         ForkKind::Moved => ("Handed off", source_title.to_owned()),
-        ForkKind::At | ForkKind::Unknown => ("Forked from", source_title.to_owned()),
+        ForkKind::At | ForkKind::Continued | ForkKind::Unknown => {
+            ("Forked from", source_title.to_owned())
+        }
     };
     let note = (seam.resume == ForkResume::Summary).then(|| {
         let name = harness_name(seam.harness.as_deref());
@@ -69,26 +74,48 @@ pub(crate) fn copy(source_title: &str, seam: Option<&ForkSeam>) -> MarkerCopy {
         )
     });
     MarkerCopy {
-        caption,
+        caption: caption.into(),
         title,
         note,
     }
 }
 
+/// A session that goes on from another computer (DAN-130).
+fn continued(source_title: &str, harness: Option<&str>, origin: &ContinuedOrigin) -> MarkerCopy {
+    let computer = crate::continued::computer_or_another(&origin.device_name);
+    let mut note = format!(
+        "{}’s own session stays on {computer}. With your first message, it gets a summary and the messages above.",
+        harness_name(harness)
+    );
+    match origin.omitted {
+        0 => {}
+        1 => note.push_str(" 1 earlier message is only in the original."),
+        n => note.push_str(&format!(" {n} earlier messages are only in the original.")),
+    }
+    MarkerCopy {
+        caption: format!("Continued from {computer}").into(),
+        title: crate::continued::title_or_new(source_title),
+        note: Some(note),
+    }
+}
+
 type OpenHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static>;
 
-/// The divider. `open` makes the other chat's line a link to it.
+/// The divider. `open` makes the other chat's line a link to it; `missing`
+/// says over the line that this app doesn't have that session.
 pub(crate) fn fork_marker(
     row_id: SharedString,
     source_title: SharedString,
     seam: Option<&ForkSeam>,
     open: Option<OpenHandler>,
+    missing: bool,
     theme: &Theme,
 ) -> AnyElement {
     let copy = copy(&source_title, seam);
     let rule = || div().flex_1().min_w_0().h(px(1.0)).bg(theme.border_strong);
     let title = div()
         .id(SharedString::from(format!("fork-marker-open-{row_id}")))
+        .debug_selector(|| "fork-marker-open".into())
         .max_w_full()
         .min_w_0()
         .truncate()
@@ -99,9 +126,15 @@ pub(crate) fn fork_marker(
     let title = match open {
         Some(open) => title
             .cursor_pointer()
-            .hover(|style| style.text_color(theme.text))
+            .text_color(theme.accent)
+            .hover(|style| style.underline())
             .on_click(open)
             .tooltip(crate::settings::widgets::text_tooltip("Open that session"))
+            .into_any_element(),
+        None if missing => title
+            .tooltip(crate::settings::widgets::text_tooltip(
+                crate::continued::UNKNOWN_SESSION,
+            ))
             .into_any_element(),
         None => title.into_any_element(),
     };
@@ -239,6 +272,7 @@ mod tests {
             resume,
             harness: Some("cursor".into()),
             note: None,
+            origin: None,
         }
     }
 
@@ -246,7 +280,7 @@ mod tests {
     fn side_chats_and_native_forks_say_where_they_came_from() {
         let old = copy("Main", None);
         assert_eq!(
-            (old.caption, old.title.as_str(), old.note),
+            (old.caption.as_ref(), old.title.as_str(), old.note),
             ("Forked from", "Main", None)
         );
         let native = copy("Main", Some(&seam(ForkKind::At, ForkResume::Native)));
@@ -278,10 +312,36 @@ mod tests {
         );
         let kept = copy("Main", Some(&seam(ForkKind::Kept, ForkResume::Native)));
         assert_eq!(
-            (kept.caption, kept.title.as_str()),
+            (kept.caption.as_ref(), kept.title.as_str()),
             ("Kept before an edit", "Main")
         );
         let empty = copy("Main", Some(&seam(ForkKind::Edited, ForkResume::Empty)));
         assert_eq!(empty.note, None);
+    }
+
+    #[test]
+    fn a_continued_session_names_the_computer_it_comes_from() {
+        let mut seam = seam(ForkKind::Continued, ForkResume::Summary);
+        seam.origin = Some(ContinuedOrigin {
+            device_id: "mini".into(),
+            device_name: "Mac mini".into(),
+            root: "/work/app".into(),
+            cwd: "/work/app".into(),
+            branch: Some("fix-login".into()),
+            commit: "a1b2c3d".into(),
+            omitted: 0,
+        });
+        let whole = copy("Fix login", Some(&seam));
+        assert_eq!(whole.caption, "Continued from Mac mini");
+        assert_eq!(whole.title, "Fix login");
+        let note = "Cursor’s own session stays on Mac mini. With your first message, it gets a summary and the messages above.";
+        assert_eq!(whole.note.as_deref(), Some(note));
+
+        let mut cut = |omitted| {
+            seam.origin.as_mut().unwrap().omitted = omitted;
+            copy("Fix login", Some(&seam)).note.unwrap()
+        };
+        assert_eq!(cut(1), format!("{note} 1 earlier message is only in the original."));
+        assert_eq!(cut(12), format!("{note} 12 earlier messages are only in the original."));
     }
 }

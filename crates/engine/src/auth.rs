@@ -454,6 +454,11 @@ impl Auth {
         self.inner.loaded_workos_session
     }
 
+    /// Where the session is kept: the data directory.
+    pub fn data_dir(&self) -> &std::path::Path {
+        &self.inner.config.data_dir
+    }
+
     /// Live auth status (current value + changes).
     pub fn watch_state(&self) -> watch::Receiver<AuthState> {
         self.inner.state_tx.subscribe()
@@ -673,6 +678,10 @@ impl Auth {
         *lock(&self.inner.access) = None;
         self.retry_refresh();
         self.persist::<&StoredSession>(None);
+        // Staying in Local belonged to this sign-in.
+        if let Err(error) = crate::workspace_choice::signed_out(self.data_dir()) {
+            tracing::warn!(%error, "couldn't forget the workspace choice");
+        }
         self.inner.state_tx.send_replace(AuthState::SignedOut);
         self.inner
             .token_tx

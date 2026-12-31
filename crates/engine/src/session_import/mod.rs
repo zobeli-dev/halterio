@@ -555,6 +555,8 @@ pub fn import(
         last_seen_at: Some(now),
         room_gen: Some(2),
         parent_chat_id: None,
+        continued_from: None,
+        continued_to: None,
     };
     let doc = target.doc_host.open(chat_id)?;
     let existing: std::collections::HashSet<String> = doc

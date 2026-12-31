@@ -27,6 +27,29 @@ pub struct ForkSeam {
     /// brief ([`ForkKind::Moved`]: the folder, what didn't come along).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Where the conversation above ran ([`ForkKind::Continued`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<ContinuedOrigin>,
+}
+
+/// The checkout on another computer a continued session comes from
+/// (DAN-130): that computer's own text, for display and as quoted data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContinuedOrigin {
+    pub device_id: String,
+    pub device_name: String,
+    /// The checkout's top folder there.
+    pub root: String,
+    /// The session's folder there: `root` or below it.
+    pub cwd: String,
+    /// `None` when HEAD was detached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    pub commit: String,
+    /// Earlier messages that didn't fit in the copy.
+    #[serde(default)]
+    pub omitted: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +68,10 @@ pub enum ForkKind {
     /// The session was handed off to another computer here. It is the same
     /// session: `source_chat_id` is empty, and the title names both computers.
     Moved,
+    /// "Continue on another computer" (DAN-130): the history came from a
+    /// session on another computer, `source_chat_id`; see
+    /// [`ForkSeam::origin`].
+    Continued,
     /// Written by a newer build.
     #[serde(other)]
     Unknown,
@@ -86,5 +113,76 @@ mod tests {
         assert_eq!(seam.kind, ForkKind::Unknown);
         assert_eq!(seam.resume, ForkResume::Unknown);
         assert_eq!(seam.message_id.as_deref(), Some("u1"));
+    }
+
+    fn continued() -> ForkSeam {
+        ForkSeam {
+            kind: ForkKind::Continued,
+            message_id: None,
+            resume: ForkResume::Summary,
+            harness: Some("codex".into()),
+            origin: Some(ContinuedOrigin {
+                device_id: "dev-a".into(),
+                device_name: "Mac mini".into(),
+                root: "/work/app".into(),
+                cwd: "/work/app/web".into(),
+                branch: Some("feat/x".into()),
+                commit: "a".repeat(40),
+                omitted: 3,
+            }),
+            note: None,
+        }
+    }
+
+    #[test]
+    fn a_continued_seam_round_trips() {
+        let seam = continued();
+        let json = serde_json::to_value(&seam).unwrap();
+        assert_eq!(json["kind"], "continued");
+        assert_eq!(json["origin"]["deviceName"], "Mac mini");
+        assert_eq!(serde_json::from_value::<ForkSeam>(json).unwrap(), seam);
+        assert!(!seam.native(), "its session starts without the history");
+        // Detached, nothing left out, and a seam from before `origin`.
+        let mut detached = continued();
+        let origin = detached.origin.as_mut().unwrap();
+        origin.branch = None;
+        let json = serde_json::to_value(&detached).unwrap();
+        assert!(json["origin"].get("branch").is_none());
+        assert_eq!(serde_json::from_value::<ForkSeam>(json).unwrap(), detached);
+        let old: ForkSeam =
+            serde_json::from_value(serde_json::json!({ "kind": "at", "resume": "native" }))
+                .unwrap();
+        assert_eq!(old.origin, None);
+    }
+
+    /// What a build from before DAN-130 makes of the seam: its `ForkSeam`
+    /// has no `origin` and its `ForkKind` no `continued`.
+    #[test]
+    fn an_older_build_reads_a_continued_seam_as_unknown() {
+        #[derive(Debug, PartialEq, Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        enum OlderKind {
+            At,
+            Edited,
+            Kept,
+            #[serde(other)]
+            Unknown,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct OlderSeam {
+            kind: OlderKind,
+            #[serde(default)]
+            message_id: Option<String>,
+            resume: ForkResume,
+            #[serde(default)]
+            harness: Option<String>,
+        }
+        let older: OlderSeam =
+            serde_json::from_value(serde_json::to_value(continued()).unwrap()).unwrap();
+        assert_eq!(older.kind, OlderKind::Unknown);
+        assert_eq!(older.resume, ForkResume::Summary);
+        assert_eq!(older.message_id, None);
+        assert_eq!(older.harness.as_deref(), Some("codex"));
     }
 }

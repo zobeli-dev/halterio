@@ -255,6 +255,10 @@ struct ThreadSummary: Sendable, Hashable, Identifiable {
     var archived = false
     /// Set on a side chat: the session that started it (Phase 7 O4).
     var parentID: String? = nil
+    /// The session this one continues, on another computer (DAN-130), and
+    /// where its own work last went on.
+    var continuedFrom: ContinuationLink? = nil
+    var continuedTo: ContinuationLink? = nil
     /// Set on a session that runs on a device the host relays: one of its
     /// Cloud computers (MC1) or a Windows host's WSL distro. That device's id
     /// and name; `hostID` stays the paired computer the phone reaches it

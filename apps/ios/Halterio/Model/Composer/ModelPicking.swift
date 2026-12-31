@@ -252,6 +252,7 @@ enum ModelPicking {
         enum Pick: Hashable, Sendable {
             case reasoning(String)
             case option(id: String, choice: String)
+            case persistent
         }
 
         var label: String
@@ -266,11 +267,16 @@ enum ModelPicking {
     static func effortLevels(_ model: CatalogModel?, agentLadder: [String], choice: ModelChoice) -> [EffortLevel] {
         let ladder = model.map { $0.reasoningLevels.isEmpty ? agentLadder : $0.reasoningLevels } ?? []
         if !ladder.isEmpty {
-            let current = defaultReasoning(ladder, remembered: choice.reasoning)
+            let persistent = persistentPicked(model, choice.modelOptions)
+            let current = persistent ? nil : defaultReasoning(ladder, remembered: choice.reasoning)
             let fallback = defaultReasoning(ladder)
-            return ladder.map { level in
+            var levels = ladder.map { level in
                 EffortLevel(label: reasoningLabel(level), selected: level == current, isDefault: level == fallback, pick: .reasoning(level))
             }
+            if offersPersistent(model) {
+                levels.append(EffortLevel(label: persistentLabel, selected: persistent, isDefault: false, pick: .persistent))
+            }
+            return levels
         }
         guard let option = model?.options.first(where: { effortOptionIDs.contains($0.id) && $0.choices.count > 1 }) else { return [] }
         let current = optionChoice(option, choice.modelOptions)
@@ -284,9 +290,29 @@ enum ModelPicking {
 
     static func apply(_ pick: EffortLevel.Pick, to choice: ModelChoice, model: CatalogModel?) -> ModelChoice {
         switch pick {
-        case let .reasoning(level): withReasoning(choice, model: model, level: level)
+        case let .reasoning(level):
+            withReasoning(
+                persistentPicked(model, choice.modelOptions)
+                    ? withOption(choice, model: model, optionID: persistentOption, choiceID: "off") : choice,
+                model: model, level: level
+            )
         case let .option(id, value): withOption(choice, model: model, optionID: id, choiceID: value)
+        case .persistent: withOption(choice, model: model, optionID: persistentOption, choiceID: "on")
         }
+    }
+
+    /// Codex's `persistent` effort. It travels as an on/off option, because
+    /// apps up to 0.13.0 can't read a level they don't know, but it takes the
+    /// level's place: the reasoning list shows it last.
+    static let persistentOption = "persistent"
+    static let persistentLabel = "Persistent"
+
+    private static func offersPersistent(_ model: CatalogModel?) -> Bool {
+        model?.options.contains { $0.id == persistentOption && $0.choices.contains { $0.id == "on" } } ?? false
+    }
+
+    private static func persistentPicked(_ model: CatalogModel?, _ selected: [String: String]) -> Bool {
+        offersPersistent(model) && selected[persistentOption] == "on"
     }
 
     /// An on/off option's two choices (Ultracode, Thinking).
@@ -324,7 +350,7 @@ enum ModelPicking {
 
     /// The on/off options: tags at the footer's right end.
     static func switchOptions(_ model: CatalogModel?) -> [ModelOption] {
-        (model?.options ?? []).filter { fastModeValues($0) == nil && switchValues($0) != nil }
+        (model?.options ?? []).filter { $0.id != persistentOption && fastModeValues($0) == nil && switchValues($0) != nil }
     }
 
     /// The tag's text: `ultracode`, `thinking`.
@@ -346,7 +372,8 @@ enum ModelPicking {
         let model = selectedModel(catalog?.models(for: saved.wireHarness), saved)
         let choice = upgradeUltracode(saved, model: model)
         let ladder = catalog?.agent(choice.wireHarness)?.reasoningLevels ?? []
-        let effort = effortLevels(model, agentLadder: ladder, choice: choice).first { $0.selected }?.label ?? choice.effortLabel
+        let effort = effortLevels(model, agentLadder: ladder, choice: choice).first { $0.selected }?.label
+            ?? (model == nil && choice.modelOptions[persistentOption] == "on" ? persistentLabel : choice.effortLabel)
         return Summary(
             model: model?.label ?? choice.model,
             effort: effort,

@@ -186,6 +186,7 @@ class AppModel(
             held.clear()
             links.forEach { it() }
         }
+        voice.editDraft = { threadId, edit -> setDraft(threadId, edit(drafts[threadId].orEmpty())) }
     }
 
     enum class Tab(val title: String, val icon: ImageVector, val wire: String) {
@@ -394,6 +395,8 @@ class AppModel(
             "parentThread" -> openThread("ios-app")
             "sideChats" -> push(Route.Thread("ios-app", showSideChats = true))
             "sideChat" -> openSideChat("ios-snapshots", "ios-app")
+            "continued" -> openThread("docs-search-air")
+            "continuedOriginal" -> openThread("docs-search")
             "pullRequest" -> push(Route.PullRequest(DemoData.PR54, "studio"))
             "pullRequestReview" -> { tab = Tab.Threads; push(Route.PullRequest(DemoData.PR214, "studio")) }
             "pullRequestBlocked" -> { tab = Tab.Threads; push(Route.PullRequest(DemoData.PR219, "build-box")) }
@@ -452,6 +455,13 @@ class AppModel(
                 account.lock = AccountLockState(
                     available = true, enabled = true, joinCode = "9061-4046-3567-8594", devices = 4,
                     approvers = DemoData.accountMembers(waiting = false).filter { !it.isThisDevice && it.kind != "cloud" },
+                )
+                tab = Tab.Settings
+            }
+            "accountLockOffline" -> {
+                account.lock = AccountLockState(
+                    available = true, enabled = true, joinCode = "9061-4046-3567-8594", devices = 4,
+                    approvers = DemoData.accountMembers(waiting = false).filter { it.id == "studio" }.map { it.copy(offline = true) },
                 )
                 tab = Tab.Settings
             }

@@ -8,6 +8,7 @@
 // `?demoFail=` kinds:
 //   screen        every page is refused (the host couldn’t prepare the stream)
 //   screenStart   Start is refused
+//   screenOpen    a link isn't opened in the Cloud browser
 //   browserStuck  the browser's stream never comes up (Boat's browser_not_ready after a
 //                 long stop): the browser view stays `pending` until the surface gives up
 
@@ -86,6 +87,10 @@ export function screen(deps: DemoApiDeps): ScreenApi {
         return deps.later<ScreenPage>({ kind: "pending" }, 1_500);
       }
       return deps.later<ScreenPage>({ kind: "page", url: DEMO_STREAM_URL, expiresAt: deps.now() + 600_000 }, 700);
+    },
+    async open() {
+      check("open the link in the Cloud browser", "screenOpen", "The Cloud browser isn’t running yet. Open it, then try again.");
+      await deps.later(() => undefined, 400);
     },
   };
 }

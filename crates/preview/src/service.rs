@@ -1,10 +1,13 @@
 //! Engine-owned discovery/proxy lifecycle, independent of headed UI lifetimes.
 use crate::{
     catalog::Catalog,
+    computer_proxy::{self, ComputerProxy, Lease},
     discovery,
+    link::{Dialer, HostTunnel, HostTunnels, Links},
     login::{self, CallbackForwarder, CallbackRoutes, CallbackTunnels},
     mux::{self, BoxIo, Connector},
     peer::Peers,
+    ports::{self, Ports, Reserved},
     proxy, signaling,
 };
 use futures::{StreamExt, stream};
@@ -103,6 +106,14 @@ struct Inner {
     /// Sign-in callbacks this device forwards to the device running them.
     callback_tunnels: CallbackTunnels,
     peers: std::sync::OnceLock<Peers>,
+    /// Computers whose pages this device reaches over Direct Link.
+    links: Links,
+    /// The tunnels paired devices opened to this one's pages.
+    host_tunnels: HostTunnels,
+    /// Ports of this computer no other one opens.
+    reserved: Reserved,
+    /// The browser's way to each other computer, by device.
+    computer_proxies: tokio::sync::Mutex<HashMap<String, ComputerProxy>>,
 }
 pub type Projects = Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync>;
 impl PreviewService {
@@ -116,6 +127,10 @@ impl PreviewService {
             callback_routes: CallbackRoutes::default(),
             callback_tunnels: CallbackTunnels::default(),
             peers: std::sync::OnceLock::new(),
+            links: Links::default(),
+            host_tunnels: HostTunnels::default(),
+            reserved: Reserved::default(),
+            computer_proxies: Default::default(),
         })))
     }
     pub fn catalog(&self) -> &Catalog {
@@ -164,6 +179,78 @@ impl PreviewService {
     pub fn close_login_tunnel(&self, login_id: &str) {
         self.0.callback_tunnels.close(login_id);
     }
+    /// Reach `device`'s pages through `dialer`, a live Direct Link to it,
+    /// until [`Self::unlink`]. [`Catalog::set_linked`] says what it serves.
+    pub fn link(&self, device: &str, dialer: Arc<dyn Dialer>) {
+        self.0.links.insert(device, dialer, self.0.stop.child_token());
+    }
+    /// The computers linked now, for a proxy's [`proxy::Router`].
+    pub fn links(&self) -> Links {
+        self.0.links.clone()
+    }
+    pub fn unlink(&self, device: &str) {
+        self.0.links.remove(device);
+        self.0.catalog.remove_linked(device);
+    }
+    /// Keep `port`, one of Halterio's own, from other computers.
+    pub fn reserve_port(&self, port: u16) {
+        self.0.reserved.add(port);
+    }
+    /// The proxy through which a browser sees linked computer `device`'s
+    /// loopback as its own ([`computer_proxy`]): its port and password, open
+    /// while the lease is held. The port stays the same for as long as this
+    /// service runs, since a browser context keeps the proxy it was made with.
+    pub async fn computer_proxy(&self, device: &str) -> anyhow::Result<(u16, String, Lease)> {
+        anyhow::ensure!(!self.0.stop.is_cancelled(), "previews have stopped");
+        anyhow::ensure!(
+            self.0.links.has(device),
+            "The other computer isn't connected."
+        );
+        let mut proxies = self.0.computer_proxies.lock().await;
+        if let Some(proxy) = proxies.get(device) {
+            return Ok((proxy.port, proxy.password.clone(), proxy.lease()));
+        }
+        let (links, id) = (self.0.links.clone(), device.to_owned());
+        let open: computer_proxy::Opener = Arc::new(move |port| {
+            let (links, id) = (links.clone(), id.clone());
+            Box::pin(async move {
+                links
+                    .open(&id, &ports::service_id(port), false)
+                    .await
+                    .unwrap_or_else(|| Err(anyhow::anyhow!("The other computer isn't connected.")))
+            })
+        });
+        let proxy = ComputerProxy::start(open, self.0.stop.child_token()).await?;
+        let reached = (proxy.port, proxy.password.clone(), proxy.lease());
+        proxies.insert(device.to_owned(), proxy);
+        Ok(reached)
+    }
+    /// Open paired device `device`'s tunnel `id` to this computer's loopback
+    /// ports ([`ports`]) and discovered dev servers. It carries no sign-in
+    /// callbacks: those are for the account device that started the sign-in.
+    pub fn open_host_tunnel(&self, device: &str, id: &str) -> anyhow::Result<HostTunnel> {
+        self.0.host_tunnels.open(
+            device,
+            id,
+            Arc::new(Ports {
+                inner: Arc::new(LocalConnector(
+                    self.0.catalog.clone(),
+                    CallbackRoutes::default(),
+                )),
+                callbacks: self.0.callback_routes.clone(),
+                reserved: self.0.reserved.clone(),
+            }),
+            self.0.stop.child_token(),
+        )
+    }
+    pub async fn deliver_to_host_tunnel(
+        &self,
+        device: &str,
+        id: &str,
+        batch: &[u8],
+    ) -> anyhow::Result<()> {
+        self.0.host_tunnels.deliver(device, id, batch).await
+    }
     pub async fn start(&self, projects: Projects, signaling: Option<signaling::Config>) {
         if self.0.started.swap(true, Ordering::SeqCst) {
             return;
@@ -183,6 +270,7 @@ impl PreviewService {
             catalog: self.0.catalog.clone(),
             local,
             peers: peers.clone(),
+            links: self.0.links.clone(),
         };
         let proxy_catalog = self.0.catalog.clone();
         let proxy_stop = self.0.stop.clone();
@@ -286,6 +374,10 @@ impl PreviewService {
                 self.0.stop.child_token(),
             )));
         }
+    }
+    /// Resolves once [`Self::stop`] was called.
+    pub async fn stopped(&self) {
+        self.0.stop.cancelled().await;
     }
     pub fn stop(&self) {
         self.0.stop.cancel();

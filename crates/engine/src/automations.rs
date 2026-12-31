@@ -26,7 +26,7 @@ mod host;
 mod linear;
 mod linear_oauth;
 mod preflight;
-mod proc;
+pub(crate) mod proc;
 mod schedule;
 mod stop_condition;
 mod store;
@@ -256,6 +256,12 @@ static AUTOMATION_CHATS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Defaul
 /// a bug messaged on a schedule is told it isn't the person (the Hive, H4).
 pub(crate) fn is_automation_message(prompt: &str) -> bool {
     prompt.starts_with(template::PREAMBLE_START)
+}
+
+/// Whether `prompt` is what a watcher sent when it fired
+/// ([`template::compose_watcher`]).
+pub(crate) fn is_watcher_message(prompt: &str) -> bool {
+    prompt.starts_with(template::WATCHER_START)
 }
 
 pub(crate) fn is_automation_chat(chat_id: &str) -> bool {
@@ -1310,6 +1316,27 @@ impl Automations {
         let repo = triggers::github_repo_of(&project.path).await;
         lock(&self.inner.repos).insert(project.id.clone(), repo.clone());
         repo
+    }
+
+    /// The automations that would send `chat_id` a message, watchers too: the
+    /// enabled ones, and one that fired and whose message still waits its
+    /// turn.
+    pub fn messaging(&self, chat_id: &str) -> Result<Vec<Automation>, EngineError> {
+        let mut to: Vec<Automation> = self.inner.store.read(|d| {
+            d.automations
+                .iter()
+                .filter(|a| {
+                    a.action.kind == ActionKind::MessageChat
+                        && a.action.chat.as_deref() == Some(chat_id)
+                })
+                .cloned()
+                .collect()
+        });
+        if to.iter().any(|a| !a.enabled) {
+            let queued = self.inner.store.runs_with_status(&[RunStatus::Queued])?;
+            to.retain(|a| a.enabled || queued.iter().any(|run| run.automation_id == a.id));
+        }
+        Ok(to)
     }
 
     /// Enabled, not paused, and not waiting for the person's choice.

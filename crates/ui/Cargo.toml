@@ -31,8 +31,12 @@ subagent-controls-fixture = ["gpui_platform/test-support"]
 idle-resume-fixture = ["gpui_platform/test-support"]
 # A session's goal strip at the composer (IM3).
 goal-strip-fixture = ["gpui_platform/test-support"]
+# The suggested next prompt in the empty composer.
+prompt-suggestion-fixture = ["gpui_platform/test-support"]
 # What the agent waits on: the "Waiting on" line.
 waiting-line-fixture = ["gpui_platform/test-support"]
+# A dialog an agent asks with: its card, the line and the dialog itself.
+agent-dialog-fixture = ["ui-fixture"]
 # Cloud sandboxes: the line above the composer, the Sandbox pane, the Cloud
 # page, and the transcript's `sandbox_run` card.
 sandbox-line-fixture = ["gpui_platform/test-support"]
@@ -180,8 +184,16 @@ name = "goal-strip-fixture"
 required-features = ["goal-strip-fixture"]
 
 [[example]]
+name = "prompt-suggestion-fixture"
+required-features = ["prompt-suggestion-fixture"]
+
+[[example]]
 name = "waiting-line-fixture"
 required-features = ["waiting-line-fixture"]
+
+[[example]]
+name = "agent-dialog-fixture"
+required-features = ["agent-dialog-fixture"]
 
 [[example]]
 name = "sandbox-line-fixture"
@@ -312,6 +324,10 @@ name = "preview-fixture"
 required-features = ["browser-fixture"]
 
 [[example]]
+name = "remote-pages-fixture"
+required-features = ["browser-fixture"]
+
+[[example]]
 name = "browser-fixture"
 required-features = ["browser-fixture"]
 
@@ -333,6 +349,10 @@ required-features = ["ui-fixture"]
 
 [[example]]
 name = "session-git-fixture"
+required-features = ["ui-fixture"]
+
+[[example]]
+name = "continue-chat-fixture"
 required-features = ["ui-fixture"]
 
 [[example]]
@@ -365,6 +385,10 @@ required-features = ["ui-fixture"]
 
 [[example]]
 name = "import-sessions-fixture"
+required-features = ["ui-fixture"]
+
+[[example]]
+name = "local-work-fixture"
 required-features = ["ui-fixture"]
 
 [[example]]
@@ -505,6 +529,11 @@ mimalloc.workspace = true
 # The session export's secret test answers a real secret request (IM7).
 zeroize = "1"
 tracing-subscriber.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+# The computer remote-pages-fixture plays.
+halterio-preview.workspace = true
+tokio-tungstenite.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # Embedded browser: WebView2 in visual-hosting mode, composited by GPUI's

@@ -18,6 +18,7 @@ use std::io::{Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
+use halterio_doc::QueuedMessage;
 use halterio_proto::chat_handoff::{HANDOFF_MAX_BYTES, HandoffFile};
 use halterio_proto::goals::SessionGoal;
 use halterio_proto::{Chat, Worktree};
@@ -56,6 +57,9 @@ pub struct Package {
     /// Its goal, when it was at work on one.
     #[serde(default)]
     pub goal: Option<SessionGoal>,
+    /// Its queue, each row checked by the computer it comes from.
+    #[serde(default)]
+    pub queue: Vec<QueuedMessage>,
     pub files: Packed,
     /// The name of the computer it comes from.
     pub from: String,
@@ -342,6 +346,15 @@ pub fn note(from: &str, old_folder: &str, folder: &str, branch: &str) -> String 
     )
 }
 
+/// What a handoff was started for ([`Staging::begin`]); every later step has
+/// to match.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Started {
+    pub session_id: String,
+    /// The paired computer that started it; `None` over the account relay.
+    pub by: Option<String>,
+}
+
 /// The pieces of one handoff as they arrive, in the engine's data folder.
 pub struct Staging {
     dir: PathBuf,
@@ -361,14 +374,31 @@ impl Staging {
     }
 
     /// Start `handoff_id` afresh for the project at `repo`.
-    pub fn begin(data_dir: &Path, handoff_id: &str, repo: &str) -> Result<Self, String> {
+    pub fn begin(
+        data_dir: &Path,
+        handoff_id: &str,
+        repo: &str,
+        started: &Started,
+    ) -> Result<Self, String> {
         let staging = Self::of(data_dir, handoff_id)?;
         sweep(&Self::root(data_dir));
         staging.remove();
         halterio_rpc::private_fs::create_private_dir_all(&staging.dir)
+            .and_then(|()| {
+                let started = serde_json::to_vec(started)?;
+                std::fs::write(staging.dir.join("started.json"), started)
+            })
             .and_then(|()| std::fs::write(staging.dir.join("project"), repo))
             .map_err(|error| format!("Couldn’t make room for the session: {error}"))?;
         Ok(staging)
+    }
+
+    /// Which session this handoff is for, and who started it.
+    pub fn started(&self) -> Result<Started, String> {
+        std::fs::read(self.dir.join("started.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .ok_or_else(|| "This handoff was never started here".into())
     }
 
     /// The project [`Self::begin`] was given. Kept here, not taken from the
@@ -627,7 +657,17 @@ mod tests {
         assert!(Staging::of(dir.path(), "../../x").is_err());
         let never = Staging::of(dir.path(), ID).unwrap();
         assert!(never.put(HandoffFile::Files, 0, b"x").is_err());
-        let staging = Staging::begin(dir.path(), ID, "/repo").unwrap();
+        let staging = Staging::begin(
+            dir.path(),
+            ID,
+            "/repo",
+            &Started {
+                session_id: "night".into(),
+                by: Some("laptop".into()),
+            },
+        )
+        .unwrap();
+        assert_eq!(staging.started().unwrap().session_id, "night");
         staging.put(HandoffFile::Files, 0, b"abc").unwrap();
         staging.put(HandoffFile::Files, 3, b"def").unwrap();
         // Sent again because its answer got lost.

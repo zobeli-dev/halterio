@@ -10,9 +10,10 @@
 
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
 use halterio_doc::hive_proposal::Proposal;
-use halterio_proto::hive::Species;
+use halterio_proto::hive::{HiveBug, Species};
 
 use super::{Transcript, TranscriptEvent};
+use crate::shell::HiveFace;
 use crate::state::AppState;
 use crate::theme::Theme;
 
@@ -71,7 +72,7 @@ pub(crate) fn place_names(state: &AppState, proposal: &Proposal) -> Vec<String> 
 
 /// The bug made from a proposal: one in the Hive named `name` that joined
 /// at or after `since_ms`.
-pub(crate) fn made_bug(state: &AppState, name: &str, since_ms: i64) -> Option<String> {
+pub(crate) fn made_bug(state: &AppState, name: &str, since_ms: i64) -> Option<HiveBug> {
     let name = name.trim().to_lowercase();
     state
         .sidebar_preferences
@@ -87,7 +88,7 @@ pub(crate) fn made_bug(state: &AppState, name: &str, since_ms: i64) -> Option<St
                         .is_some_and(|title| title.trim().to_lowercase() == name)
             })
         })
-        .map(|bug| bug.session_id.clone())
+        .cloned()
 }
 
 /// The proposing bug's name: the session's, or its bug's when the session
@@ -123,22 +124,31 @@ impl Transcript {
                         .as_deref(),
                 ),
                 works_in(&place_names(state, &card.proposal)),
-                made_bug(state, &card.proposal.name, card.created_at),
+                made_bug(state, &card.proposal.name, card.created_at)
+                    .map(|bug| (bug.session_id.clone(), HiveFace::of(&bug))),
             )
         };
         let proposal = &card.proposal;
-        let species = proposal
-            .species
-            .as_deref()
-            .map(Species::parse)
-            .unwrap_or_default();
+        // Once the bug is made, the face the person gave it.
+        let face = made.as_ref().map_or_else(
+            || {
+                HiveFace::from(
+                    proposal
+                        .species
+                        .as_deref()
+                        .map(Species::parse)
+                        .unwrap_or_default(),
+                )
+            },
+            |(_, face)| *face,
+        );
         let id = format!("hive-proposal-create-{}", card.part_id);
         let label = match &made {
             Some(_) => format!("Open {}", proposal.name),
             None => "Review and create…".to_owned(),
         };
         let event = match made {
-            Some(chat_id) => TranscriptEvent::OpenChat { chat_id },
+            Some((chat_id, _)) => TranscriptEvent::OpenChat { chat_id },
             None => TranscriptEvent::ReviewProposedBug {
                 proposal: proposal.clone(),
             },
@@ -229,7 +239,7 @@ impl Transcript {
                             .flex()
                             .items_start()
                             .gap(px(10.0))
-                            .child(crate::shell::hive_face(species, 36.0, 3.0, None))
+                            .child(face.plate(36.0, 3.0, None))
                             .child(body),
                     )
                     .child(div().flex().justify_end().child(button)),

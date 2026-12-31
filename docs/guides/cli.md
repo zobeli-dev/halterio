@@ -44,6 +44,26 @@ attributed to that session as over MCP, and a session can't send to itself.
 Not in this first version: archiving or deleting sessions, terminals, pull requests and
 running commands on another computer.
 
+## Starting without resuming
+
+```sh
+halterio --no-resume            # the app
+halterio headless --no-resume
+halterio resume
+```
+
+Halterio picks work back up when it starts: turns that were cut off, retries, scheduled
+messages, goals and automations. `--no-resume`, or `HALTERIO_NO_RESUME=1`, leaves all of it
+waiting: cut-off sessions show as interrupted, and nothing runs until you send a message
+or start the waiting work. Use it to look into a copy of a data folder. Halterio notices a
+copied or moved folder by itself, but not one that 0.14.0 or older last ran, nor a clone
+of a whole disk. The flag doesn’t change an engine that is already running: quit it
+first, or use Settings → General → Restart without resuming.
+
+`halterio resume` is “Start waiting work” in the app. It also makes a copied or moved
+data folder this computer’s own. `halterio status` says when work is waiting, and which
+workspace the next start opens.
+
 ## Triage
 
 ```sh

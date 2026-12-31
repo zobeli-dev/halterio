@@ -1627,6 +1627,8 @@ impl gpui::Render for MenuScrollbarDragGhost {
 /// wake-ups scheduled so the fade lands without any further input.
 #[derive(Default)]
 pub struct MenuScrollbarState {
+    /// Shown whenever there is something to scroll, not only while it moves.
+    kept: bool,
     list_hovered: bool,
     bar_hovered: bool,
     grab: Option<f32>,
@@ -1640,6 +1642,15 @@ pub struct MenuScrollbarState {
 }
 
 impl MenuScrollbarState {
+    /// A rail that stays while there is more to see: for a form, where what
+    /// is below the edge has to be answered too.
+    pub(crate) fn kept() -> Self {
+        Self {
+            kept: true,
+            ..Default::default()
+        }
+    }
+
     /// Record scroll activity from the live handle. Call once per render
     /// before [`Self::metrics`]/[`Self::render_rail`]; a changed offset marks
     /// the rail as recently scrolled.
@@ -1702,13 +1713,16 @@ impl MenuScrollbarState {
     /// alone shows nothing, scrolling shows it even with the pointer
     /// elsewhere (touchpad momentum), and hover+scroll is the common case.
     pub fn visible(&self) -> bool {
-        self.grab.is_some() || self.bar_hovered || self.scroll_countdown(Instant::now())
+        self.kept
+            || self.grab.is_some()
+            || self.bar_hovered
+            || self.scroll_countdown(Instant::now())
     }
 
     /// 1 → 0 across the fade window once the scroll motion stops; full while
     /// a drag or a track-hover holds the rail open.
     pub fn fade(&self) -> f32 {
-        if self.grab.is_some() || self.bar_hovered {
+        if self.kept || self.grab.is_some() || self.bar_hovered {
             return 1.0;
         }
         let Some(at) = self.last_scroll_at else {
@@ -1721,7 +1735,7 @@ impl MenuScrollbarState {
     }
 
     fn animating_at(&self, now: Instant) -> bool {
-        self.grab.is_none() && !self.bar_hovered && self.scroll_countdown(now)
+        !self.kept && self.grab.is_none() && !self.bar_hovered && self.scroll_countdown(now)
     }
 
     /// When the countdown next needs a repaint: the rest of the linger (the
