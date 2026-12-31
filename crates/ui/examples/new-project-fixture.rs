@@ -85,6 +85,11 @@ fn main() -> anyhow::Result<()> {
         if let Ok(which) = std::env::var("HALTERIO_COPY_PROJECT") {
             window.update(cx, |shell, _, cx| shell.fixture_copy_project(&which, cx)).ok();
         }
+        // HALTERIO_HAND_OFF=working|idle|running|error|moved: hand the open
+        // session off to another computer.
+        if let Ok(which) = std::env::var("HALTERIO_HAND_OFF") {
+            window.update(cx, |shell, _, cx| shell.fixture_hand_off(&which, cx)).ok();
+        }
         cx.spawn(async move |cx| {
             loop {
                 cx.background_executor().timer(std::time::Duration::from_millis(100)).await;

@@ -80,6 +80,7 @@ mod computer_agents;
 // IM9: connectors (`crate::connectors`).
 mod connectors;
 mod chat_fork;
+mod chat_handoff;
 // Programs an agent runs in its chat's terminals (DAN-113).
 mod chat_programs;
 mod message_search;
@@ -1103,6 +1104,9 @@ pub struct EngineRpc {
     /// Direct Link host management (IPC only; absent on the service paired
     /// devices are served).
     remote: Option<std::sync::Arc<crate::remote_host::RemoteAccess>>,
+    /// Who is paired, for the service paired devices get: it has no
+    /// `remote` and can't manage it. Weak, as remote access holds the service.
+    pairings: std::sync::Weak<crate::remote_host::RemoteAccess>,
     /// Direct Link hosts this engine paired with: their rows join the views,
     /// and calls addressed to them go over the link. The IPC service sees
     /// them all; the one paired devices are served sees only the WSL distros
@@ -1205,6 +1209,7 @@ impl EngineRpc {
             credentials: None,
             viewport_focus: Default::default(),
             remote: None,
+            pairings: std::sync::Weak::new(),
             peers: None,
             wsl: None,
             engine_info,
@@ -1320,6 +1325,15 @@ impl EngineRpc {
                 self.engine_info.capabilities.push(capability.to_string());
             }
         }
+        self
+    }
+
+    /// Let this service look up who a paired caller is, and nothing else.
+    pub(crate) fn with_pairings(
+        mut self,
+        remote: &std::sync::Arc<crate::remote_host::RemoteAccess>,
+    ) -> Self {
+        self.pairings = std::sync::Arc::downgrade(remote);
         self
     }
 
@@ -3383,11 +3397,20 @@ fn forward_deadline(method: &str) -> std::time::Duration {
     match method {
         methods::CLONE_REPO
         | methods::CLONE_PROJECT_COPY
+        // Clones the project when it isn't there.
+        | methods::PREPARE_CHAT_HANDOFF
         | methods::FETCH_ALL
         | methods::APPLY_UPDATE => {
             Duration::from_secs(15 * 60)
         }
         methods::INSTALL_HARNESS => Duration::from_secs(15 * 60),
+        // A clone there, then up to 1 GB of files.
+        methods::HAND_OFF_CHAT => Duration::from_secs(60 * 60),
+        // Unpacking, a worktree and its hooks.
+        methods::RECEIVE_CHAT_HANDOFF => Duration::from_secs(10 * 60),
+        methods::PUT_CHAT_HANDOFF_CHUNK | methods::START_HANDED_OFF_CHAT => {
+            Duration::from_secs(60)
+        }
         // A full fleet of enabled providers is checked two at a time; each
         // provider may need both a CLI probe and a network request.
         methods::CHECK_HARNESS_UPDATES => Duration::from_secs(4 * 60),
@@ -3452,6 +3475,12 @@ pub(crate) fn forwardable(method: &str) -> bool {
         methods::FORK_SIDE_CHAT
             | methods::FORK_CHAT_AT
             | methods::EDIT_CHAT_MESSAGE
+            // A session is sent by its host, and taken by the target.
+            | methods::HAND_OFF_CHAT
+            | methods::PREPARE_CHAT_HANDOFF
+            | methods::PUT_CHAT_HANDOFF_CHUNK
+            | methods::RECEIVE_CHAT_HANDOFF
+            | methods::START_HANDED_OFF_CHAT
             // A refused run runs again on its chat's host (DAN-118).
             | methods::RERUN_AT_LEVEL
             | methods::LIST_CLI_SESSIONS
@@ -4117,6 +4146,9 @@ impl RpcService for EngineRpc {
         }
         if chat_fork::handles(method) {
             return self.chat_fork(method, params).await;
+        }
+        if chat_handoff::handles(method) {
+            return Box::pin(self.chat_handoff(method, params)).await;
         }
         if chat_programs::handles(method) {
             return Box::pin(self.chat_programs(method, params)).await;

@@ -106,6 +106,9 @@ pub mod capabilities {
     /// `RunChatProgram`, `WatchChatPrograms`, `ReadChatProgramOutput` and
     /// `StopChatProgram` (DAN-113, docs/design/agent-terminals.md).
     pub const CHAT_PROGRAMS_V1: &str = "chat-programs-v1";
+    /// The engine takes a session another computer hands off
+    /// ([`crate::chat_handoff`]) and can hand one off itself.
+    pub const CHAT_HANDOFF_V1: &str = "chat-handoff-v1";
     /// The engine lists its dev servers to computers paired with it over
     /// Direct Link and tunnels their pages (`WatchHostPreviews`,
     /// `OpenPreviewTunnel`, `SendPreviewTunnel`;
@@ -142,6 +145,7 @@ pub mod capabilities {
         crate::voice::remote::CAPABILITY,
         SIGNED_ROWS_V2,
         CHAT_PROGRAMS_V1,
+        CHAT_HANDOFF_V1,
         HOST_PREVIEWS_V1,
         HOST_PORTS_V1,
         CONTINUE_CHAT_V1,
@@ -276,6 +280,7 @@ mod tests {
                     "voice-client-media-v1",
                     "signed-rows-v2",
                     "chat-programs-v1",
+                    "chat-handoff-v1",
                     "host-previews-v1",
                     "host-ports-v1",
                     "continue-chat-v1"

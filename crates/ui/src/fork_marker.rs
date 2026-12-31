@@ -57,12 +57,18 @@ pub(crate) fn copy(source_title: &str, seam: Option<&ForkSeam>) -> MarkerCopy {
             format!("The earlier version continues in “{source_title}”"),
         ),
         ForkKind::Kept => ("Kept before an edit", source_title.to_owned()),
+        ForkKind::Moved => ("Handed off", source_title.to_owned()),
         ForkKind::At | ForkKind::Continued | ForkKind::Unknown => {
             ("Forked from", source_title.to_owned())
         }
     };
     let note = (seam.resume == ForkResume::Summary).then(|| {
         let name = harness_name(seam.harness.as_deref());
+        if seam.kind == ForkKind::Moved {
+            return format!(
+                "{name} went on there with a summary of everything above."
+            );
+        }
         format!(
             "{name} can’t resume a conversation mid-history, so this started a new session with a summary of everything above."
         )
@@ -265,6 +271,7 @@ mod tests {
             message_id: Some("u2".into()),
             resume,
             harness: Some("cursor".into()),
+            note: None,
             origin: None,
         }
     }

@@ -556,10 +556,7 @@ impl Goals {
     /// wrote, exactly as it wrote it. Anyone with the account's token can
     /// write the registry, and the turns a goal starts are this host's own.
     fn trusted(&self, goal: &SessionGoal) -> bool {
-        let Some(gate) = self.inner.doc_host.row_gate() else {
-            return true;
-        };
-        if gate.allow_older_apps() || self.inner.workspace.wrote_goal(goal) {
+        if self.inner.doc_host.trusts_goal(goal) {
             return true;
         }
         tracing::warn!(chat = %goal.session_id,

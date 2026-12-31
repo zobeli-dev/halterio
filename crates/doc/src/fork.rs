@@ -23,6 +23,10 @@ pub struct ForkSeam {
     /// Slug of the harness the chat continues on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<String>,
+    /// What changed around the agent at the seam, told to it with the
+    /// brief ([`ForkKind::Moved`]: the folder, what didn't come along).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// Where the conversation above ran ([`ForkKind::Continued`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<ContinuedOrigin>,
@@ -61,6 +65,9 @@ pub enum ForkKind {
     /// The copy an edit keeps of the turns it dropped: the whole chat as it
     /// was before the edit, `source_chat_id` being the edited chat.
     Kept,
+    /// The session was handed off to another computer here. It is the same
+    /// session: `source_chat_id` is empty, and the title names both computers.
+    Moved,
     /// "Continue on another computer" (DAN-130): the history came from a
     /// session on another computer, `source_chat_id`; see
     /// [`ForkSeam::origin`].
@@ -123,6 +130,7 @@ mod tests {
                 commit: "a".repeat(40),
                 omitted: 3,
             }),
+            note: None,
         }
     }
 

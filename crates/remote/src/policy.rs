@@ -224,6 +224,14 @@ pub const RULES: &[(&str, Rule)] = &[
     (methods::FORK_SIDE_CHAT, Remote(Drive)),
     (methods::FORK_CHAT_AT, Remote(Drive)),
     (methods::EDIT_CHAT_MESSAGE, Remote(Drive)),
+    // Handing a session off: it stops here and goes on on another of the
+    // person's computers. Taking one writes a checkout (`workspace`) and
+    // then starts the agent in it (`drive`).
+    (methods::HAND_OFF_CHAT, Remote(Drive)),
+    (methods::PREPARE_CHAT_HANDOFF, Remote(Workspace)),
+    (methods::PUT_CHAT_HANDOFF_CHUNK, Remote(Workspace)),
+    (methods::RECEIVE_CHAT_HANDOFF, Remote(Drive)),
+    (methods::START_HANDED_OFF_CHAT, Remote(Drive)),
     (methods::RERUN_AT_LEVEL, Remote(Drive)),
     (methods::WATCH_DOC_MESSAGES, Remote(Observe)),
     // Navigation and window focus of the local UI.
@@ -703,6 +711,12 @@ pub const RULES: &[(&str, Rule)] = &[
 pub const ALSO_NEEDS: &[(&str, Scope)] = &[
     // The conversation goes along with the checkout's state.
     (methods::PREPARE_CHAT_CONTINUATION, Observe),
+    // Sends the checkout, uncommitted files included, to another computer.
+    // Which one is checked by `engine::rpc::chat_handoff`.
+    (methods::HAND_OFF_CHAT, Workspace),
+    // Both write a checkout here and start the session in it.
+    (methods::RECEIVE_CHAT_HANDOFF, Workspace),
+    (methods::START_HANDED_OFF_CHAT, Workspace),
     // Makes a session in a project, as `createChat` with a folder does.
     (methods::START_CHAT_CONTINUATION, Drive),
 ];

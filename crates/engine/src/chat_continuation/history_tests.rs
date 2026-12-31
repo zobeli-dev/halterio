@@ -169,6 +169,7 @@ fn an_earlier_seam_goes_along() {
                     commit: "a".repeat(40),
                     omitted: 3,
                 }),
+                note: None,
             }),
         }],
     );

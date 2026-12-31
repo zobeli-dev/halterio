@@ -12,6 +12,9 @@ Mesh starts new work on another machine, and an agent may do it. Taking a sessio
 person already has to another computer, with its conversation and its commit, is
 [Continue on another computer](continue-on-another-computer.md): only the person starts that.
 
+Moving a session itself, while it works and with its uncommitted files, is
+[Session handoff](session-handoff.md).
+
 ## 1. What already worked
 
 The routing was there before Mesh:

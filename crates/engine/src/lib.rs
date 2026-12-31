@@ -29,6 +29,7 @@ pub mod chat2_host;
 mod chat_persistence;
 pub mod chat_continuation;
 pub mod chat_fork;
+pub mod chat_handoff;
 mod cloud_accounts;
 pub mod cloud_client;
 // Halterio: Cloud sandboxes (docs/design/cloud-sandboxes.md).
@@ -1113,13 +1114,17 @@ impl EngineCore {
         };
         let service = fenced(
             wrap(Arc::new(
-                self.build_rpc().with_relayed_peers(self.peers.clone()),
+                self.build_rpc()
+                    .with_pairings(&self.remote)
+                    .with_relayed_peers(self.peers.clone()),
             )),
             remote_peers::PeerView::relayed(self.peers.clone()),
         );
         let cloud_service = fenced(
             wrap(Arc::new(
-                self.build_rpc().with_relayed_cloud_peers(self.peers.clone()),
+                self.build_rpc()
+                    .with_pairings(&self.remote)
+                    .with_relayed_cloud_peers(self.peers.clone()),
             )),
             remote_peers::PeerView::relayed_cloud(self.peers.clone()),
         );

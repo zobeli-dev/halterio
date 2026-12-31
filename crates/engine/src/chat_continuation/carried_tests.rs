@@ -57,6 +57,7 @@ fn seam(id: &str, origin: Option<ContinuedOrigin>) -> SessionMessageEntry {
                 resume: ForkResume::Summary,
                 harness: None,
                 origin,
+                note: None,
             }),
         }],
     )

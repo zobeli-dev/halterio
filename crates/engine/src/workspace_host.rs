@@ -1553,6 +1553,11 @@ impl WorkspaceHost {
         Ok(())
     }
 
+    /// The project of the checkout or worktree at `path`, made if it is new.
+    pub(crate) fn project_for_folder(&self, path: &str) -> Result<String, EngineError> {
+        self.space_for_path(path)
+    }
+
     /// An own-device space whose path matches, else one at the path's parent
     /// checkout root, else a freshly created one at that root.
     ///

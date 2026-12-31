@@ -90,6 +90,7 @@ pub fn facts(
         diff_stat,
         last_diff,
         open_questions,
+        note: None,
     }
 }
 
@@ -242,6 +243,8 @@ pub(crate) struct PendingHandoff {
     pub to: String,
     pub from_harness: Option<String>,
     pub to_harness: Option<String>,
+    /// The seam's own note for the agent.
+    pub note: Option<String>,
     pub before: Vec<SessionMessageEntry>,
     /// The other computer `before` comes from, when the seam says so.
     pub origin: Option<ContinuedOrigin>,
@@ -281,6 +284,7 @@ pub(crate) fn pending(
                         to: String::new(),
                         from_harness: Some(slug),
                         to_harness: Some(harness.as_str().to_owned()),
+                        note: seam.note.clone(),
                         before: entries[..ix].to_vec(),
                         origin: seam.origin.clone(),
                     });
@@ -315,6 +319,7 @@ pub(crate) fn pending(
                         to: to.clone(),
                         from_harness: from_harness.clone(),
                         to_harness: to_harness.clone(),
+                        note: None,
                         before: entries[..ix].to_vec(),
                         origin: None,
                     });

@@ -921,7 +921,7 @@ impl Repos {
     }
 
     /// Whether `target` is a checkout whose origin is `url`.
-    async fn holds_remote(&self, target: &Path, url: &str) -> bool {
+    pub(crate) async fn holds_remote(&self, target: &Path, url: &str) -> bool {
         if !target.join(".git").exists() {
             return false;
         }

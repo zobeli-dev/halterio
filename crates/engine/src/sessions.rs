@@ -43,7 +43,9 @@ mod unheld;
 pub use subagent_control::{StopSubagentParams, SubagentStop};
 
 pub(crate) use limit_wait::Resend;
-pub(crate) use unheld::{Decision, Decisions, unheld_child_refusal, unheld_falls_back};
+pub(crate) use unheld::{
+    Decision, Decisions, unheld_cause, unheld_child_refusal, unheld_falls_back,
+};
 use unheld::unenforced_refusal;
 
 use crate::boot_hold::BootHold;
@@ -3391,6 +3393,7 @@ impl Inner {
         })
         .await
         .unwrap_or_default();
+        brief.note = pending.note.clone();
         let from = pending.from_harness.as_deref().and_then(HarnessId::from_slug);
         if let (Some(from), Some(titles)) = (from, self.titles.get())
             && halterio_harness::supports_titles(from)

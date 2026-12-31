@@ -163,6 +163,16 @@ impl EngineRpc {
                 .is_some_and(|peers| peers.is_host(device) && peers.client(device).is_some())
     }
 
+    /// A Cloud computer has an ordinary device id; the edge's list (kept by
+    /// the peers) says which ones are (review of T14).
+    pub(super) fn is_cloud_computer(&self, device: &str) -> bool {
+        device.starts_with(halterio_proto::CLOUD_DEVICE_PREFIX)
+            || self
+                .peers
+                .as_ref()
+                .is_some_and(|peers| peers.lists_cloud_computer(device))
+    }
+
     /// `method` on `device` (this one included), through the normal routing.
     pub(super) async fn call_on<T: serde::de::DeserializeOwned>(
         &self,
@@ -192,16 +202,7 @@ impl EngineRpc {
                 "Pick another computer to copy the project to".into(),
             ));
         }
-        // A Cloud computer has an ordinary device id; the edge's list (kept
-        // by the peers) says which ones are (review of T14).
-        let is_cloud = |device: &str| {
-            device.starts_with(halterio_proto::CLOUD_DEVICE_PREFIX)
-                || self
-                    .peers
-                    .as_ref()
-                    .is_some_and(|peers| peers.lists_cloud_computer(device))
-        };
-        if is_cloud(&target) || is_cloud(&source) {
+        if self.is_cloud_computer(&target) || self.is_cloud_computer(&source) {
             return Err(RpcError::Failed(
                 "Projects can’t be copied to a Cloud computer yet".into(),
             ));

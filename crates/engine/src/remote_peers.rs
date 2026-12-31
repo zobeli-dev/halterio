@@ -1570,6 +1570,14 @@ impl PeerView {
         self.peers.host_key(id)
     }
 
+    /// Whether `key` is computer `id`'s own, by the account directory or by
+    /// this engine's pairing with it. A computer paired with a code calls
+    /// under an id its host made up, so its key says which one it is.
+    pub fn is_key_of(&self, id: &str, key: &[u8; halterio_remote::KEY_LEN]) -> bool {
+        let listed = self.peers.lock().account_keys.get(id).copied();
+        listed.or_else(|| self.peers.host_key(id)).as_ref() == Some(key)
+    }
+
     /// Whether this is a view paired devices get ([`Self::relayed`],
     /// [`Self::relayed_cloud`]).
     pub fn relays_only(&self) -> bool {

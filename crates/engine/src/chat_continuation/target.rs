@@ -502,6 +502,7 @@ impl Inner {
                     commit: request.commit.clone(),
                     omitted: from.omitted,
                 }),
+                note: None,
             },
             deps.doc_host.device_id(),
         ))?;

@@ -17,6 +17,8 @@ Halterio is a Rust (gpui) desktop app for running coding agents. Read
   The new code goes in `crates/remote`. The engine hosts in `remote_host.rs` and, as a
   controller, keeps paired hosts connected and in its views in `remote_peers.rs`.
 - Mesh (agents working on other machines): [docs/design/mesh.md](docs/design/mesh.md).
+- Handing a session off to another computer (`chat_handoff`; "handoff brief" is the
+  provider switch): [docs/design/session-handoff.md](docs/design/session-handoff.md).
 - iOS app: `apps/ios` (SwiftUI, XcodeGen; see its README) over `crates/mobile-link`
   (Direct Link via UniFFI; `scripts/ios/build-link.sh`). Design:
   [docs/design/mobile-app.md](docs/design/mobile-app.md). Capture screens with

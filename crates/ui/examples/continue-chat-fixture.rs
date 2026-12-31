@@ -146,6 +146,7 @@ fn seam() -> SessionMessageEntry {
                 commit: "a1b2c3d4e5f6".into(),
                 omitted: 12,
             }),
+            note: None,
         }),
     };
     entry("fork", MessageRole::System, vec![seam])

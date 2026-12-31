@@ -615,7 +615,7 @@ impl Shell {
 }
 
 /// A check box, ticked or not.
-fn check_box(theme: &Theme, ticked: bool) -> gpui::Div {
+pub(super) fn check_box(theme: &Theme, ticked: bool) -> gpui::Div {
     let on_accent = gpui::hsla(0.66, 0.6, 0.14, 1.0);
     div()
         .flex_none()

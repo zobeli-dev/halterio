@@ -142,6 +142,7 @@ impl Shell {
             || self.discard_working_tree.is_some()
             || self.commit_dialog.is_some()
             || self.copy_project.is_some()
+            || self.hand_off.is_some()
             || self.continue_chat.is_some()
             || self.report_problem_open()
             || self.chat_menu.get().is_some()

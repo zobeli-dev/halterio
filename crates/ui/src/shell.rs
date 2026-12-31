@@ -83,6 +83,7 @@ mod commit_dialog;
 mod session_continued;
 mod continue_chat;
 mod copy_project;
+mod hand_off;
 mod import_sessions;
 mod local_work;
 mod message_forks;
@@ -341,6 +342,7 @@ const CHAT_MENU_ROW_LIMIT_RESUME: u8 = 19;
 const CHAT_MENU_ROW_EXPORT: u8 = 40;
 const CHAT_MENU_ROW_CONTINUE: u8 = 41;
 const CHAT_MENU_ROW_NOTIFY: u8 = 44;
+const CHAT_MENU_ROW_HAND_OFF: u8 = 45;
 
 #[derive(Clone, Copy)]
 enum TabCloseAction {
@@ -2668,6 +2670,7 @@ pub struct Shell {
     commit_dialog: Option<commit_dialog::CommitDialog>,
     /// Settings → Projects' copy to another computer (T14).
     copy_project: Option<copy_project::CopyDialog>,
+    hand_off: Option<hand_off::HandOffDialog>,
     /// Continue a session on another computer (DAN-130).
     continue_chat: Option<continue_chat::ContinueDialog>,
     report_problem: Option<report_problem::ReportDialog>,
@@ -3367,6 +3370,7 @@ impl Shell {
             discard_working_tree_task: None,
             commit_dialog: None,
             copy_project: None,
+            hand_off: None,
             continue_chat: None,
             report_problem: None,
             import_sessions: None,
@@ -9897,6 +9901,11 @@ impl Shell {
         let remote = host
             .as_deref()
             .is_some_and(|host| self.state.read(cx).local_device_id.as_deref() != Some(host));
+        // The computer a session of the person's runs on, when it isn't this one.
+        let elsewhere: Option<String> = host
+            .as_deref()
+            .filter(|host| remote && !halterio_proto::is_cloud_device(host, ""))
+            .and_then(|host| self.state.read(cx).device_name(host).map(str::to_owned));
         // A chat on a Cloud session machine wears the cloud, not the generic
         // remote-device globe.
         let remote_glyph = if host
@@ -10128,7 +10137,10 @@ impl Shell {
                                         .text_size(crate::typography::ui_rems(10.0))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(status_color)
-                                        .child(SharedString::from(label)),
+                                        .child(SharedString::from(hand_off::corner_label(
+                                            label,
+                                            elsewhere.as_deref(),
+                                        ))),
                                 ),
                         )
                         .into_any_element()
@@ -10144,7 +10156,10 @@ impl Shell {
                     .children(crate::customizations::row_badges(&self.state, &id, customization_room, cx))
                     .children(side_chat_rollup("idle", false))
                     .children(subagent_pill("idle"))
-                    .child(time_ago.clone())
+                    .child(SharedString::from(hand_off::corner_label(
+                        &time_ago,
+                        elsewhere.as_deref(),
+                    )))
                     .into_any_element(),
             }
         };
@@ -12279,6 +12294,10 @@ impl Shell {
             self.close_copy_project(cx);
             return true;
         }
+        if self.hand_off.is_some() {
+            self.close_hand_off(cx);
+            return true;
+        }
         if self.continue_chat.is_some() {
             self.close_continue_chat(cx);
             return true;
@@ -12550,6 +12569,9 @@ impl Shell {
                     let regenerate = self.render_regenerate_title_row(&chat_id, &theme, cx);
                     let copy = self.render_chat_copy_trigger(&chat_id, copy_open, &theme, cx);
                     let export = self.render_export_session_row(&chat_id, &theme, cx);
+                    let hand_off = self.render_hand_off_row(&chat_id, &theme, cx).map(|row| {
+                        self.chat_menu_hover_row(CHAT_MENU_ROW_HAND_OFF, row, cx)
+                    });
                     let elsewhere = self
                         .render_continue_chat_row(&chat_id, &theme, cx)
                         .map(|row| self.chat_menu_hover_row(CHAT_MENU_ROW_CONTINUE, row, cx));
@@ -12577,6 +12599,7 @@ impl Shell {
                         .children(archive)
                         .children(settle_on_merge)
                         .children(limit_resume)
+                        .children(hand_off)
                         .child(self.chat_menu_hover_row(CHAT_MENU_ROW_COPY, copy, cx))
                         .child(self.chat_menu_hover_row(CHAT_MENU_ROW_EXPORT, export, cx))
                         .children(elsewhere)
@@ -12767,6 +12790,7 @@ impl Shell {
         }
         overlays.extend(self.render_commit_dialog(viewport, window, cx));
         overlays.extend(self.render_copy_project(viewport, cx));
+        overlays.extend(self.render_hand_off(viewport, cx));
         overlays.extend(self.render_continue_chat(viewport, window, cx));
         overlays.extend(self.render_report_problem(viewport, window, cx));
         overlays.extend(self.render_import_sessions(viewport, cx));

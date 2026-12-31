@@ -4647,6 +4647,46 @@ impl DocHost {
         }
     }
 
+    /// Stop `chat_id` for good, to hand it off to another computer
+    /// (`rpc/chat_handoff.rs`): the turn, its background work, and the queue
+    /// that would start the next one. Whether anything was running.
+    pub(crate) async fn stop_for_handoff(&self, chat_id: &str) -> Result<bool, EngineError> {
+        let handle = self.open(chat_id)?;
+        let sessions = self
+            .sessions()
+            .ok_or_else(|| EngineError::Other("The engine is still starting".into()))?;
+        let stopped = self.interrupt_and_pause_queue(&sessions, &handle).await?;
+        // A runtime parked between turns holds the conversation as it is now;
+        // the session may come back with more of it.
+        sessions.terminate(chat_id).await?;
+        Ok(stopped)
+    }
+
+    /// Take in the conversation of a session handed off to this computer.
+    /// Its queue is held until [`Self::hold_queue`] lets it go: this computer
+    /// may host the session a moment before it is told to start.
+    pub(crate) fn adopt_conversation(
+        &self,
+        chat_id: &str,
+        snapshot: &[u8],
+    ) -> Result<(), EngineError> {
+        let handle = self.open(chat_id)?;
+        handle.queue_paused.store(true, Ordering::Release);
+        handle
+            .doc
+            .doc()
+            .import(snapshot)
+            .map_err(|error| EngineError::Other(error.to_string()))?;
+        self.persist_fork(&handle)
+    }
+
+    pub(crate) fn hold_queue(&self, chat_id: &str, hold: bool) -> Result<(), EngineError> {
+        self.open(chat_id)?
+            .queue_paused
+            .store(hold, Ordering::Release);
+        Ok(())
+    }
+
     /// A Stop cancels the messages sent during the turn it stops: the sends
     /// and steers held for that turn's end leave the queue (the user's own
     /// queued rows stay, paused) and land in the transcript unrun — never
@@ -6611,14 +6651,35 @@ impl DocHost {
             return Ok(());
         }
         self.guard_row_folder(chat_id, space_id, &request.cwd)?;
-        if request.sandbox == halterio_proto::SandboxLevel::DangerFullAccess
+        request.sandbox = self.guard_row_level(chat_id, request.sandbox);
+        Ok(())
+    }
+
+    /// Whether this host acts on `goal`'s synced row (RC-3): with "Allow
+    /// older Halterio apps" off, only as it wrote the row itself.
+    pub(crate) fn trusts_goal(&self, goal: &halterio_proto::goals::SessionGoal) -> bool {
+        self.row_gate().is_none_or(|gate| gate.allow_older_apps())
+            || self
+                .workspace()
+                .is_some_and(|workspace| workspace.wrote_goal(goal))
+    }
+
+    /// The level half of [`Self::guard_row_request`]: `level` as a synced
+    /// row says it, without full access this host never gave.
+    pub(crate) fn guard_row_level(
+        &self,
+        chat_id: &str,
+        level: halterio_proto::SandboxLevel,
+    ) -> halterio_proto::SandboxLevel {
+        if level == halterio_proto::SandboxLevel::DangerFullAccess
+            && self.row_gate().is_some_and(|gate| !gate.allow_older_apps())
             && !self
                 .workspace()
                 .is_some_and(|workspace| workspace.gave_full_access(chat_id))
         {
-            request.sandbox = halterio_proto::SandboxLevel::WorkspaceWrite;
+            return halterio_proto::SandboxLevel::WorkspaceWrite;
         }
-        Ok(())
+        level
     }
 
     /// The folder half of [`Self::guard_row_request`], for what else a host
