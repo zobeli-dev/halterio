@@ -12,7 +12,7 @@ struct LiveRequestTests {
         let offer = try #require(ProcessInfo.processInfo.environment["HALTERIO_TEST_OFFER"])
         let directory = FileManager.default.temporaryDirectory.appending(path: "questions-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let (workspace, live) = LiveBackend.makeWorkspace(store: PairedHostStore(directory: directory))
+        let (workspace, live) = LiveBackend.makeWorkspace(in: directory)
         let host = try await live.pair(offer: offer)
         defer { live.forget(host.id) }
         try await waitFor("the test host to connect") { workspace.host(host.id)?.link.isOnline == true }

@@ -19,7 +19,8 @@ struct LiveProjectTests {
         // `.hidden`, and `origin.git` to clone.
         let root = try #require(ProcessInfo.processInfo.environment["HALTERIO_TEST_PROJECTS"])
         let directory = FileManager.default.temporaryDirectory.appending(path: "live-projects-\(UUID().uuidString)")
-        let (workspace, live) = LiveBackend.makeWorkspace(store: PairedHostStore(directory: directory))
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (workspace, live) = LiveBackend.makeWorkspace(in: directory)
         let paired = try await live.pair(offer: offer)
         try await waitUntil("connected with access reported by the computer") {
             workspace.host(paired.id)?.link.isOnline == true && workspace.host(paired.id)?.accessSource == .reported

@@ -76,21 +76,21 @@ with screenshots attached to the result bundle
 with `HALTERIO_HARNESS=mock`): it turns on loopback remote access, opens a pairing
 offer and approves it, while `LiveHostTests` in the simulator pairs, starts a thread,
 streams the reply, sends a follow-up, archives and forgets the host.
+Each live test uses its own temporary directory for both pairing records and
+saved sessions. A previous local run can have the same workspace ID.
 
 To check a real multi-question round trip, start a scratch host with
 `HALTERIO_HARNESS=mock HALTERIO_MOCK_QUESTION=1` and run
 `HALTERIO_LIVE_TEST=LiveRequestTests scripts/ios/live-smoke.sh <data-dir> <ipc-port>`.
 The test checks that the agent echoes all three selected labels across two questions.
 
-`scripts/ios/live-cloud-smoke.sh [rig-dir]` checks Cloud through a paired computer (MC1)
-with nothing real behind it: it builds a rig of two headless engines (a "desktop" signed
-in to a fake edge, `scripts/ios/fake-cloud-edge.py`, and its "Cloud computer", paired
-over loopback), approves the phone with the `cloud` scope, and runs `LiveCloudTests`:
-paired only the phone sees no Cloud at all, whatever the grant; signed in to the fake
-edge it gets
-the Cloud computer list, Stop and Start, the computer's answer to a Cloud session, and a
-session on the Cloud computer driven by chat id. Needs `cargo build -p halterio`
-and Node 22 or newer for the web rig's IPC client.
+`scripts/ios/live-cloud-smoke.sh [rig-dir]` checks Cloud through a paired computer (MC1).
+It starts two local engines and a fake edge (`scripts/ios/fake-cloud-edge.py`).
+The desktop connects to its Cloud computer over loopback and grants the phone
+the `cloud` scope. `LiveCloudTests` first confirms that Cloud stays hidden until
+sign-in. It then checks the computer list, Stop and Start, the mock agent's
+refusal to start a new Cloud session and a conversation on the Cloud computer.
+Build with `cargo build -p halterio` first. The web rig's IPC client needs Node 22 or newer.
 
 ## Halterio account
 
@@ -102,9 +102,9 @@ A release build signs in to Halterio's own edge only. A debug build takes two la
 arguments for testing:
 
 - `-edgeURL <url>`: another edge (local or staging).
-- `-devAccount <user>@<org>`: an account on a local edge in dev auth, with no sign-in and
-  nothing stored. `-edgeURL http://127.0.0.1:27740 -devAccount rig-user@rig-org` is the web
-  rig's (`scripts/web/dev-rig.sh start`).
+- `-devAccount <user>@<org>` uses an account on a local edge without saving sign-in
+  credentials. The app still saves session summaries for offline use. The web rig
+  (`scripts/web/dev-rig.sh start`) uses `-edgeURL http://127.0.0.1:27740 -devAccount rig-user@rig-org`.
 
 `scripts/ios/live-account-smoke.sh` starts that rig and runs `LiveAccountTests`: signed
 in, no pairing, the phone reaches a rig computer through the relay, checks the

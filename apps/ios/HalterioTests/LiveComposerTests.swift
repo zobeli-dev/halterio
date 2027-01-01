@@ -14,7 +14,8 @@ struct LiveComposerTests {
     func modelOptionsFilesAndSlashCommandsReachTheHost() async throws {
         let offer = try #require(ProcessInfo.processInfo.environment["HALTERIO_TEST_OFFER"])
         let directory = FileManager.default.temporaryDirectory.appending(path: "live-composer-\(UUID().uuidString)")
-        let (workspace, live) = LiveBackend.makeWorkspace(store: PairedHostStore(directory: directory))
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (workspace, live) = LiveBackend.makeWorkspace(in: directory)
         let host = try await live.pair(offer: offer)
         try await waitUntil("connected with projects") {
             guard let h = workspace.host(host.id) else { return false }

@@ -10,7 +10,7 @@ import UIKit
 @MainActor
 final class LiveBackend: WorkspaceBackend {
     let store: PairedHostStore
-    /// What the last launch knew, shown until the computers answer. Nil in tests.
+    /// What the last launch knew, shown until the computers answer.
     let saved: SavedSessions?
     var connections: [String: HostConnection] = [:]
     weak var workspace: Workspace?
@@ -37,9 +37,14 @@ final class LiveBackend: WorkspaceBackend {
         self.saved = saved
     }
 
-    static func makeWorkspace(store: PairedHostStore = PairedHostStore(directory: PairedHostStore.appSupportDirectory())) -> (Workspace, LiveBackend) {
+    static func makeWorkspace() -> (Workspace, LiveBackend) {
+        makeWorkspace(store: PairedHostStore(directory: PairedHostStore.appSupportDirectory()), saved: SavedSessions.onThisPhone())
+    }
+
+    /// A separate pairing store must never inherit the app's saved sessions.
+    static func makeWorkspace(store: PairedHostStore, saved: SavedSessions? = nil) -> (Workspace, LiveBackend) {
         let workspace = Workspace(isDemo: false)
-        let backend = LiveBackend(store: store, saved: SavedSessions.onThisPhone())
+        let backend = LiveBackend(store: store, saved: saved)
         workspace.backend = backend
         backend.workspace = workspace
         backend.start()

@@ -19,7 +19,8 @@ struct LiveAccountTests {
         let bearer = try #require(environment["HALTERIO_TEST_ACCOUNT"]).split(separator: "@").map(String.init)
         try #require(bearer.count == 2)
         let directory = FileManager.default.temporaryDirectory.appending(path: "account-\(UUID().uuidString)")
-        let (workspace, live) = LiveBackend.makeWorkspace(store: PairedHostStore(directory: directory))
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (workspace, live) = LiveBackend.makeWorkspace(in: directory)
         #expect(workspace.hosts.isEmpty)
 
         // 1. Signed in: the account's computers arrive and connect, with

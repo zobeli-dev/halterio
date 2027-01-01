@@ -45,7 +45,8 @@ Debug builds take two overrides as intent extras; a release build ignores both, 
 any app on the phone can send extras:
 
 - `edgeURL`: another edge than Halterio's own (local or staging);
-- `devAccount`: `user@org` on a local edge in dev auth. No sign-in, nothing stored.
+- `devAccount` takes `user@org` on a local edge without saving sign-in credentials.
+  The app still saves session summaries for offline use.
 
 Against the dev rig (`scripts/web/dev-rig.sh`, its edge on port 27840):
 

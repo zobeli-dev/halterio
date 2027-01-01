@@ -2,10 +2,33 @@ import Foundation
 import Testing
 @testable import Halterio
 
+extension LiveBackend {
+    /// Local test accounts can have the same organization id as a previous
+    /// run. Keep both stores in the individual test's temporary directory.
+    static func makeWorkspace(in directory: URL) -> (Workspace, LiveBackend) {
+        makeWorkspace(
+            store: PairedHostStore(directory: directory),
+            saved: SavedSessions(directory: directory.path(percentEncoded: false))
+        )
+    }
+}
+
 /// What the last launch knew, at the next one (`mobile-link`'s `saved`).
 @MainActor
 struct SavedSessionsTests {
     private let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+
+    @Test func aCustomStoreOnlyLoadsItsOwnSavedSessions() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        _ = try launch()
+        let (_, empty) = LiveBackend.makeWorkspace(store: PairedHostStore(directory: nil))
+        #expect(empty.saved == nil)
+        let (_, first) = LiveBackend.makeWorkspace(in: directory)
+        let (_, second) = LiveBackend.makeWorkspace(in: directory.appending(path: "other"))
+        #expect(first.saved?.computer(id: "mac") != nil)
+        let other = try #require(second.saved)
+        #expect(other.computer(id: "mac") == nil)
+    }
 
     private func launch() throws -> (Workspace, LiveBackend) {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
