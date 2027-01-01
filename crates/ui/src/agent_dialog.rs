@@ -656,6 +656,8 @@ impl DialogWindow {
     pub(crate) fn fixture_fill(&mut self, changing: bool, cx: &mut Context<Self>) {
         if changing {
             self.changing = true;
+            self.comment_focus_pending = true;
+            self.scroll.scroll_to_bottom();
         } else if !self.fields.is_empty() {
             self.pick(0, 0, cx);
         }

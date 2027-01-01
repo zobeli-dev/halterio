@@ -46,6 +46,7 @@ them, and some link to screenshots that aren't kept in this repository.
 | Area | Documents |
 | --- | --- |
 | Feature parity and status | `PARITY.md`, `program-status.md` |
+| [UX and UI audit, January 2027](research/ux-ui-2027-01-01/README.md) | Desktop, iOS, Android and web findings, before and after captures, reproduction steps and test coverage |
 | Sync | `chat2-sync.md`, `registry-sync.md`, `session-publication.md`, `remote-send-delivery.md`, `sync-*.md`, `transport-reliability.md` |
 | Performance | `performance-*.md`, `performance/`, `memory-plan.md` |
 | UI behavior | `file-tree-interactions.md`, `image-preview.md`, `markdown-preview.md`, `theme-system.md`, `todo-panel.md`, `transcript-*.md`, `syntax-highlighting.md` |

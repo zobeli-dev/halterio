@@ -26,7 +26,10 @@ import dev.halterio.android.link.ffi.snoozeHides
 import dev.halterio.android.link.ffi.snoozedShelf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import java.time.Instant
 import java.util.UUID
 
@@ -41,6 +44,7 @@ class Workspace(val isDemo: Boolean) {
         data object AllowForThread : Decision
         data object Deny : Decision
         data class Answer(val label: String) : Decision
+        data class Answers(val items: List<RequestAnswer>) : Decision
     }
 
     var hosts by mutableStateOf(listOf<Host>())
@@ -56,6 +60,9 @@ class Workspace(val isDemo: Boolean) {
         set(value) {
             val old = threadsState.value
             threadsState.value = value
+            if (requestDeliveries.isNotEmpty()) {
+                requestDeliveries = requestDeliveries.filter { (id, delivery) -> thread(id)?.pending?.id == delivery.requestId }
+            }
             // A bug's turn ending (H10).
             pruneHiveAnswers()
             onThreadsChange?.invoke(old)
@@ -206,6 +213,15 @@ class Workspace(val isDemo: Boolean) {
     // Reads
 
     fun host(id: String): Host? = hosts.firstOrNull { it.id == id }
+
+    /** Older hosts can still confirm a single permission with ListFolders or CloudComputers. */
+    fun confirmedScope(host: Host, permission: Scope): Boolean? = when {
+        !host.link.isOnline -> null
+        host.scopeSource == ScopeSource.Host -> permission in host.scopes
+        permission == Scope.Workspace -> projectAccess[host.id]
+        permission == Scope.Cloud -> cloud(host.id).access.scopeGranted
+        else -> null
+    }
     fun thread(id: String): ThreadSummary? = threads.firstOrNull { it.id == id }
 
     private val familiesKept = Kept({ listOf(threads) }) { SideChats.families(threads) }
@@ -225,6 +241,7 @@ class Workspace(val isDemo: Boolean) {
     private val hiveState = mutableStateOf(listOf<HiveMember>())
 
     private val hiveRowsKept = Kept({ listOf(hive, threads) }) { Hive.rows(hive, threads) }
+    private val hiveSearch = Kept({ listOf(hive, threads) }) { HiveSearch(hiveRows, hive, threads) }
 
     /**
      * The Hive section: each bug whose session this phone knows, with its
@@ -299,12 +316,11 @@ class Workspace(val isDemo: Boolean) {
 
     /** The Hive section under the computer filter and the search. */
     fun hiveSection(hostFilter: String?, search: String): List<HiveBugRow> {
-        val query = search.trim().lowercase()
-        return hiveRows.filter { row ->
-            val thread = thread(row.id) ?: return@filter false
-            (hostFilter == null || thread.hostId == hostFilter) &&
-                (query.isEmpty() || row.name.lowercase().contains(query) || thread.project.name.lowercase().contains(query))
+        val filter = SessionFilter(hostFilter, search)
+        if (hiveRows.isEmpty() || !filter.hasQuery) {
+            return if (hostFilter == null) hiveRows else hiveRows.filter { thread(it.id)?.hostId == hostFilter }
         }
+        return hiveSearch.value.matching(filter)
     }
 
     /** What a bug's session shows while there is nothing in it to read. */
@@ -344,14 +360,10 @@ class Workspace(val isDemo: Boolean) {
                 AttentionGroup.of(attention(it)) == AttentionGroup.NeedsYou
         }
 
-    private fun matches(thread: ThreadSummary, hostFilter: String?, query: String): Boolean =
-        (hostFilter == null || thread.hostId == hostFilter) &&
-            (query.isEmpty() || thread.title.lowercase().contains(query) || thread.project.name.lowercase().contains(query))
-
     fun sections(organization: Organization, hostFilter: String?, search: String): List<ThreadSection> {
-        val query = search.trim().lowercase()
+        val filter = SessionFilter(hostFilter, search)
         val now = clock.toEpochMilli()
-        val visible = threads.filter { isListed(it) && !isSnoozed(it) && matches(it, hostFilter, query) }.map { thread ->
+        val visible = threads.filter { isListed(it) && !isSnoozed(it) && filter.matches(it) }.map { thread ->
             // A woken session sorts as if it moved when it woke.
             val activity = snoozeActivityMs(thread.updatedAt.toEpochMilli(), snoozes[thread.id], now)
             if (activity > thread.updatedAt.toEpochMilli()) thread.copy(updatedAt = Instant.ofEpochMilli(activity)) else thread
@@ -362,8 +374,8 @@ class Workspace(val isDemo: Boolean) {
 
     /** Settled sessions (the desktop's archive shelf), most recent first. */
     fun settled(hostFilter: String?, search: String): List<ThreadSummary> {
-        val query = search.trim().lowercase()
-        return threads.filter { it.archived && isListed(it) && matches(it, hostFilter, query) }.sortedWith(ThreadSections.recency)
+        val filter = SessionFilter(hostFilter, search)
+        return threads.filter { it.archived && isListed(it) && filter.matches(it) }.sortedWith(ThreadSections.recency)
     }
 
     // Snooze
@@ -425,8 +437,8 @@ class Workspace(val isDemo: Boolean) {
     /** The Snoozed shelf under the computer filter and the search, soonest first (`snoozedShelf`). Settled sessions stay on the Settled shelf. */
     fun snoozed(hostFilter: String?, search: String): List<SnoozedThread> {
         if (snoozes.isEmpty()) return emptyList()
-        val query = search.trim().lowercase()
-        val candidates = threads.filter { it.id in snoozes && isListed(it) && matches(it, hostFilter, query) }
+        val filter = SessionFilter(hostFilter, search)
+        val candidates = threads.filter { it.id in snoozes && isListed(it) && filter.matches(it) }
         val nodes = candidates.map { thread ->
             ChatNode(
                 id = thread.id, parentChatId = thread.parentId, archived = thread.archived,
@@ -457,19 +469,43 @@ class Workspace(val isDemo: Boolean) {
         backend?.closed(threadId, this)
     }
 
-    fun respond(threadId: String, decision: Decision) {
-        if (thread(threadId)?.pending == null) return
-        update(threadId) { it.copy(pending = null, indicator = ChatIndicator.Working) }
-        backend?.responded(threadId, decision, this)
+    private data class RequestDelivery(val requestId: String, val failed: Boolean = false)
+    private var requestDeliveries by mutableStateOf(mapOf<String, RequestDelivery>())
+
+    fun isAnswering(threadId: String): Boolean = requestDeliveries[threadId]?.failed == false
+    fun responseError(threadId: String): String? =
+        if (requestDeliveries[threadId]?.failed == true) "Couldn’t send your answer. Try again." else null
+
+    fun respond(threadId: String, decision: Decision, requestId: String? = null) {
+        submitAnswer(threadId, decision, requestId) {}
     }
 
-    /** The same answer, returning once the computer took it (true) or couldn't (false): a notification's Allow or Deny. */
-    /** Answer the session's pending request; with `requestId` (a notification's, MB-2), only when that is the one pending. */
-    suspend fun respondNow(threadId: String, decision: Decision, requestId: String? = null): Boolean {
-        val pending = thread(threadId)?.pending ?: return false
-        if (requestId != null && pending.id != requestId) return false
-        update(threadId) { it.copy(pending = null, indicator = ChatIndicator.Working) }
-        return backend?.respondNow(threadId, decision, this, requestId) ?: true
+    /** A notification waits for the same delivery, and can cancel it on timeout. */
+    suspend fun respondNow(threadId: String, decision: Decision, requestId: String? = null): Boolean =
+        suspendCancellableCoroutine { result ->
+            val job = submitAnswer(threadId, decision, requestId) { result.resume(it) }
+            result.invokeOnCancellation { job?.cancel() }
+        }
+
+    private fun submitAnswer(threadId: String, decision: Decision, requestId: String?, complete: (Boolean) -> Unit): Job? {
+        val thread = thread(threadId)
+        val pending = thread?.pending
+        val target = backend
+        if (pending == null || requestId != null && pending.id != requestId || isAnswering(threadId) ||
+            host(thread.hostId)?.link?.isOnline != true || target == null || pending.answersFor(decision) == null
+        ) {
+            complete(false)
+            return null
+        }
+        requestDeliveries = requestDeliveries + (threadId to RequestDelivery(pending.id))
+        return target.respond(threadId, decision, pending.id, this) { accepted ->
+            // A watch update can replace the prompt before the call completes.
+            if (thread(threadId)?.pending?.id == pending.id) {
+                if (accepted) update(threadId) { it.copy(pending = null, indicator = ChatIndicator.Working) }
+                else requestDeliveries = requestDeliveries + (threadId to RequestDelivery(pending.id, failed = true))
+            }
+            complete(accepted)
+        }
     }
 
     // Attachments
@@ -802,13 +838,8 @@ class Workspace(val isDemo: Boolean) {
  */
 interface WorkspaceBackend {
     fun sent(text: String, threadId: String, steer: Boolean, workspace: Workspace)
-    fun responded(threadId: String, decision: Workspace.Decision, workspace: Workspace)
-
-    /** The same answer, returning once the computer took it (or didn't). The demo keeps it in the store. */
-    suspend fun respondNow(threadId: String, decision: Workspace.Decision, workspace: Workspace, requestId: String? = null): Boolean {
-        responded(threadId, decision, workspace)
-        return true
-    }
+    /** Complete after queuing on the computer, or synchronously in the demo. */
+    fun respond(threadId: String, decision: Workspace.Decision, requestId: String, workspace: Workspace, complete: (Boolean) -> Unit): Job?
     fun stopped(threadId: String, workspace: Workspace)
     suspend fun changeRequest(url: String, hostId: String, refresh: Boolean, workspace: Workspace): ChangeRequestDetail
     suspend fun postComment(url: String, body: String, hostId: String, workspace: Workspace): ChangeRequestComment

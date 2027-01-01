@@ -22,40 +22,7 @@ struct ThreadRow: View {
                 app.openThread(thread.id)
             } label: {
                 VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 7) {
-                        ProjectChip(project: thread.project)
-                        Text(thread.project.name)
-                            .foregroundStyle(Palette.muted)
-                            .layoutPriority(2)
-                        if let computer = workspace.cloudPlaceName(of: thread) {
-                            // A session on a Cloud computer says so (MC1).
-                            Label("· \(computer)", systemImage: "cloud")
-                                .labelStyle(CloudPlaceLabelStyle())
-                                .foregroundStyle(Palette.faint)
-                        } else if thread.computerID != nil, let place = workspace.placeName(of: thread) {
-                            // A WSL distro the computer relays: its name.
-                            Text("· \(place)").foregroundStyle(Palette.faint)
-                        } else if showHost, let host {
-                            Text("· \(host.name)").foregroundStyle(Palette.faint)
-                        }
-                        Spacer(minLength: 8)
-                        if let rollup = family?.rollup {
-                            // Ahead of the host name, which truncates first:
-                            // the label picks the longest form that fits.
-                            SideChatRollupLabel(side: rollup, needsYou: family?.rollupNeedsYou)
-                                .layoutPriority(1)
-                        }
-                        if let corner, thread.indicator != .working {
-                            Text(corner)
-                                .foregroundStyle(Palette.faint)
-                                .fixedSize()
-                        } else {
-                            StatusLabel(indicator: thread.indicator)
-                                .fixedSize()
-                        }
-                    }
-                    .font(.rowMeta)
-                    .lineLimit(1)
+                    heading(host: host, family: family)
 
                     Text(thread.title)
                         .font(.rowTitle)
@@ -83,8 +50,9 @@ struct ThreadRow: View {
             }
             .buttonStyle(RowPressStyle())
 
-            if case let .permission(command)? = thread.pending?.kind {
-                PermissionStrip(threadID: thread.id, command: command, online: host?.link.isOnline ?? false)
+            if let pending = thread.pending, case .permission = pending.kind {
+                PermissionStrip(threadID: thread.id, request: pending)
+                    .id(pending.id)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 12)
             }
@@ -132,6 +100,73 @@ struct ThreadRow: View {
         .accessibilityElement(children: .contain)
     }
 
+    /// Keep the project and computer together when they fit. In a narrow
+    /// sidebar the status gets its own line before either name is truncated.
+    private func heading(host: Host?, family: SideChatFamily?) -> some View {
+        let cloud = workspace.cloudPlaceName(of: thread)
+        let place = cloud ?? (thread.computerID != nil ? workspace.placeName(of: thread) : nil)
+            ?? (showHost ? host?.name : nil)
+        let project = HStack(spacing: 7) {
+            ProjectChip(project: thread.project).lineLimit(1).minimumScaleFactor(0.4)
+            Text(thread.project.name)
+        }
+        let computer = Group {
+            if let cloud {
+                Label(cloud, systemImage: "cloud").labelStyle(CloudPlaceLabelStyle())
+            } else if let place {
+                Text(place)
+            }
+        }
+        let names = HStack(spacing: 7) {
+            project
+            if place != nil {
+                HStack(spacing: 4) {
+                    Text("·").accessibilityHidden(true)
+                    computer
+                }
+            }
+        }
+        let badges = Group {
+            if let rollup = family?.rollup {
+                SideChatRollupLabel(side: rollup, needsYou: family?.rollupNeedsYou)
+            }
+            if let corner, thread.indicator != .working {
+                Text(corner)
+            } else {
+                StatusLabel(indicator: thread.indicator)
+            }
+        }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 7) {
+                names
+                Spacer(minLength: 8)
+                HStack(spacing: 7) { badges }
+            }
+            .lineLimit(1)
+            VStack(alignment: .leading, spacing: 4) {
+                ViewThatFits(in: .horizontal) {
+                    names.lineLimit(1)
+                    VStack(alignment: .leading, spacing: 2) {
+                        project
+                        computer.padding(.leading, 27)
+                    }
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                }
+                if family?.rollup != nil || corner != nil || thread.indicator != .idle {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 7) { badges }
+                        VStack(alignment: .leading, spacing: 2) { badges }
+                    }
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .font(.rowMeta)
+        .foregroundStyle(Palette.muted)
+    }
+
     @ViewBuilder
     private var metadata: some View {
         HStack(spacing: 8) {
@@ -152,37 +187,48 @@ struct ThreadRow: View {
     }
 }
 
-/// "Run `pnpm add -D msw@2`?" with Deny / Open / Allow, answered from the list.
+/// Offer approval here only after verifying that the whole request is visible.
 private struct PermissionStrip: View {
     var threadID: String
-    var command: String
-    var online: Bool
+    var request: PendingRequest
 
     @Environment(AppModel.self) private var app
     @Environment(Workspace.self) private var workspace
+    @State private var visibleHeight: CGFloat = 0
+    @State private var fullHeight: CGFloat = .infinity
+
+    private var prompt: some View {
+        Text(verbatim: request.displayPrompt)
+            .font(.ui(13, .medium))
+            .foregroundStyle(Palette.text)
+    }
 
     var body: some View {
+        let status = RequestStatus(workspace, threadID: threadID, request: request)
         VStack(alignment: .leading, spacing: 8) {
-            Text("Run \(Text(command).font(.uiMono(12, .medium)))?")
-                .font(.ui(13, .medium))
-                .foregroundStyle(Palette.text)
+            prompt
                 .lineLimit(2)
-            HStack(spacing: 8) {
-                Button("Deny") {
-                    workspace.respond(to: threadID, .deny)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(alignment: .topLeading) {
+                    prompt
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .hidden()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
                 }
-                .buttonStyle(CapsuleButtonStyle(kind: .ghost))
-                Spacer()
-                Button("Open") { app.openThread(threadID) }
-                    .buttonStyle(CapsuleButtonStyle(kind: .secondary))
-                Button("Allow") {
-                    workspace.respond(to: threadID, .allow)
+            status
+            if fullHeight <= visibleHeight && !request.displayPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                PermissionActions(secondary: .open { app.openThread(threadID) }, enabled: status.canRespond) { decision in
+                    workspace.respond(to: threadID, decision, requestID: request.id)
                 }
-                .buttonStyle(CapsuleButtonStyle(kind: .primary))
+            } else {
+                Button("Open to review") { app.openThread(threadID) }
+                    .buttonStyle(CapsuleButtonStyle(expand: true, multiline: true))
             }
-            .disabled(!online)
-            .sensoryFeedback(.success, trigger: workspace.thread(threadID)?.pending == nil)
         }
+        .sensoryFeedback(.success, trigger: workspace.thread(threadID)?.pending == nil)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background(Color.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -197,7 +243,7 @@ struct RowPressStyle: ButtonStyle {
     }
 }
 
-/// "· Cloud computer" with a small cloud after the dot.
+/// A Cloud computer's name with a small cloud after it.
 struct CloudPlaceLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 4) {

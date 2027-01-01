@@ -574,7 +574,8 @@ impl Shell {
         if open {
             #[cfg(feature = "ui-fixture")]
             live.fixture_opened.push(url.to_string());
-            #[cfg(not(feature = "ui-fixture"))]
+            // GPUI tests record the URL in memory, even with demo features enabled.
+            #[cfg(any(test, not(feature = "ui-fixture")))]
             cx.open_url(url);
         }
         cx.notify();

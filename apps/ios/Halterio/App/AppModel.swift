@@ -244,6 +244,11 @@ final class AppModel {
             tab = .computers
             pairing = PairingRequest(uri: uri)
         }
+        #if DEBUG
+        if workspace.isDemo, let name = defaults.string(forKey: "requestFixture") {
+            workspace.applyRequestFixture(name)
+        }
+        #endif
         switch defaults.string(forKey: "screen") {
         case "thread": openThread("fix-auth")
         case "changes": openThread("fix-auth", showChanges: true)

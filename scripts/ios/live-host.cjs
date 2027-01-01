@@ -4,9 +4,9 @@
 // request with the scopes the host suggests, plus any in HALTERIO_LIVE_SCOPES
 // (comma separated; `workspace` for LiveProjectTests).
 //
-//   node live-host.cjs <ipc-port> <ipc-token> <remote-port>
+//   node live-host.cjs <ipc-port> <ipc-token> <remote-port> [projects]
 const WebSocket = require(process.env.WS_PATH || 'ws');
-const [port, token, remotePort] = process.argv.slice(2);
+const [port, token, remotePort, projects] = process.argv.slice(2);
 const ws = new WebSocket(`ws://127.0.0.1:${port}`, { headers: { Authorization: `Bearer ${token}` } });
 let next = 1;
 const pending = new Map();
@@ -36,6 +36,11 @@ ws.on('open', async () => {
     await call('SetHarnessEnabled', { harness: 'mock', enabled: true }).catch(() => {});
     const status = await call('SetRemoteAccess', { enabled: true, bind: '127.0.0.1', port: Number(remotePort) });
     if (!status.listening) throw new Error(`not listening: ${JSON.stringify(status)}`);
+    const extra = (process.env.HALTERIO_LIVE_SCOPES || '').split(',').map((s) => s.trim()).filter(Boolean);
+    if (projects && extra.includes('workspace')) {
+      const server = await require('./live-git.cjs')(projects);
+      console.log(`ORIGIN git://127.0.0.1:${server.address().port}/origin.git`);
+    }
     const offer = await call('BeginPairing', {});
     console.log(`OFFER ${offer.uri}`);
     let approved = false;
@@ -43,7 +48,6 @@ ws.on('open', async () => {
       if (approved || !view || !view.pending) return;
       approved = true;
       const request = view.pending;
-      const extra = (process.env.HALTERIO_LIVE_SCOPES || '').split(',').map((s) => s.trim()).filter(Boolean);
       const scopes = [...new Set([...request.suggestedScopes, ...extra])];
       const result = await call('ApprovePairing', { requestId: request.requestId, scopes });
       console.log(`APPROVED ${request.name} ${JSON.stringify(result.device?.scopes ?? scopes)}`);

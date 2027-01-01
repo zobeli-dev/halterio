@@ -20,10 +20,10 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 device="${HALTERIO_SIM:-iPhone 17 Pro}"
 "$root/scripts/web/dev-rig.sh" start >/dev/null
 eval "$("$root/scripts/web/dev-rig.sh" env)"
-echo "PASS: rig up at $HALTERIO_RIG_EDGE_URL as $HALTERIO_RIG_TOKEN"
+echo "PASS: rig up at $HALTERIO_RIG_EDGE_URL"
 "$root/scripts/ios/generate.sh" >/dev/null
 TEST_RUNNER_HALTERIO_TEST_ACCOUNT_EDGE="$HALTERIO_RIG_EDGE_URL" TEST_RUNNER_HALTERIO_TEST_ACCOUNT="$HALTERIO_RIG_TOKEN" xcodebuild test \
   -project "$root/apps/ios/Halterio.xcodeproj" -scheme Halterio \
   -destination "platform=iOS Simulator,name=$device" -derivedDataPath "$root/target/ios-derived" \
   -only-testing:HalterioTests/LiveAccountTests 2>&1 \
-  | grep -E "✔|✘|recorded an issue|Expectation failed|TEST SUCCEEDED|TEST FAILED" || true
+  | grep -E "✔|✘|recorded an issue|Expectation failed|TEST SUCCEEDED|TEST FAILED"

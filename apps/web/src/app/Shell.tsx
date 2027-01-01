@@ -64,6 +64,8 @@ function AppShell() {
   const compact = shape.tier === "phone";
   const drawerMode = shape.sidebar === "drawer";
   const drawerOpen = useDrawerOpen() && drawerMode;
+  const drawer = useRef<HTMLElement>(null);
+  const sidebarToggle = useRef<HTMLButtonElement>(null);
   /** The sidebar as a column beside the conversation (desktops only). */
   const sidebarColumn = shape.sidebarWidth > 0;
   const chatId = route.name === "session" ? route.chatId : undefined;
@@ -95,13 +97,19 @@ function AppShell() {
   // crosses a tier (a docked sidebar takes over at a desktop's width).
   const routeKey = route.name === "session" ? `session:${route.chatId}` : route.name;
   useEffect(() => setDrawerOpen(false), [routeKey, shape.tier]);
-  useEffect(() => {
-    if (!drawerOpen) return;
+  useLayoutEffect(() => {
+    const panel = drawer.current;
+    if (!drawerOpen || !panel) return;
+    // Enter the navigation without opening a phone's keyboard in the search field.
+    panel.querySelector<HTMLElement>("nav button, nav a")?.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) setDrawerOpen(false);
+      if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing && !document.querySelector("dialog[open]")) setDrawerOpen(false);
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      if (panel.contains(document.activeElement) || document.activeElement === document.body) sidebarToggle.current?.focus({ preventScroll: true });
+    };
   }, [drawerOpen]);
   const sidebarShown = drawerMode ? drawerOpen : layout.sidebarOpen;
   const toggleSidebar = () => (drawerMode ? setDrawerOpen(!drawerOpen) : setLayout({ sidebarOpen: !layout.sidebarOpen }));
@@ -148,7 +156,7 @@ function AppShell() {
       style={maximized || overlay ? ({ "--pane-left": `${shape.sidebarWidth}px` } as CSSProperties) : undefined}
     >
       {sidebarColumn ? (
-        <aside className="shell-sidebar" style={{ width: layout.sidebarWidth }} aria-label="Sessions">
+        <aside id="sessions-sidebar" className="shell-sidebar" style={{ width: layout.sidebarWidth }} aria-label="Sessions">
           <Sidebar />
           <Resizer
             edge="right"
@@ -164,7 +172,7 @@ function AppShell() {
       {drawerOpen ? (
         <>
           <div className="shell-scrim" aria-hidden="true" onClick={() => setDrawerOpen(false)} />
-          <aside className="shell-sidebar shell-drawer" aria-label="Sessions">
+          <aside ref={drawer} id="sessions-sidebar" className="shell-sidebar shell-drawer" aria-label="Sessions">
             <Sidebar />
           </aside>
         </>
@@ -215,7 +223,14 @@ function AppShell() {
 
       <header className="titlebar">
         <div className="titlebar-cluster">
-          <IconButton label={sidebarShown ? "Hide sidebar" : "Show sidebar"} pressed={sidebarShown} aria-expanded={compact ? drawerOpen : undefined} onClick={toggleSidebar}>
+          <IconButton
+            ref={sidebarToggle}
+            label={sidebarShown ? "Hide sidebar" : "Show sidebar"}
+            pressed={sidebarShown}
+            aria-expanded={sidebarShown}
+            aria-controls={sidebarShown ? "sessions-sidebar" : undefined}
+            onClick={toggleSidebar}
+          >
             <PanelGlyph side="left" open={sidebarShown} />
           </IconButton>
           {/* A phone has the browser's own back and forward; the room goes to the title. */}

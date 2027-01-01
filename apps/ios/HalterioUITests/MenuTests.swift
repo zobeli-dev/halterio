@@ -17,6 +17,26 @@ final class MenuTests: XCTestCase {
         add(shot)
     }
 
+    @MainActor
+    func testComputerNameStaysWithThePhonesAccessDetails() {
+        let app = launch(["-screen", "accountComputer", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+        func header(_ title: String) -> XCUIElement {
+            app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier == 'screenTitle' AND label == %@", title)).firstMatch
+        }
+        XCTAssertTrue(header("Computer details").waitForExistence(timeout: 10))
+        // On iPad the detail column occupies the right side.
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.8))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.2))
+        start.press(forDuration: 0.1, thenDragTo: end)
+        XCTAssertTrue(header("Mac mini").waitForExistence(timeout: 5))
+        let admin = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Admin, Off by default'")).firstMatch
+        for _ in 0..<4 where !admin.isHittable { start.press(forDuration: 0.1, thenDragTo: end) }
+        XCTAssertTrue(admin.isHittable)
+        XCTAssertTrue(header("Mac mini").exists)
+        attach(app, "account-access")
+    }
+
     /// The project is picked on its own screen, which closes on the pick;
     /// another computer then starts from its own first project.
     func testPickingAProjectOnItsScreen() {
@@ -159,17 +179,180 @@ final class MenuTests: XCTestCase {
         attach(app, "dismissed")
     }
 
+    @MainActor
+    func testSessionSearchFromHeader() {
+        let app = launch(["-demo", "YES"])
+        let search = app.buttons["Search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        XCTAssertTrue(search.isHittable)
+        search.tap()
+        let field = app.textFields["session-search"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        let close = app.buttons["Close search"]
+        XCTAssertTrue(close.isHittable)
+        close.tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(search.isHittable)
+    }
+
+    @MainActor
+    func testSearchRevealsACrewMemberWithoutExpandingTheHivePermanently() {
+        let app = launch(["-screen", "threads"])
+        let disclosure = app.buttons["hive-disclosure"]
+        XCTAssertTrue(disclosure.waitForExistence(timeout: 10))
+        disclosure.tap()
+        XCTAssertEqual(disclosure.value as? String, "Collapsed")
+        app.buttons["Search"].tap()
+        let field = app.textFields["session-search"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("benchmark view")
+        let member = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Benchmark the list view'")).firstMatch
+        XCTAssertTrue(member.waitForExistence(timeout: 5))
+        XCTAssertTrue(member.isHittable)
+        XCTAssertFalse(disclosure.exists)
+        app.buttons["Close search"].tap()
+        XCTAssertTrue(disclosure.waitForExistence(timeout: 5))
+        XCTAssertEqual(disclosure.value as? String, "Collapsed")
+        XCTAssertFalse(member.exists)
+    }
+
+    @MainActor
+    func testLargeTextNewSessionDestinations() {
+        let app = launch(["-screen", "newThread", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+        let destination = app.buttons["Run on"]
+        XCTAssertTrue(destination.waitForExistence(timeout: 10))
+        let model = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Model:'")).firstMatch
+        let controls = [app.buttons["Project"], app.buttons["Computer menu"], model, app.buttons["Dictate"], destination]
+        for (index, control) in controls.enumerated() {
+            XCTAssertTrue(control.isHittable)
+            // XCUI subtracts fractional coordinates and can report 43.99999999999994 for 44 pt.
+            XCTAssertGreaterThanOrEqual(control.frame.height, 44 - 0.001)
+            for other in controls.dropFirst(index + 1) {
+                XCTAssertFalse(control.frame.intersects(other.frame))
+            }
+        }
+        XCTAssertEqual(destination.value as? String, "New worktree")
+        attach(app, "large-new-session")
+        destination.tap()
+        app.buttons["Current checkout"].tap()
+        XCTAssertEqual(destination.value as? String, "Current checkout")
+        let send = app.buttons["Send"]
+        XCTAssertFalse(send.isEnabled)
+        let field = app.textFields["Describe a task for your agent…"]
+        field.tap()
+        field.typeText("Review the current changes")
+        XCTAssertTrue(send.isEnabled)
+        XCTAssertFalse(destination.exists)
+    }
+
+    @MainActor
+    func testLargeTextPermissionChoices() {
+        let app = launch(["-screen", "thread", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+        let card = app.descendants(matching: .any)["pending-request"]
+        let choices = ["Deny", "Allow for session", "Allow"].map { card.buttons[$0] }
+        XCTAssertTrue(choices[1].waitForExistence(timeout: 10))
+        for choice in choices {
+            XCTAssertTrue(choice.isHittable)
+            XCTAssertGreaterThanOrEqual(choice.frame.width, 44 - 0.001)
+            XCTAssertGreaterThanOrEqual(choice.frame.height, 44 - 0.001)
+        }
+        // A short request should hug the last choice, even on a tall screen.
+        XCTAssertLessThanOrEqual(card.frame.maxY - choices[2].frame.maxY, 20)
+        let model = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Model:'")).firstMatch
+        let access = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Access:'")).firstMatch
+        XCTAssertTrue(model.isHittable && access.isHittable)
+        XCTAssertFalse(model.frame.intersects(access.frame))
+        XCTAssertFalse(access.frame.intersects(app.buttons["Dictate"].frame))
+        // A phone has no room for all three full-size labels on one line.
+        if app.frame.width <= 402 {
+            for (first, next) in zip(choices, choices.dropFirst()) {
+                XCTAssertLessThanOrEqual(first.frame.maxY, next.frame.minY)
+            }
+        }
+        attach(app, "large-permission-choices")
+        let field = app.textFields["Reply to Claude Code…"]
+        field.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY)
+        attach(app, "large-permission-keyboard")
+        choices[1].tap()
+        XCTAssertTrue(card.waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testLargeTextTabBar() {
+        let app = launch(["-demo", "YES", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+        let sessions = app.buttons["Sessions"]
+        XCTAssertTrue(sessions.waitForExistence(timeout: 10))
+        XCTAssertTrue((sessions.value as? String)?.contains("need you") == true)
+        let tabs = [sessions, app.buttons["Computers"], app.buttons["Settings"], app.buttons["New session"].firstMatch]
+        for (left, right) in zip(tabs, tabs.dropFirst()) {
+            XCTAssertGreaterThanOrEqual(left.frame.height, 44)
+            XCTAssertLessThanOrEqual(left.frame.maxX, right.frame.minX)
+        }
+        attach(app, "large-text-tabs")
+        app.buttons["Computers"].tap()
+        XCTAssertTrue(app.buttons["Computers"].isSelected)
+    }
+
+    @MainActor
+    func testProjectSearchCanBeCleared() {
+        let app = launch(["-screen", "projectPicker"])
+        let field = app.textFields["Search projects"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("orchid")
+        let clear = app.buttons["Clear"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(clear.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(clear.frame.height, 44)
+        clear.tap()
+        XCTAssertTrue(app.buttons["docs-site"].waitForExistence(timeout: 5))
+        field.typeText("halterio")
+        XCTAssertFalse(app.buttons["docs-site"].exists)
+    }
+
+    /// Search shows the Snoozed matches without a misleading collapse
+    /// control. Clearing lets you type again, resetting returns to Sessions.
+    @MainActor
+    func testSessionSearchRecovery() {
+        let app = launch(["-screen", "snoozed"])
+        let field = app.textFields["session-search"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        let review = app.buttons.containing(.staticText, identifier: "Review PR #214").firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Snoozed sessions, 1"].exists)
+        app.buttons["Clear search"].tap()
+        field.typeText("orchid")
+        let reset = app.buttons["Show all sessions"]
+        XCTAssertTrue(reset.waitForExistence(timeout: 5))
+        XCTAssertTrue(reset.isHittable)
+        attach(app, "session-search-no-matches")
+        reset.tap()
+        XCTAssertTrue(app.buttons["Search"].waitForExistence(timeout: 5))
+        XCTAssertFalse(field.exists)
+    }
+
     /// Swipe a session left to settle it; it moves under Settled.
+    @MainActor
     func testSwipeSettlesASession() {
         let app = launch(["-demo", "YES"])
         XCTAssertTrue(app.buttons["Sessions"].waitForExistence(timeout: 10))
-        // The demo's Hive section sits above it, so the row starts below the fold.
-        let row = app.staticTexts["Add dark mode toggle"].firstMatch
+        // A title partially under the floating tab bar can still report as hittable.
+        // Fold the Hive and drag across the cell, away from the bar and the screen edge.
+        app.buttons["hive-disclosure"].tap()
         // The list itself: on an iPad it's the sidebar, not the screen's middle.
         let list = app.collectionViews.firstMatch
-        for _ in 0 ..< 6 where !row.isHittable { list.swipeUp(velocity: .slow) }
+        let row = list.cells.containing(.staticText, identifier: "Add dark mode toggle").firstMatch
+        for _ in 0 ..< 6 {
+            if row.isHittable, row.frame.midY < app.buttons["Sessions"].frame.minY { break }
+            list.swipeUp(velocity: .slow)
+        }
         XCTAssertTrue(row.waitForExistence(timeout: 5))
-        row.swipeLeft()
+        let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+        let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
         let settle = app.buttons["Settle"].firstMatch
         XCTAssertTrue(settle.waitForExistence(timeout: 5))
         attach(app, "swiped")

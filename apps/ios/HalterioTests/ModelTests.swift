@@ -70,6 +70,49 @@ struct FormattingTests {
 
 @MainActor
 struct WorkspaceTests {
+    @Test func anEmptyListDistinguishesPairingConnectingAndOfflineFromNoSessions() throws {
+        let workspace = DemoBackend.makeWorkspace(speed: 0)
+        let online = try #require(workspace.host("studio"))
+        let offline = try #require(workspace.host("build-box"))
+        var saved = try #require(workspace.thread("rate-limit"))
+        saved.saved = true
+        workspace.threads = []
+        workspace.hosts = []
+        #expect(workspace.emptySessions(filtered: true) == .noComputers)
+        workspace.hosts = [offline]
+        #expect(workspace.emptySessions(filtered: false) == .offline)
+        var connecting = online
+        connecting.link = .connecting
+        workspace.hosts = [offline, connecting]
+        #expect(workspace.emptySessions(filtered: false) == .connecting)
+        workspace.hosts = [offline, online]
+        #expect(workspace.emptySessions(filtered: false) == .noSessions)
+
+        // Even when every computer is offline, a no-match search over
+        // the saved list can get back to it with a single tap.
+        workspace.hosts = [offline]
+        workspace.threads = [saved]
+        #expect(workspace.emptySessions(filtered: true) == .filtered)
+        #expect(workspace.sections(organization: .attention, hostFilter: nil, search: "#219").first?.threads.first?.saved == true)
+    }
+
+    @Test func sessionSearchMatchesEveryWordWithinOneRowAcrossGroupsAndShelves() {
+        let workspace = DemoBackend.makeWorkspace(speed: 0)
+        func listed(_ query: String, on host: String? = nil) -> [String] {
+            workspace.sections(organization: .attention, hostFilter: host, search: query).flatMap(\.threads).map(\.id)
+        }
+
+        #expect(listed(" \n\t ") == listed(""))
+        #expect(listed("  #54\tHALTERIO  feat/ios-app ") == ["ios-app"])
+        #expect(listed("feat/ios-app #54", on: "air").isEmpty)
+        #expect(listed("fix/token-refresh #54").isEmpty)
+        #expect(listed("rate-limit #219", on: "build-box") == ["rate-limit"]) // offline
+        #expect(workspace.hiveSection(hostFilter: nil, search: "Quill docs-site").map(\.id) == ["hive-quill"])
+        #expect(workspace.snoozed(hostFilter: nil, search: "main web-app #214").map(\.id) == ["review-214"])
+        workspace.archive("docs-search")
+        #expect(workspace.settled(hostFilter: "studio", search: "main layout docs-site").map(\.id) == ["docs-search"])
+    }
+
     @Test func allowClearsTheRequestAndRunsTheTurn() async throws {
         let workspace = DemoBackend.makeWorkspace(speed: 0)
         #expect(workspace.thread("fix-auth")?.pending != nil)

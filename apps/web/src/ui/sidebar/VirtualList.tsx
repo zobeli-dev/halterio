@@ -80,7 +80,10 @@ export const VirtualList = forwardRef<VirtualListHandle, VirtualListProps>(funct
       const i = layout.indexByKey.get(key);
       return i === undefined ? undefined : (layout.rows[i] as Row).top;
     };
-    if (prev && sameView && before > 0) {
+    if (prev && !sameView && layout.matches) {
+      // Start a new query at its first hit, even if the old list was scrolled far down.
+      el.scrollTop = 0;
+    } else if (prev && sameView && before > 0) {
       const [start, end] = visibleRange(prev.layout.rows, before, viewport.current);
       const delta = stableScrollDelta(prev.layout.rows.slice(start, end), topOf);
       if (delta !== 0) el.scrollTop = before + delta;

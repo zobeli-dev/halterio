@@ -172,6 +172,36 @@ fn the_buttons_ask_the_sessions_host_not_this_device(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn narrow_retry_controls_do_not_overlap_the_failure_or_each_other(cx: &mut TestAppContext) {
+    let mut strip = strip(cx);
+    strip.cx.simulate_resize(size(px(330.0), px(420.0)));
+    strip.cx.update(|window, _| window.set_rem_size(px(20.0)));
+    strip.change(|state| {
+        state.queue = vec![
+            serde_json::from_value(serde_json::json!({
+                "id": "queued", "text": "Next task", "issuedBy": HOST, "issuedAt": 1,
+            }))
+            .unwrap(),
+        ];
+    });
+    for state in [TurnRetryState::Waiting, TurnRetryState::GaveUp] {
+        strip.show(Some(retry(state)));
+        let row = strip.cx.debug_bounds("retry-strip").unwrap();
+        let status = strip.cx.debug_bounds("retry-strip-status").unwrap();
+        let cancel = strip.cx.debug_bounds("retry-strip-dismiss").unwrap();
+        let retry = strip.cx.debug_bounds("retry-strip-retry").unwrap();
+        assert!(status.bottom() <= cancel.top() && status.bottom() <= retry.top());
+        assert!(cancel.left() >= row.left() && retry.right() <= row.right());
+        assert!(cancel.right() <= retry.left() || cancel.bottom() <= retry.top());
+        assert!(retry.bottom() <= row.bottom() && row.bottom() <= px(420.0));
+        strip.click("retry-strip-retry");
+        assert_eq!(strip.call()["params"]["action"], "retryNow");
+        strip.click("retry-strip-dismiss");
+        assert_eq!(strip.call()["params"]["action"], "cancel");
+    }
+}
+
+#[gpui::test]
 fn after_giving_up_there_is_still_a_way_forward(cx: &mut TestAppContext) {
     let mut strip = strip(cx);
     strip.show(Some(TurnRetry {

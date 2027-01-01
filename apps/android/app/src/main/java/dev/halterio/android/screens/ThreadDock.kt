@@ -11,9 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.LiveHelp
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -36,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,14 +47,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import dev.halterio.android.app.LocalApp
 import dev.halterio.android.design.ButtonKind
@@ -93,7 +97,6 @@ import dev.halterio.android.voice.DictationButton
 import dev.halterio.android.voice.DictationFold
 import dev.halterio.android.voice.DictationHoldLayer
 import dev.halterio.android.voice.DictationNotice
-import dev.halterio.android.voice.DictationRow
 import dev.halterio.android.voice.hiddenWhileDictating
 import dev.halterio.android.voice.live.DictationDelivery
 import dev.halterio.android.voice.rememberDictation
@@ -124,7 +127,13 @@ fun ThreadDock(thread: ThreadSummary, host: Host?, draft: String, onDraft: (Stri
             .background(Brush.verticalGradient(0f to Palette.canvas.copy(alpha = 0f), 0.22f to Palette.canvas))
             .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
-        thread.pending?.let { RequestCard(thread.id, it) }
+        // Measure the composer before allocating the remaining keyboard viewport
+        // to the request. Short requests keep just their natural height.
+        thread.pending?.let { request ->
+            key(thread.id, request.id) {
+                RequestCard(thread.id, request, host?.link?.isOnline == true, Modifier.weight(1f, fill = false))
+            }
+        }
         workspace.queued[thread.id]?.takeIf { it.isNotEmpty() }?.let { QueueChips(thread.id, it) }
         // Its Cloud sandbox, when it has one (docs/design/cloud-sandboxes.md §10.3).
         val openSandbox = LocalOpenSandbox.current
@@ -150,21 +159,27 @@ fun ThreadDock(thread: ThreadSummary, host: Host?, draft: String, onDraft: (Stri
 
 /** Permission and question requests (`respondInput`). */
 @Composable
-fun RequestCard(threadId: String, request: PendingRequest) {
+fun RequestCard(threadId: String, request: PendingRequest, online: Boolean, modifier: Modifier = Modifier) {
     val workspace = LocalApp.current.workspace
     val haptics = rememberHaptics()
+    val submitting = workspace.isAnswering(threadId)
+    val error = workspace.responseError(threadId)
+    val enabled = online && !submitting
     fun respond(decision: Workspace.Decision) {
+        if (!enabled) return
         if (decision == Workspace.Decision.Deny) haptics.warning() else haptics.success()
-        workspace.respond(threadId, decision)
+        workspace.respond(threadId, decision, requestId = request.id)
     }
     val shape = RoundedCornerShape(22.dp)
     Column(
         verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxWidth().background(Palette.requestFill, shape).border(1.dp, Palette.requestEdge, shape).padding(14.dp),
+        modifier = modifier.fillMaxWidth().heightIn(max = 340.dp).clip(shape)
+            .background(Palette.requestFill).border(1.dp, Palette.requestEdge, shape)
+            .verticalScroll(rememberScrollState()).padding(14.dp),
     ) {
         when (val kind = request.kind) {
             is PendingRequest.Kind.Permission -> {
-                Label(Icons.Rounded.Shield, "${request.harness.displayName} wants to run a command")
+                Label(Icons.Rounded.Shield, "${request.harness.displayName} requests approval")
                 val codeShape = RoundedCornerShape(10.dp)
                 SelectionContainer {
                     Text(
@@ -173,19 +188,85 @@ fun RequestCard(threadId: String, request: PendingRequest) {
                             .border(1.dp, Palette.hairline, codeShape).padding(horizontal = 11.dp, vertical = 9.dp),
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CapsuleButton("Deny", { respond(Workspace.Decision.Deny) }, kind = ButtonKind.Ghost)
-                    CapsuleButton("Allow for session", { respond(Workspace.Decision.AllowForThread) }, Modifier.weight(1f), expand = true)
-                    CapsuleButton("Allow", { respond(Workspace.Decision.Allow) }, Modifier.weight(0.7f), kind = ButtonKind.Primary, expand = true)
-                }
+                RequestStatus(online, submitting, error)
+                PermissionActions(
+                    enabled = enabled,
+                    onDeny = { respond(Workspace.Decision.Deny) },
+                    onAllowSession = if (request.allowsSession) ({ respond(Workspace.Decision.AllowForThread) }) else null,
+                    onAllow = { respond(Workspace.Decision.Allow) },
+                )
             }
             is PendingRequest.Kind.Question -> {
                 Label(Icons.AutoMirrored.Rounded.LiveHelp, "${request.harness.displayName} asks")
-                Text(kind.prompt, style = ui(15f), color = Palette.text)
-                for (option in kind.options) {
-                    CapsuleButton(option, { respond(Workspace.Decision.Answer(option)) }, height = 40.dp, expand = true)
+                QuestionRequest(request, online, submitting, error, ::respond)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RequestStatus(online: Boolean, submitting: Boolean, error: String?, question: Boolean = false) {
+    val status = when {
+        submitting -> "Submitting…"
+        !online -> if (question) "Reconnect to submit your answer." else "Reconnect to respond."
+        else -> error ?: return
+    }
+    Text(
+        status, style = ui(13f), color = if (online && !submitting) Palette.danger else Palette.muted,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
+/** Keep the same action order when the full labels need a column. */
+@Composable
+internal fun PermissionActions(
+    enabled: Boolean,
+    onDeny: () -> Unit,
+    onAllow: () -> Unit,
+    onOpen: (() -> Unit)? = null,
+    onAllowSession: (() -> Unit)? = null,
+) {
+    // Measure the actual buttons once. Composing a second set for a
+    // fallback layout would also expose its actions to accessibility.
+    Layout(modifier = Modifier.fillMaxWidth(), content = {
+        CapsuleButton("Deny", onDeny, kind = ButtonKind.Ghost, enabled = enabled, expand = true, multiline = true)
+        if (onOpen != null) {
+            CapsuleButton("Open", onOpen, expand = true, multiline = true)
+        } else if (onAllowSession != null) {
+            CapsuleButton("Allow for session", onAllowSession, enabled = enabled, expand = true, multiline = true)
+        }
+        CapsuleButton("Allow", onAllow, kind = ButtonKind.Primary, enabled = enabled, expand = true, multiline = true)
+    }) { buttons, constraints ->
+        val width = constraints.maxWidth
+        val gap = 8.dp.roundToPx()
+        val widths = buttons.map { it.maxIntrinsicWidth(Constraints.Infinity) }.toMutableList()
+        val spare = width - widths.sum() - gap * buttons.lastIndex
+        if (spare < 0) {
+            val rows = buttons.map { it.measure(Constraints.fixedWidth(width)) }
+            val spacing = 4.dp.roundToPx()
+            layout(width, rows.sumOf { it.height } + spacing * rows.lastIndex) {
+                var y = 0
+                for (row in rows) {
+                    row.placeRelative(0, y)
+                    y += row.height + spacing
                 }
-                Text("Or reply below.", style = ui(12.5f), color = Palette.faint)
+            }
+        } else {
+            // Share the remaining space in the dock, without squeezing either
+            // label. In the list, leave the spare room after Deny.
+            if (onOpen == null) {
+                widths[widths.lastIndex - 1] += spare / 2
+                widths[widths.lastIndex] += spare - spare / 2
+            }
+            val cells = buttons.mapIndexed { i, button -> button.measure(Constraints.fixedWidth(widths[i])) }
+            val height = cells.maxOf { it.height }
+            layout(width, height) {
+                var x = 0
+                cells.forEachIndexed { i, cell ->
+                    if (i == 1 && onOpen != null) x += spare
+                    cell.placeRelative(x, (height - cell.height) / 2)
+                    x += cell.width + gap
+                }
             }
         }
     }
@@ -337,27 +418,28 @@ fun ThreadComposer(thread: ThreadSummary, draft: String, onDraft: (String) -> Un
                 DictationNotice(thread.id)
                 ComposerStatus(key)
             }
-            DictationRow(dictation) {
+            ComposerControls(dictation, add = {
                 AttachButton(key, cancel = dictation.cancel) {
                     if (!draft.startsWith("/")) onDraft("/$draft")
                     focusWanted = true
                 }
-                // The chips scroll when large text leaves no room, so Stop, the mic and Send stay on screen.
-                Row(
-                    Modifier.weight(1f).hiddenWhileDictating(dictation).horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    ModelMenu(thread.model, workspace.catalogFor(thread.hostId), thread.hostId, startOpen = app.pickerOpenFor == key) { workspace.setModel(it, thread.id) }
-                    AccessMenu(
-                        thread.access,
-                        enforcesSandbox = workspace.catalogFor(thread.hostId).agent(thread.model.wireHarness)?.enforcesSandbox ?: false,
-                        compact = true,
-                    ) { workspace.setAccess(it, thread.id) }
+            }, settings = {
+                Box(Modifier.weight(1f, fill = false)) {
+                    ModelMenu(
+                        thread.model, workspace.catalogFor(thread.hostId), thread.hostId,
+                        wraps = true, startOpen = app.pickerOpenFor == key,
+                    ) { workspace.setModel(it, thread.id) }
                 }
+                AccessMenu(
+                    thread.access,
+                    enforcesSandbox = workspace.catalogFor(thread.hostId).agent(thread.model.wireHarness)?.enforcesSandbox ?: false,
+                    compact = true,
+                ) { workspace.setAccess(it, thread.id) }
+            }) {
                 if (running) {
-                    // Drawn at 34 dp beside Send, tapped within 48 dp.
+                    // Reserve the entire stop target so it never overlaps the mic.
                     Box(
-                        Modifier.hiddenWhileDictating(dictation).hitArea(34.dp).clip(CircleShape)
+                        Modifier.hiddenWhileDictating(dictation).size(Metrics.touchTarget).clip(CircleShape)
                             .clickable(role = Role.Button, onClickLabel = "Stop agent") { workspace.stop(thread.id) }
                             // "Stop agent": the sandbox's line above has its own Stop run.
                             .semantics { contentDescription = "Stop agent" },
@@ -449,19 +531,19 @@ fun AccessMenu(access: AccessMode, enforcesSandbox: Boolean, compact: Boolean = 
     var open by remember { mutableStateOf(false) }
     Box {
         Box(
-            Modifier.heightIn(min = Metrics.minTarget).clip(CircleShape)
+            Modifier.heightIn(min = Metrics.touchTarget).clip(CircleShape)
                 .clickable(role = Role.Button, onClickLabel = "Access: ${access.label}") { open = true },
             contentAlignment = Alignment.Center,
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = Modifier.height(if (compact) 30.dp else 34.dp)
+                modifier = Modifier.heightIn(min = if (compact) 30.dp else 34.dp)
                     .then(
                         if (compact) Modifier.background(Color.White.copy(alpha = 0.06f), CircleShape)
                         else Modifier.matteGlass(GlassTint.OverArt, CircleShape),
                     )
-                    .padding(horizontal = if (compact) 10.dp else 12.dp),
+                    .padding(horizontal = if (compact) 10.dp else 12.dp, vertical = 3.dp),
             ) {
                 val full = access == AccessMode.FullAccess
                 Icon(if (full) Icons.Rounded.GppMaybe else Icons.Rounded.Shield, null, tint = if (full) Palette.warning else Palette.muted, modifier = Modifier.size(13.dp))

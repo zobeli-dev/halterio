@@ -56,11 +56,14 @@
 /* ── the section ── */
 .hive {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
   flex-direction: column;
-  max-height: 48%;
-  min-height: 0;
+  max-height: 36%;
+  min-height: calc(var(--sb-dock-header) + 4px);
   padding: 0 8px 4px;
+}
+.hive:has(.hive-list) {
+  min-height: calc(var(--sb-dock-header) + 56px);
 }
 .hive-header {
   display: flex;
@@ -101,8 +104,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   border-radius: var(--radius-xs);
   color: inherit;
 }
@@ -114,11 +117,13 @@
 /* The section's ⋯ ("Pause the Hive"): on hover with a pointer, always on touch. */
 @media (hover: hover) {
   .hive-header .hive-header-more {
-    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
   }
   .hive-header:hover .hive-header-more,
   .hive-header:focus-within .hive-header-more {
-    visibility: visible;
+    opacity: 1;
+    pointer-events: auto;
   }
 }
 .hive-chevron[aria-expanded="false"] .sb-chevron {
@@ -133,7 +138,6 @@
   padding: 4px 0 0;
   overflow-y: auto;
   list-style: none;
-  overscroll-behavior: contain;
   scrollbar-width: thin;
 }
 .hive-item {
@@ -147,14 +151,24 @@
   position: relative;
   display: flex;
   flex: none;
-  gap: 10px;
   align-items: center;
   height: 48px;
-  padding: 0 6px;
   border-radius: var(--radius-row);
   cursor: pointer;
   user-select: none;
   transition: background-color var(--dur-hover) var(--ease-tailwind);
+}
+.hive-bug-link {
+  display: flex;
+  flex: 1;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  padding: 0 6px;
+  border-radius: inherit;
+  color: inherit;
+  text-decoration: none;
 }
 .hive-bug:hover {
   background: var(--hover);
@@ -162,7 +176,7 @@
 .hive-bug[data-selected] {
   background: var(--selected);
 }
-.hive-bug:focus-visible {
+.hive-bug-link:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
@@ -213,15 +227,22 @@
 }
 /* Its ⋯: on hover with a pointer, always on touch. */
 .hive-bug .hive-bug-more {
-  display: none;
   position: absolute;
-  top: 6px;
+  top: 4px;
   right: 6px;
+  width: 24px;
+  height: 24px;
 }
 @media (hover: hover) {
+  /* Keep the opener focusable when a dialog dismisses after the pointer has left. */
+  .hive-bug .hive-bug-more {
+    opacity: 0;
+    pointer-events: none;
+  }
   .hive-bug:hover .hive-bug-more,
   .hive-bug:focus-within .hive-bug-more {
-    display: inline-flex;
+    opacity: 1;
+    pointer-events: auto;
   }
   .hive-bug:hover .hive-bug-age,
   .hive-bug:focus-within .hive-bug-age {
@@ -232,6 +253,7 @@
   .hive-bug .hive-bug-more {
     display: inline-flex;
     position: static;
+    margin-right: 6px;
   }
   .hive-bug-age {
     display: none;
@@ -579,7 +601,7 @@
 }
 .bug-template-own {
   flex: none;
-  color: var(--text-faint);
+  color: var(--text-muted);
   font-size: var(--text-11);
 }
 .bug-template-remove {
@@ -700,7 +722,7 @@
 .bug-menu {
   display: flex;
   flex-direction: column;
-  max-height: min(420px, 70vh);
+  max-height: min(420px, calc(var(--app-height, 100dvh) - 26px));
 }
 .bug-menu-search {
   flex: none;
@@ -827,8 +849,17 @@
 
 /* ── touch: 44px rows and header, its buttons 44px apart, each taking taps in 44 × 44. ── */
 @media (pointer: coarse) {
+  .bug-menu-toggle,
+  .bug-menu-row,
+  .bug-menu-search .field {
+    min-height: 44px;
+  }
+  .bug-menu-search .field-input {
+    height: 100%;
+    font-size: 16px;
+  }
   .hive-header {
-    gap: 24px;
+    gap: 20px;
     height: 44px;
   }
   .hive-crew {

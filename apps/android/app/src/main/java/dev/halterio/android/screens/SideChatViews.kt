@@ -57,7 +57,6 @@ import dev.halterio.android.link.ffi.ChatFamily
 import dev.halterio.android.link.ffi.ChatStatus
 import dev.halterio.android.link.ffi.SideChatRow
 import dev.halterio.android.model.Formatting
-import dev.halterio.android.model.PendingRequest
 import dev.halterio.android.model.ThreadSummary
 import kotlinx.coroutines.launch
 
@@ -95,12 +94,8 @@ private fun NeedsYouRing() {
     )
 }
 
-/** What a waiting side chat asks: its question, or "Run <command>?". */
-fun sideChatPreview(child: ThreadSummary): String? = when (val kind = child.pending?.kind) {
-    is PendingRequest.Kind.Question -> kind.prompt
-    is PendingRequest.Kind.Permission -> "Run ${kind.command}?"
-    null -> null
-}
+/** The same request shown in the side chat's dock. */
+fun sideChatPreview(child: ThreadSummary): String? = child.pending?.displayPrompt
 
 /**
  * "Side chat needs you · <child>", its question, and Open: under the

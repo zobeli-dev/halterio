@@ -60,6 +60,14 @@ sealed interface CloudAccess {
     val isFinalRefusal: Boolean
         get() = reason == CloudUnavailable.MISSING_SCOPE || reason == CloudUnavailable.HOST_TOO_OLD
 
+    /** A host that got as far as checking its sign-in or Cloud computers accepted this phone's scope. */
+    val scopeGranted: Boolean?
+        get() = when {
+            isFinalRefusal -> false
+            isAvailable || reason == CloudUnavailable.NOT_SIGNED_IN || reason == CloudUnavailable.NO_CLOUD_COMPUTER -> true
+            else -> null
+        }
+
     /** Why not, when it can't. */
     val reason: CloudUnavailable? get() = null
 }

@@ -175,6 +175,7 @@ mod hive;
 pub(crate) use hive::starters::{render_bug_starters, starters_for};
 pub(crate) use hive::face::Face as HiveFace;
 pub(crate) use hive::speaker::speaker as hive_speaker;
+mod search_field;
 mod search_warm;
 mod settings_search_ui;
 mod session_export;
@@ -2727,6 +2728,8 @@ pub struct Shell {
     session_hover_card: session_hover_card::SessionHoverCard,
     /// Scroll position of the sidebar lists region (drives its edge fades).
     sidebar_scroll: gpui::ScrollHandle,
+    /// The dock scrolls only when even the first rows of its shelves don't fit.
+    sidebar_shelves_scroll: gpui::ScrollHandle,
     /// In-flight reorder for the pinned section only.
     pinned_session_drag: Option<PinnedSessionDragState>,
     pinned_session_drag_generation: u64,
@@ -3402,6 +3405,7 @@ impl Shell {
             chat_hover_resync: false,
             session_hover_card: Default::default(),
             sidebar_scroll: gpui::ScrollHandle::new(),
+            sidebar_shelves_scroll: gpui::ScrollHandle::new(),
             pinned_session_drag: None,
             pinned_session_drag_generation: 0,
             sidebar_session_transfer: None,
@@ -11047,8 +11051,9 @@ impl Shell {
         // The Projects sidebar draws projects only: the Hive, Pinned,
         // sections and shelves belong to the Sessions sidebar.
         let projects_view = self.sidebar_projects_view();
-        let hive_section = self.render_hive_section(theme, cx);
-        let hive_section = (!projects_view).then_some(hive_section);
+        let hive_rows = (!projects_view).then(|| self.hive_rows(cx));
+        let has_hive_rows = hive_rows.as_ref().is_some_and(|rows| !rows.is_empty());
+        let hive_section = hive_rows.map(|rows| self.render_hive_section(rows, theme, cx));
         let session_rows = self.render_active_rows(theme, cx);
         let moving_row = session_rows
             .moving_row
@@ -11380,19 +11385,10 @@ impl Shell {
                     },
                 )
                 .into_any_element()
-        } else if working_section.is_some()
-            || snoozed_section.is_some()
-            || !self.hive_ids(cx).is_empty()
-        {
+        } else if working_section.is_some() || snoozed_section.is_some() || has_hive_rows {
             div().into_any_element()
         } else {
-            div()
-                .px(px(Theme::SPACE_SM))
-                .pb(px(Theme::SPACE_SM))
-                .text_size(crate::typography::ui_rems(12.0))
-                .text_color(theme.text_faint)
-                .child(SharedString::from("No sessions yet"))
-                .into_any_element()
+            self.render_empty_session_list(theme, cx)
         };
 
         // The (filtered) Sessions list scrolls inside an EdgeFade scope —
@@ -11404,11 +11400,19 @@ impl Shell {
         // rode the previous frame's offset, so the last frame of a content
         // shrink (row archived while scrolled) left a phantom fade stuck
         // over an unscrollable list (user report).
+        // Reserve at least a third of the remaining height. At minimum
+        // window size keep Hive's first status above the bottom fade.
+        let list_viewport = div()
+            .relative()
+            .flex_1()
+            .flex_basis(px(104.0))
+            .flex_shrink_0()
+            .min_h(gpui::relative(1.0 / 3.0));
         let sidebar_lists = crate::edge_fade::edge_faded(
             SIDEBAR_GLASS_FADE_BAND,
             true,
             true,
-            div().relative().flex_1().min_h_0().child(crate::overscroll::overscroll(
+            list_viewport.child(crate::overscroll::overscroll(
                 "sidebar-overscroll",
                 crate::overscroll::OverscrollSource::Handle(self.sidebar_scroll.clone()),
                 div()
@@ -11469,6 +11473,7 @@ impl Shell {
         )
         .fade_overflow_y(&self.sidebar_scroll);
 
+        let shelves = [working_section, snoozed_section, archived_section];
         let update_strip = self.render_update_strip(theme, cx);
 
         div()
@@ -11480,16 +11485,15 @@ impl Shell {
             // window above this column.)
             .child(filter_row)
             .child(nav)
-            .child(sidebar_lists)
-            .when_some(working_section, |el, working| {
-                el.child(div().flex_none().px(px(Theme::SPACE_SM)).child(working))
-            })
-            .when_some(snoozed_section, |el, snoozed| {
-                el.child(div().flex_none().px(px(Theme::SPACE_SM)).child(snoozed))
-            })
-            .when_some(archived_section, |el, settled| {
-                el.child(div().flex_none().px(px(Theme::SPACE_SM)).child(settled))
-            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(sidebar_lists)
+                    .child(sidebar_shelf::dock(shelves, &self.sidebar_shelves_scroll)),
+            )
             // Global connection pill (durable-by-design UI truth): appears
             // whenever the edge posture is degraded; hidden while healthy —
             // appearing IS the signal.

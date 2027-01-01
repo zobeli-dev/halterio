@@ -201,7 +201,11 @@ final class DemoBackend: WorkspaceBackend {
         }
     }
 
-    func responded(threadID: String, decision: Workspace.Decision, in workspace: Workspace) {
+    func respond(threadID: String, decision: Workspace.Decision, requestID: String, in workspace: Workspace, completion: @escaping (Bool) -> Void) {
+        #if DEBUG
+        if requestID == "demo-failed" { return completion(false) }
+        #endif
+        completion(true)
         run(threadID, in: workspace) { [self] in
             switch decision {
             case .deny:
@@ -211,6 +215,9 @@ final class DemoBackend: WorkspaceBackend {
                 )
             case let .answer(option):
                 try await stream("Going with “\(option)”.", into: threadID, workspace: workspace)
+            case let .answers(answers):
+                let labels = answers.flatMap(\.labels).joined(separator: ", ")
+                try await stream("Going with “\(labels)”.", into: threadID, workspace: workspace)
             case .allow, .allowForThread:
                 if let index = workspace.index(of: threadID) {
                     workspace.threads[index].activity = "$ pnpm add -D msw@2"
@@ -749,7 +756,7 @@ enum DemoData {
         workspace.hosts.append(Host(
             id: "mini", name: "Mac mini", kind: .desktop, platform: "macOS",
             link: .connected(.relay, rttMilliseconds: 92),
-            scopes: Scope.allCases, projects: [notes],
+            scopes: PhoneAccess.accountDefaults, accessSource: .accountDefault, projects: [notes],
             addresses: [], fingerprint: "", paired: false, onAccount: true
         ))
         let computers = cloudComputers()
@@ -761,7 +768,7 @@ enum DemoData {
         workspace.hosts.append(Host(
             id: "cloud-1", name: computers.first?.name ?? "Cloud computer", kind: .cloud, platform: "Linux",
             link: .connected(.internet, rttMilliseconds: 64),
-            scopes: Scope.allCases.filter { $0 != .cloud }, projects: [billing],
+            scopes: [.observe, .drive, .review, .workspace], accessSource: .reported, projects: [billing],
             addresses: ["wss://m-6f1d2a90-28655.on.boat.dev"], fingerprint: "c1d0-88a2-4be7-93f5",
             paired: true, onAccount: false, cloudComputerID: computers.first?.id
         ))

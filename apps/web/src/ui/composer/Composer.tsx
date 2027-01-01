@@ -147,10 +147,13 @@ export function Composer({ chatId, autoFocus }: { chatId: string; /** Focus the 
         ? `${host.name} is offline — messages send when it’s back`
         : undefined;
 
+  // Reuse this keyed child while the normal composer is visible during acknowledgement.
+  // A refused or timed-out answer can then reappear with its own text, picks and error.
+  const panel = question && <QuestionPanel key={question.requestId} question={question} handle={handle} />;
   if (question && !question.answering) {
     return (
       <div className="cmp">
-        <QuestionPanel key={question.requestId} question={question} handle={handle} />
+        {panel}
         <Footer usage={host.usage} diffStat={diffStat} view={view} />
       </div>
     );
@@ -158,6 +161,7 @@ export function Composer({ chatId, autoFocus }: { chatId: string; /** Focus the 
 
   return (
     <div className="cmp">
+      {panel}
       <div className="cmp-trays">
         <ContinuedTray chatId={chatId} />
         {view?.sandbox ? <SandboxTray chatId={chatId} record={view.sandbox} hostOnline={view.devicePresence === "online" || view.devicePresence === "unknown"} /> : null}
@@ -316,7 +320,8 @@ function Footer({ usage, diffStat, view, note, noteTone = "muted", onDismiss }: 
       ) : null}
       {diffStat && diffStat.files > 0 ? (
         <Tooltip label={`${diffStat.files} changed file${diffStat.files === 1 ? "" : "s"}`} side="top">
-          <button type="button" className="cmp-footer-item cmp-footer-button" aria-label={`Changes: ${diffStat.additions} added, ${diffStat.deletions} removed. Open changes`} onClick={() => openSurface("changes")}>
+          <button type="button" className="cmp-footer-item cmp-footer-button" aria-description={`${diffStat.additions} lines added, ${diffStat.deletions} removed`} onClick={() => openSurface("changes")}>
+            <span className="visually-hidden">Open changes </span>
             <span className="cmp-add">+{diffStat.additions}</span>
             <span className="cmp-del">−{diffStat.deletions}</span>
           </button>
@@ -324,7 +329,7 @@ function Footer({ usage, diffStat, view, note, noteTone = "muted", onDismiss }: 
       ) : null}
       {pr ? (
         <Tooltip label={pr.title} side="top">
-          <button type="button" className={`cmp-footer-item cmp-footer-button cmp-pr-${pr.state}`} aria-label={`Pull request ${pr.number}, ${pr.state}. Open it`} onClick={() => openSurface("pullRequest")}>
+          <button type="button" className={`cmp-footer-item cmp-footer-button cmp-pr-${pr.state}`} aria-label={`Open pull request #${pr.number}, ${pr.state}`} onClick={() => openSurface("pullRequest")}>
             <Icon name="pull-request" size={12} />#{pr.number}
           </button>
         </Tooltip>

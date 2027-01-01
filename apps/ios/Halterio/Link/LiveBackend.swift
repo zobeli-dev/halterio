@@ -10,7 +10,7 @@ import UIKit
 @MainActor
 final class LiveBackend: WorkspaceBackend {
     let store: PairedHostStore
-    /// What the last launch knew, shown until the computers answer. Nil in tests.
+    /// What the last launch knew, shown until the computers answer.
     let saved: SavedSessions?
     var connections: [String: HostConnection] = [:]
     weak var workspace: Workspace?
@@ -37,9 +37,14 @@ final class LiveBackend: WorkspaceBackend {
         self.saved = saved
     }
 
-    static func makeWorkspace(store: PairedHostStore = PairedHostStore(directory: PairedHostStore.appSupportDirectory())) -> (Workspace, LiveBackend) {
+    static func makeWorkspace() -> (Workspace, LiveBackend) {
+        makeWorkspace(store: PairedHostStore(directory: PairedHostStore.appSupportDirectory()), saved: SavedSessions.onThisPhone())
+    }
+
+    /// A separate pairing store must never inherit the app's saved sessions.
+    static func makeWorkspace(store: PairedHostStore, saved: SavedSessions? = nil) -> (Workspace, LiveBackend) {
         let workspace = Workspace(isDemo: false)
-        let backend = LiveBackend(store: store, saved: SavedSessions.onThisPhone())
+        let backend = LiveBackend(store: store, saved: saved)
         workspace.backend = backend
         backend.workspace = workspace
         backend.start()
@@ -327,14 +332,9 @@ final class LiveBackend: WorkspaceBackend {
         Task { await connection.send(text, chatID: threadID, steer: steer, thread: thread) }
     }
 
-    func responded(threadID: String, decision: Workspace.Decision, in workspace: Workspace) {
-        guard let connection = connection(forThread: threadID) else { return }
-        Task { await connection.respond(chatID: threadID, decision: decision) }
-    }
-
-    func respondNow(threadID: String, decision: Workspace.Decision, requestID: String?, in workspace: Workspace) async -> Bool {
-        guard let connection = connection(forThread: threadID) else { return false }
-        return await connection.respond(chatID: threadID, decision: decision, requestID: requestID)
+    func respond(threadID: String, decision: Workspace.Decision, requestID: String, in workspace: Workspace, completion: @escaping (Bool) -> Void) {
+        guard let connection = connection(forThread: threadID) else { return completion(false) }
+        Task { completion(await connection.respond(chatID: threadID, decision: decision, requestID: requestID)) }
     }
 
     func configured(threadID: String, model: ModelChoice, access: AccessMode, in workspace: Workspace) {
@@ -528,6 +528,8 @@ final class HostConnection {
     private(set) weak var backend: LiveBackend?
 
     private(set) var link: Link?
+    private var grantedScopes: [String]?
+    private var accessRead: Task<Void, Never>?
     private(set) var state = LinkState.connecting
     private(set) var error: String?
     private var lastSeen: Date?
@@ -712,6 +714,7 @@ final class HostConnection {
             let connected = ContinuousClock.now
             lastSeen = .now
             delay = 1
+            refreshAccess()
             await bootstrap(link)
             backend?.scheduleRebuild()
             let reason = await link.closed()
@@ -779,10 +782,15 @@ final class HostConnection {
     }
 
     private func teardown() {
+        accessRead?.cancel()
+        accessRead = nil
+        grantedScopes = nil
+        if backend?.connections[id] === self { backend?.workspace?.projectAccess[id] = nil }
         for subscription in subscriptions { subscription.cancel() }
         subscriptions = []
         cloudPoll?.cancel()
         cloudPoll = nil
+        cloud.access = .unknown
         relayedStats = []
         relayedCatalogs = []
         hostCatalogLoaded = false
@@ -796,6 +804,25 @@ final class HostConnection {
         // `closed()`, which Swift can't cancel, and would keep it open.
         link?.disconnect()
         link = nil
+    }
+
+    /// Fetch beside the watches, never ahead of the first screen. Opening
+    /// the detail page during connection shares the same read.
+    @discardableResult
+    func refreshAccess() -> Task<Void, Never>? {
+        guard let link else { return nil }
+        if let accessRead { return accessRead }
+        let task = Task { [weak self] in
+            let reply = try? await link.call(method: "EngineInfo", params: #"{"includeGrantedScopes":true}"#)
+            guard let self, self.link === link, !Task.isCancelled else { return }
+            self.accessRead = nil
+            guard let reply, let info = try? Wire.decode(WirePhoneAccess.self, reply),
+                  self.grantedScopes != info.grantedScopes else { return }
+            self.grantedScopes = info.grantedScopes
+            self.backend?.scheduleRebuild()
+        }
+        accessRead = task
+        return task
     }
 
     static func describe(_ error: LinkError) -> String {
@@ -973,23 +1000,26 @@ final class HostConnection {
         // Cloud belongs to the signed-in account, and a Cloud computer has
         // no Cloud of its own to offer.
         guard usesCloud, cloudComputerID == nil else { return }
+        let answer: CloudState
         do {
             let json = try await link.call(method: "CloudComputers", params: "{}")
             let list = try Wire.decode(WireCloudComputers.self, json)
             let computers = list.computers.map(\.model).filter { $0.state != "deleting" }
-            cloud = CloudState(
+            answer = CloudState(
                 access: !list.available ? .unavailable(.notSignedIn)
                     : computers.isEmpty ? .unavailable(.noCloudComputer) : .available,
                 computers: computers
             )
         } catch let error as LinkError {
             switch error {
-            case let .Rpc(message): cloud = cloud.refused(cloudRefusal(message: message))
-            default: cloud = CloudState()
+            case let .Rpc(message): answer = cloud.refused(cloudRefusal(message: message))
+            default: answer = CloudState()
             }
         } catch {
-            cloud = CloudState()
+            answer = CloudState()
         }
+        guard self.link === link, usesCloud else { return }
+        cloud = answer
         await loadCloudCatalogs(link)
         backend?.scheduleRebuild()
     }
@@ -1285,13 +1315,19 @@ final class HostConnection {
             backend?.accountCloud?.computers.first { $0.id == computer }?.name
         }
         let platform = link == nil && deviceName == nil ? device?.platform ?? self.platform : self.platform
+        let viaAccount = link?.isRelay() == true || (pairingRevoked && device != nil)
+        let access = PhoneAccess(
+            granted: grantedScopes, pairing: viaAccount ? nil : paired?.scopes, signedIn: usesCloud,
+            cloudComputer: cloudComputerID != nil, cloud: cloud.access
+        )
         return Host(
             id: id,
             name: cloudName ?? (cloudComputerID == nil && deviceName?.isEmpty == false ? deviceName! : fallbackName),
             kind: cloudComputerID != nil ? .cloud : platform == "linux" ? .server : .laptop,
             platform: platform == "macos" ? "macOS" : platform.capitalizedFirst,
             link: state,
-            scopes: scopes,
+            scopes: access.scopes,
+            accessSource: access.source,
             projects: projects,
             addresses: paired?.addresses ?? [],
             fingerprint: paired?.fingerprint ?? "",
@@ -1300,28 +1336,6 @@ final class HostConnection {
             cloudComputerID: cloudComputerID,
             distros: distros.map { RelayedComputer(id: $0.id, name: $0.name) }
         )
-    }
-
-    /// What this phone may do there. Through the account it is a full peer
-    /// of the computer, as every signed-in device is. Over Direct Link: the
-    /// scopes granted at pairing, with `cloud` as the host's last answer
-    /// says: it can be granted or taken away since (MC1).
-    private var scopes: [Scope] {
-        guard let paired, link?.isRelay() != true, !(pairingRevoked && device != nil) else {
-            return Scope.allCases.filter { $0 != .cloud || cloudComputerID == nil }
-        }
-        var scopes = paired.scopes.compactMap(Scope.init(rawValue:)).filter { $0 != .cloud }
-        // Signed out there is no Cloud on the phone, whatever was granted.
-        guard usesCloud else { return scopes }
-        switch cloud.access {
-        case .available, .unavailable(.notSignedIn), .unavailable(.noCloudComputer):
-            // Past the scope check.
-            scopes.append(.cloud)
-        case .unavailable(.missingScope), .unavailable(.hostTooOld): break
-        case .unknown, .unavailable:
-            if paired.scopes.contains("cloud") { scopes.append(.cloud) }
-        }
-        return scopes
     }
 
     /// Its own projects, then each WSL distro's under the distro's name
@@ -1507,17 +1521,16 @@ final class HostConnection {
     }
 
     @discardableResult
-    /// With `requestID` (MB-2) only that request is answered, never a later one.
-    func respond(chatID: String, decision: Workspace.Decision, requestID: String? = nil) async -> Bool {
+    /// Only answer the request that was displayed, including on the lock screen.
+    func respond(chatID: String, decision: Workspace.Decision, requestID: String) async -> Bool {
         guard let entries = transcripts[chatID]?.entries,
               let pending = LiveMapping.pendingRequest(entries, harness: .other),
-              requestID == nil || pending.id == requestID,
-              let questionID = pending.questionID,
-              let label = LiveMapping.label(for: decision, options: pending.options) else { return false }
+              pending.id == requestID,
+              let answers = pending.answers(for: decision), !answers.isEmpty else { return false }
         return await command(chatID: chatID, [
             "kind": "respondInput",
             "requestId": pending.id,
-            "answers": [["questionId": questionID, "labels": [label]]],
+            "answers": answers.map { ["questionId": $0.questionID, "labels": $0.labels] as [String: Any] },
         ])
     }
 

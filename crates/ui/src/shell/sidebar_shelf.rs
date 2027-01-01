@@ -1,5 +1,4 @@
-//! A disclosure docked under the session list, closed by default: the Snoozed
-//! and Working shelves. Their rows can't be dragged.
+//! Working, Snoozed and Settled disclosures docked under the session list.
 
 use super::spaces::{
     ActiveChatRow, SETTLED_BODY_MAX_HEIGHT, SETTLED_HEADER_HEIGHT, SIDEBAR_DISCLOSURE_BODY_INSET,
@@ -16,7 +15,63 @@ pub(super) struct ShelfRow {
     pub row: ActiveChatRow,
 }
 
+/// Keep the headers and bodies as siblings. Only the bodies should shrink
+/// when several shelves are open, and each keeps its own scroll position.
+pub(super) type DockedShelf = [AnyElement; 2];
+
+/// On short windows even the first rows may not fit. Let the whole dock
+/// scroll above the footer and hint at any shelves hidden beyond its edges.
+pub(super) fn dock(
+    shelves: [Option<DockedShelf>; 3],
+    scroll: &gpui::ScrollHandle,
+) -> impl IntoElement {
+    let body = div()
+        .id("sidebar-shelves")
+        .debug_selector(|| "sidebar-shelves".into())
+        .min_h_0()
+        .overflow_y_scroll()
+        .track_scroll(scroll)
+        .flex()
+        .flex_col()
+        .children(shelves.into_iter().flatten().flatten());
+    crate::edge_fade::edge_faded(16.0, true, true, body).fade_overflow_y(scroll)
+}
+
+pub(super) fn docked_shelf(
+    key: &'static str,
+    header: impl IntoElement,
+    body: AnyElement,
+    first_row_height: Option<f32>,
+) -> DockedShelf {
+    let id = format!("{key}-sessions");
+    // Let each open shelf show at least one complete row, including its
+    // branch or pull request. Settled and compact rows take less room.
+    let min_height = first_row_height.map_or(0.0, |height| SIDEBAR_DISCLOSURE_BODY_INSET + height);
+    [
+        div()
+            .flex_none()
+            .px(px(Theme::SPACE_SM))
+            .child(header)
+            .into_any_element(),
+        div()
+            .id(SharedString::from(id.clone()))
+            .debug_selector(move || id)
+            .min_h(px(min_height))
+            .max_h(px(SETTLED_BODY_MAX_HEIGHT))
+            .px(px(Theme::SPACE_SM))
+            .overflow_y_scroll()
+            .child(body)
+            .into_any_element(),
+    ]
+}
+
 impl Shell {
+    #[cfg(feature = "project-palette-fixture")]
+    pub fn fixture_scroll_shelves(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_shelves_scroll.scroll_to_bottom();
+        cx.notify();
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_sidebar_shelf(
         &mut self,
@@ -27,18 +82,17 @@ impl Shell {
         rows: Vec<ShelfRow>,
         theme: &Theme,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> DockedShelf {
         let total = rows.len();
+        let row_height = |shelf: &ShelfRow| {
+            self.sidebar_session_row_height(
+                shelf.row.branch.as_deref(),
+                shelf.row.change_request.is_some(),
+            )
+        };
+        let first = rows.first().filter(|_| open).map(&row_height);
         let body_height = SIDEBAR_DISCLOSURE_BODY_INSET
-            + rows
-                .iter()
-                .map(|shelf| {
-                    self.sidebar_session_row_height(
-                        shelf.row.branch.as_deref(),
-                        shelf.row.change_request.is_some(),
-                    )
-                })
-                .sum::<f32>()
+            + rows.iter().map(row_height).sum::<f32>()
             + total.saturating_sub(1) as f32 * SIDEBAR_LIST_GAP;
         self.begin_queued_sidebar_reveal(key, open, body_height);
         let chevron = self.sidebar_disclosure_chevron(key, open, theme);
@@ -136,17 +190,6 @@ impl Shell {
                 .child(list)
                 .into_any_element(),
         );
-        div()
-            .flex()
-            .flex_col()
-            .child(header)
-            .child(
-                div()
-                    .id(SharedString::from(format!("{key}-sessions")))
-                    .max_h(px(SETTLED_BODY_MAX_HEIGHT))
-                    .overflow_y_scroll()
-                    .child(body),
-            )
-            .into_any_element()
+        docked_shelf(key, header, body, first)
     }
 }

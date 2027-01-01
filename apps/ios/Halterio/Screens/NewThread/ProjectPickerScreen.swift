@@ -293,10 +293,10 @@ struct AddProjectScreen: View {
             .padding(.bottom, 20)
         }
         .pickerHeader(PickerHeader(title: "Add project", subtitle: "On \(name)", leading: leading))
-        // The scopes kept from pairing say no: they may have changed on the
-        // computer since, so ask it.
+        // Older hosts may have changed access since pairing. A current
+        // grant already answers this without listing the home folder.
         .task(id: host?.id) {
-            guard let host, host.link.isOnline, !host.scopes.contains(.workspace) else { return }
+            guard let host, host.link.isOnline, host.accessSource != .reported, !host.scopes.contains(.workspace) else { return }
             await workspace.checkProjectAccess(host.id)
         }
     }

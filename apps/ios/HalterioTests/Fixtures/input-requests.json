@@ -1,0 +1,201 @@
+[
+  {
+    "id": "binary",
+    "role": "assistant",
+    "status": "complete",
+    "parts": [
+      {
+        "kind": "input",
+        "id": "ask-binary",
+        "requestId": "binary",
+        "resolved": false,
+        "questions": [
+          {
+            "id": "run",
+            "header": "Approve command",
+            "question": "Run pnpm test?",
+            "options": [
+              "Yes",
+              "No"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "poll",
+    "role": "assistant",
+    "status": "complete",
+    "parts": [
+      {
+        "kind": "input",
+        "id": "ask-poll",
+        "requestId": "poll",
+        "resolved": false,
+        "questions": [
+          {
+            "id": "add",
+            "header": "Design",
+            "question": "Add a comparison?",
+            "options": [
+              "Yes",
+              "No"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "custom",
+    "role": "assistant",
+    "status": "complete",
+    "parts": [
+      {
+        "kind": "input",
+        "id": "ask-custom",
+        "requestId": "custom",
+        "resolved": false,
+        "questions": [
+          {
+            "id": "permission",
+            "header": "Permission",
+            "question": "Run a build?",
+            "options": [
+              "Allow for this thread",
+              "Allow commands starting with cargo",
+              "Reject"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "scoped",
+    "role": "assistant",
+    "status": "complete",
+    "parts": [
+      {
+        "kind": "input",
+        "id": "ask-scoped",
+        "requestId": "scoped",
+        "resolved": false,
+        "questions": [
+          {
+            "id": "read",
+            "header": "Permission",
+            "question": "Read the notes?",
+            "options": [
+              "Allow for this thread",
+              "Allow once",
+              "Deny"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "review",
+    "role": "assistant",
+    "status": "complete",
+    "parts": [
+      {
+        "kind": "input",
+        "id": "ask-review",
+        "requestId": "review",
+        "resolved": false,
+        "questions": [
+          {
+            "id": "plan",
+            "header": "Plan",
+            "question": "OK to start?",
+            "options": [
+              "Yes",
+              "No"
+            ],
+            "optionDetails": [
+              {
+                "description": "Start with tests",
+                "preview": "1. Cover search\n2. Fix search"
+              },
+              {}
+            ]
+          },
+          {
+            "id": "checks",
+            "header": "Checks",
+            "question": "What should run?",
+            "options": [
+              "Unit",
+              "Interface",
+              "Full build"
+            ],
+            "multiSelect": true
+          },
+          {
+            "id": "notes",
+            "header": "Notes",
+            "question": "Review release notes",
+            "options": [],
+            "multiline": true,
+            "prefill": "Draft\n\nNotes"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "preview",
+    "role": "assistant",
+    "status": "complete",
+    "parts": [
+      {
+        "kind": "input",
+        "id": "ask-preview",
+        "requestId": "preview",
+        "resolved": false,
+        "questions": [
+          {
+            "id": "plan",
+            "header": "Approval",
+            "question": "Apply the plan?",
+            "options": [
+              "Yes",
+              "No"
+            ],
+            "optionDetails": [
+              {
+                "preview": "1. Build\n2. Test"
+              },
+              {}
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "ordinary",
+    "role": "assistant",
+    "status": "complete",
+    "parts": [
+      {
+        "kind": "input",
+        "id": "ask-ordinary",
+        "requestId": "ordinary",
+        "resolved": false,
+        "questions": [
+          {
+            "id": "name",
+            "header": "Name",
+            "question": "What is the project name?",
+            "options": []
+          }
+        ]
+      }
+    ]
+  }
+]

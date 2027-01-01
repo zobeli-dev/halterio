@@ -18,6 +18,8 @@ struct WallpaperHero: View {
     /// Preview overrides (Appearance, framing editor).
     var image: UIImage?
     var adjustment: WallpaperAdjustment?
+    /// Tab titles and group labels sit directly on the wallpaper.
+    var tabHeader = false
 
     @Environment(WallpaperStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -29,6 +31,7 @@ struct WallpaperHero: View {
                     image: art,
                     adjustment: adjustment ?? store.adjustment,
                     cutout: cutout,
+                    tabHeader: tabHeader,
                     opacity: store.glass == .opaque ? 1 : Self.frostedOpacity
                 )
                 .id(image == nil ? store.version : -1)
@@ -48,6 +51,7 @@ private struct HeroLayers: View {
     var image: UIImage
     var adjustment: WallpaperAdjustment
     var cutout: CGRect?
+    var tabHeader: Bool
     var opacity: Double
 
     var body: some View {
@@ -57,7 +61,7 @@ private struct HeroLayers: View {
                 if cutout != nil {
                     art.opacity(WallpaperHero.cutoutReveal).mask(HeroFade())
                 }
-                art.mask(HeroMask(cutout: cutout, size: proxy.size))
+                art.mask(HeroMask(cutout: cutout, size: proxy.size, tabHeader: tabHeader))
             }
             .opacity(opacity)
         }
@@ -87,9 +91,18 @@ struct FramedImage: View {
 /// Alpha falls from the top to nothing at the bottom across the full height
 /// (the desktop's `bottom_fade`), steepest in the middle.
 struct HeroFade: View {
+    var tabHeader = false
+
     var body: some View {
         LinearGradient(
-            stops: [
+            stops: tabHeader ? [
+                // Finish the steep part before the first group label. Only the image fades.
+                .init(color: .black, location: 0),
+                .init(color: .black.opacity(0.39), location: 0.21),
+                .init(color: .black.opacity(0.25), location: 0.36),
+                .init(color: .black.opacity(0.14), location: 0.72),
+                .init(color: .clear, location: 1),
+            ] : [
                 .init(color: .black, location: 0),
                 .init(color: .black.opacity(0.72), location: 0.38),
                 .init(color: .black.opacity(0.22), location: 0.72),
@@ -106,10 +119,11 @@ struct HeroFade: View {
 private struct HeroMask: View {
     var cutout: CGRect?
     var size: CGSize
+    var tabHeader: Bool
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            HeroFade()
+            HeroFade(tabHeader: tabHeader)
             if let cutout {
                 let clearance: CGFloat = 8
                 let cleared = CGRect(

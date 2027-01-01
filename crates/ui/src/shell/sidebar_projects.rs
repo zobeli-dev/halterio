@@ -172,7 +172,56 @@ pub(super) fn reorder_projects(current: &[String], moved: &str, target: &str) ->
     }
 }
 
+/// The list can be empty because all its sessions are settled, even if the
+/// person turned off the Settled shelf. A filter still has a way back.
+fn empty_session_label(state: &AppState, filter: Option<&str>) -> &'static str {
+    if !state.chats_synced {
+        return "Loading sessions…";
+    }
+    let in_filter = state.project_filter(filter);
+    let has_history = state
+        .chats
+        .iter()
+        .any(|chat| chat.is_top_level() && in_filter(chat));
+    match (filter.is_some(), has_history) {
+        (true, true) => "No active sessions in this project",
+        (true, false) => "No sessions in this project",
+        (false, true) => "No active sessions",
+        (false, false) => "No sessions yet",
+    }
+}
+
 impl Shell {
+    pub(super) fn render_empty_session_list(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let filter = self.sidebar_list_filter();
+        let state = self.state.read(cx);
+        div()
+            .px(px(Theme::SPACE_SM))
+            .pb(px(Theme::SPACE_SM))
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(6.0))
+            .text_size(crate::typography::ui_rems(12.0))
+            .text_color(theme.text_muted)
+            .child(empty_session_label(state, filter.as_deref()))
+            .when(filter.is_some() && state.chats_synced, |list| {
+                list.child(
+                    popover::btn_ghost(theme, "Show all projects", "sidebar-clear-filter")
+                        .id("sidebar-clear-filter")
+                        .aria_label("Show all projects")
+                        .bg(theme.wash(0.06))
+                        .hover(|style| style.bg(theme.glass_hover()))
+                        .on_click(cx.listener(|this, _, _, cx| this.set_space_filter(None, cx))),
+                )
+            })
+            .into_any_element()
+    }
+
     /// The Projects sidebar is showing.
     pub(super) fn sidebar_projects_view(&self) -> bool {
         self.settings.sidebar_view == SidebarView::Projects
@@ -465,6 +514,30 @@ pub(super) fn project_tree_stem(theme: &Theme) -> AnyElement {
 mod tests {
     use super::*;
     use chrono::TimeZone;
+
+    #[test]
+    fn the_empty_label_distinguishes_unloaded_filtered_and_settled() {
+        let mut state = AppState::new();
+        assert_eq!(empty_session_label(&state, None), "Loading sessions…");
+        state.apply_chats(Vec::new());
+        assert_eq!(empty_session_label(&state, None), "No sessions yet");
+        state.apply_chats(vec![
+            serde_json::from_value(serde_json::json!({
+                "id": "done", "deviceId": "local", "spaceId": "docs",
+                "archived": true, "createdAt": Utc::now(),
+            }))
+            .unwrap(),
+        ]);
+        assert_eq!(empty_session_label(&state, None), "No active sessions");
+        assert_eq!(
+            empty_session_label(&state, Some("api")),
+            "No sessions in this project"
+        );
+        assert_eq!(
+            empty_session_label(&state, Some("docs")),
+            "No active sessions in this project"
+        );
+    }
 
     fn project(key: &str, label: &str, day: u32) -> SidebarProject {
         SidebarProject {

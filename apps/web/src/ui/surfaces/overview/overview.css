@@ -84,8 +84,8 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   margin-right: 5px;
   border-radius: 5px;
   color: var(--text-muted);
@@ -261,19 +261,29 @@
 
 /* Done (H9): a check, the title over its report's line, its pull request and age. */
 .ov-done {
+  position: relative;
   display: flex;
   gap: 10px;
   align-items: flex-start;
   padding: 6px 8px;
   border-radius: var(--radius-row);
-  cursor: pointer;
 }
 .ov-done:hover {
   background: var(--hover);
 }
-.ov-done:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
+.ov-done-open {
+  display: flex;
+  flex: 1;
+  gap: 10px;
+  align-items: flex-start;
+  min-width: 0;
+  text-align: left;
+}
+/* Keep the row clickable to its edges. The pull request sits above this hit area. */
+.ov-done-open::after {
+  position: absolute;
+  inset: 0;
+  content: "";
 }
 .ov-done-check {
   display: flex;
@@ -302,7 +312,7 @@
   line-height: 16px;
 }
 .ov-done-none {
-  opacity: 0.6;
+  color: var(--text-faint);
 }
 .ov-done-side {
   display: flex;
@@ -313,6 +323,11 @@
   font-size: var(--text-12);
 }
 .ov-done-pr {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 4px;
   color: var(--text-muted);
   text-decoration: none;
 }
@@ -320,7 +335,7 @@
   text-decoration: underline;
 }
 .ov-done-age {
-  color: var(--text-subline);
+  color: var(--text-faint);
   font-variant-numeric: tabular-nums;
 }
 .ov-done-more {
@@ -336,6 +351,23 @@
 }
 .ov-done-more:hover {
   background: var(--ink-06);
+}
+@media (pointer: coarse) {
+  .ov-crew,
+  .ov-crew-more,
+  .ov-done-more,
+  .ov-done-pr,
+  .ov-ask,
+  .ov-file-action {
+    min-height: 44px;
+  }
+  .ov-crew-more {
+    width: 44px;
+    margin-right: 0;
+  }
+  .ov-done-side {
+    height: 35px;
+  }
 }
 
 /* H13: a conversation's glyph, and the quiet "· in “Morning check”" after its lines and crew. */

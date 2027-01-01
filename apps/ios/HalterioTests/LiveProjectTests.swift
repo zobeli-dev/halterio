@@ -19,11 +19,15 @@ struct LiveProjectTests {
         // `.hidden`, and `origin.git` to clone.
         let root = try #require(ProcessInfo.processInfo.environment["HALTERIO_TEST_PROJECTS"])
         let directory = FileManager.default.temporaryDirectory.appending(path: "live-projects-\(UUID().uuidString)")
-        let (workspace, live) = LiveBackend.makeWorkspace(store: PairedHostStore(directory: directory))
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (workspace, live) = LiveBackend.makeWorkspace(in: directory)
         let paired = try await live.pair(offer: offer)
-        try await waitUntil("connected") { workspace.host(paired.id)?.link.isOnline == true }
+        try await waitUntil("connected with access reported by the computer") {
+            workspace.host(paired.id)?.link.isOnline == true && workspace.host(paired.id)?.accessSource == .reported
+        }
         let host = try #require(workspace.host(paired.id))
         let granted = host.scopes.contains(.workspace)
+        #expect(granted == paired.scopes.contains("workspace"))
         let place = try #require(ProjectPlace.places(host).first)
 
         // A phone without `workspace` is refused in words it can act on.
@@ -60,9 +64,11 @@ struct LiveProjectTests {
         #expect(try await workspace.addProject(place, path: path, isRepo: true) == id)
         #expect(workspace.host(host.id)?.projects.filter { $0.path.map { RemotePath.same($0, path) } == true }.count == 1)
 
-        // 4. A clone into a picked folder is a project too.
+        // 4. Use the same address parser as the phone. The host serves
+        // origin.git on loopback for the duration of this test.
         let clones = RemotePath.join(root, "plain")
-        let source = CloneSource(url: "file://" + RemotePath.join(root, "origin.git"), label: "origin", name: "origin")
+        let origin = try #require(ProcessInfo.processInfo.environment["HALTERIO_TEST_ORIGIN"])
+        let source = try #require(CloneSource.parse(origin))
         let cloned = try await workspace.cloneProject(place, source: source, parent: clones)
         let clone = try #require(workspace.host(host.id)?.projects.first { $0.id == cloned })
         #expect(clone.path.map { RemotePath.same($0, RemotePath.join(clones, "origin")) } == true)

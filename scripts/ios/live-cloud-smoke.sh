@@ -10,7 +10,7 @@
 #   scripts/ios/live-cloud-smoke.sh [rig-dir]
 #
 # Env: HALTERIO_BIN (default target/debug/halterio), HALTERIO_SIM (simulator
-# name, default "iPhone 17 Pro"), WS_PATH is not needed. Never touches
+# name, default "iPhone 17 Pro"). Needs Node 22 or newer. Never touches
 # ~/.halterio, the running apps or the default ports.
 #
 # What it can't cover: a real edge, a real Boat machine (start/stop only flip
@@ -28,7 +28,7 @@ pids=()
 cleanup() { for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done; }
 trap cleanup EXIT
 
-org=rig-org
+org="rig-org"
 edge_port="$(port)"
 engine() { # engine <name> <ipc-port> [edge]: env for an isolated engine
   local dir="$rig/$1"
@@ -70,15 +70,12 @@ mkdir -p "$rig/cloud" "$rig/desktop"
 start cloud "$cloud_ipc"
 cli cloud "$cloud_ipc" remote enable --bind 127.0.0.1 --port "$cloud_link" --json >/dev/null
 cloud_id="$(cat "$rig/cloud/data/device-id")"
-python3 -I "$root/scripts/ios/fake-cloud-edge.py" "$edge_port" "$org" "$cloud_id" >"$rig/edge.log" 2>&1 &
-pids+=($!)
+source "$root/scripts/mobile/cloud-test-host.sh"
+start_test_cloud_edge "$edge_port" "$cloud_ipc" "$cloud_link"
 start desktop "$desktop_ipc" edge
 echo "PASS: engines up (cloud $cloud_id), fake edge on :$edge_port"
 
-# The desktop pairs with its Cloud computer, as Settings → Cloud does.
-link="$(offer cloud "$cloud_ipc" observe,drive,review,workspace,terminal,admin "$rig/cloud-pair.jsonl")"
-cli desktop "$desktop_ipc" remote connect "$link" --address "127.0.0.1:$cloud_link" --json | tail -1 | grep -q '"paired"' \
-  || { echo "FAIL: desktop didn't pair with the Cloud computer"; exit 1; }
+connect_test_cloud_host "$desktop_ipc"
 echo "PASS: desktop paired with the Cloud computer"
 
 # The phone pairs with the desktop, which grants it cloud.
@@ -90,6 +87,6 @@ TEST_RUNNER_HALTERIO_TEST_CLOUD_OFFER="$phone_offer" TEST_RUNNER_HALTERIO_TEST_C
   -project "$root/apps/ios/Halterio.xcodeproj" -scheme Halterio \
   -destination "platform=iOS Simulator,name=$device" -derivedDataPath "$root/target/ios-derived" \
   -only-testing:HalterioTests/LiveCloudTests 2>&1 \
-  | grep -E "✔|✘|recorded an issue|Expectation failed|TEST SUCCEEDED|TEST FAILED" || true
+  | grep -E "✔|✘|recorded an issue|Expectation failed|TEST SUCCEEDED|TEST FAILED"
 grep '"event":"paired"' "$rig/phone-pair.jsonl" | sed 's/^/PASS: phone /' | cut -c1-200
 grep '^COMPUTER' "$rig/edge.log" | sed 's/^/PASS: fake edge saw /'

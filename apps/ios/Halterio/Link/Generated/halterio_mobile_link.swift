@@ -6137,7 +6137,8 @@ public struct HiveBugRow: Equatable, Hashable {
      */
     public var activityMs: Int64
     /**
-     * Its crew, the ones that need the person first; at most [`CREW_SHOWN`].
+     * Its crew, the ones that need the person first. The sidebar preview
+     * shows at most [`CREW_SHOWN`]. Search includes the whole live crew.
      */
     public var crew: [HiveCrewRow]
     /**
@@ -6169,7 +6170,7 @@ public struct HiveBugRow: Equatable, Hashable {
     public var held: UInt32
     /**
      * Its other conversations (H13) under its row, above its crew, the
-     * oldest first: at most [`THREADS_SHOWN`] (the rest count in `more`).
+     * oldest first. The preview shows [`THREADS_SHOWN`] and counts the rest in `more`.
      */
     public var threads: [HiveCrewRow]
     /**
@@ -6203,7 +6204,8 @@ public struct HiveBugRow: Equatable, Hashable {
          * Its last activity, ms since the epoch.
          */activityMs: Int64, 
         /**
-         * Its crew, the ones that need the person first; at most [`CREW_SHOWN`].
+         * Its crew, the ones that need the person first. The sidebar preview
+         * shows at most [`CREW_SHOWN`]. Search includes the whole live crew.
          */crew: [HiveCrewRow], 
         /**
          * How many more it has.
@@ -6227,7 +6229,7 @@ public struct HiveBugRow: Equatable, Hashable {
          */paused: Bool, held: UInt32, 
         /**
          * Its other conversations (H13) under its row, above its crew, the
-         * oldest first: at most [`THREADS_SHOWN`] (the rest count in `more`).
+         * oldest first. The preview shows [`THREADS_SHOWN`] and counts the rest in `more`.
          */threads: [HiveCrewRow], 
         /**
          * All of them, in the same order: what its Overview lists and what the
@@ -16090,6 +16092,21 @@ public func hiveRows(bugs: [HiveMember], chats: [HiveChat], nowMs: Int64) -> [Hi
 })
 }
 /**
+ * Build the same groups before the sidebar preview limits are applied.
+ * A search can find a conversation or crew member behind “more” while
+ * keeping each bug's real status, names and ordering.
+ */
+public func hiveSearchRows(bugs: [HiveMember], chats: [HiveChat], nowMs: Int64) -> [HiveBugRow]  {
+    return try!  FfiConverterSequenceTypeHiveBugRow.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_halterio_mobile_link_fn_func_hive_search_rows(
+        FfiConverterSequenceTypeHiveMember.lower(bugs),
+        FfiConverterSequenceTypeHiveChat.lower(chats),
+        FfiConverterInt64.lower(nowMs),uniffiCallStatus
+    )
+})
+}
+/**
  * Every species' wire name, in the order the desktop's dialog offers them.
  */
 public func hiveSpecies() -> [String]  {
@@ -16966,6 +16983,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_halterio_mobile_link_checksum_func_hive_rows() != 2051) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_halterio_mobile_link_checksum_func_hive_search_rows() != 15453) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_halterio_mobile_link_checksum_func_hive_species() != 63370) {

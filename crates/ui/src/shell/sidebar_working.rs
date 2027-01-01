@@ -7,7 +7,7 @@
 //! prompt sent from the list doesn't pull the row out from under the person,
 //! and a row opened on the shelf doesn't jump to the list.
 
-use super::sidebar_shelf::ShelfRow;
+use super::sidebar_shelf::{DockedShelf, ShelfRow};
 use super::spaces::compare_sidebar_chats;
 use super::*;
 use halterio_proto::ChatIndicator;
@@ -129,7 +129,7 @@ impl Shell {
         &mut self,
         theme: &Theme,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<DockedShelf> {
         let chats = self.working_shelf_chats(cx);
         if chats.is_empty() {
             return None;
@@ -460,14 +460,14 @@ mod tests {
             .unwrap();
     }
 
-    struct SidebarHost(Entity<Shell>);
+    struct SidebarHost(Entity<Shell>, f32);
 
     impl Render for SidebarHost {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             self.0.update(cx, |shell, cx| {
                 div()
                     .w(px(280.0))
-                    .h(px(800.0))
+                    .h(px(self.1))
                     .child(shell.render_chat_sidebar(&Theme::default(), cx))
             })
         }
@@ -491,7 +491,7 @@ mod tests {
         });
         let data_dir = dir.path().to_path_buf();
         cx.add_window_view(move |_, cx| {
-            SidebarHost(cx.new(|cx| {
+            let shell = cx.new(|cx| {
                 let state = cx.new(|_| AppState::new());
                 let mut shell = Shell::new(
                     state,
@@ -524,8 +524,106 @@ mod tests {
                 });
                 set_status(&shell, "b", "working", cx);
                 shell
-            }))
+            });
+            SidebarHost(shell, 800.0)
         })
+    }
+
+    #[gpui::test]
+    fn expanded_shelves_leave_room_to_browse_sessions(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, cx) = drawn_sidebar(cx, &dir);
+        let shell = host.read_with(cx, |host, _| host.0.clone());
+        shell.update(cx, |shell, cx| {
+            shell.working_open = true;
+            shell.snoozed_open = true;
+            shell.archived_open = true;
+            shell.settings.sidebar_show_archived = true;
+            shell.settings.sidebar_show_project_label = true;
+            shell.settings.sidebar_compact = false;
+            shell.state.update(cx, |state, _| {
+                for ix in 0..10 {
+                    for shelf in ["running", "snoozed", "settled"] {
+                        let mut chat = state.chats[0].clone();
+                        chat.id = format!("{shelf}-{ix}");
+                        chat.archived = shelf == "settled";
+                        if shelf == "snoozed" {
+                            state.sidebar_preferences.snoozes.push(
+                                halterio_proto::snooze::SidebarSnooze {
+                                    session_id: chat.id.clone(),
+                                    until_ms: (Utc::now() + ChronoDuration::hours(2))
+                                        .timestamp_millis(),
+                                },
+                            );
+                        }
+                        state.chats.push(chat);
+                    }
+                }
+            });
+            for ix in 0..10 {
+                set_status(shell, &format!("running-{ix}"), "working", cx);
+            }
+        });
+        for height in [860.0, 600.0, 440.0] {
+            host.update(cx, |host, cx| {
+                host.1 = height;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let list = shell.read_with(cx, |shell, _| shell.sidebar_scroll.bounds());
+            assert!(
+                list.size.height >= px(104.0),
+                "sidebar {height}, list {list:?}"
+            );
+            let dock = cx.debug_bounds("sidebar-shelves").unwrap();
+            assert!(dock.top() >= list.bottom());
+            assert!(dock.bottom() <= px(height - 36.0), "room for the footer");
+            let mut bottom = list.bottom();
+            for (key, body, compact) in [
+                ("working-toggle", "working-sessions", false),
+                ("snoozed-toggle", "snoozed-sessions", false),
+                ("archived-toggle", "settled-sessions", true),
+            ] {
+                let header = cx.debug_bounds(key).unwrap();
+                let viewport = cx.debug_bounds(body).unwrap();
+                assert!(header.top() >= bottom, "sidebar {height}, {key} {header:?}");
+                assert_eq!(header.size.height, px(super::spaces::SETTLED_HEADER_HEIGHT));
+                assert!(viewport.top() >= header.bottom());
+                let first = super::spaces::SIDEBAR_DISCLOSURE_BODY_INSET
+                    + sidebar_row_height(compact, true, false, false);
+                assert!(
+                    viewport.size.height >= px(first),
+                    "sidebar {height}, {body} {viewport:?}"
+                );
+                bottom = viewport.bottom();
+            }
+            if height < 500.0 {
+                assert!(bottom > dock.bottom(), "exercise the overflowing dock");
+                let position = cx.debug_bounds("working-toggle").unwrap().center();
+                cx.simulate_event(gpui::ScrollWheelEvent {
+                    position,
+                    delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-500.0))),
+                    ..Default::default()
+                });
+                assert!(cx.debug_bounds("settled-sessions").unwrap().bottom() <= dock.bottom());
+                let position = cx.debug_bounds("archived-toggle").unwrap().center();
+                cx.simulate_event(gpui::ScrollWheelEvent {
+                    position,
+                    delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(500.0))),
+                    ..Default::default()
+                });
+                assert_eq!(cx.debug_bounds("working-toggle").unwrap().top(), dock.top());
+                assert_eq!(
+                    shell.read_with(cx, |shell, _| shell.sidebar_scroll.bounds()),
+                    list
+                );
+            } else {
+                assert!(
+                    bottom <= dock.bottom(),
+                    "all shelves should fit at {height} px"
+                );
+            }
+        }
     }
 
     #[gpui::test]

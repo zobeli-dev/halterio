@@ -88,13 +88,24 @@ class DemoBackend(
         }
     }
 
-    override fun responded(threadId: String, decision: Workspace.Decision, workspace: Workspace) {
+    override fun respond(
+        threadId: String, decision: Workspace.Decision, requestId: String, workspace: Workspace, complete: (Boolean) -> Unit,
+    ): Job? {
+        if (requestId == "demo-failed") {
+            complete(false)
+            return null
+        }
+        complete(true)
         run(threadId) {
             when (decision) {
                 Workspace.Decision.Deny -> stream(
                     "Okay, I won't run that. I'll stub the request in the test with a small fake fetch instead.", threadId, workspace,
                 )
                 is Workspace.Decision.Answer -> stream("Going with “${decision.label}”.", threadId, workspace)
+                is Workspace.Decision.Answers -> {
+                    val labels = decision.items.flatMap { it.labels }.joinToString(", ")
+                    stream("Going with “$labels”.", threadId, workspace)
+                }
                 Workspace.Decision.Allow, Workspace.Decision.AllowForThread -> {
                     workspace.update(threadId) { it.copy(activity = "$ pnpm add -D msw@2") }
                     pause(1.2)
@@ -111,6 +122,7 @@ class DemoBackend(
             }
             workspace.finishTurn(threadId)
         }
+        return null
     }
 
     override fun stopped(threadId: String, workspace: Workspace) {
@@ -919,16 +931,16 @@ object DemoData {
         workspace.hosts = workspace.hosts.map { if (it.id == "studio") it.copy(onAccount = true) else it } + listOf(
             Host(
                 "mini", "Mac mini", HostKind.Desktop, "macOS", LinkState.Connected(LinkPath.Relay, 92),
-                Scope.entries, listOf(notes), emptyList(), "", paired = false, onAccount = true,
+                Scope.phoneDefaults, listOf(notes), emptyList(), "", paired = false, onAccount = true,
             ),
         )
         if (!reachesCloud) return
         workspace.hosts = workspace.hosts + listOf(
             Host(
                 "cloud-1", computers.firstOrNull()?.name ?: "Cloud computer", HostKind.Cloud, "Linux",
-                LinkState.Connected(LinkPath.Internet, 64), Scope.entries.filter { it != Scope.Cloud }, listOf(billing),
+                LinkState.Connected(LinkPath.Internet, 64), listOf(Scope.Observe, Scope.Drive, Scope.Review, Scope.Workspace), listOf(billing),
                 listOf("wss://m-6f1d2a90-28655.on.boat.dev"), "c1d0-88a2-4be7-93f5",
-                paired = true, onAccount = false, cloudComputerId = computers.firstOrNull()?.id,
+                paired = true, onAccount = false, cloudComputerId = computers.firstOrNull()?.id, scopeSource = ScopeSource.Host,
             ),
         )
         // Its sessions are the Cloud computer's own now, not Studio's relay.

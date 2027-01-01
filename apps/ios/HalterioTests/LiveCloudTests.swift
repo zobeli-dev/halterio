@@ -16,7 +16,8 @@ struct LiveCloudTests {
     func startsACloudSessionThroughTheComputer() async throws {
         let offer = try #require(ProcessInfo.processInfo.environment["HALTERIO_TEST_CLOUD_OFFER"])
         let directory = FileManager.default.temporaryDirectory.appending(path: "live-cloud-\(UUID().uuidString)")
-        let (workspace, live) = LiveBackend.makeWorkspace(store: PairedHostStore(directory: directory))
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (workspace, live) = LiveBackend.makeWorkspace(in: directory)
 
         // 1. Pair; the script approves with `cloud`.
         let host = try await live.pair(offer: offer)

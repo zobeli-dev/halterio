@@ -313,12 +313,11 @@ enum ProjectError: LocalizedError, Equatable {
 extension Workspace {
     /// Why this phone can't add a project on `host`, or nil when it can:
     /// the computer is away, or it doesn't let the phone change its
-    /// folders. The computer's last answer counts over the scopes kept from
-    /// pairing, which go stale when they are changed there.
+    /// folders. Prefer the current grant, then a folder probe, then the
+    /// access saved at pairing or estimated from the account.
     func addProjectBlocker(_ host: Host) -> String? {
         if !host.link.isOnline { return "\(host.name) is offline. Projects are added while it’s connected." }
-        let allowed = projectAccess[host.id] ?? host.scopes.contains(.workspace)
-        return allowed ? nil : ProjectError.notAllowed(host.name).localizedDescription
+        return phoneAccess(to: .workspace, on: host).allowed ? nil : ProjectError.notAllowed(host.name).localizedDescription
     }
 
     /// Ask the computer whether this phone may add projects now (one

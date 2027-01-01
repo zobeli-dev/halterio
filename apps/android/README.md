@@ -45,7 +45,8 @@ Debug builds take two overrides as intent extras; a release build ignores both, 
 any app on the phone can send extras:
 
 - `edgeURL`: another edge than Halterio's own (local or staging);
-- `devAccount`: `user@org` on a local edge in dev auth. No sign-in, nothing stored.
+- `devAccount` takes `user@org` on a local edge without saving sign-in credentials.
+  The app still saves session summaries for offline use.
 
 Against the dev rig (`scripts/web/dev-rig.sh`, its edge on port 27840):
 
@@ -57,6 +58,9 @@ adb shell am start -n com.halterio.debug/dev.halterio.android.app.MainActivity \
 
 Computers then lists the rig's engines as "Connected · Halterio account", and a session
 started on one from New session is answered by its mock agent.
+Open an engine and scroll to **Access for this phone**. Check that the name stays
+in the header and that Refresh shows the computer's reported permissions. A new
+phone starts with Observe, Drive, Review and Cloud on these computers.
 `cargo run -p halterio-mobile-link --example account-live -- http://127.0.0.1:27840 rig-user rig-org`
 shows what the Rust layer returns for the same account.
 
@@ -170,6 +174,11 @@ cd apps/android
 ./gradlew :app:testDebugUnitTest                 # JVM unit tests
 ```
 
+In the debug app, `halterio://demo?screen=thread&speed=0&requestFixture=plan`
+shows a two-question review. Replace `plan` with `binary`, `long`, `editor`,
+`offline` or `failed` for a two-choice permission, clipping, prefilled text,
+disconnection or a failed answer. Use `screen=threads` for the session list.
+
 Or open `apps/android` in Android Studio. `scripts/android/install-device.sh` builds,
 installs and launches. Builds are arm64-v8a, which covers phones and the emulator on Apple
 silicon; `HALTERIO_ANDROID_ABIS="arm64-v8a x86_64"` adds more.
@@ -213,8 +222,8 @@ again without the `edgeURL` and `devAccount` extras, the app shows the computer 
 Cloud). The rig stays up (`HALTERIO_RIG_HOLD`, 600 s) for the checks on screen: Cloud computers on
 Computers (Stop / Start show up as `COMPUTER stop|start` in `<rig>/edge.log`), the session
 on the Cloud computer answering, and New session → Cloud reaching the Cloud computer, which
-refuses the mock agent in its own words. Set `WS_PATH` to a `ws` module when `edge/` has no
-`node_modules`.
+refuses the mock agent in its own words. The rig uses Node 22 or newer and the web
+rig's IPC client to reach both engines.
 
 ## Captures
 

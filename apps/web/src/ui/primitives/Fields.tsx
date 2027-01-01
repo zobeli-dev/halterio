@@ -53,8 +53,12 @@ export function SegmentedControl<T extends string>({ options, value, onChange, l
     const delta = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
     if (delta === 0) return;
     e.preventDefault();
-    const next = options[(at + delta + options.length) % options.length];
-    if (next) onChange(next.value);
+    const index = (at + delta + options.length) % options.length;
+    const next = options[index];
+    if (next) {
+      e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')[index]?.focus();
+      onChange(next.value);
+    }
   };
   return (
     <div role="radiogroup" aria-label={label} className="segmented" onKeyDown={onKeyDown}>

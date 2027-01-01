@@ -19,7 +19,8 @@ struct LiveAccountTests {
         let bearer = try #require(environment["HALTERIO_TEST_ACCOUNT"]).split(separator: "@").map(String.init)
         try #require(bearer.count == 2)
         let directory = FileManager.default.temporaryDirectory.appending(path: "account-\(UUID().uuidString)")
-        let (workspace, live) = LiveBackend.makeWorkspace(store: PairedHostStore(directory: directory))
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (workspace, live) = LiveBackend.makeWorkspace(in: directory)
         #expect(workspace.hosts.isEmpty)
 
         // 1. Signed in: the account's computers arrive and connect, with
@@ -34,8 +35,14 @@ struct LiveAccountTests {
             Issue.record("expected the account relay, got \(host.link)")
             return
         }
-        // A full peer of the computer, as every signed-in device is.
-        #expect(host.scopes.contains(.terminal))
+        // A fresh account connection gets a phone's grants. The computer's
+        // reply, not the fact that the phone is signed in, supplies this list.
+        try await waitUntil("access reported by the computer") {
+            workspace.host(host.id)?.accessSource == .reported
+        }
+        let current = try #require(workspace.host(host.id))
+        #expect(Set(current.scopes) == [.observe, .drive, .review, .cloud])
+        #expect(workspace.addProjectBlocker(current) != nil)
         #expect(workspace.accountCloud?.loaded == true)
 
         // 2. A session on the mock agent runs there and streams back.

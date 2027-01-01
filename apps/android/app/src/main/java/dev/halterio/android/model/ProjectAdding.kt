@@ -321,13 +321,14 @@ object ProjectErrors {
  */
 fun Workspace.addProjectBlocker(host: Host): String? {
     if (!host.link.isOnline) return "${host.name} is offline. Projects are added while it’s connected."
-    val allowed = projectAccess[host.id] ?: (Scope.Workspace in host.scopes)
+    val allowed = confirmedScope(host, Scope.Workspace) ?: (Scope.Workspace in host.scopes)
     return if (allowed) null else ProjectErrors.notAllowed(host.name)
 }
 
 /** Ask the computer whether this phone may add projects now (one folder listing). Add project asks when it opens. */
 suspend fun Workspace.checkProjectAccess(hostId: String) {
     val host = host(hostId)?.takeIf { it.link.isOnline } ?: return
+    if (host.scopeSource == ScopeSource.Host) return
     try {
         folders(ProjectPlace(host.id, null, host.name), null)
     } catch (cancelled: kotlinx.coroutines.CancellationException) {

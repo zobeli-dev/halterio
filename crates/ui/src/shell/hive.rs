@@ -685,10 +685,10 @@ impl Shell {
     /// place to be made from.
     pub(super) fn render_hive_section(
         &mut self,
+        rows: Vec<BugRow>,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let rows = self.hive_rows(cx);
         let open = !self.hive.collapsed;
         let body_height = hive_body_height(&rows);
         let count = (!open && !rows.is_empty()).then_some(rows.len());

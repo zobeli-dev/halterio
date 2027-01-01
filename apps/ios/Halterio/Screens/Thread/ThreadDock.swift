@@ -14,6 +14,8 @@ struct ThreadDock: View {
         VStack(spacing: 10) {
             if let pending = thread.pending {
                 RequestCard(threadID: thread.id, request: pending)
+                    .id(pending.id)
+                    .layoutPriority(-1)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if let queue = workspace.queued[thread.id], !queue.isEmpty {
@@ -58,17 +60,43 @@ struct RequestCard: View {
     var request: PendingRequest
 
     @Environment(Workspace.self) private var workspace
-    @State private var answered = 0
+    @State private var reviewing = false
+    @State private var answers = RequestDraft()
+    @State private var contentHeight: CGFloat = .infinity
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        // Keep short requests snug. A long prompt or a short keyboard viewport
+        // gets its own scroll area so the composer stays available.
+        ScrollView {
+            contents
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollDismissesKeyboard(.interactively)
+        .frame(maxHeight: min(contentHeight, 340))
+        .background(Palette.requestFill, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Palette.requestEdge))
+        .sensoryFeedback(.success, trigger: workspace.thread(threadID)?.pending == nil)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("pending-request")
+        .pickerScreen(isPresented: $reviewing) {
+            RequestAnswerSheet(threadID: threadID, request: request, draft: $answers)
+        }
+    }
+
+    private var contents: some View {
+        let status = RequestStatus(workspace, threadID: threadID, request: request)
+        return VStack(alignment: .leading, spacing: 10) {
             switch request.kind {
             case let .permission(command):
-                Label("\(request.harness.name) wants to run a command", systemImage: "shield")
+                let demoCommand = request.questionID == nil
+                Label(demoCommand ? "\(request.harness.name) wants to run a command" : "\(request.harness.name) requests approval", systemImage: "shield")
                     .font(.ui(13, .semibold))
                     .foregroundStyle(Palette.needsYou)
-                Text(command)
-                    .font(.uiMono(13, .medium))
+                Text(verbatim: command)
+                    .font(demoCommand ? .uiMono(13, .medium) : .ui(15))
+                    .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(Palette.text)
                     .padding(.horizontal, 11)
                     .padding(.vertical, 9)
@@ -76,36 +104,131 @@ struct RequestCard: View {
                     .background(Palette.codeBlock, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.hairline))
                     .textSelection(.enabled)
-                HStack(spacing: 8) {
-                    Button("Deny") { respond(.deny) }
-                        .buttonStyle(CapsuleButtonStyle(kind: .ghost))
-                    Button("Allow for thread") { respond(.allowForThread) }
-                        .buttonStyle(CapsuleButtonStyle(kind: .secondary, expand: true))
-                    Button("Allow") { respond(.allow) }
-                        .buttonStyle(CapsuleButtonStyle(kind: .primary, expand: true))
-                }
+                status
+                PermissionActions(secondary: request.allowsSession ? .allowForSession : nil, enabled: status.canRespond, respond: respond)
             case let .question(prompt, options):
                 Label("\(request.harness.name) asks", systemImage: "questionmark.bubble")
                     .font(.ui(13, .semibold))
                     .foregroundStyle(Palette.needsYou)
-                Text(prompt).font(.ui(15)).foregroundStyle(Palette.text)
-                ForEach(options, id: \.self) { option in
-                    Button(option) { respond(.answer(option)) }
-                        .buttonStyle(CapsuleButtonStyle(kind: .secondary, height: 40, expand: true))
+                Text(verbatim: prompt)
+                    .font(.ui(15))
+                    .foregroundStyle(Palette.text)
+                    .lineLimit(request.needsReview ? 3 : nil)
+                status
+                if request.needsReview {
+                    // This also opens offline so the plan and all questions can be read.
+                    Button("Review and answer") { reviewing = true }
+                        .buttonStyle(CapsuleButtonStyle(kind: .primary, height: 44, expand: true, multiline: true))
+                } else {
+                    ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                        Button(option) { respond(.answer(option)) }
+                            .buttonStyle(CapsuleButtonStyle(height: 40, expand: true, multiline: true))
+                            .responseEnabled(status.canRespond)
+                    }
+                    Button("Write an answer") { reviewing = true }
+                        .buttonStyle(CapsuleButtonStyle(kind: .ghost, expand: true, multiline: true))
+                        .responseEnabled(status.canRespond)
                 }
-                Text("Or reply below.").font(.ui(12.5)).foregroundStyle(Palette.faint)
             }
         }
         .padding(14)
-        .background(Palette.requestFill, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Palette.requestEdge))
-        .sensoryFeedback(.success, trigger: answered)
-        .accessibilityElement(children: .contain)
     }
 
     private func respond(_ decision: Workspace.Decision) {
-        answered += 1
-        workspace.respond(to: threadID, decision)
+        workspace.respond(to: threadID, decision, requestID: request.id)
+    }
+}
+
+/// Keep the same action order when the full labels need a column.
+struct PermissionActions: View {
+    enum Secondary {
+        case open(() -> Void)
+        case allowForSession
+
+        var expandsPair: Bool {
+            if case .allowForSession = self { return true }
+            return false
+        }
+    }
+
+    var secondary: Secondary?
+    var enabled: Bool
+    var respond: (Workspace.Decision) -> Void
+
+    var body: some View {
+        if let secondary {
+            PermissionLayout(expand: secondary.expandsPair) {
+                deny
+                switch secondary {
+                case let .open(open):
+                    Button("Open", action: open)
+                        .buttonStyle(CapsuleButtonStyle(expand: true, multiline: true))
+                case .allowForSession:
+                    Button("Allow for session") { respond(.allowForThread) }
+                        .buttonStyle(CapsuleButtonStyle(expand: true, multiline: true))
+                        .responseEnabled(enabled)
+                }
+                allow
+            }
+        } else {
+            HStack(spacing: 8) { deny; allow }
+        }
+    }
+
+    private var deny: some View {
+        Button("Deny") { respond(.deny) }
+            .buttonStyle(CapsuleButtonStyle(kind: .ghost, expand: true, multiline: true))
+            .responseEnabled(enabled)
+    }
+
+    private var allow: some View {
+        Button("Allow") { respond(.allow) }
+            .buttonStyle(CapsuleButtonStyle(kind: .primary, expand: true, multiline: true))
+            .responseEnabled(enabled)
+    }
+}
+
+/// Give each decision at least its full label width before sharing spare room.
+private struct PermissionLayout: Layout {
+    let expand: Bool
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let last = frames(width: proposal.width, subviews: subviews).last ?? .zero
+        return CGSize(width: last.maxX, height: last.maxY)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (button, frame) in zip(subviews, frames(width: bounds.width, subviews: subviews)) {
+            button.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                         anchor: .topLeading, proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func frames(width proposed: CGFloat?, subviews: Subviews) -> [CGRect] {
+        let sizes = subviews.map { button in
+            let size = button.sizeThatFits(.unspecified)
+            return CGSize(width: ceil(size.width), height: ceil(size.height))
+        }
+        let gap: CGFloat = 8
+        let required = sizes.reduce(gap * 2) { $0 + $1.width }
+        let width = proposed.flatMap { $0.isFinite ? $0 : nil } ?? required
+        if width < required || sizes.count != 3 {
+            var y: CGFloat = 0
+            return subviews.map { button in
+                let height = button.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+                defer { y += height + 4 }
+                return CGRect(x: 0, y: y, width: width, height: height)
+            }
+        }
+        let height = sizes.map(\.height).max() ?? 0
+        let pair = width - sizes[0].width - gap * 2
+        let middle = expand ? min(pair - sizes[2].width, max(sizes[1].width, floor(pair / 2))) : sizes[1].width
+        let last = expand ? pair - middle : sizes[2].width
+        return [
+            CGRect(x: 0, y: 0, width: sizes[0].width, height: height),
+            CGRect(x: width - last - gap - middle, y: 0, width: middle, height: height),
+            CGRect(x: width - last, y: 0, width: last, height: height),
+        ]
     }
 }
 
@@ -223,31 +346,31 @@ struct ThreadComposer: View {
         VStack(alignment: .leading, spacing: 0) {
             DictationFold(stage: dictation) {
                 AttachmentStrip(key: thread.id, problem: $problem)
-                TextField(running ? "Steer, or queue a follow-up…" : thread.model.harness.replyPlaceholder, text: $draft, axis: .vertical)
+                let placeholder = running ? "Steer, or queue a follow-up…" : thread.model.harness.replyPlaceholder
+                TextField(placeholder, text: $draft, prompt: Text(placeholder).foregroundStyle(Palette.faint), axis: .vertical)
                     .font(.ui(16))
                     .foregroundStyle(Palette.text)
                     .lineLimit(1 ... 6)
                     .focused($focused)
                 DictationNotice(composer: thread.id)
             }
-            DictationRow(stage: dictation, spacing: 6) {
+            ComposerControls(stage: dictation) {
                 AddMenu(key: thread.id, problem: $problem, cancel: dictation.cancel) {
                     draft = SlashCommands.start(draft)
                     focused = true
                 }
+            } settings: {
                 ModelButton(choice: Binding(
                     get: { thread.model },
                     set: { workspace.setModel($0, for: thread.id) }
-                ), hostID: thread.hostID)
-                .hiddenWhileDictating(dictation)
-                .layoutPriority(-1)
+                ), hostID: thread.hostID, wraps: true)
                 AccessMenu(access: Binding(
                     get: { thread.access },
                     set: { workspace.setAccess($0, for: thread.id) }
                 ), enforcesSandbox: workspace.catalog(host: thread.hostID)?.agent(thread.model.wireHarness)?.enforcesSandbox ?? false,
                 compact: true)
-                .hiddenWhileDictating(dictation)
-                Spacer()
+                .fixedSize(horizontal: true, vertical: false)
+            } actions: {
                 if running {
                     Button {
                         workspace.stop(thread.id)
@@ -256,7 +379,8 @@ struct ThreadComposer: View {
                         RoundedRectangle(cornerRadius: 2.5).fill(Palette.text).frame(width: 11, height: 11)
                             .frame(width: 34, height: 34)
                             .background(Color.white.opacity(0.08), in: Circle())
-                            .hitArea(width: 34)
+                            .frame(width: Metrics.minTarget, height: Metrics.minTarget)
+                            .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .hiddenWhileDictating(dictation)
@@ -349,8 +473,11 @@ struct SendButton: View {
             .accessibilityElement()
             .accessibilityLabel(steer == nil ? "Send" : "Queue")
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction(named: "Steer now") { if enabled { steer?() } }
+            .accessibilityActions {
+                if enabled, let steer { Button("Steer now", action: steer) }
+            }
             .accessibilityAction { if enabled { action() } }
+            .disabled(!enabled)
     }
 }
 
@@ -378,7 +505,8 @@ struct AccessMenu: View {
             .font(.ui(compact ? 12.5 : 14, .medium))
             .foregroundStyle(Palette.text)
             .padding(.horizontal, compact ? 10 : 12)
-            .frame(height: compact ? 30 : 34)
+            .padding(.vertical, 3)
+            .frame(minHeight: compact ? 30 : 34)
             .background {
                 if compact {
                     Capsule().fill(Color.white.opacity(0.06))

@@ -157,7 +157,9 @@ export function RightPane({ context: ref }: { context: SurfaceContextRef }) {
           </span>
         ) : null}
         {tabs.length > 0 ? (
-          <div ref={strip} className="rp-tabs" role="tablist" aria-label="Open surfaces" onKeyDown={onKeyDown}>
+          <div ref={strip} className="rp-tabs" onKeyDown={onKeyDown}>
+            {/* Each chip pairs a tab with a separate Close button. Only the tabs belong in the tablist. */}
+            <div className="visually-hidden" role="tablist" aria-label="Open surfaces" aria-owns={tabs.map(({ tab }) => `rp-tab-${tab.key}`).join(" ")} />
             {tabs.map(({ tab, surface }) => (
               <TabChip
                 key={tab.key}
@@ -239,6 +241,7 @@ function TabChip({
         id={`rp-tab-${tab.key}`}
         type="button"
         role="tab"
+        aria-keyshortcuts="Delete Backspace"
         aria-selected={selected}
         aria-controls={panelShown ? `rp-panel-${tab.key}` : undefined}
         aria-description={info.description}

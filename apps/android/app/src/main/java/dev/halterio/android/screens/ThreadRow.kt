@@ -7,8 +7,9 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,18 +35,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.halterio.android.app.AppModel
 import dev.halterio.android.app.LocalApp
-import dev.halterio.android.design.ButtonKind
 import dev.halterio.android.design.CapsuleButton
 import dev.halterio.android.design.DiffCounts
-import dev.halterio.android.design.Fonts
 import dev.halterio.android.design.GlassTint
 import dev.halterio.android.design.HalterioMenu
 import dev.halterio.android.design.MenuItem
@@ -61,6 +59,7 @@ import dev.halterio.android.design.ui
 import dev.halterio.android.design.uiMono
 import dev.halterio.android.model.ChatIndicator
 import dev.halterio.android.model.PendingRequest
+import dev.halterio.android.model.Project
 import dev.halterio.android.model.ThreadSummary
 import dev.halterio.android.model.Workspace
 import dev.halterio.android.model.cloudPlaceName
@@ -102,31 +101,13 @@ fun ThreadRow(
                     .combinedClickable(onClick = { app.selectThread(thread.id) }, onLongClick = { menu = true })
                     .padding(horizontal = 14.dp, vertical = 12.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    ProjectChip(thread.project)
-                    Text(thread.project.name, style = Type.rowMeta, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    val place = workspace.cloudPlaceName(thread)
-                    val relayedPlace = if (place == null && thread.computerId != null) workspace.placeName(thread) else null
-                    if (place != null) {
-                        // A session on a Cloud computer says so (MC1).
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            // Twice the project's share: the computer's name is the point of the row.
-                            modifier = Modifier.weight(2f, fill = false),
-                        ) {
-                            Text("· $place", style = Type.rowMeta, color = Palette.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                            Icon(Icons.Rounded.Cloud, null, tint = Palette.faint, modifier = Modifier.size(12.dp))
-                        }
-                    } else if (relayedPlace != null) {
-                        // A WSL distro the computer relays: its name.
-                        Text("· $relayedPlace", style = Type.rowMeta, color = Palette.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    } else if (showHost && host != null) {
-                        Text("· ${host.name}", style = Type.rowMeta, color = Palette.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    }
-                    Spacer(Modifier.weight(1f).size(8.dp))
+                val cloud = workspace.cloudPlaceName(thread)
+                // A relayed Cloud computer or WSL distro matters even when the list is filtered to one host.
+                val place = cloud ?: thread.computerId?.let { workspace.placeName(thread) } ?: host?.name?.takeIf { showHost }
+                ThreadHeading(thread.project, place, cloud != null) {
                     family?.let { SideChatRollup(it) }
                     if (corner != null && thread.indicator != ChatIndicator.Working) {
-                        Text(corner, style = Type.rowMeta, color = Palette.faint, maxLines = 1)
+                        Text(corner, style = Type.rowMeta, color = Palette.faint)
                     } else {
                         StatusLabel(thread.indicator)
                     }
@@ -142,9 +123,9 @@ fun ThreadRow(
                     Metadata(thread)
                 }
             }
-            val permission = thread.pending?.kind as? PendingRequest.Kind.Permission
-            if (permission != null) {
-                PermissionStrip(thread.id, permission.command, host?.link?.isOnline ?: false)
+            val request = thread.pending
+            if (request?.kind is PendingRequest.Kind.Permission) {
+                PermissionStrip(thread.id, request, host?.link?.isOnline == true)
             }
             if (blocked != null) {
                 SideChatNotice(blocked, { app.selectSideChat(blocked.id, thread.id) }, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
@@ -171,6 +152,58 @@ fun ThreadRow(
     }
 }
 
+/** Keep the status in the top corner if possible. Measure each name against the whole row before sharing a line. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ThreadHeading(project: Project, place: String?, cloud: Boolean, status: @Composable () -> Unit) {
+    Layout(modifier = Modifier.fillMaxWidth(), content = {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            ProjectChip(project)
+            Text(project.name, style = Type.rowMeta, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (place != null) {
+            Text("·", style = Type.rowMeta, color = Palette.faint, modifier = Modifier.clearAndSetSemantics {})
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(place, style = Type.rowMeta, color = Palette.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (cloud) Icon(Icons.Rounded.Cloud, null, tint = Palette.faint, modifier = Modifier.size(12.dp))
+            }
+        }
+        // A side-chat count and the session's own status may also need separate lines.
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(2.dp)) { status() }
+    }) { children, constraints ->
+        val width = constraints.maxWidth
+        val gap = 7.dp.roundToPx()
+        val lineGap = 2.dp.roundToPx()
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val cells = children.map { it.measure(loose) }
+        val name = cells.first()
+        val dot = if (place != null) cells[1] else null
+        val computer = cells.getOrNull(2)
+        val badge = cells.last()
+        val badgeSpace = if (badge.width > 0) badge.width + gap else 0
+        val badgeFits = name.width + badgeSpace <= width
+        val computerX = name.width + gap * 2 + (dot?.width ?: 0)
+        val wrapComputer = computer != null && computerX + computer.width + (if (badgeFits) badgeSpace else 0) > width
+        val badgeLine = when {
+            badgeFits -> 0
+            wrapComputer && computer != null && computer.width + badgeSpace > width -> 2
+            else -> 1
+        }
+        val heights = intArrayOf(name.height, 0, 0)
+        val computerLine = if (wrapComputer) 1 else 0
+        if (computer != null) heights[computerLine] = maxOf(heights[computerLine], computer.height)
+        heights[badgeLine] = maxOf(heights[badgeLine], badge.height)
+        val lastLine = maxOf(computerLine, badgeLine)
+        layout(width, heights.sum() + lastLine * lineGap) {
+            fun top(line: Int, height: Int) = (0 until line).sumOf { heights[it] + lineGap } + (heights[line] - height) / 2
+            name.placeRelative(0, top(0, name.height))
+            if (!wrapComputer && dot != null) dot.placeRelative(name.width + gap, top(0, dot.height))
+            computer?.placeRelative(if (wrapComputer) 0 else computerX, top(computerLine, computer.height))
+            badge.placeRelative(width - badge.width, top(badgeLine, badge.height))
+        }
+    }
+}
+
 @Composable
 private fun Metadata(thread: ThreadSummary) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -189,12 +222,17 @@ private fun Metadata(thread: ThreadSummary) {
     }
 }
 
-/** "Run `pnpm add -D msw@2`?" with Deny / Open / Allow, answered from the list. */
+/** Only offer a quick approval when the entire request is on screen. */
 @Composable
-private fun PermissionStrip(threadId: String, command: String, online: Boolean) {
+private fun PermissionStrip(threadId: String, request: PendingRequest, online: Boolean) {
     val app = LocalApp.current
+    val workspace = app.workspace
     val haptics = rememberHaptics()
     val shape = RoundedCornerShape(12.dp)
+    val prompt = request.displayPrompt
+    var fits by remember(request.id, prompt) { mutableStateOf(false) }
+    val submitting = workspace.isAnswering(threadId)
+    val open = { app.selectThread(threadId) }
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp).fillMaxWidth()
@@ -202,19 +240,22 @@ private fun PermissionStrip(threadId: String, command: String, online: Boolean) 
             .padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
         Text(
-            buildAnnotatedString {
-                append("Run ")
-                withStyle(SpanStyle(fontFamily = Fonts.mono, fontWeight = FontWeight.Medium)) { append(command) }
-                append("?")
+            prompt, style = ui(13f, FontWeight.Medium), color = Palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            onTextLayout = { layout ->
+                fits = prompt.isNotBlank() && !layout.hasVisualOverflow && !layout.isLineEllipsized(layout.lineCount - 1)
             },
-            style = ui(13f, FontWeight.Medium), color = Palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 6.dp),
         )
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CapsuleButton("Deny", { haptics.warning(); app.workspace.respond(threadId, Workspace.Decision.Deny) }, kind = ButtonKind.Ghost, enabled = online)
-            Spacer(Modifier.weight(1f))
-            CapsuleButton("Open", { app.selectThread(threadId) }, kind = ButtonKind.Secondary)
-            CapsuleButton("Allow", { haptics.success(); app.workspace.respond(threadId, Workspace.Decision.Allow) }, kind = ButtonKind.Primary, enabled = online)
+        RequestStatus(online, submitting, workspace.responseError(threadId))
+        if (fits) {
+            PermissionActions(
+                enabled = online && !submitting,
+                onDeny = { haptics.warning(); workspace.respond(threadId, Workspace.Decision.Deny, requestId = request.id) },
+                onOpen = open,
+                onAllow = { haptics.success(); workspace.respond(threadId, Workspace.Decision.Allow, requestId = request.id) },
+            )
+        } else {
+            CapsuleButton("Open to review", open, expand = true, multiline = true)
         }
     }
 }

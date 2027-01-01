@@ -16,7 +16,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
@@ -34,7 +33,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -72,6 +70,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -79,6 +79,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
@@ -152,8 +153,9 @@ fun PickerScreen(onDismiss: () -> Unit, content: @Composable (close: () -> Unit)
                     Box(Modifier.fillMaxSize().background(Palette.panel).systemBarsPadding().imePadding()) { content(close) }
                 }
                 is Adaptive.Picker.Dialog -> Box(
-                    // A tap beside the dialog closes it.
-                    Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, onClick = close)
+                    // Inside taps are consumed by the card below. A clickable
+                    // ancestor would merge its text into a full-screen button.
+                    Modifier.fillMaxSize().pointerInput(close) { detectTapGestures { close() } }
                         .systemBarsPadding().imePadding().padding(Adaptive.PICKER_MARGIN_DP.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -300,27 +302,36 @@ fun PickerSearchField(
     modifier: Modifier = Modifier,
     icon: ImageVector = Icons.Rounded.Search,
 ) {
+    val focus = remember { FocusRequester() }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = modifier.fillMaxWidth().height(40.dp).background(Palette.input, RoundedCornerShape(12.dp)).padding(start = 12.dp, end = 4.dp),
+        modifier = modifier.fillMaxWidth().background(Palette.input, RoundedCornerShape(12.dp))
+            .padding(start = 12.dp, end = if (text.isEmpty()) 12.dp else 0.dp),
     ) {
         Icon(icon, null, tint = Palette.faint, modifier = Modifier.size(17.dp))
-        Box(Modifier.weight(1f)) {
-            if (text.isEmpty()) Text(prompt, style = ui(15.5f), color = Palette.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            BasicTextField(
-                text, onChange, singleLine = true, textStyle = ui(15.5f).copy(color = Palette.text), cursorBrush = SolidColor(Palette.accent),
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
-                modifier = Modifier.fillMaxWidth().semantics { contentDescription = prompt },
-            )
-        }
+        BasicTextField(
+            text, onChange, singleLine = true, textStyle = ui(15.5f).copy(color = Palette.text), cursorBrush = SolidColor(Palette.accent),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
+            modifier = Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = prompt },
+            decorationBox = { field ->
+                Box(Modifier.heightIn(min = Metrics.touchTarget), contentAlignment = Alignment.CenterStart) {
+                    if (text.isEmpty()) Text(
+                        prompt, style = ui(15.5f), color = Palette.faint, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.clearAndSetSemantics {},
+                    )
+                    field()
+                }
+            },
+        )
         if (text.isNotEmpty()) {
             Box(
-                Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Clear") { onChange("") },
+                Modifier.size(Metrics.touchTarget).clip(CircleShape).clickable(role = Role.Button) {
+                    onChange("")
+                    focus.requestFocus()
+                },
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Rounded.Cancel, "Clear", tint = Palette.faint, modifier = Modifier.size(17.dp)) }
-        } else {
-            Spacer(Modifier.width(8.dp))
         }
     }
 }

@@ -5,20 +5,24 @@
 //! `long` (eight questions), `missed` (the same, sent with only the first
 //! answered), `answered`, `enlarged` (a picture at full size), or `chat` (nothing: the cards and the line).
 //! `HALTERIO_PALETTE_LIGHT` shows the light appearance, `--width` and
-//! `--height` set the window. Pictures load through the real engine from a
-//! temp folder. No agent runs and nothing is sent anywhere.
+//! `--height` set the window. `HALTERIO_FIXTURE_LARGE=1` uses the largest type
+//! size. `--capture <dir>` saves a PNG. Only the generated pictures are served
+//! over an in-memory RPC client. No engine starts or contacts a provider.
 //!
 //! `cargo run -p halterio-ui --example agent-dialog-fixture --features agent-dialog-fixture`
-use std::path::Path;
+mod interaction_fixture;
+
 use std::sync::Arc;
 
+use base64::Engine as _;
 use chrono::{TimeDelta, Utc};
-use gpui::{AppContext, Bounds, WindowBounds, WindowOptions, px, size};
+use gpui::{AppContext, Bounds, WindowBounds, WindowOptions, px};
 use halterio_doc::SessionMessageEntry;
 use halterio_doc::dialog::{dialog_entry, done_entry};
 use halterio_proto::dialogs::{
     Answer, Block, Choice, Dialog, DialogOutcome, OpenDialog, Picture, Response,
 };
+use halterio_rpc::{RpcError, RpcReply, RpcService, methods};
 use halterio_ui::*;
 use image::{Rgba, RgbaImage};
 use serde_json::json;
@@ -68,21 +72,67 @@ fn mockup(width: u32, height: u32, button: [u8; 4], round: bool, wide: bool) -> 
     })
 }
 
-fn picture(folder: &Path, name: &str, image: RgbaImage) -> anyhow::Result<Picture> {
-    let path = folder.join(name);
-    image.save(&path)?;
+/// A real engine also discovers local provider accounts and refreshes usage.
+/// The fixture only needs to answer reads of the pictures it just drew.
+#[derive(Default)]
+struct Pictures(std::collections::HashMap<String, serde_json::Value>);
+
+#[async_trait::async_trait]
+impl RpcService for Pictures {
+    async fn handle(&self, method: &str, params: serde_json::Value) -> Result<RpcReply, RpcError> {
+        if method != methods::READ_ATTACHMENT_CHUNK {
+            return Err(RpcError::UnknownMethod(method.into()));
+        }
+        let path = params["path"].as_str().unwrap_or_default();
+        self.0
+            .get(path)
+            .cloned()
+            .map(RpcReply::Value)
+            .ok_or_else(|| RpcError::Failed("Unknown fixture picture".into()))
+    }
+}
+
+fn picture(pictures: &mut Pictures, name: &str, image: RgbaImage) -> anyhow::Result<Picture> {
+    let path = format!("/fixture/{name}");
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut bytes, image::ImageFormat::Png)?;
+    let data = base64::engine::general_purpose::STANDARD.encode(bytes.into_inner());
+    pictures.0.insert(
+        path.clone(),
+        json!({
+            "name": name, "mimeType": "image/png", "data": data, "done": true,
+        }),
+    );
     Ok(Picture {
-        path: path.to_string_lossy().into_owned(),
+        path,
         name: name.into(),
     })
 }
 
-fn choices(folder: &Path) -> anyhow::Result<Dialog> {
-    let option = |label: &str, description: &str, name: &str, image, suggested| {
+#[tokio::test]
+async fn fixture_serves_only_the_pictures_it_generated() {
+    let mut pictures = Pictures::default();
+    let known = picture(&mut pictures, "test.png", RgbaImage::new(1, 1)).unwrap();
+    let client = halterio_rpc::memory_client(Arc::new(pictures));
+    let read = |path: &str| client.call(methods::READ_ATTACHMENT_CHUNK, json!({ "path": path }));
+    let chunk = read(&known.path).await.unwrap();
+    assert_eq!(chunk["name"], known.name);
+    assert_eq!(chunk["done"], true);
+    assert!(read("/outside/the/fixture.png").await.is_err());
+    assert!(
+        client
+            .call(methods::LIST_AGENT_ACCOUNTS, json!({}))
+            .await
+            .is_err()
+    );
+}
+
+fn choices(pictures: &mut Pictures) -> anyhow::Result<Dialog> {
+    let mut option = |label: &str, description: &str, name: &str, image, suggested| {
         anyhow::Ok(Choice {
             label: label.into(),
             description: Some(description.into()),
-            picture: Some(picture(folder, name, image)?),
+            picture: Some(picture(pictures, name, image)?),
             suggested,
         })
     };
@@ -146,7 +196,7 @@ fn choices(folder: &Path) -> anyhow::Result<Dialog> {
     })
 }
 
-fn approval(folder: &Path) -> anyhow::Result<Dialog> {
+fn approval(pictures: &mut Pictures) -> anyhow::Result<Dialog> {
     Ok(Dialog {
         title: "Ship the new empty cart?".into(),
         blocks: vec![
@@ -158,7 +208,7 @@ fn approval(folder: &Path) -> anyhow::Result<Dialog> {
             },
             Block::Image {
                 picture: picture(
-                    folder,
+                    pictures,
                     "empty-cart.png",
                     mockup(1440, 810, [34, 160, 94, 255], true, true),
                 )?,
@@ -241,55 +291,32 @@ fn argument(name: &str) -> Option<String> {
     args.next()
 }
 
-fn port() -> std::io::Result<u16> {
-    Ok(std::net::TcpListener::bind("127.0.0.1:0")?
-        .local_addr()?
-        .port())
-}
-
 fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt().with_env_filter("warn").init();
     let name = argument("--state").unwrap_or_else(|| "choices".into());
     let side = |flag, or| argument(flag).and_then(|v| v.parse().ok()).unwrap_or(or);
     let (width, height) = (side("--width", 1200.0_f32), side("--height", 900.0_f32));
     let temp = tempfile::tempdir()?;
-    let folder = temp.path().join("pictures");
-    std::fs::create_dir_all(&folder)?;
+    let mut pictures = Pictures::default();
 
     let runtime = tokio::runtime::Runtime::new()?;
     let _guard = runtime.enter();
-    let core = runtime.block_on(async {
-        halterio_engine::EngineCore::assemble(
-            &temp.path().join("engine"),
-            Arc::new(halterio_engine::default_registry()),
-            halterio_proto::HarnessId::ClaudeCode,
-            None,
-        )
-    })?;
-    let device = core.device_id.clone();
-    let cwd = folder.to_string_lossy().into_owned();
-    core.workspace
-        .create_chat(CHAT, None, Some(&device), None, Some(cwd))?;
-    core.workspace.rename_chat(CHAT, "Checkout")?;
-    let ipc_port = port()?;
+    let device = "local".to_owned();
     let data = temp.path().join("ui");
     std::fs::create_dir(&data)?;
-    let _ipc = runtime.block_on(halterio_engine::serve_ipc(
-        ipc_port,
-        &data,
-        core.rpc_service(),
-    ))?;
     let boot = EngineBootConfig {
         data_dir: data.clone(),
-        ipc_port,
+        ipc_port: 0,
         edge_url: String::new(),
         edge_token: None,
         org_id: None,
         workos_client_id: None,
         default_harness: halterio_proto::HarnessId::ClaudeCode,
     };
-    let handle = runtime.block_on(state::EngineHandle::bootstrap(boot.clone()))?;
-    let chats = core.workspace.read_chats()?;
+    let chats = vec![serde_json::from_value(json!({
+        "id": CHAT, "deviceId": device, "title": "Checkout", "archived": false,
+        "createdAt": Utc::now(), "config": { "harness": "claude-code", "sandbox": "workspace-write" },
+    }))?];
 
     let start = (Utc::now() - TimeDelta::hours(2)).timestamp_millis();
     let at = |minutes: i64| start + minutes * 60_000;
@@ -334,10 +361,12 @@ fn main() -> anyhow::Result<()> {
             at(40),
             &device,
         ),
-        ask("choices", choices(&folder)?, 41),
-        ask("approval", approval(&folder)?, 42),
+        ask("choices", choices(&mut pictures)?, 41),
+        ask("approval", approval(&mut pictures)?, 42),
         ask("long", long(), 43),
     ];
+    let handle =
+        state::EngineHandle::from_test_client(halterio_rpc::memory_client(Arc::new(pictures)));
     let mut session: halterio_proto::Session = serde_json::from_value(json!({
         "chatId": CHAT, "deviceId": device, "status": "idle", "updatedAt": Utc::now(),
     }))?;
@@ -361,7 +390,7 @@ fn main() -> anyhow::Result<()> {
         .run(move |cx| {
             gpui_tokio::init(cx);
             halterio_editor::init(cx);
-            let settings = settings::UiSettings::default();
+            let settings = interaction_fixture::settings();
             settings::init(settings.clone(), data.clone(), cx);
             let fonts = typography::register_fonts(cx);
             typography::init(
@@ -425,14 +454,17 @@ fn main() -> anyhow::Result<()> {
                         window_background: theme::Theme::of(cx).window_background_appearance(),
                         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                             gpui::point(px(40.), px(40.)),
-                            size(px(width), px(height)),
+                            interaction_fixture::viewport(width, height),
                         ))),
                         ..Default::default()
                     },
-                    |_, cx| cx.new(|cx| shell::Shell::new(state.clone(), boot, cx)),
+                    |window, cx| {
+                        window.set_rem_size(px(typography::font_size(cx).pixels()));
+                        cx.new(|cx| shell::Shell::new(state.clone(), boot, cx))
+                    },
                 )
                 .expect("open the agent dialog fixture");
-            cx.on_window_closed(|cx, _| cx.quit()).detach();
+            interaction_fixture::capture(window.into(), &format!("dialog-{name}"), 2300, cx);
             cx.spawn(async move |cx| {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(800))

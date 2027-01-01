@@ -45,25 +45,26 @@ export function SessionTree({ layout, layoutKey, label, idPrefix, className, ope
 
   const cursor = cursorState !== undefined && layout.indexByKey.has(cursorState) ? cursorState : openChatId !== undefined && layout.indexByKey.has(openChatId) ? openChatId : undefined;
 
-  // Opening a session (from here or anywhere) puts the cursor on it and brings it into view.
+  // Follow the open session outside search. During a search the query controls the list.
   const openListed = openChatId !== undefined && layout.indexByKey.has(openChatId);
+  const following = openListed && !layout.matches;
   const openedAt = useRef(0);
   useEffect(() => {
     openedAt.current = Date.now();
-    if (openChatId === undefined || !openListed) return;
+    if (openChatId === undefined || !following) return;
     setCursor(openChatId);
     anchor.current = openChatId;
     list.current?.ensureVisible(openChatId);
-  }, [openChatId, openListed]);
+  }, [openChatId, following]);
   // A session that was just opened often moves right after (a new one first lands where its
   // missing timestamps sort it, then jumps to the top): follow it for a moment. Later moves
   // leave the list where the person put it.
   const openIndex = openChatId !== undefined ? layout.indexByKey.get(openChatId) : undefined;
   useEffect(() => {
-    if (openChatId === undefined || openIndex === undefined) return;
+    if (openChatId === undefined || openIndex === undefined || !following) return;
     if (Date.now() - openedAt.current > FOLLOW_OPENED_MS) return;
     list.current?.ensureVisible(openChatId);
-  }, [openChatId, openIndex]);
+  }, [openChatId, openIndex, following]);
 
   const moveTo = useCallback((key: string | undefined) => {
     if (key === undefined) return;
@@ -101,7 +102,7 @@ export function SessionTree({ layout, layoutKey, label, idPrefix, className, ope
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
   const openRef = useRef(openChatId);
-  openRef.current = openChatId;
+  openRef.current = openListed && (!layout.matches || layout.matches.includes(openChatId)) ? openChatId : undefined;
 
   const onToggle = useCallback(
     (row: HeaderRow) => {
@@ -113,7 +114,7 @@ export function SessionTree({ layout, layoutKey, label, idPrefix, className, ope
   );
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.target instanceof HTMLInputElement) return;
+    if (e.target !== e.currentTarget) return;
     const row = rowAt(cursor);
     const session = row?.kind === "session" ? row.session : undefined;
     const done = () => {
@@ -153,7 +154,8 @@ export function SessionTree({ layout, layoutKey, label, idPrefix, className, ope
     }
     if ((e.key === "a" || e.key === "A") && (e.metaKey || e.ctrlKey)) {
       done();
-      api.select(new Set(layout.rows.flatMap((r) => (r.kind === "session" && r.level === 2 ? [r.session.id] : []))));
+      const matches = layout.matches && new Set(layout.matches);
+      api.select(new Set(layout.rows.flatMap((r) => (r.kind === "session" && r.level === 2 && (!matches || matches.has(r.key)) ? [r.session.id] : []))));
       return;
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -165,8 +167,9 @@ export function SessionTree({ layout, layoutKey, label, idPrefix, className, ope
     if (!row) return;
     if (e.key === "Enter") {
       done();
-      if (row.kind === "header") api.toggleSection(row.sectionKey);
-      else {
+      if (row.kind === "header") {
+        if (!layout.matches) api.toggleSection(row.sectionKey);
+      } else {
         api.select(new Set());
         api.open(row.session.id);
       }
@@ -174,10 +177,11 @@ export function SessionTree({ layout, layoutKey, label, idPrefix, className, ope
     }
     if (e.key === " " && typed.current.text === "") {
       done();
-      if (row.kind === "header") api.toggleSection(row.sectionKey);
-      else {
+      if (row.kind === "header") {
+        if (!layout.matches) api.toggleSection(row.sectionKey);
+      } else {
         anchor.current = row.key;
-        api.select(toggled(selection, row.session.id, openChatId));
+        api.select(toggled(selection, row.session.id, openRef.current));
       }
       return;
     }
@@ -214,7 +218,16 @@ export function SessionTree({ layout, layoutKey, label, idPrefix, className, ope
   // Tabbing in with nothing under the cursor starts at the first session.
   const onFocus = (e: FocusEvent<HTMLDivElement>) => {
     typed.current = { text: "", at: 0 };
-    if (e.target !== e.currentTarget || cursor !== undefined) return;
+    if (e.target !== e.currentTarget) return;
+    const firstHit = layout.matches?.[0];
+    // Keep the cursor when returning from a row's menu or inline rename.
+    const fromSearch = e.relatedTarget instanceof HTMLInputElement && e.relatedTarget.getAttribute("role") === "searchbox";
+    if (firstHit !== undefined && (cursor === undefined || fromSearch)) {
+      anchor.current = firstHit;
+      moveTo(firstHit);
+      return;
+    }
+    if (cursor !== undefined) return;
     const first = layout.rows.find((r) => r.kind === "session") ?? layout.rows[0];
     if (first) setCursor(first.key);
   };
@@ -229,7 +242,7 @@ export function SessionTree({ layout, layoutKey, label, idPrefix, className, ope
 
   const renderRow = (row: Row) =>
     row.kind === "header" ? (
-      <HeaderRowView key={row.key} row={row} idPrefix={idPrefix} cursor={row.key === cursor} onToggle={onToggle} />
+      <HeaderRowView key={row.key} row={row} idPrefix={idPrefix} cursor={row.key === cursor} onToggle={layout.matches ? undefined : onToggle} />
     ) : (
       <SessionRowView
         key={row.key}
@@ -241,6 +254,7 @@ export function SessionTree({ layout, layoutKey, label, idPrefix, className, ope
         renaming={row.session.id === renamingId}
         now={now}
         showBranch={showBranch}
+        searching={layout.matches !== undefined}
         api={api}
         onRowClick={onRowClick}
       />
@@ -260,6 +274,7 @@ export function SessionTree({ layout, layoutKey, label, idPrefix, className, ope
       tabIndex={0}
       aria-label={label}
       aria-multiselectable="true"
+      aria-keyshortcuts="Shift+F10 F2"
       aria-activedescendant={cursor !== undefined ? rowDomId(idPrefix, cursor) : undefined}
       onKeyDown={onKeyDown}
       onFocus={onFocus}

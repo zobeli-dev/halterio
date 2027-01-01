@@ -1,6 +1,5 @@
-//! IM40 in the composer: the question panel answered two ways sends one
-//! fork request, then the session's own answer, and hands the shell the
-//! fork with its first message.
+//! The composer's question panel, from an incoming question to the answer.
+//! A two-way answer sends the fork request first (IM40).
 
 use super::tests::composer_focus_window;
 use super::*;
@@ -137,6 +136,17 @@ impl Panel {
         self.cx.run_until_parked();
     }
 
+    fn wait_for_pick(&mut self) {
+        self.cx
+            .executor()
+            .advance_clock(Duration::from_millis(AUTO_ADVANCE_MS * 2));
+        self.cx.run_until_parked();
+    }
+
+    fn page(&mut self) -> usize {
+        self.with_composer(|composer, _| composer.wizard.as_ref().unwrap().page)
+    }
+
     /// The forks and session commands sent so far (the model picker's own
     /// list reads left out).
     fn sent(&mut self) -> Vec<serde_json::Value> {
@@ -239,6 +249,236 @@ fn panel(cx: &mut TestAppContext) -> Panel {
         _guard: guard,
         _runtime: runtime,
     }
+}
+
+#[gpui::test]
+fn typing_during_auto_advance_keeps_the_answer_for_submit(cx: &mut TestAppContext) {
+    let mut panel = panel(cx);
+    panel.asked(vec![question(&["Postgres", "SQLite"], false)]);
+    panel.click("wizard-option-0");
+    panel
+        .window
+        .update(&mut panel.cx, |composer, window, cx| {
+            let focus = composer.input.read(cx).focus_handle.clone();
+            window.focus(&focus, cx);
+        })
+        .unwrap();
+    panel.cx.simulate_input("  Ask the team  ");
+    panel.wait_for_pick();
+    assert!(panel.sent().is_empty(), "typing cancels the pending answer");
+    assert!(panel.shown("wizard-override"));
+    panel.click("wizard-submit");
+    let sent = panel.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0]["params"]["command"]["answers"][0]["labels"],
+        serde_json::json!(["Ask the team"])
+    );
+}
+
+#[gpui::test]
+fn picking_with_text_never_sends_it_and_clearing_restores_the_choice(cx: &mut TestAppContext) {
+    let mut panel = panel(cx);
+    let mut q = question(&["Postgres", "SQLite"], false);
+    q.prefill = Some("Let me check".into());
+    panel.asked(vec![q]);
+    panel.click("wizard-option-0");
+    panel.click("wizard-option-1");
+    panel.wait_for_pick();
+    assert!(
+        panel.sent().is_empty(),
+        "a pick cannot send a written answer"
+    );
+    assert!(panel.shown("wizard-override"));
+    panel.with_composer(|composer, cx| {
+        composer
+            .input
+            .update(cx, |input, cx| input.set_text("", cx));
+    });
+    panel.wait_for_pick();
+    assert!(panel.sent().is_empty());
+    assert!(!panel.shown("wizard-override"));
+    panel.click("wizard-submit");
+    let sent = panel.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0]["params"]["command"]["answers"][0]["labels"],
+        serde_json::json!(["SQLite"])
+    );
+}
+
+#[gpui::test]
+fn rejected_answer_restores_edits_and_keeps_the_new_draft(cx: &mut TestAppContext) {
+    let mut panel = panel(cx);
+    panel.asked(vec![question(&["Postgres", "SQLite"], true)]);
+    panel.click("wizard-option-1");
+    panel.with_composer(|composer, cx| composer.prefill("  Ask the team  ".into(), cx));
+    panel.click("wizard-submit");
+    let request = panel.sent().remove(0);
+    assert!(!panel.panel_up());
+    panel.with_composer(|composer, cx| composer.prefill("ordinary draft".into(), cx));
+    panel.reply(serde_json::json!({ "id": request["id"], "err": "connection dropped" }));
+    assert!(panel.shown("wizard-override"));
+    panel.with_composer(|composer, cx| {
+        assert_eq!(composer.input.read(cx).text(), "  Ask the team  ");
+        assert!(composer.wizard.as_ref().unwrap().is_picked(1));
+    });
+    panel.click("wizard-submit");
+    let retry = panel.sent().remove(0);
+    assert_eq!(request["params"], retry["params"]);
+    panel
+        .with_composer(|composer, cx| assert_eq!(composer.input.read(cx).text(), "ordinary draft"));
+    panel.asked_as("replacement", vec![question(&["Old", "New"], true)]);
+    panel.click("wizard-option-0");
+    panel.reply(serde_json::json!({ "id": retry["id"], "err": "connection dropped" }));
+    panel.with_composer(|composer, cx| {
+        let wizard = composer.wizard.as_ref().unwrap();
+        assert_eq!(wizard.request_id, "replacement");
+        assert!(wizard.is_picked(0));
+        assert!(composer.input.read(cx).is_empty());
+    });
+}
+
+#[gpui::test]
+fn next_does_not_send_the_following_pages_prefill(cx: &mut TestAppContext) {
+    let mut panel = panel(cx);
+    let mut next = question(&[], false);
+    next.id = "note".into();
+    next.prefill = Some("Review before sending".into());
+    panel.asked(vec![question(&["Postgres", "SQLite"], false), next]);
+    panel.click("wizard-option-0");
+    panel.click("wizard-submit");
+    assert_eq!(panel.page(), 1);
+    panel.wait_for_pick();
+    assert!(panel.sent().is_empty(), "Next advanced only one page");
+    assert_eq!(panel.page(), 1);
+}
+
+#[gpui::test]
+fn back_cancels_the_choice_timer(cx: &mut TestAppContext) {
+    let mut panel = panel(cx);
+    let mut next = question(&["Yes", "No"], false);
+    next.id = "confirm".into();
+    panel.asked(vec![question(&["Postgres", "SQLite"], true), next]);
+    panel.click("wizard-option-0");
+    panel.click("wizard-submit");
+    panel.click("wizard-option-1");
+    panel.with_composer(|composer, cx| composer.wizard_back(cx));
+    panel.wait_for_pick();
+    assert_eq!(panel.page(), 0, "Back must stay on the previous question");
+    assert!(panel.sent().is_empty());
+}
+
+#[gpui::test]
+fn only_the_latest_unedited_choice_advances(cx: &mut TestAppContext) {
+    let mut panel = panel(cx);
+    let q = question(&["Postgres", "SQLite"], false);
+    panel.asked(vec![q.clone()]);
+    panel.click("wizard-option-0");
+    panel.with_composer(|composer, cx| {
+        composer.prefill("typing".into(), cx);
+        composer.prefill(String::new(), cx);
+    });
+    panel.wait_for_pick();
+    assert!(panel.sent().is_empty(), "clearing is still an edit");
+    panel.click("wizard-option-0");
+    panel.asked_as("replacement", vec![q.clone()]);
+    panel.wait_for_pick();
+    assert!(panel.sent().is_empty());
+    panel.click("wizard-option-0");
+    let half = Duration::from_millis(AUTO_ADVANCE_MS / 2 + 1);
+    panel.cx.executor().advance_clock(half);
+    panel.click("wizard-option-1");
+    panel.cx.executor().advance_clock(half);
+    panel.cx.run_until_parked();
+    assert!(panel.sent().is_empty(), "the first pick lost its timer");
+    panel.asked_as("replacement", vec![q]); // A state refresh is not an edit.
+    panel.wait_for_pick();
+    let sent = panel.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["params"]["command"]["requestId"], "replacement");
+    assert_eq!(
+        sent[0]["params"]["command"]["answers"][0]["labels"],
+        serde_json::json!(["SQLite"])
+    );
+}
+
+#[gpui::test]
+fn a_plan_can_be_read_before_submitting_a_choice(cx: &mut TestAppContext) {
+    let mut panel = panel(cx);
+    panel.cx.simulate_resize(size(px(640.0), px(480.0)));
+    panel.cx.update(|window, _| window.set_rem_size(px(20.0)));
+    let mut plan = question(&["Postgres", "SQLite"], false);
+    plan.option_details = plan
+        .options
+        .iter()
+        .map(|name| halterio_proto::UserInputOptionDetail {
+            description: Some(format!("Plan for {name}")),
+            preview: Some(format!("Set up {name}\n").repeat(32)),
+        })
+        .collect();
+    panel.asked(vec![plan]);
+    assert!(panel.shown("wizard-preview-0"));
+    panel.click("wizard-submit");
+    panel
+        .window
+        .update(&mut panel.cx, |composer, window, cx| {
+            window.focus(&composer.wizard_focus, cx);
+        })
+        .unwrap();
+    panel.cx.simulate_keystrokes("enter");
+    assert!(
+        panel.sent().is_empty(),
+        "a dimmed button and Enter cannot send an empty answer"
+    );
+    assert!(panel.panel_up());
+
+    panel.click("wizard-option-1");
+    assert!(panel.shown("wizard-preview-1"));
+    assert!(!panel.shown("wizard-preview-0"));
+    panel
+        .cx
+        .executor()
+        .advance_clock(Duration::from_millis(AUTO_ADVANCE_MS * 4));
+    panel.cx.run_until_parked();
+    assert!(
+        panel.sent().is_empty(),
+        "the plan waits for an explicit submit"
+    );
+    // Opening the sidebar can leave just this much room for the composer.
+    panel.cx.simulate_resize(size(px(330.0), px(420.0)));
+    panel.cx.run_until_parked();
+    let scroll = panel.with_composer(|composer, _| composer.wizard_scroll.body.clone());
+    let submit = panel.cx.debug_bounds("wizard-submit").unwrap();
+    assert!(scroll.bounds().size.height > px(0.0));
+    assert!(scroll.bounds().bottom() < submit.top());
+    assert!(submit.right() <= px(330.0) && submit.bottom() <= px(420.0));
+    panel
+        .window
+        .update(&mut panel.cx, |composer, window, cx| {
+            window.focus(&composer.wizard_focus, cx);
+        })
+        .unwrap();
+    panel.cx.simulate_keystrokes("pagedown");
+    assert!(scroll.offset().y < px(0.0));
+    panel.cx.simulate_event(ScrollWheelEvent {
+        position: scroll.bounds().center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-2000.0))),
+        ..Default::default()
+    });
+    assert!(
+        panel.cx.debug_bounds("wizard-preview-1").unwrap().bottom() <= scroll.bounds().bottom()
+    );
+    assert_eq!(panel.cx.debug_bounds("wizard-submit").unwrap(), submit);
+    panel.click("wizard-submit");
+    let sent = panel.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["method"], methods::QUEUE_COMMAND);
+    assert_eq!(
+        sent[0]["params"]["command"]["answers"][0]["labels"],
+        serde_json::json!(["SQLite"])
+    );
+    assert!(!panel.panel_up());
 }
 
 #[gpui::test]
@@ -460,4 +700,10 @@ fn a_typed_answer_enables_answer_both(cx: &mut TestAppContext) {
     assert!(!can(&mut panel, ""));
     assert!(!can(&mut panel, "SQLite"), "the fork's own answer");
     assert!(can(&mut panel, "DuckDB"));
+    panel.click("wizard-option-0");
+    assert!(
+        !can(&mut panel, "SQLite"),
+        "text overrides the session pick"
+    );
+    assert!(can(&mut panel, ""), "clearing restores the session pick");
 }

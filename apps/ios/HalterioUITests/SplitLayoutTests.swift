@@ -4,6 +4,7 @@ import XCTest
 /// keyboard's shortcuts, on demo data. Skipped on a phone, and in an iPad
 /// window too narrow for two columns (it shows the phone's layout).
 final class SplitLayoutTests: XCTestCase {
+    @MainActor
     private func launch(_ arguments: [String]) throws -> XCUIApplication {
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("The split layout is the iPad's") }
         let app = XCUIApplication()
@@ -15,6 +16,7 @@ final class SplitLayoutTests: XCTestCase {
         return app
     }
 
+    @MainActor
     private func attach(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = name
@@ -23,10 +25,12 @@ final class SplitLayoutTests: XCTestCase {
     }
 
     /// A screen's header whose title is `title` (title and subtitle read as one).
+    @MainActor
     private func header(_ app: XCUIApplication, _ title: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'screenTitle' AND label BEGINSWITH %@", title)).firstMatch
     }
 
+    @MainActor
     func testTheListStaysBesideTheOpenSessionAndPickingAnotherReplacesIt() throws {
         let app = try launch(["-screen", "thread"])
         XCTAssertTrue(header(app, "Fix auth token refresh").waitForExistence(timeout: 10))
@@ -41,6 +45,26 @@ final class SplitLayoutTests: XCTestCase {
         XCTAssertFalse(app.buttons["Back"].exists)
     }
 
+    @MainActor
+    func testLargeTextKeepsApprovalContextInTheSidebar() throws {
+        let app = try launch(["-screen", "threads", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+        let title = "Fix auth token refresh"
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        for name in ["web-app", "Studio", "Needs you"] {
+            XCTAssertTrue(row.label.contains(name))
+        }
+        attach(app, "large sidebar approval")
+        // A truncated label can still have the full accessibility name.
+        // The narrow column must give the computer more than a separator.
+        let computer = row.staticTexts["Studio"].firstMatch
+        XCTAssertTrue(computer.exists)
+        XCTAssertGreaterThan(computer.frame.width, computer.frame.height)
+        row.tap()
+        XCTAssertTrue(header(app, title).waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testTheSidebarHidesAndComesBack() throws {
         let app = try launch(["-screen", "thread"])
         let hide = app.buttons["Hide sidebar"]
@@ -54,6 +78,7 @@ final class SplitLayoutTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Sessions"].waitForExistence(timeout: 5))
     }
 
+    @MainActor
     func testNothingOpenSaysSoAndOffersANewSession() throws {
         let app = try launch(["-screen", "threads"])
         XCTAssertTrue(app.staticTexts["No session open"].waitForExistence(timeout: 10))
@@ -63,6 +88,7 @@ final class SplitLayoutTests: XCTestCase {
 
     /// ⌘N opens New session and leaves an open one be; ⌘2 switches tabs;
     /// ⌃⌘S hides the sidebar.
+    @MainActor
     func testTheKeyboardShortcuts() throws {
         let app = try launch(["-screen", "thread"])
         XCTAssertTrue(header(app, "Fix auth token refresh").waitForExistence(timeout: 10))

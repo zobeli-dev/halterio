@@ -19,11 +19,30 @@ import {
   pathCrumbs,
   pickComputer,
   pickedRef,
+  pickerCursor,
   projectForRepo,
   projectHint,
   resolveProject,
   sessionTarget,
 } from "./logic";
+
+describe("searchable picker cursor", () => {
+  const actions = [{ id: "add", pinned: true }, { id: "none", pinned: true, checked: true }];
+
+  test("Enter with no match does nothing unless an action was explicitly highlighted", () => {
+    expect(pickerCursor(actions, "absent", undefined)).toBe(-1);
+    expect(pickerCursor(actions, "absent", "add")).toBe(0);
+    expect(pickerCursor([], "", undefined)).toBe(-1);
+  });
+
+  test("the cursor follows the choice across reloads and ignores a vanished row", () => {
+    const rows = [{ id: "a" }, { id: "b" }, ...actions];
+    expect(pickerCursor(rows, "  ", undefined)).toBe(3);
+    expect(pickerCursor(rows, "ab", undefined)).toBe(0);
+    expect(pickerCursor(rows, "ab", "b")).toBe(1);
+    expect(pickerCursor(actions, "ab", "b")).toBe(-1);
+  });
+});
 
 const space = (id: string, deviceId: string, over: Partial<Space> = {}): Space => ({ id, deviceId, path: `/src/${id}`, name: id, ...over }) as Space;
 

@@ -4,6 +4,8 @@ import dev.halterio.android.link.ffi.ContinuationLink
 import dev.halterio.android.link.ffi.SandboxToolInput
 import dev.halterio.android.model.AgentAccountRow
 import dev.halterio.android.model.CloudComputer
+import dev.halterio.android.model.RequestOptionDetail
+import dev.halterio.android.model.RequestQuestion
 import kotlinx.serialization.json.JsonObject
 import java.time.Instant
 
@@ -342,10 +344,20 @@ data class WireToolCall(
     }
 }
 
-data class WireQuestion(val id: String, val header: String, val question: String, val options: List<String>, val multiSelect: Boolean) {
+data class WireQuestion(
+    val id: String, val header: String, val question: String, val options: List<String>, val multiSelect: Boolean,
+    val optionDetails: List<RequestOptionDetail> = emptyList(), val multiline: Boolean = false, val prefill: String? = null,
+) {
+    val page: RequestQuestion get() = RequestQuestion(
+        id, if (header.isEmpty()) question else "$header: $question", options, optionDetails, multiSelect, multiline, prefill,
+    )
     companion object {
         fun decode(o: JsonObject) =
-            WireQuestion(o.str("id", ""), o.str("header", ""), o.str("question", ""), o.strings("options"), o.bool("multiSelect", false))
+            WireQuestion(
+                o.str("id", ""), o.str("header", ""), o.str("question", ""), o.strings("options"), o.bool("multiSelect", false),
+                o.objects("optionDetails").map { RequestOptionDetail(it.str("description"), it.str("preview")) },
+                o.bool("multiline", false), o.str("prefill"),
+            )
     }
 }
 

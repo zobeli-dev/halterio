@@ -7,10 +7,15 @@
 //! `retry-<state>.png` there and quits. No engine runs and nothing is sent.
 //!
 //! `cargo run -p halterio-ui --example turn-retry-fixture --features turn-retry-fixture`
+//!
+//! `HALTERIO_FIXTURE_SIZE=640x480` and `HALTERIO_FIXTURE_LARGE=1` exercise
+//! the minimum app window and largest UI font. `--capture <dir>` saves a PNG.
+mod interaction_fixture;
+
 use chrono::{TimeDelta, Utc};
 use gpui::{
     AppContext, Bounds, Context, Entity, Render, Window, WindowBounds, WindowOptions, div,
-    prelude::*, px, size,
+    prelude::*, px,
 };
 use halterio_proto::turn_retry::{TransientCause, TurnRetry, TurnRetryState};
 use halterio_proto::{DoneStatus, NativeTurnOutcome, Session, SessionStatus};
@@ -24,7 +29,11 @@ struct Fixture {
 }
 
 impl Render for Fixture {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        window.set_rem_size(px(typography::font_size(cx).pixels()));
+        self.composer.update(cx, |composer, cx| {
+            composer.set_available_width(f32::from(window.viewport_size().width), cx);
+        });
         let theme = theme::Theme::of(cx).clone();
         div()
             .size_full()
@@ -113,13 +122,12 @@ fn main() -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
     let data = temp.path().to_path_buf();
     let name = argument("--state").unwrap_or_else(|| "waiting".into());
-    let capture = argument("--capture").map(std::path::PathBuf::from);
     gpui_platform::application()
         .with_assets(icons::Assets)
         .run(move |cx| {
             gpui_tokio::init(cx);
             halterio_editor::init(cx);
-            let settings = settings::UiSettings::default();
+            let settings = interaction_fixture::settings();
             settings::init(settings.clone(), data.clone(), cx);
             let fonts = typography::register_fonts(cx);
             typography::init(
@@ -176,7 +184,7 @@ fn main() -> anyhow::Result<()> {
                         window_background: theme::Theme::of(cx).window_background_appearance(),
                         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                             gpui::point(px(40.), px(40.)),
-                            size(px(820.), px(420.)),
+                            interaction_fixture::viewport(820., 420.),
                         ))),
                         ..Default::default()
                     },
@@ -187,26 +195,7 @@ fn main() -> anyhow::Result<()> {
                 )
                 .expect("open the turn retry fixture");
             cx.activate(true);
-            if let Some(dir) = capture.clone() {
-                let file = dir.join(format!("retry-{name}.png"));
-                cx.spawn(async move |cx| {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(1500))
-                        .await;
-                    let _ = std::fs::create_dir_all(&dir);
-                    let window: gpui::AnyWindowHandle = window.into();
-                    let _ = window.update(cx, |_, w, cx| {
-                        w.draw(cx).clear();
-                        if let Ok(image) = w.render_to_image() {
-                            image.save(&file).ok();
-                        }
-                    });
-                    cx.update(|cx| cx.quit());
-                })
-                .detach();
-            } else {
-                cx.on_window_closed(|cx, _| cx.quit()).detach();
-            }
+            interaction_fixture::capture(window.into(), &format!("retry-{name}"), 1500, cx);
         });
     Ok(())
 }

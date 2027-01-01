@@ -19,8 +19,9 @@ struct LiveAccountCloudTests {
         let bearer = try #require(environment["HALTERIO_TEST_ACCOUNT"]).split(separator: "@").map(String.init)
         try #require(bearer.count == 2)
         let directory = FileManager.default.temporaryDirectory.appending(path: "account-cloud-\(UUID().uuidString)")
-        let store = PairedHostStore(directory: directory)
-        let (workspace, live) = LiveBackend.makeWorkspace(store: store)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (workspace, live) = LiveBackend.makeWorkspace(in: directory)
+        let store = live.store
 
         // 1. Signed in: Halterio lists the Cloud computer, and the phone
         // pairs with it by itself.
@@ -29,8 +30,9 @@ struct LiveAccountCloudTests {
         let computer = try #require(workspace.accountCloud?.computers.first)
         #expect(workspace.accountCloud?.available == true)
         #expect(computer.status.running)
-        try await waitUntil("the phone connected to the Cloud computer") {
-            workspace.cloudHost(computer.id)?.link.isOnline == true
+        try await waitUntil("the Cloud computer reported the creator's permissions") {
+            workspace.cloudHost(computer.id)?.link.isOnline == true &&
+                workspace.cloudHost(computer.id)?.accessSource == .reported
         }
         let host = try #require(workspace.cloudHost(computer.id))
         #expect(host.isCloudComputer && host.kind == .cloud && host.paired)

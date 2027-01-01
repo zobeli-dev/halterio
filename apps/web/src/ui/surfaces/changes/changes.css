@@ -377,9 +377,10 @@
 .rp-code .hljs-emphasis {
   font-style: italic;
 }
-.rp-word {
+.rp-line .rp-code .rp-word {
   border-radius: 2px;
-  color: inherit;
+  /* Two layers of tint reduce the contrast of syntax colours in both themes. */
+  color: var(--text);
 }
 .rp-line[data-kind="add"] .rp-word {
   background: color-mix(in srgb, var(--diff-add) 24%, transparent);

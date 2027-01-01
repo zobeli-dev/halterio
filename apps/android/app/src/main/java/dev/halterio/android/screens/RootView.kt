@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,11 +36,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.halterio.android.account.AccountModel
 import dev.halterio.android.app.Adaptive
@@ -173,36 +177,42 @@ private fun FloatingTabBar() {
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
     ) {
-        Row(
+        BoxWithConstraints(
             Modifier.weight(1f).height(62.dp).shadow(15.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
                 .matteGlass(GlassTint.Panel, CircleShape).padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            contentAlignment = Alignment.Center,
         ) {
-            for (tab in AppModel.Tab.entries) {
-                val selected = app.tab == tab
-                val needsYou = badgeCount(tab)
-                Box(
-                    Modifier.weight(1f).clip(CircleShape)
-                        .background(if (selected) Palette.selected else Color.Transparent)
-                        .clickable(role = Role.Tab) {
-                            if (app.tab == tab) app.paths[tab] = emptyList() else app.tab = tab
+            val label = tabLabelStyle(maxWidth / AppModel.Tab.entries.size)
+            Row(Modifier.fillMaxWidth()) {
+                for (tab in AppModel.Tab.entries) {
+                    val selected = app.tab == tab
+                    val needsYou = badgeCount(tab)
+                    val foreground = if (selected) Palette.text else Palette.muted
+                    Column(
+                        Modifier.weight(1f).height(52.dp).clip(CircleShape)
+                            .background(if (selected) Palette.selected else Color.Transparent)
+                            .clickable(role = Role.Tab) {
+                                if (app.tab == tab) app.paths[tab] = emptyList() else app.tab = tab
+                            }
+                            .semantics {
+                                this.selected = selected
+                                if (needsYou > 0) contentDescription = "${tab.title}, $needsYou need you"
+                            },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(tab.icon, null, tint = foreground, modifier = Modifier.size(22.dp))
+                            if (needsYou > 0) {
+                                Text(
+                                    "$needsYou", style = label.copy(fontWeight = FontWeight.Bold), color = Palette.onAccent, maxLines = 1,
+                                    modifier = Modifier.defaultMinSize(16.dp, 16.dp).background(Palette.needsYou, CircleShape).padding(horizontal = 4.dp),
+                                )
+                            }
                         }
-                        .semantics {
-                            this.selected = selected
-                            if (needsYou > 0) contentDescription = "${tab.title}, $needsYou need you"
-                        }
-                        .padding(vertical = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(tab.icon, null, tint = if (selected) Palette.text else Palette.muted, modifier = Modifier.size(22.dp))
-                        Text(tab.title, style = ui(10.5f, FontWeight.Medium), color = if (selected) Palette.text else Palette.muted)
-                    }
-                    if (needsYou > 0) {
                         Text(
-                            "$needsYou", style = ui(10f, FontWeight.Bold), color = Palette.onAccent,
-                            modifier = Modifier.align(Alignment.TopEnd).offset(x = (-14).dp)
-                                .defaultMinSize(16.dp, 16.dp).background(Palette.needsYou, CircleShape).padding(horizontal = 4.dp),
+                            tab.title, style = label, color = foreground, maxLines = 1, textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                         )
                     }
                 }
@@ -215,5 +225,17 @@ private fun FloatingTabBar() {
         ) {
             Icon(Icons.Rounded.Add, "New session", tint = Palette.onPlate, modifier = Modifier.size(28.dp))
         }
+    }
+}
+
+/** Increase all three labels together until the longest would meet the next tab. */
+@Composable
+private fun tabLabelStyle(slot: Dp): TextStyle {
+    val style = ui(10.5f, FontWeight.Medium)
+    val measurer = rememberTextMeasurer()
+    val widest = AppModel.Tab.entries.maxOf { measurer.measure(it.title, style, maxLines = 1).size.width }
+    return with(LocalDensity.current) {
+        val available = (slot - 10.dp).roundToPx().coerceAtLeast(1)
+        if (widest <= available) style else style.copy(fontSize = (style.fontSize.toDp() * (available.toFloat() / widest)).toSp())
     }
 }

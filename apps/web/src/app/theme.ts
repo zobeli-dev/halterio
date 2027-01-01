@@ -30,6 +30,7 @@ function apply(): void {
   else delete root.dataset.theme;
   root.style.colorScheme = resolved;
   document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", resolved);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(root).getPropertyValue("--bg-app").trim());
 }
 
 /** Call once before the first render. */

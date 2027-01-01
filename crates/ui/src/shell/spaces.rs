@@ -221,6 +221,11 @@ mod pinned_session_tests {
         cx: &mut gpui::TestAppContext,
         path: &std::path::Path,
     ) -> gpui::WindowHandle<super::Shell> {
+        init_pin_tests(cx);
+        cx.add_window(|_, cx| new_pin_shell(path, cx))
+    }
+
+    fn init_pin_tests(cx: &mut gpui::TestAppContext) {
         use super::*;
         cx.update(|cx| {
             halterio_editor::init(cx);
@@ -234,22 +239,24 @@ mod pinned_session_tests {
                 cx,
             );
         });
-        cx.add_window(|_, cx| {
-            let state = cx.new(|_| AppState::new());
-            Shell::new(
-                state,
-                EngineBootConfig {
-                    data_dir: path.into(),
-                    ipc_port: 0,
-                    edge_url: "http://127.0.0.1:1".into(),
-                    edge_token: None,
-                    org_id: None,
-                    workos_client_id: None,
-                    default_harness: halterio_proto::HarnessId::Mock,
-                },
-                cx,
-            )
-        })
+    }
+
+    fn new_pin_shell(path: &std::path::Path, cx: &mut gpui::Context<super::Shell>) -> super::Shell {
+        use super::*;
+        let state = cx.new(|_| AppState::new());
+        Shell::new(
+            state,
+            EngineBootConfig {
+                data_dir: path.into(),
+                ipc_port: 0,
+                edge_url: "http://127.0.0.1:1".into(),
+                edge_token: None,
+                org_id: None,
+                workos_client_id: None,
+                default_harness: halterio_proto::HarnessId::Mock,
+            },
+            cx,
+        )
     }
 
     fn remote_pin_state(state: &mut super::AppState, synced: bool, initialized: bool) {
@@ -272,6 +279,81 @@ mod pinned_session_tests {
             "createdAt": chrono::Utc::now(),
         }))
         .unwrap()
+    }
+
+    #[gpui::test]
+    fn a_project_search_miss_never_selects_new_project_by_default(cx: &mut gpui::TestAppContext) {
+        use super::*;
+        struct FilterHost(Entity<Shell>);
+
+        impl Render for FilterHost {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                self.0.update(cx, |shell, cx| {
+                    div()
+                        .w(px(280.0))
+                        .child(shell.render_spaces_filter(&Theme::default(), cx))
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        init_pin_tests(cx);
+        cx.update(|cx| {
+            settings::init(settings::UiSettings::default(), dir.path(), cx);
+            crate::composer::init(cx, ComposerSendBehavior::default());
+            apply_keymap(
+                cx,
+                &KeymapConfig::default(),
+                ComposerSendBehavior::default(),
+            );
+        });
+        let (host, cx) = cx.add_window_view(|_, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = new_pin_shell(dir.path(), cx);
+                shell.settings.sidebar_view = SidebarView::Sessions;
+                shell.settings.sidebar_show_project_filter = true;
+                shell.state.update(cx, |state, _| {
+                    state.workspace_scope = Some(WorkspaceScope::Local);
+                    state.local_device_id = Some("local".into());
+                    state.spaces = vec![
+                        serde_json::from_value(serde_json::json!({
+                            "id": "docs", "deviceId": "local", "path": "/docs",
+                            "createdAt": Utc::now(),
+                        }))
+                        .unwrap(),
+                    ];
+                });
+                shell.settings.space_filter = Some("docs".into());
+                shell
+            });
+            FilterHost(shell)
+        });
+        let shell = host.read_with(cx, |host, _| host.0.clone());
+        cx.run_until_parked();
+        let trigger = cx.debug_bounds("spaces-filter").expect("project filter");
+        cx.simulate_click(trigger.center(), gpui::Modifiers::default());
+        host.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        shell.read_with(cx, |shell, cx| {
+            let menu = shell.spaces_menu.get().unwrap();
+            assert_eq!(menu.active_index(&shell.spaces_menu_rows(cx)), Some(1));
+        });
+        cx.simulate_input("missing");
+        cx.simulate_keystrokes("enter");
+        shell.read_with(cx, |shell, cx| {
+            let rows = shell.spaces_menu_rows(cx);
+            assert!(rows.is_empty());
+            assert_eq!(shell.spaces_menu.get().unwrap().active_index(&rows), None);
+            assert!(shell.add_space.is_none());
+            assert_eq!(shell.settings.space_filter.as_deref(), Some("docs"));
+        });
+        cx.simulate_keystrokes("down");
+        shell.read_with(cx, |shell, _| {
+            let menu = shell.spaces_menu.get().unwrap();
+            assert!(matches!(menu.active, Some(SpacesMenuRow::AddSpace)));
+        });
+        cx.simulate_keystrokes("enter");
+        assert!(shell.read_with(cx, |shell, _| shell.add_space.is_some()));
     }
 
     fn pin_test_engine() -> (
@@ -2172,14 +2254,24 @@ pub(super) fn compare_sidebar_chats(
 /// rows, keyboard highlight.
 pub(super) struct SpacesMenu {
     search: Entity<ComposerInput>,
-    /// Keyboard highlight — an index into [`Shell::spaces_menu_rows`], or
-    /// that list's length when the pinned "New project" footer holds it.
-    active: usize,
+    /// Arrow keys pick a row by identity. After an edit, default to the
+    /// first search result, never to the pinned New project action.
+    active: Option<SpacesMenuRow>,
     /// Tracked on the card — puts it on the keyboard dispatch path while the
     /// search input holds focus (the structure every working picker uses).
     focus: FocusHandle,
     list_scroll: gpui::ScrollHandle,
     _search_events: Subscription,
+}
+
+impl SpacesMenu {
+    fn active_index(&self, rows: &[SpacesMenuRow]) -> Option<usize> {
+        match &self.active {
+            Some(SpacesMenuRow::AddSpace) => Some(rows.len()),
+            Some(row) => rows.iter().position(|candidate| candidate == row),
+            None => (!rows.is_empty()).then_some(0),
+        }
+    }
 }
 
 pub(super) struct SidebarViewMenu {
@@ -3992,12 +4084,12 @@ impl Shell {
         self.close_sidebar_view_menu(cx);
         // "PaletteSearch" context: ↑↓/⏎ stay unbound in the input and bubble
         // to the card's key handler.
-        let search =
-            cx.new(|cx| ComposerInput::with_context("Search projects…", "PaletteSearch", cx));
+        let search = search_field::input("Search projects…", cx);
         let search_events = cx.subscribe(&search, |this: &mut Shell, _, event, cx| {
             if matches!(event, ComposerInputEvent::Edited) {
                 if let Some(menu) = this.spaces_menu.open_mut() {
-                    menu.active = 0;
+                    menu.active = None;
+                    menu.list_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
                 }
                 cx.notify();
             }
@@ -4007,7 +4099,7 @@ impl Shell {
         let handle = search.read(cx).focus_handle(cx);
         self.spaces_menu.open(SpacesMenu {
             search,
-            active: 0,
+            active: None,
             focus: cx.focus_handle(),
             list_scroll: gpui::ScrollHandle::new(),
             _search_events: search_events,
@@ -4024,7 +4116,10 @@ impl Shell {
                 .unwrap_or(0),
         };
         if let Some(menu) = self.spaces_menu.open_mut() {
-            menu.active = start;
+            menu.active = rows.get(start).cloned();
+            if start > 0 {
+                menu.list_scroll.scroll_to_item(start);
+            }
         }
         // Focusable before first paint (the add-space palette's proven order).
         window.focus(&handle, cx);
@@ -4066,27 +4161,31 @@ impl Shell {
                 // when it was the list's last row.
                 let count = rows.len() + 1;
                 let delta = if key == popover::MenuKey::Up { -1 } else { 1 };
-                if let Some(menu) = self.spaces_menu.open_mut() {
-                    menu.active = popover::menu_step(Some(menu.active), count, delta).unwrap_or(0);
+                if let Some(menu) = self.spaces_menu.open_mut()
+                    && let Some(ix) = popover::menu_step(menu.active_index(&rows), count, delta)
+                {
+                    menu.active = Some(rows.get(ix).cloned().unwrap_or(SpacesMenuRow::AddSpace));
                     // The footer renders below the scroller — only in-list
                     // rows can be scrolled to (the footer index would leave
                     // a request pending against a row that never exists).
-                    if menu.active < rows.len() {
-                        menu.list_scroll.scroll_to_item(menu.active);
+                    if ix < rows.len() {
+                        menu.list_scroll.scroll_to_item(ix);
                     }
                     cx.notify();
                 }
+                cx.stop_propagation();
             }
             popover::MenuKey::Enter | popover::MenuKey::ModEnter => {
-                let active = self.spaces_menu.get().map(|m| m.active).unwrap_or(0);
+                cx.stop_propagation();
                 let rows = self.spaces_menu_rows(cx);
-                // One past the scrollable rows is the pinned footer.
-                let row = if active < rows.len() {
-                    rows[active].clone()
-                } else {
-                    SpacesMenuRow::AddSpace
-                };
-                self.activate_spaces_menu_row(row, cx);
+                if let Some(ix) = self
+                    .spaces_menu
+                    .get()
+                    .and_then(|menu| menu.active_index(&rows))
+                {
+                    let row = rows.get(ix).cloned().unwrap_or(SpacesMenuRow::AddSpace);
+                    self.activate_spaces_menu_row(row, cx);
+                }
             }
             popover::MenuKey::Backspace | popover::MenuKey::Other => {}
         }
@@ -4790,8 +4889,11 @@ impl Shell {
         };
         let open = self.spaces_menu.is_open();
 
-        let trigger = div()
+        let trigger = popover::keyboard_button(div(), theme)
             .id("spaces-filter")
+            .debug_selector(|| "spaces-filter".into())
+            .aria_label(SharedString::from(format!("Project filter, {label}")))
+            .aria_expanded(open)
             .flex_1()
             .min_w_0()
             .h(px(29.0))
@@ -4971,18 +5073,19 @@ impl Shell {
     /// the active filter; right-click for rename/remove) + "New project".
     fn render_spaces_menu(&mut self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let theme = &theme.for_popup();
+        let rows = self.spaces_menu_rows(cx);
         let (search, active, focus, list_scroll) = {
             let Some(menu) = self.spaces_menu.get() else {
                 return div().into_any_element();
             };
             (
                 menu.search.clone(),
-                menu.active,
+                menu.active_index(&rows),
                 menu.focus.clone(),
                 menu.list_scroll.clone(),
             )
         };
-        let rows = self.spaces_menu_rows(cx);
+        let has_query = !search.read(cx).text().is_empty();
         let scrollbar = popover::rail(self, "spaces-menu-scrollbar", theme, cx);
         let filter = self.settings.space_filter.clone();
         let filter_key = self.space_filter_key(cx);
@@ -5072,6 +5175,15 @@ impl Shell {
                     .gap(px(2.0))
                     // Same scroll budget as the composer project menu.
                     .max_h(px(224.0))
+                    .when(details.is_empty(), |list| {
+                        list.child(
+                            div()
+                                .p(px(Theme::SPACE_SM))
+                                .text_size(crate::typography::ui_rems(12.0))
+                                .text_color(theme.text_muted)
+                                .child("No projects match"),
+                        )
+                    })
                     .children(details.into_iter().zip(icons).enumerate().map(
                         |(ix, ((row, label, _, offline, selected), art))| {
                             let menu_space = match &row {
@@ -5082,10 +5194,13 @@ impl Shell {
                             popover::picker_row(
                                 theme,
                                 selected,
-                                ix == active,
+                                Some(ix) == active,
                                 format!("spaces-menu-row-{ix}"),
                             )
                             .id(("spaces-menu-row", ix))
+                            .role(gpui::Role::Button)
+                            .aria_label(label.clone())
+                            .aria_selected(selected)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.activate_spaces_menu_row(activate.clone(), cx);
                             }))
@@ -5129,10 +5244,19 @@ impl Shell {
             }))
             .flex()
             .flex_col()
-            .child(popover::search_input_frame(
-                theme,
-                search.into_any_element(),
-            ))
+            .child(
+                popover::search_input_frame(theme, search.clone().into_any_element()).when(
+                    has_query,
+                    |frame| {
+                        frame.child(search_field::clear_button(
+                            "spaces-search-clear",
+                            "Clear project search",
+                            search,
+                            theme,
+                        ))
+                    },
+                ),
+            )
             .child(
                 div()
                     .flex()
@@ -5149,10 +5273,12 @@ impl Shell {
                         popover::picker_row(
                             theme,
                             false,
-                            active == add_index,
+                            active == Some(add_index),
                             "spaces-menu-add".to_string(),
                         )
                         .id("spaces-menu-add")
+                        .role(gpui::Role::Button)
+                        .aria_label("New project")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.activate_spaces_menu_row(SpacesMenuRow::AddSpace, cx);
                         }))
@@ -6474,7 +6600,7 @@ impl Shell {
         &mut self,
         theme: &Theme,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<sidebar_shelf::DockedShelf> {
         // The simpler interface's Later shelf: snoozed sessions (when each
         // comes back) above the settled ones (`shell/simple_ui.rs`).
         let simple = self.simple_ui();
@@ -6524,6 +6650,11 @@ impl Shell {
         let has_more = settled_total > shown;
         // Settled rows are always compact; "Show more" matches their slot.
         let more_height = super::sidebar_row_height(true, true, false, false);
+        let first_height = open.then(|| {
+            snoozed.first().map_or(more_height, |(_, row)| {
+                self.sidebar_session_row_height(row.branch.as_deref(), row.change_request.is_some())
+            })
+        });
         let body_height = SIDEBAR_DISCLOSURE_BODY_INSET
             + rows
                 .iter()
@@ -6590,7 +6721,6 @@ impl Shell {
                 this.archived_shown = INITIAL;
                 cx.notify();
             }));
-        let section = div().flex().flex_col().child(header);
         let body = {
             let selected = self.state.read(cx).selected_chat.clone();
             let mut list = div()
@@ -6705,16 +6835,12 @@ impl Shell {
             body.into_any_element()
         };
         let body = self.render_sidebar_disclosure_body("archived", open, body_height, body);
-        // Docked under the session list, so an open shelf scrolls on its own
-        // rather than pushing the list away.
-        let section = section.child(
-            div()
-                .id("settled-sessions")
-                .max_h(px(SETTLED_BODY_MAX_HEIGHT))
-                .overflow_y_scroll()
-                .child(body),
-        );
-        Some(section.into_any_element())
+        Some(sidebar_shelf::docked_shelf(
+            "settled",
+            header,
+            body,
+            first_height,
+        ))
     }
 
     // ---- add-space flow ----
@@ -9003,6 +9129,20 @@ mod tests {
 /// Synthetic responses for the isolated native screenshot fixture only.
 #[cfg(feature = "project-palette-fixture")]
 impl Shell {
+    /// The project filter with the given query, as if typed.
+    pub fn fixture_search_projects(
+        &mut self,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_spaces_menu(window, cx);
+        if let Some(menu) = self.spaces_menu.get() {
+            menu.search
+                .update(cx, |input, cx| input.set_text(query, cx));
+        }
+    }
+
     /// Fixture hook: open the sidebar's ⋯ menu with `group`'s submenu (0 is
     /// Sidebar).
     pub fn fixture_open_sidebar_view_menu(

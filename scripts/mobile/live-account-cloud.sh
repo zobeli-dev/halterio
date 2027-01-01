@@ -12,8 +12,8 @@
 # the edge for the Cloud computers, pairs with the running one, resumes over
 # Direct Link, runs a session on the mock agent, and checks a stopped computer
 # refuses to pair. With --ios, HalterioTests/LiveAccountCloudTests then signs
-# the app in to the same edge and waits for it to pair by itself and run a
-# session there.
+# the app in to a fresh copy of the rig. Each test exercises a creator's
+# first pairing, which registers that computer's identity with the edge.
 #
 # Env: HALTERIO_BIN (default target/debug/halterio), HALTERIO_SIM (simulator
 # name, default "iPhone 17 Pro"). Never touches ~/.halterio, the running apps
@@ -27,6 +27,7 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 ios=0
 if [ "${1:-}" = "--ios" ]; then ios=1; shift; fi
 rig="${1:-$(mktemp -d)}"
+if [ "$ios" = 1 ]; then bash "$0" "$rig/rust"; fi
 bin="${HALTERIO_BIN:-$root/target/debug/halterio}"
 device="${HALTERIO_SIM:-iPhone 17 Pro}"
 [ -x "$bin" ] || { echo "FAIL: no $bin (cargo build -p halterio)"; exit 1; }
@@ -35,7 +36,7 @@ pids=()
 cleanup() { for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done; }
 trap cleanup EXIT
 
-org=rig-org
+org="rig-org"
 ipc="$(port)"; link="$(port)"; edge="$(port)"
 dir="$rig/cloud"
 mkdir -p "$dir/home"
@@ -51,26 +52,21 @@ cli() { env HOME="$dir/home" HALTERIO_DATA_DIR="$dir/data" HALTERIO_IPC_PORT="$i
 cli remote enable --bind 127.0.0.1 --port "$link" --json >/dev/null
 cloud_id="$(cat "$dir/data/device-id")"
 
-# The edge's own pair command (edge/src/cloud/computer-script.ts): one offer,
-# approved for the first device, with every scope.
-pair="env HOME='$dir/home' HALTERIO_DATA_DIR='$dir/data' HALTERIO_IPC_PORT='$ipc' '$bin' remote pair --approve --json --name \"\$HALTERIO_CONTROLLER_NAME\" --scopes observe,drive,review,workspace,terminal,admin"
-FAKE_EDGE_PAIR="$pair" FAKE_EDGE_ADDRESS="127.0.0.1:$link" \
-  python3 -I "$root/scripts/ios/fake-cloud-edge.py" "$edge" "$org" "$cloud_id" >"$rig/edge.log" 2>&1 &
-pids+=($!)
-for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$edge") 2>/dev/null && break; sleep 0.1; done
+source "$root/scripts/mobile/cloud-test-host.sh"
+export FAKE_EDGE_NEW=1
+start_test_cloud_edge "$edge" "$ipc" "$link"
 echo "PASS: Cloud computer $cloud_id on 127.0.0.1:$link, fake edge on :$edge"
 
-(cd "$root" && cargo run -q -p halterio-mobile-link --example account-cloud-live -- "http://127.0.0.1:$edge" rig-user "$org") 2>&1 \
-  | grep -vE "^warning|^ +(\||=|-->|[0-9]+ )|^$|^\.\.\." | sed 's/^/rust: /'
-[ "${PIPESTATUS[0]}" = 0 ] || { echo "FAIL: the Rust layer"; exit 1; }
-echo "PASS: the Rust layer paired with the Cloud computer and ran a session"
-
-if [ "$ios" = 1 ]; then
+if [ "$ios" = 0 ]; then
+  (cd "$root" && cargo run -q -p halterio-mobile-link --example account-cloud-live -- "http://127.0.0.1:$edge" rig-user "$org") 2>&1 \
+    | grep -vE "^warning|^ +(\||=|-->|[0-9]+ )|^$|^\.\.\." | sed 's/^/rust: /'
+  echo "PASS: the Rust layer paired with the Cloud computer and ran a session"
+else
   "$root/scripts/ios/generate.sh" >/dev/null
   TEST_RUNNER_HALTERIO_TEST_ACCOUNT_CLOUD_EDGE="http://127.0.0.1:$edge" TEST_RUNNER_HALTERIO_TEST_ACCOUNT="rig-user@$org" xcodebuild test \
     -project "$root/apps/ios/Halterio.xcodeproj" -scheme Halterio \
     -destination "platform=iOS Simulator,name=$device" -derivedDataPath "$root/target/ios-derived" \
     -only-testing:HalterioTests/LiveAccountCloudTests 2>&1 \
-    | grep -E "✔|✘|recorded an issue|Expectation failed|TEST SUCCEEDED|TEST FAILED" || true
+    | grep -E "✔|✘|recorded an issue|Expectation failed|TEST SUCCEEDED|TEST FAILED"
 fi
 grep '^COMPUTER' "$rig/edge.log" | sed 's/^/PASS: fake edge saw /'

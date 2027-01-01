@@ -1,7 +1,10 @@
 //! Isolated, offline command palette screenshot fixture. Run on a dedicated display.
 //! HALTERIO_PALETTE_DRAFTS seeds three saved drafts and opens the palette on the Drafts tab (=all on the All tab, =empty with none saved, =applied brings the newest into the composer, =tab leaves the palette shut to show the composer's Drafts tab, =tray opens that tab, =canvas and =canvas-tray do the same on the new-session canvas).
 //! HALTERIO_PALETTE_MESSAGES opens the palette on "rollback" with canned message matches (IM5).
-//! With HALTERIO_PALETTE_DRAFTS, `--capture <dir>` saves `<state>.png` and quits, which also works with the screen locked. Build with `--features devices-settings-fixture` (it needs gpui's test-support).
+//! HALTERIO_PALETTE_SEARCH=<query> opens a search, optionally on HALTERIO_PALETTE_TAB=sessions|commands|files|drafts.
+//! HALTERIO_FIXTURE_SIZE=WxH sizes the window (default 1100x800).
+//! HALTERIO_PALETTE_LARGE uses the largest interface type size.
+//! With any of these, `--capture <dir>` saves `<state>.png` and quits, which also works with the screen locked. Build with `--features devices-settings-fixture` (it needs gpui's test-support).
 use gpui::{AppContext, Bounds, WindowBounds, WindowOptions, px, size};
 use halterio_ui::*;
 
@@ -12,6 +15,15 @@ fn main() -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
     let data = temp.path().to_path_buf();
     let drafts = std::env::var("HALTERIO_PALETTE_DRAFTS").ok();
+    let search = std::env::var("HALTERIO_PALETTE_SEARCH").ok();
+    let messages = std::env::var_os("HALTERIO_PALETTE_MESSAGES").is_some();
+    let tab = match std::env::var("HALTERIO_PALETTE_TAB").as_deref() {
+        Ok("sessions") => 1,
+        Ok("commands") => 2,
+        Ok("files") => 3,
+        Ok("drafts") => 4,
+        _ => 0,
+    };
     #[cfg(feature = "devices-settings-fixture")]
     let capture = std::env::args().skip_while(|arg| arg != "--capture").nth(1).map(std::path::PathBuf::from);
     if drafts.as_deref().is_some_and(|what| what != "empty") { seed_drafts(&data)?; }
@@ -19,6 +31,9 @@ fn main() -> anyhow::Result<()> {
         gpui_tokio::init(cx); halterio_editor::init(cx);
         let mut settings = settings::UiSettings::default();
         settings.sidebar_show_branch = true;
+        if std::env::var_os("HALTERIO_PALETTE_LARGE").is_some() {
+            settings.ui_font_size = *typography::UiFontSize::ALL.last().unwrap();
+        }
         settings.save(&data).unwrap();
         settings::init(settings.clone(), data.clone(), cx);
         let fonts = typography::register_fonts(cx);
@@ -56,14 +71,23 @@ fn main() -> anyhow::Result<()> {
         });
         let boot = EngineBootConfig { data_dir: data, ipc_port: 0, edge_url: String::new(), edge_token: None, org_id: None, workos_client_id: None, default_harness: HarnessId::ClaudeCode };
         let window = cx.open_window(WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::new(gpui::point(px(12.),px(30.)), size(px(1100.),px(800.))))),
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(gpui::point(px(12.),px(30.)), {
+                let (w, h) = std::env::var("HALTERIO_FIXTURE_SIZE").ok()
+                    .and_then(|v| { let (w, h) = v.split_once('x')?; Some((w.parse().ok()?, h.parse().ok()?)) })
+                    .unwrap_or((1100., 800.));
+                size(px(w), px(h))
+            }))),
             titlebar: Some(gpui::TitlebarOptions { title: None, appears_transparent: true, traffic_light_position: Some(gpui::point(px(14.),px(14.))) }),
             app_owns_titlebar_drag: true,
             ..Default::default()
-        }, |_, cx| cx.new(|cx| shell::Shell::new(state.clone(), boot, cx))).unwrap();
+        }, |window, cx| {
+            window.set_rem_size(px(typography::font_size(cx).pixels()));
+            cx.new(|cx| shell::Shell::new(state.clone(), boot, cx))
+        }).unwrap();
         state.update(cx, |_, cx| cx.notify());
         let fixture_state = state.clone();
-        if let Some(what) = drafts {
+        let scene = if messages { Some("messages".into()) } else if search.is_some() { Some("search".into()) } else { drafts };
+        if let Some(what) = scene {
             cx.spawn(async move |cx| {
                 // After the first frame, once the shell's handlers are mounted and the store has loaded.
                 cx.background_executor().timer(std::time::Duration::from_millis(800)).await;
@@ -78,12 +102,19 @@ fn main() -> anyhow::Result<()> {
                     if !composer_only { window.dispatch_action(Box::new(shell::ToggleCommandPalette), cx); }
                 }).ok();
                 cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
+                if messages || search.is_some() {
+                    window.update(cx, |shell, _, cx| {
+                        let hits = if messages { message_hits() } else { Vec::new() };
+                        shell.fixture_palette_messages(search.as_deref().unwrap_or("rollback"), hits, false, cx);
+                    }).ok();
+                }
                 // The tab's action needs the palette in the frame, and a hidden window draws none by itself.
                 let window: gpui::AnyWindowHandle = window.into();
                 window.update(cx, |_, window, cx| {
                     if what != "all" && what != "applied" && !composer_only {
                         window.draw(cx).clear();
-                        window.dispatch_action(Box::new(shell::SelectPaletteTab(4)), cx);
+                        let index = if messages || search.is_some() { tab } else { 4 };
+                        window.dispatch_action(Box::new(shell::SelectPaletteTab(index)), cx);
                     }
                 }).ok();
                 #[cfg(feature = "devices-settings-fixture")]
@@ -96,15 +127,6 @@ fn main() -> anyhow::Result<()> {
                     });
                     cx.update(|cx| cx.quit());
                 }
-            }).detach();
-        }
-        // IM5: the Messages section, answered with canned hits.
-        if std::env::var_os("HALTERIO_PALETTE_MESSAGES").is_some() {
-            cx.spawn(async move |cx| {
-                cx.background_executor().timer(std::time::Duration::from_millis(800)).await;
-                window.update(cx, |_, window, cx| window.dispatch_action(Box::new(shell::ToggleCommandPalette), cx)).ok();
-                cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
-                window.update(cx, |shell, _, cx| shell.fixture_palette_messages("rollback", message_hits(), false, cx)).ok();
             }).detach();
         }
         cx.activate(true);

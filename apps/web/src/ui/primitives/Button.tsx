@@ -3,7 +3,7 @@ import { Icon, type IconName } from "./Icon";
 import { Tooltip } from "./Tooltip";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  /** primary: solid on text colour. ghost: text only. danger: solid red. subtle: a faint fill. */
+  /** Primary uses the amber plate, ghost is text only, danger uses red, and subtle has a faint fill. */
   variant?: "primary" | "ghost" | "danger" | "subtle";
   size?: "md" | "sm";
   icon?: IconName;

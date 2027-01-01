@@ -14,7 +14,8 @@ struct LiveHostTests {
     func pairsStartsAThreadAndStreamsTheReply() async throws {
         let offer = try #require(ProcessInfo.processInfo.environment["HALTERIO_TEST_OFFER"])
         let directory = FileManager.default.temporaryDirectory.appending(path: "live-\(UUID().uuidString)")
-        let (workspace, live) = LiveBackend.makeWorkspace(store: PairedHostStore(directory: directory))
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (workspace, live) = LiveBackend.makeWorkspace(in: directory)
 
         // 1. Pair (the script approves on the host).
         let host = try await live.pair(offer: offer)

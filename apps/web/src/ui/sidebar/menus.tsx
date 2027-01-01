@@ -3,6 +3,7 @@
 // `render_overlays`, sidebar_snooze.rs, spaces.rs).
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { safeUrl } from "../../lib/url";
 import type { ProjectView, SessionView, SidebarOrganize, SidebarSort, WorkspaceSnapshot } from "../../lib/model/view";
 import { FacePlate } from "../hive/Face";
 import { crewChoices, crewLeadOf } from "../hive/logic";
@@ -134,11 +135,18 @@ function buildItems(sessions: SessionView[], page: Page, setPage: (p: Page) => v
 
   const rename: MenuItem = { id: "rename", label: "Rename", icon: "pen", disabled: !canMutate, onSelect: () => api.startRename(one.id) };
   const copy: MenuItem = { id: "copy", label: "Copy", icon: "copy", hint: next, keepOpen: true, onSelect: () => setPage("copy") };
+  const url = safeUrl(one.pullRequestUrl ?? one.pullRequest?.url);
+  const openPr: MenuItem[] = url && one.pullRequest ? [{
+    id: "open-pr",
+    label: `Open pull request #${one.pullRequest.number}`,
+    icon: "pull-request",
+    onSelect: () => { window.open(url, "_blank", "noopener,noreferrer"); },
+  }] : [];
   // A side chat lives under its session: it is not pinned, snoozed or settled on its own.
   if (!one.topLevel) {
     // A bug's crew session can leave the crew (crew.rs `render_release_crew_row`).
     const release: MenuItem[] = crewLeadOf(ws, one.id) !== undefined ? [{ id: "release-crew", label: "Release from crew", icon: "logout-2", disabled: !canMutate, onSelect: () => api.releaseFromCrew(one.id) }] : [];
-    return [{ id: "open-session", label: "Open as session", icon: "arrow-up-right", onSelect: () => api.openAsSession(one.id) }, rename, retitle, ...release, copy, { type: "separator" }, remove];
+    return [{ id: "open-session", label: "Open as session", icon: "arrow-up-right", onSelect: () => api.openAsSession(one.id) }, rename, retitle, ...release, ...openPr, copy, { type: "separator" }, remove];
   }
 
   const rows: MenuItem[] = [rename, retitle];
@@ -149,7 +157,7 @@ function buildItems(sessions: SessionView[], page: Page, setPage: (p: Page) => v
   if (!one.settled) rows.push(snooze);
   // A session of its own can join a bug's crew (crew.rs `render_hive_move_row`).
   if (crewChoices(ws, one.id).length > 0) rows.push({ id: "hive", label: "Move to the Hive", icon: "widget", hint: next, disabled: !canMutate, keepOpen: true, onSelect: () => setPage("hive") });
-  rows.push(settle, copy, { type: "separator" }, remove);
+  rows.push(settle, ...openPr, copy, { type: "separator" }, remove);
   return rows;
 }
 
@@ -220,6 +228,7 @@ export function ProjectFilter({ projects, value, onChange }: ProjectFilterProps)
   ];
 
   const onSearchKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing) return;
     const rows = () => Array.from(e.currentTarget.closest("[data-popover]")?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []);
     if (e.key === "ArrowDown") {
       e.preventDefault();
@@ -245,7 +254,7 @@ export function ProjectFilter({ projects, value, onChange }: ProjectFilterProps)
         projects.length > 6 ? (
           <div className="sb-filter-search">
             <Icon name="magnifer" size={14} />
-            <input data-autofocus="" aria-label="Search projects" placeholder="Search projects…" value={query} autoComplete="off" spellCheck={false} onChange={(e) => setQuery(e.target.value)} onKeyDown={onSearchKey} />
+            <input type="search" data-autofocus="" aria-label="Search projects" placeholder="Search projects…" value={query} autoComplete="off" spellCheck={false} onChange={(e) => setQuery(e.target.value)} onKeyDown={onSearchKey} />
           </div>
         ) : undefined
       }
@@ -264,9 +273,5 @@ export function ProjectFilter({ projects, value, onChange }: ProjectFilterProps)
 function ProjectGlyph({ name, size = 14 }: { name: string; size?: number }) {
   const initial = projectInitial(name);
   if (initial === undefined) return <Icon name="folder" size={size} />;
-  return (
-    <span className="sb-tile" style={{ width: size, height: size }} aria-hidden="true">
-      {initial}
-    </span>
-  );
+  return <span className="sb-tile" style={{ width: size, height: size }} data-initial={initial} aria-hidden="true" />;
 }

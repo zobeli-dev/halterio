@@ -56,6 +56,17 @@ class NotificationRulesTests {
         assertEquals("halterio://thread/studio/chat-1", event.uri)
     }
 
+    @Test fun approvalQuestionsKeepTheirWordingAndLongCommandsOpenTheSession() {
+        fun event(prompt: String) = plan(
+            session(ChatIndicator.Working),
+            session(ChatIndicator.AwaitingInput, pending = permission().copy(kind = PendingRequest.Kind.Permission(prompt))),
+        ).deliver.single()
+        assertEquals("Run the checks?", event("Run the checks?").body)
+        for (prompt in listOf("Check changes\nthen run the tests?", "a".repeat(65), "  ")) {
+            assertEquals(NotificationEvent.Kind.Question("req-1", prompt), event(prompt).kind)
+        }
+    }
+
     @Test fun aQuestionOpensTheSession() {
         val question = PendingRequest("q-1", Harness.Codex, PendingRequest.Kind.Question("Which branch?", listOf("main", "dev")))
         val event = plan(session(ChatIndicator.Working), session(ChatIndicator.AwaitingInput, pending = question)).deliver.first()

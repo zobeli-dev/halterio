@@ -163,18 +163,26 @@ The same shape as the iPad's (§3.1), in Android's units and window classes.
 - Header: computer filter pill (**All computers** / one host, with its link dot),
   search, view options (group by attention, project, or computer; mirrors the sidebar's
   View → Organize).
+- Each search word can match a different part of a title, project, branch or pull
+  request number. Matching shelves open for the search and return to their previous
+  state when cleared. Clear keeps the keyboard ready. **Show all sessions** clears
+  the search and computer filter. A list without saved sessions distinguishes a
+  first connection, an offline computer and a genuinely empty inbox.
 - Groups: **Needs you** (`AwaitingInput`, `Errored`, unseen finished turns), **Running**
   (`Working`), **Recent**. The grouping and the held-open-row rule are the desktop's
   (`halterio_proto::view::attention_group`, sidebar spec §3.6).
-- Row, three lines as on the desktop (sidebar spec §3.5):
-  1. project chip, project name, `· computer` (only when more than one is paired),
-     status on the right.
+- A session row normally uses three lines, as on the desktop (sidebar spec §3.5).
+  1. Project chip, project name, computer and status. A single-computer list
+     omits the host, but a relayed session still shows its Cloud computer or
+     WSL distribution. At large text sizes or in a narrow split column, the
+     computer, status or side-chat count can use the next line.
   2. title, 16.5/500, one line.
   3. branch (mono), `+adds −dels`, provider mark. Running rows show the latest
      activity instead ("Editing src/theme/toggle.tsx…", "$ cargo test").
 - Needs you rows are cards. A pending **permission** request adds an inline strip with
-  the command and **Deny / Open / Allow**. Questions and plan approvals only offer
-  **Open**, since they need reading.
+  the command and **Deny / Open / Allow**. If the prompt would be clipped, the strip
+  offers **Open to review**. Questions and plans also open in the thread.
+  When labels need more room, the actions stack in the same order.
 - Swipe: right = mark seen, left = archive (the `Mutate` operations the `drive` scope
   allows).
 - Snooze (T21, [inbox.md](inbox.md) T1): the desktop's presets (In 1 hour, This evening,
@@ -206,7 +214,10 @@ editing or removing a bug stays on the desktop and the web app.
   its name, its age and one line, then up to four of its crew and "N more". Bugs leave the
   attention groups; the tab's Needs you count still counts them. A bug opens its session;
   a crew row opens that session on top of its bug (Back lands on the bug); "N more" opens
-  the bug with its Overview.
+  the bug with its Overview. Tap the Hive heading to collapse the section.
+  Searching temporarily reveals matches across all live conversations and crew
+  (`hive_search_rows`), keeping the lead for context even when it didn't match.
+  At accessibility text sizes the status goes below the title.
 - **One rule for the words.** The line ("1 needs you · 3 running", "2 in the crew", or alone
   Running / Needs you / Failed / Done / its last message / "No messages yet"), the face's
   status, the crew's order and the crew rows' words are `crates/mobile-link`'s `hive_rows`,
@@ -288,15 +299,33 @@ the computer a row switch goes to is `crates/mobile-link/src/hive_route.rs` (`hi
   line expands it (command output, the edit's hunk).
 - Streaming: new text fades in (the veil). The view follows the tail only after a
   send, a jump, or when the reader is already at the bottom.
-- **Pending request card** docked above the composer, warning-tinted:
-  - permission: tool and command, **Deny / Allow for thread / Allow**.
-  - question: the options as buttons, plus free text in the composer.
-  - plan: summary, **Keep planning / Approve plan**.
+- The **pending request card** sits above the composer.
+  - A permission shows the full prompt, **Deny** and **Allow**. **Allow for session**
+    appears only when the agent offers that exact scope. A yes/no poll keeps its
+    own labels. Codex's yes/no approval headers identify permission requests.
+    Custom scopes keep the agent's wording.
+  - A simple question offers its choices and **Write an answer**. A plan preview,
+    a description, multiple questions or selections, or an editable document gets
+    **Review and answer**. The sheet shows one question at a time with the preview,
+    **Back**, **Next** and **Submit**. A written answer overrides the selections
+    for that question. Clearing it restores the selections. Multiline documents
+    preserve whitespace and can be intentionally empty.
+  - An answer is independent of the chat draft. Submit sends all the question IDs
+    and labels in one `respondInput` for the displayed request. The card stays
+    while the command is in flight. Offline, the person can still review a plan.
+    A failed send keeps the answers for a retry. Keep the written answer in
+    view when the keyboard or a failure message takes space from the page.
+    A newer request supersedes the old one, including when a response to the
+    old one is still in flight.
 - **Composer**: glass capsule. `+` (photo, file from Files, paste), model chip
   (provider mark, model, effort), access chip, then:
   - idle: **Send**.
-  - running: **Stop** (■) and **Send**. Send queues the message; long-press Send
+  - running: **Stop** (■) and **Send**. Send queues the message. Long-press Send
     for **Steer now**. The queue shows above the composer as removable chips.
+  - At larger text sizes or narrow widths the model and access controls can move
+    above the action buttons. The microphone stays next to Send. In New session
+    the project and computer menus wrap as a group, as do the branch and destination.
+    Long questions and permission cards scroll independently above the reply field.
 - Offline host: the composer is replaced by "Studio is offline · last seen 2 h ago ·
   Retry". The transcript stays readable from the cache.
 
@@ -537,20 +566,20 @@ screen, from there up a dialog (iOS: a large-detent sheet with form sizing; Andr
 - **GitHub** (signed in): the account's repositories, which fill the address.
 - Adding is `Mutate createSpace`; the screen waits until the project is listed, then
   closes on it selected.
-- Needs the pairing's **workspace** scope and the computer online. A phone paired by
-  code gets that scope only when it is ticked on the computer (at pairing, or later in
-  Settings → Remote access); through the Halterio account it always has it. The phone
-  goes by the computer's last answer, not by the scopes it kept from pairing, which go
-  stale. Otherwise the rows are dimmed under one line saying which ("Studio is offline. Projects are added while
+- Adding a project needs **Workspace** and a connection to the computer. On a
+  personal computer, allow Workspace when pairing or in Settings → Remote access.
+  Signing in alone doesn't grant it. The phone uses the computer's reported
+  permissions. On an older version it can check by asking for the home folder.
+  If blocked, the rows dim under an explanation ("Studio is offline. Projects are added while
   it’s connected.", "This device isn’t allowed to change projects on Air. Turn on
   Workspace for it there: Settings → Remote access.").
 
 ### 4.5a Cloud (mobile Cloud, MC1)
 
 The desktop's Run on → Cloud, through a computer that relays its Cloud computers
-(remote-control.md §5.3a): the computer is signed in and does the Cloud work. Over a
-pairing every call is checked against the phone's `cloud` scope there; through the
-account relay none is needed.
+(remote-control.md §5.3a). The computer is signed in and does the Cloud work. It
+checks the phone's `cloud` scope on both routes. A signed-in phone has that scope
+by default over the account relay.
 
 **Only signed in to Halterio** (§4.10, since 2026-11-16). Cloud is the account's. A phone
 that only paired shows the computers it paired with and nothing of Cloud, whatever the
@@ -712,12 +741,20 @@ revoked. Its card says how: **LAN**, **Tailnet**, or **Halterio account**. Offli
 computers are listed with when they were last seen and are not dialed until they come
 online.
 
-**What the phone may do.** Through the account the phone is a full peer of the computer,
-as every signed-in device and the web app are (`SECURITY.md`): no scopes apply, and the
-relay refuses only what it refuses everyone (secret requests, Computer Use, the design
-view, simulators, remote access and WSL settings). The apps still only use the calls
-their screens need. A paired computer's page shows its scopes; an account computer's says
-it is reached through the account.
+**What the phone may do.** A signed-in phone starts with Observe, Drive, Review
+and Cloud on a personal computer ([one connection model](one-connection-model.md) §4).
+The person at that computer can change access. The route and the permissions appear
+separately on the detail page. **Access for this phone** explains each permission
+and the computer's last answer. A phone asks on connection and when opening or
+refreshing the page (`EngineInfo` with `includeGrantedScopes`, see
+[remote control](remote-control.md) §5.3). An empty list means no permissions.
+
+An older computer can omit the list. Label saved permissions **Was allowed** or
+**Wasn’t allowed** on a direct pairing. On the account route use **Allowed by
+default** or **Off by default**. Individual answers from folder browsing and
+the Cloud list take precedence over those estimates. A new connection starts
+with a fresh check. Show a read-only sandbox setting and how to change it
+when this phone lacks Admin.
 
 **Cloud computers, with no computer in between (MC2).** Signed in, the Cloud section is
 the account's own list from Halterio (`GET /cloud/{org}/computers`), not a computer's:
@@ -727,12 +764,15 @@ the account's own list from Halterio (`GET /cloud/{org}/computers`), not a compu
   the section offers **Connect a cloud provider** ("Your cloud provider" below). The edge's own
   sentences point at the desktop's Settings pages, so `mobile-link` words refusals for
   the phone (`account_cloud::refusal_text`).
-- **The phone reaches a running one itself.** For each `ready` computer it hasn't paired
-  with, the phone asks the edge for a one-time offer (`POST …/computers/{id}/pair`) and
-  pairs with it over Direct Link at the computer's public address
-  (`Account.pair_cloud_computer`), one attempt a minute. From then on it is a host like any
-  other, end to end encrypted, with every scope, and it works with no other computer
-  online. Its card stays in the Cloud section and opens its page. A session it also gets
+- **The phone reaches a running one itself.** For a registered Cloud computer,
+  `Account.pair_cloud_computer` checks the account directory and resumes Direct
+  Link at its public address. Workspace is included so the phone can clone
+  repositories. When this phone creates a new computer, the edge supplies the
+  first pairing offer (`POST …/computers/{id}/pair`). The creator also gets
+  Terminal and Admin. The apps hide Cloud on a Cloud computer, which has no
+  computers of its own to offer. The connection is end-to-end encrypted and
+  works with no other computer online. Its card stays in the Cloud section and
+  opens its page. A session it also gets
   from a computer that relays the same Cloud computer is listed once, as the Cloud
   computer's own.
 - **A stopped one** is not dialed. Its sessions' composer says its state and offers
@@ -880,9 +920,11 @@ Built 2026-11-26 on iOS and Android (iOS-3's notifications and Live Activity):
 `apps/ios/Halterio/Notifications/`, `apps/ios/HalterioWidgets/`,
 `apps/android/…/notifications/`.
 
-- Categories: **Needs you** (a permission request: **Allow** / **Deny**; a question:
-  **Open**), **Finished**, **Failed**. "Allow for session" stays in the session itself:
-  one tap on a lock screen shouldn't widen what an agent may do for the rest of a session.
+- Categories are **Needs you**, **Finished** and **Failed**. A short permission prompt
+  offers **Allow** and **Deny**. Questions, multiline prompts, blank prompts and prompts
+  longer than 64 UTF-16 units open the session for review. The length limit keeps
+  quick actions to brief prompts where the system might truncate the text.
+  **Allow for session** stays in the session itself.
 - What notifies (`NotificationRules`, the same in both apps and unit-tested): a session
   *moving into* Needs you (or to a new request while it waits), into Finished (a
   finished turn nobody has seen) or into Failed. A session that first appears (a
@@ -985,9 +1027,10 @@ new-session composer. The phone uses the same image, framing and effect:
   (feather ≈ 52% of the hero height, clamped 120–280), and a second pass at 50%
   without the cutout keeps the shape soft (`CUTOUT_REVEAL_OPACITY`). Same as
   `new_thread_background_mask.rs`.
-- **Legibility.** Unlike the desktop, phone chrome (status bar, large title, pills)
-  sits on the image's top. A short top scrim (`#21222C` at 48% fading out over 170pt)
-  keeps it at 4.5:1. Tab-root headers scroll with a slight parallax and fade out.
+- **Legibility.** A short top scrim protects the status bar. The three tab roots
+  also fade the artwork earlier under headings and section labels, to 39% at
+  21% of the hero height and 25% at 36%. This leaves the New thread cutout
+  unchanged. Tab-root headers scroll with a slight parallax and fade out.
 - **Effects.** None, Dither, ASCII, Halftone, Scanlines, with the desktop's
   algorithms (mockup strip). Effects are rasterized once per image × effect ×
   appearance and cached, never per frame. Cells are sized in image pixels, as on

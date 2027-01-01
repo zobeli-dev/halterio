@@ -7,6 +7,7 @@ struct ModelButton: View {
     /// The computer whose agents and models the picker lists.
     var hostID: String?
     var prominent = false
+    var wraps = false
 
     @Environment(Workspace.self) private var workspace
     @Environment(AppModel.self) private var app
@@ -17,9 +18,19 @@ struct ModelButton: View {
         Button { open = true } label: {
             HStack(spacing: 6) {
                 ProviderMark(harness: choice.harness, size: prominent ? 14 : 12)
-                Text(summary.model).font(.ui(prominent ? 13.5 : 12.5, prominent ? .semibold : .medium)).lineLimit(1)
-                if let effort = summary.effort {
-                    Text(effort).font(.ui(prominent ? 13.5 : 12.5, .medium)).foregroundStyle(Palette.faint).lineLimit(1)
+                let name = Text(summary.model).font(.ui(prominent ? 13.5 : 12.5, prominent ? .semibold : .medium))
+                if let level = summary.effort {
+                    let effort = Text(level).font(.ui(prominent ? 13.5 : 12.5, .medium)).foregroundStyle(Palette.faint)
+                    if wraps {
+                        Text("\(name) \(effort)")
+                            .multilineTextAlignment(.leading)
+                            .lineLimit(3)
+                    } else {
+                        name.lineLimit(1)
+                        effort.lineLimit(1)
+                    }
+                } else {
+                    name.lineLimit(wraps ? 3 : 1)
                 }
                 if summary.fast {
                     Image(systemName: "bolt.fill").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Palette.accent)
@@ -27,8 +38,9 @@ struct ModelButton: View {
             }
             .foregroundStyle(Palette.text)
             .padding(.horizontal, prominent ? 4 : 10)
-            .frame(height: 30)
-            .background(prominent ? .clear : Color.white.opacity(0.06), in: Capsule())
+            .padding(.vertical, wraps ? 4 : 0)
+            .frame(minHeight: 30)
+            .background(prominent ? .clear : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 15))
             .frame(minHeight: Metrics.minTarget)
             .contentShape(Rectangle())
         }

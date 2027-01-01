@@ -4,10 +4,9 @@
   position: relative;
   display: flex;
   flex: 1;
-  align-items: center;
   justify-content: center;
   min-height: 0;
-  padding: 0 32px 12vh;
+  container: canvas / size;
   animation: ns-in var(--dur-fade-in) var(--ease-out-expo);
 }
 @keyframes ns-in {
@@ -17,9 +16,18 @@
   }
 }
 .ns-stack {
+  --edge: clamp(12px, 5cqw - 4px, 32px);
   position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
   width: 100%;
-  max-width: var(--composer-max-w);
+  max-width: calc(var(--composer-max-w) + 2 * var(--edge));
+  padding: 8px var(--edge) clamp(8px, 40cqh - 160px, 12cqh);
+  overflow: auto;
+}
+.ns-stack > * {
+  flex: none;
 }
 
 /*
@@ -119,21 +127,20 @@
   font-size: 1.375rem;
   font-weight: 600;
   line-height: 28px;
-  white-space: nowrap;
+  text-wrap: balance;
 }
-/* A phone too narrow for the one line: a little smaller rather than two lines. */
-@media (max-width: 380px) {
+@container canvas (max-width: 380px) {
   .ns-headline {
     font-size: 1.25rem;
   }
 }
 /* Short windows: the mark goes first, then the headline. */
-@media (max-height: 600px) {
+@container canvas (max-height: 562px) {
   .ns-mark {
     display: none;
   }
 }
-@media (max-height: 480px) {
+@container canvas (max-height: 442px) {
   .ns-hero {
     display: none;
   }
@@ -216,7 +223,7 @@
   height: 20px;
   padding: 0 8px;
   border-radius: var(--radius-chip);
-  color: color-mix(in srgb, var(--text-muted) 70%, transparent);
+  color: var(--text-faint);
   font-size: var(--text-12);
   font-weight: 500;
   transition:
@@ -237,6 +244,16 @@
 .ns-chip-caret {
   flex: none;
   color: var(--text-subline);
+}
+@container canvas (max-width: 440px) {
+  .ns-chips {
+    justify-content: space-between;
+    padding: 0;
+  }
+  .ns-chip {
+    gap: 4px;
+    padding: 0 4px;
+  }
 }
 .ns-failure {
   display: flex;
@@ -296,6 +313,22 @@
 .ns-picker-input:focus-visible {
   outline: none;
 }
+.ns-picker-search:focus-within {
+  border-bottom-color: var(--border-strong);
+}
+.ns-picker-clear {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-right: -4px;
+  border-radius: var(--radius-menu-item);
+}
+.ns-picker-clear:hover {
+  background: var(--hover);
+  color: var(--text);
+}
 .ns-picker-list {
   display: flex;
   flex-direction: column;
@@ -349,7 +382,7 @@
 .ns-picker-hint {
   flex: 1 1 0;
   min-width: 0;
-  color: var(--text-popup-faint);
+  color: var(--text-popup-muted);
   font-size: var(--text-11);
   text-align: right;
 }
@@ -443,13 +476,17 @@
 }
 .ns-folders-crumb {
   display: inline-flex;
+  max-width: 100%;
   gap: 2px;
   align-items: center;
 }
 .ns-folders-crumb > button {
+  min-width: 28px;
+  min-height: 28px;
   padding: 1px 4px;
   border-radius: var(--radius-xs);
   color: var(--text-muted);
+  overflow-wrap: anywhere;
 }
 .ns-folders-crumb > button:hover {
   background: var(--hover);
@@ -611,6 +648,24 @@
 
 /* ── touch: the canvas chips and summary links take taps in a 44px-tall band (primitives.css explains the ::after). ── */
 @media (pointer: coarse) {
+  .ns-folders-crumb > button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .ns-picker-input {
+    font-size: 16px;
+  }
+  .ns-picker-clear {
+    width: 44px;
+    height: 100%;
+    margin-right: -10px;
+  }
+  .ns-picker-row {
+    min-height: 44px;
+  }
+  .ns-chip {
+    height: 32px;
+  }
   .ns-chip,
   .ns-summary-item {
     position: relative;

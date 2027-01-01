@@ -191,13 +191,14 @@ struct Host: Sendable, Hashable, Identifiable {
     var platform: String
     var link: LinkState
     var scopes: [Scope]
+    var accessSource: PhoneAccess.Source = .pairing
     var projects: [Project]
     var addresses: [String]
     /// `halterio_remote::fingerprint`: four groups of four hex digits; empty
     /// without a pairing.
     var fingerprint: String
-    /// This phone paired with it (Direct Link): `scopes`, `addresses` and
-    /// `fingerprint` are that pairing's.
+    /// This phone paired with it (Direct Link): `addresses` and `fingerprint`
+    /// are that pairing's. Its current connection can have different scopes.
     var paired = true
     /// It is one of the signed-in Halterio account's computers, reachable
     /// through the account.
@@ -232,6 +233,22 @@ struct PendingRequest: Sendable, Hashable, Identifiable {
     /// Wire ids for `respondInput` (live hosts only).
     var questionID: String? = nil
     var options: [String] = []
+    var questions: [RequestQuestion]
+
+    init(id: String, harness: Harness, kind: Kind, questionID: String? = nil,
+         options: [String] = [], questions: [RequestQuestion]? = nil) {
+        self.id = id
+        self.harness = harness
+        self.kind = kind
+        self.questionID = questionID
+        self.options = options
+        switch kind {
+        case .permission:
+            self.questions = []
+        case let .question(prompt, labels):
+            self.questions = questions ?? [RequestQuestion(id: questionID ?? id, prompt: prompt, options: labels)]
+        }
+    }
 }
 
 struct ThreadSummary: Sendable, Hashable, Identifiable {

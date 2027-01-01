@@ -185,18 +185,32 @@ struct CapsuleButtonStyle: ButtonStyle {
     var kind: Kind = .secondary
     var height: CGFloat = 34
     var expand = false
+    /// Request and answer labels must remain readable at their full length.
+    var multiline = false
 
+    @ViewBuilder
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        let label = configuration.label
             .font(.ui(height > 40 ? 15.5 : 13.5, .semibold))
-            .lineLimit(1)
+            .lineLimit(multiline ? nil : 1)
+            .multilineTextAlignment(.center)
             .padding(.horizontal, kind == .ghost ? 8 : 14)
-            .frame(maxWidth: expand ? .infinity : nil, minHeight: height)
+            .padding(.vertical, multiline ? 5 : 0)
+            .frame(minWidth: multiline ? Metrics.minTarget : nil, maxWidth: expand ? .infinity : nil, minHeight: height)
             .foregroundStyle(foreground)
-            .background(background(pressed: configuration.isPressed), in: Capsule())
-            .contentShape(Capsule())
-            .opacity(configuration.isPressed && kind != .primary ? 0.75 : 1)
-            .frame(minHeight: Metrics.minTarget)
+        if multiline {
+            label
+                .background(background(pressed: configuration.isPressed), in: RoundedRectangle(cornerRadius: height / 2))
+                .opacity(configuration.isPressed && kind != .primary ? 0.75 : 1)
+                .frame(minHeight: Metrics.minTarget)
+                .contentShape(Rectangle())
+        } else {
+            label
+                .background(background(pressed: configuration.isPressed), in: Capsule())
+                .contentShape(Capsule())
+                .opacity(configuration.isPressed && kind != .primary ? 0.75 : 1)
+                .frame(minHeight: Metrics.minTarget)
+        }
     }
 
     private var foreground: Color {
@@ -252,7 +266,7 @@ struct GlassPill<Content: View>: View {
             .font(.ui(14, .medium))
             .foregroundStyle(Palette.text)
             .padding(.horizontal, 12)
-            .frame(height: 34)
+            .frame(minHeight: 34)
             .matteGlass(tint, in: Capsule())
             .frame(minHeight: Metrics.minTarget)
             .contentShape(Rectangle())

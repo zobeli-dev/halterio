@@ -22,6 +22,7 @@ import dev.halterio.android.model.HostKind
 import dev.halterio.android.model.LinkPath
 import dev.halterio.android.model.LinkState
 import dev.halterio.android.model.Scope
+import dev.halterio.android.model.ScopeSource
 import dev.halterio.android.model.Workspace
 import dev.halterio.android.model.accountCloudComputer
 import dev.halterio.android.model.accountComputer
@@ -245,12 +246,14 @@ class AccountDemoTests {
         val studio = workspace.host("studio")!!
         assertTrue(studio.paired && studio.onAccount)
         assertFalse(workspace.host("air")!!.onAccount)
-        // The Mac mini is reached through the account alone, as a full peer.
+        // The Mac mini is reached through the account alone, with an unconfirmed phone grant.
         val mini = workspace.host("mini")!!
         assertFalse(mini.paired)
         assertTrue(mini.onAccount)
         assertEquals(LinkState.Connected(LinkPath.Relay, 92), mini.link)
-        assertEquals(Scope.entries, mini.scopes)
+        assertEquals(listOf(Scope.Observe, Scope.Drive, Scope.Review, Scope.Cloud), mini.scopes)
+        assertEquals(ScopeSource.AccountDefault, mini.scopeSource)
+        assertEquals(ScopeSource.Pairing, studio.scopeSource)
         assertEquals("", mini.fingerprint)
         // The running Cloud computer is one the phone reaches itself.
         val cloud = workspace.host("cloud-1")!!
@@ -258,7 +261,8 @@ class AccountDemoTests {
         assertTrue(cloud.isCloudComputer)
         assertEquals("Cloud computer", cloud.name)
         assertEquals(LinkPath.Internet, (cloud.link as LinkState.Connected).path)
-        assertFalse(Scope.Cloud in cloud.scopes)
+        assertEquals(ScopeSource.Host, cloud.scopeSource)
+        assertEquals(listOf(Scope.Observe, Scope.Drive, Scope.Review, Scope.Workspace), cloud.scopes)
         assertEquals(cloud, workspace.cloudHost(cloud.cloudComputerId!!))
         assertEquals("ready", workspace.accountComputer(cloud)!!.state)
         assertNull(workspace.accountComputer(studio))

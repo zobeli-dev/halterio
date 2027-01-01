@@ -76,15 +76,21 @@ with screenshots attached to the result bundle
 with `HALTERIO_HARNESS=mock`): it turns on loopback remote access, opens a pairing
 offer and approves it, while `LiveHostTests` in the simulator pairs, starts a thread,
 streams the reply, sends a follow-up, archives and forgets the host.
+Each live test uses its own temporary directory for both pairing records and
+saved sessions. A previous local run can have the same workspace ID.
 
-`scripts/ios/live-cloud-smoke.sh [rig-dir]` checks Cloud through a paired computer (MC1)
-with nothing real behind it: it builds a rig of two headless engines (a "desktop" signed
-in to a fake edge, `scripts/ios/fake-cloud-edge.py`, and its "Cloud computer", paired
-over loopback), approves the phone with the `cloud` scope, and runs `LiveCloudTests`:
-paired only the phone sees no Cloud at all, whatever the grant; signed in to the fake
-edge it gets
-the Cloud computer list, Stop and Start, the computer's answer to a Cloud session, and a
-session on the Cloud computer driven by chat id. Needs `cargo build -p halterio`.
+To check a real multi-question round trip, start a scratch host with
+`HALTERIO_HARNESS=mock HALTERIO_MOCK_QUESTION=1` and run
+`HALTERIO_LIVE_TEST=LiveRequestTests scripts/ios/live-smoke.sh <data-dir> <ipc-port>`.
+The test checks that the agent echoes all three selected labels across two questions.
+
+`scripts/ios/live-cloud-smoke.sh [rig-dir]` checks Cloud through a paired computer (MC1).
+It starts two local engines and a fake edge (`scripts/ios/fake-cloud-edge.py`).
+The desktop connects to its Cloud computer over loopback and grants the phone
+the `cloud` scope. `LiveCloudTests` first confirms that Cloud stays hidden until
+sign-in. It then checks the computer list, Stop and Start, the mock agent's
+refusal to start a new Cloud session and a conversation on the Cloud computer.
+Build with `cargo build -p halterio` first. The web rig's IPC client needs Node 22 or newer.
 
 ## Halterio account
 
@@ -96,18 +102,22 @@ A release build signs in to Halterio's own edge only. A debug build takes two la
 arguments for testing:
 
 - `-edgeURL <url>`: another edge (local or staging).
-- `-devAccount <user>@<org>`: an account on a local edge in dev auth, with no sign-in and
-  nothing stored. `-edgeURL http://127.0.0.1:27740 -devAccount rig-user@rig-org` is the web
-  rig's (`scripts/web/dev-rig.sh start`).
+- `-devAccount <user>@<org>` uses an account on a local edge without saving sign-in
+  credentials. The app still saves session summaries for offline use. The web rig
+  (`scripts/web/dev-rig.sh start`) uses `-edgeURL http://127.0.0.1:27740 -devAccount rig-user@rig-org`.
 
 `scripts/ios/live-account-smoke.sh` starts that rig and runs `LiveAccountTests`: signed
-in, no pairing, the phone reaches a rig computer through the relay, runs a session on the
-mock agent, and loses it all on sign-out.
+in, no pairing, the phone reaches a rig computer through the relay, checks the
+permissions it reports, runs a session on the mock agent and loses it all on
+sign-out. Open a computer and scroll to **Access for this phone** to see those
+permissions. Pull down to refresh them.
 
 `scripts/mobile/live-account-cloud.sh --ios` checks a Cloud computer reached by the
-phone itself (MC2): a local engine stands in for the Cloud computer, a fake edge lists it
-and has it make the pairing offer, and `LiveAccountCloudTests` waits for the signed-in
-app to pair with it by itself and run a session there.
+phone itself (MC2). The Rust example and `LiveAccountCloudTests` each get a fresh
+local computer. The test service lists the computer's public identity when the
+creator pairs, so the app can check the pairing against the account directory.
+The signed-in app checks the creator's permissions, runs a session there, stops
+the computer and forgets the pairing on sign-out.
 
 The dev edge has no WorkOS, so it can't play a sign-in.
 `scripts/mobile/fake-account-edge.py` does, for trying the flow by hand: run it, launch
@@ -150,6 +160,11 @@ enroll Face ID (Features → Face ID → Enrolled, or
 `… notifyutil -p com.apple.BiometricKit_Sim.pearl.match` (or `.nomatch`).
 
 ## Captures
+
+For a request in a debug build, use `-screen thread -demoSpeed 0 -requestFixture plan`.
+Replace `plan` with `binary`, `long`, `editor`, `offline` or `failed` to check two-choice
+permissions, clipping, prefilled text, disconnection or a failed answer. Use
+`-screen threads` for the same request in the session list.
 
 The app uses your paired computers. Like the desktop's fixtures, `-screen` switches to
 the scripted demo and opens a screen (`-demo YES` for the demo without one):

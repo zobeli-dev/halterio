@@ -19,6 +19,57 @@ struct HiveTests {
         #expect(workspace.hiveSection(hostFilter: nil, search: "quill").map(\.id) == ["hive-quill"])
     }
 
+    @Test func searchKeepsTheLeadAndOnlyMatchingLiveHiveChildren() throws {
+        let workspace = DemoBackend.makeWorkspace(speed: 0)
+        func find(_ query: String, on host: String? = nil) -> [HiveBugRow] {
+            workspace.hiveSection(hostFilter: host, search: query)
+        }
+        let original = try #require(workspace.hiveRow("hive-scout"))
+        let morning = try #require(find("CHECK morning").first)
+        #expect(morning.id == original.id)
+        #expect(morning.threads.map(\.id) == ["scout-morning"])
+        #expect(morning.crew.isEmpty && morning.more == 0)
+        #expect(find("flaky still-pond", on: "studio").first?.crew.map(\.id) == ["scout-checkout"])
+        #expect(find("flaky", on: "air").isEmpty)
+        #expect(find("scout").first?.crew.isEmpty == true)
+        #expect(find("clock debounce").isEmpty) // A pending question isn't the session title.
+        #expect(find("coupon").isEmpty) // A settled crew session belongs in Done.
+        let hidden = try #require(find("benchmark view").first)
+        #expect(hidden.crew.map(\.id) == ["scout-bench"])
+        #expect(hidden.threads.isEmpty && hidden.more == 0)
+        #expect(hidden.lineAttention == original.lineAttention)
+        #expect(find("web-app").first?.crew.map(\.id) == original.crewIds)
+        #expect(find("  \n").first == original)
+        workspace.archive("scout-bench")
+        #expect(find("benchmark").isEmpty)
+    }
+
+    @Test func searchUsesSharedTitlesForHiddenConversationsAndTheirCrew() throws {
+        let workspace = DemoBackend.makeWorkspace(speed: 0)
+        let scout = try #require(workspace.hive.firstIndex { $0.sessionId == "hive-scout" })
+        let extra = ["fix-auth", "dark-mode", "docs-search"]
+        workspace.hive[scout].threads += extra.enumerated().map { offset, id in
+            HiveMemberThread(sessionId: id, createdAtMs: Hive.millis(.now) + Int64(offset))
+        }
+        // The fourth conversation is untitled. It started the fifth crew row.
+        let conversation = try #require(workspace.index(of: "docs-search"))
+        workspace.threads[conversation].rawTitle = ""
+        let crew = try #require(workspace.index(of: "scout-bench"))
+        workspace.threads[crew].parentID = "docs-search"
+        workspace.threads[crew].rawTitle = ""
+        workspace.threads[crew].preview = "Inspect\n  navigation"
+        let summary = try #require(workspace.hiveRow("hive-scout"))
+        #expect(summary.more == 2)
+        let conversations = workspace.hiveSection(hostFilter: nil, search: "new conversation")
+        #expect(conversations.first?.threads.map(\.title) == ["New conversation"])
+        let matches = workspace.hiveSection(hostFilter: nil, search: "inspect navigation")
+        #expect(matches.first?.crew.map(\.title) == ["Inspect navigation"])
+        workspace.threads[crew].hostID = "air"
+        #expect(workspace.hiveSection(hostFilter: "studio", search: "inspect").isEmpty)
+        workspace.archive("docs-search")
+        #expect(workspace.hiveSection(hostFilter: nil, search: "inspect").isEmpty)
+    }
+
     @Test func aBugsLineCountsItsCrewAndItsFaceWearsTheirNeed() throws {
         let workspace = DemoBackend.makeWorkspace(speed: 0)
         let scout = try #require(workspace.hiveRow("hive-scout"))

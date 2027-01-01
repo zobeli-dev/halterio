@@ -259,9 +259,7 @@ private struct SandboxSwitchGroup: View {
                 Text(error).font(.ui(12.5)).foregroundStyle(Palette.danger)
                     .padding(.horizontal, 22).padding(.top, 8)
             } else if !canChange {
-                Text(host.isCloudComputer
-                    ? "Change it in Halterio on your computer: Settings → Cloud."
-                    : "Changing it needs Admin access on \(host.name). Allow it there in Settings → Remote access, or change it there in Settings → Cloud.")
+                Text(readOnlyNote)
                     .font(.ui(12.5)).foregroundStyle(Palette.faint)
                     .padding(.horizontal, 22).padding(.top, 8)
             }
@@ -269,6 +267,12 @@ private struct SandboxSwitchGroup: View {
             Color.clear.frame(height: 0)
                 .task(id: host.link.isOnline) { if host.link.isOnline { await workspace.loadSandboxSettings(host.id) } }
         }
+    }
+
+    private var readOnlyNote: String {
+        if !host.link.isOnline { return "Reconnect to \(host.name) to check this setting." }
+        if host.isCloudComputer { return "Change this in Settings → Cloud on your computer." }
+        return "Change this on \(host.name) in Settings → Cloud. To change it from this phone, allow Admin in Settings → Remote access."
     }
 }
 

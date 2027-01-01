@@ -1,4 +1,5 @@
 //! Session composer footer after the pull-request count chip was removed.
+//! `HALTERIO_FOOTER_TEXT` fills in a draft before capture.
 //! The session is linked to pull request 49; that count stays off this row.
 //! Checkout, branch, and the usage/context rings remain.
 //!
@@ -15,9 +16,14 @@
 //! `--capture` saves `composer-footer.png` through `render_to_image` and quits.
 //! That call is macOS-only; off macOS the flag exits with an error instead of
 //! writing nothing. Nothing is sent.
+//!
+//! `HALTERIO_FIXTURE_SIZE=640x480` and `HALTERIO_FIXTURE_LARGE=1` exercise
+//! the minimum app window and largest UI font. `--capture <dir>` saves a PNG.
+mod interaction_fixture;
+
 use gpui::{
     AppContext, Bounds, Context, Entity, Render, Window, WindowBounds, WindowOptions, div,
-    prelude::*, px, size,
+    prelude::*, px,
 };
 use halterio_ui::*;
 
@@ -29,7 +35,11 @@ struct Fixture {
 }
 
 impl Render for Fixture {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        window.set_rem_size(px(typography::font_size(cx).pixels()));
+        self.composer.update(cx, |composer, cx| {
+            composer.set_available_width(f32::from(window.viewport_size().width), cx);
+        });
         let theme = theme::Theme::of(cx).clone();
         div()
             .size_full()
@@ -147,7 +157,7 @@ fn main() -> anyhow::Result<()> {
         .run(move |cx| {
             gpui_tokio::init(cx);
             halterio_editor::init(cx);
-            let settings = settings::UiSettings::default();
+            let settings = interaction_fixture::settings();
             settings::init(settings.clone(), data.clone(), cx);
             let fonts = typography::register_fonts(cx);
             typography::init(
@@ -189,13 +199,16 @@ fn main() -> anyhow::Result<()> {
                         window_background: theme::Theme::of(cx).window_background_appearance(),
                         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                             gpui::point(px(40.), px(40.)),
-                            size(px(880.), px(360.)),
+                            interaction_fixture::viewport(880., 360.),
                         ))),
                         ..Default::default()
                     },
                     |_, cx| {
                         let composer = cx.new(|cx| {
                             let mut composer = composer::Composer::new(state, cx);
+                            if let Ok(text) = std::env::var("HALTERIO_FOOTER_TEXT") {
+                                composer.prefill(text, cx);
+                            }
                             if std::env::var_os("HALTERIO_FOOTER_DEBUG").is_some() {
                                 composer.set_debug_mode(true, cx);
                             }
@@ -209,45 +222,12 @@ fn main() -> anyhow::Result<()> {
                 )
                 .expect("open the composer footer fixture");
             cx.activate(true);
-            if let Some(dir) = capture.clone() {
-                let file = dir.join(if std::env::var_os("HALTERIO_FOOTER_DICTATING").is_some() {
-                    "composer-footer-dictating.png"
-                } else {
-                    "composer-footer.png"
-                });
-                cx.spawn(async move |cx| {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(1500))
-                        .await;
-                    let _ = std::fs::create_dir_all(&dir);
-                    let window: gpui::AnyWindowHandle = window.into();
-                    let _ = window.update(cx, |_, w, cx| {
-                        w.draw(cx).clear();
-                        match w.render_to_image() {
-                            Ok(image) => {
-                                if let Err(error) = image.save(&file) {
-                                    eprintln!(
-                                        "composer-footer-fixture: could not save {}: {error}",
-                                        file.display()
-                                    );
-                                }
-                            }
-                            Err(error) => {
-                                eprintln!(
-                                    "composer-footer-fixture: render_to_image failed: {error:#}"
-                                );
-                            }
-                        }
-                        // Drop the composer (and its ComposerInput focus handle)
-                        // before quit. A debug build panics if that handle leaks.
-                        w.remove_window();
-                    });
-                    cx.update(|cx| cx.quit());
-                })
-                .detach();
+            let name = if std::env::var_os("HALTERIO_FOOTER_DICTATING").is_some() {
+                "composer-footer-dictating"
             } else {
-                cx.on_window_closed(|cx, _| cx.quit()).detach();
-            }
+                "composer-footer"
+            };
+            interaction_fixture::capture(window.into(), name, 1500, cx);
         });
     Ok(())
 }

@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,7 +34,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,6 +54,9 @@ import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.LastBaseline
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -80,6 +88,7 @@ import dev.halterio.android.model.Formatting
 import dev.halterio.android.model.Host
 import dev.halterio.android.model.LinkState
 import dev.halterio.android.model.Scope
+import dev.halterio.android.model.ScopeSource
 import dev.halterio.android.model.accountCloudComputer
 import dev.halterio.android.model.accountComputer
 import dev.halterio.android.model.listedHosts
@@ -261,14 +270,19 @@ fun ComputerDetailScreen(hostId: String) {
     val host = workspace.host(hostId)
     var confirmForget by remember { mutableStateOf(false) }
     var addingProject by remember { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    var titleHeight by remember(hostId) { mutableIntStateOf(0) }
+    val showName by remember(hostId, scroll) {
+        derivedStateOf { titleHeight > 0 && scroll.value >= titleHeight }
+    }
     Column(Modifier.fillMaxSize().background(Palette.canvas)) {
-        ScreenHeader("", onBack = { app.pop() }, centered = true)
+        ScreenHeader(if (showName && host != null) host.name else "Computer details", onBack = { app.pop() }, centered = true)
         if (host == null) return@Column
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp),
+                modifier = Modifier.onSizeChanged { titleHeight = it.height }.padding(start = 20.dp, end = 20.dp, top = 8.dp),
             ) {
                 Box(Modifier.size(56.dp).background(Palette.panel, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
                     Icon(host.kindIcon, null, tint = Palette.text, modifier = Modifier.size(28.dp))
@@ -316,31 +330,7 @@ fun ComputerDetailScreen(hostId: String) {
             }
 
             val pairedByHand = host.paired && !host.isCloudComputer
-            if (pairedByHand) {
-                GroupLabel("Access granted to this phone")
-                SettingsGroup(
-                    // `cloud` means something only with the account.
-                    rows = Scope.entries.filter { it != Scope.Cloud || workspace.signedIn }.map { scope ->
-                        @Composable {
-                            SettingsRow {
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(scope.title, style = ui(15f, FontWeight.Medium), color = Palette.text)
-                                    Text(scope.summary, style = ui(12.5f), color = Palette.faint)
-                                }
-                                val granted = scope in host.scopes
-                                Icon(
-                                    if (granted) Icons.Rounded.Check else Icons.Rounded.Remove, if (granted) "Granted" else "Not granted",
-                                    tint = if (granted) Palette.success else Palette.faint, modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                    },
-                )
-                Text(
-                    "Change access on ${host.name}: Settings → Remote access.", style = ui(12.5f), color = Palette.faint,
-                    modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 8.dp),
-                )
-            }
+            PhoneAccess(host)
 
             GroupLabel("Connection")
             val connection = mutableListOf<@Composable () -> Unit>()
@@ -421,14 +411,90 @@ fun ComputerDetailScreen(hostId: String) {
     }
 }
 
-/** How the phone reaches this computer, and what that lets it do. */
+/** Keep the source with the permissions, even when the computer is offline. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PhoneAccess(host: Host) {
+    val app = LocalApp.current
+    val live = app.live
+    val scope = rememberCoroutineScope()
+    var refreshing by remember(host.id) { mutableStateOf(false) }
+    suspend fun refresh() {
+        refreshing = true
+        try {
+            live?.refreshAccess(host.id)
+        } finally {
+            refreshing = false
+        }
+    }
+    // Connecting and reconnecting trigger their own reads. Recomposition must not poll the computer.
+    LaunchedEffect(host.id) { if (host.link.isOnline && live != null) refresh() }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 22.dp, end = 16.dp, top = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "Access for this phone", style = ui(15f, FontWeight.SemiBold), color = Palette.text,
+            modifier = Modifier.weight(1f).semantics { heading() },
+        )
+        if (live != null && host.link.isOnline) {
+            TextButton(onClick = { scope.launch { refresh() } }, enabled = !refreshing) {
+                Text(if (refreshing) "Refreshing…" else "Refresh", style = ui(14f, FontWeight.Medium), color = if (refreshing) Palette.muted else Palette.accent)
+            }
+        }
+    }
+    val note = when (host.scopeSource) {
+        ScopeSource.Host -> "Last reported by this computer."
+        ScopeSource.Pairing -> "Saved at pairing. Access may have changed."
+        ScopeSource.AccountDefault -> "Unconfirmed permissions show the defaults for this phone."
+    }
+    Text(
+        if (host.link is LinkState.Offline) "Offline. $note" else note, style = ui(13f), color = Palette.muted,
+        modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 4.dp, bottom = 10.dp),
+    )
+    val showCloud = app.workspace.signedIn && !host.isCloudComputer
+    SettingsGroup(
+        rows = Scope.entries.filter { it != Scope.Cloud || showCloud }.map { permission ->
+            @Composable {
+                val confirmed = app.workspace.confirmedScope(host, permission)
+                val allowed = confirmed ?: (permission in host.scopes)
+                val current = confirmed != null
+                val label = when {
+                    current -> if (allowed) "Allowed" else "Not allowed"
+                    host.scopeSource == ScopeSource.AccountDefault -> if (allowed) "Allowed by default" else "Off by default"
+                    else -> if (allowed) "Was allowed" else "Wasn’t allowed"
+                }
+                SettingsRow {
+                    Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(permission.title, style = ui(15f, FontWeight.Medium), color = Palette.text, modifier = Modifier.padding(end = 8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                val color = if (allowed && current) Palette.success else Palette.muted
+                                if (current) Icon(if (allowed) Icons.Rounded.Check else Icons.Rounded.Remove, null, tint = color, modifier = Modifier.size(16.dp))
+                                Text(label, style = ui(13f, FontWeight.Medium), color = color)
+                            }
+                        }
+                        Text(permission.summary, style = ui(13f), color = Palette.muted)
+                    }
+                }
+            }
+        },
+    )
+    if (!host.isCloudComputer) {
+        Text(
+            "Change access on ${host.name} in Settings → Remote access.", style = ui(13f), color = Palette.muted,
+            modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 8.dp),
+        )
+    }
+}
+
+/** The route to a computer is independent of the permissions it grants. */
 private fun connectionNote(host: Host): String = when {
     host.isCloudComputer ->
-        "One of your account’s Cloud computers. This phone connects to it directly, encrypted end to end, and can do everything there."
+        "This phone connects directly to your Cloud computer with end-to-end encryption."
     host.onAccount && host.paired ->
         "Paired, and signed in to your Halterio account. The phone uses the pairing when it can reach ${host.name} directly, and your account otherwise."
-    host.onAccount ->
-        "Signed in to your Halterio account. Through it this phone can do everything on ${host.name} that your account can."
+    host.onAccount -> "This phone connects through your Halterio account."
     else -> "Paired with this phone, encrypted end to end."
 }
 

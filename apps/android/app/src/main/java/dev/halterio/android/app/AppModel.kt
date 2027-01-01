@@ -22,6 +22,7 @@ import dev.halterio.android.link.ffi.cloudWakingText
 import dev.halterio.android.lock.AppLock
 import dev.halterio.android.model.ChatIndicator
 import dev.halterio.android.model.DemoData
+import dev.halterio.android.model.applyRequestFixture
 import dev.halterio.android.model.TranscriptEntry
 import dev.halterio.android.model.Workspace
 import dev.halterio.android.notifications.NotificationRules
@@ -49,6 +50,7 @@ data class LaunchOptions(
     val screen: String? = null,
     val demo: Boolean = false,
     val demoSpeed: Double = 1.0,
+    val requestFixture: String? = null,
     val effect: String? = null,
     /** Live-mode equivalents of `screen`. */
     val tab: String? = null,
@@ -129,6 +131,7 @@ data class LaunchOptions(
             return LaunchOptions(
                 screen = string("screen"),
                 demo = flag("demo"),
+                requestFixture = string("requestFixture"),
                 demoSpeed = string("demoSpeed")?.toDoubleOrNull() ?: (extras["demoSpeed"] as? Number)?.toDouble() ?: 1.0,
                 effect = string("effect"),
                 tab = string("tab"),
@@ -148,6 +151,7 @@ data class LaunchOptions(
         fun from(uri: Uri) = LaunchOptions(
             screen = uri.getQueryParameter("screen"),
             demo = true,
+            requestFixture = uri.getQueryParameter("requestFixture"),
             demoSpeed = uri.getQueryParameter("speed")?.toDoubleOrNull() ?: 1.0,
             effect = uri.getQueryParameter("effect"),
             prTab = uri.getQueryParameter("prTab"),
@@ -372,6 +376,7 @@ class AppModel(
             tab = Tab.Computers
             pairing = PairingRequest(it)
         }
+        if (BuildConfig.DEBUG && workspace.isDemo) options.requestFixture?.let { workspace.applyRequestFixture(it) }
         when (options.screen) {
             "thread" -> openThread("fix-auth")
             // The phone composer (docs/design/mobile-app.md): the model picker, files, the "/" list.

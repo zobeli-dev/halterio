@@ -23,9 +23,9 @@ export function searchTokens(query: string): string[] {
 }
 
 /** Every word is in the title, the project, the branch or the pull-request number. */
-export function matchesSession(s: SessionView, tokens: readonly string[]): boolean {
+export function matchesSession(s: SessionView, tokens: readonly string[], title = s.title): boolean {
   if (tokens.length === 0) return true;
-  const hay = `${s.title}\n${s.projectName}\n${s.branch ?? ""}\n${s.pullRequest ? `#${s.pullRequest.number}` : ""}`.toLowerCase();
+  const hay = `${title}\n${s.projectName}\n${s.branch ?? ""}\n${s.pullRequest ? `#${s.pullRequest.number}` : ""}`.toLowerCase();
   return tokens.every((t) => hay.includes(t));
 }
 
@@ -70,7 +70,7 @@ export const settledSection = (model: SidebarModel): ListSection => ({ key: "set
  * chat), the shelves join the list, and empty sections drop out.
  */
 export function searchSections(model: SidebarModel, ws: WorkspaceSnapshot, tokens: readonly string[]): ListSection[] {
-  const hit = (s: SessionView) => matchesSession(s, tokens) || sideChatsOf(ws, s.id).some((c) => matchesSession(c, tokens));
+  const hit = (s: SessionView) => matchesSession(s, tokens) || sideChatsOf(ws, s.id).some((c) => !c.settled && matchesSession(c, tokens));
   return [...mainSections(model, ws), snoozedSection(model), settledSection(model)]
     .map((section) => ({ ...section, sessions: section.sessions.filter(hit) }))
     .filter((section) => section.sessions.length > 0);
@@ -119,6 +119,8 @@ export interface SessionRow extends RowBase {
   session: SessionView;
   sectionKey: string;
   compact: boolean;
+  /** A touch row with a separate line of actions below the title. */
+  actionLine?: boolean;
   /** Its side chats are listed under it. Undefined = it has none to show. */
   expanded?: boolean;
   /** For a side chat: the row it hangs from. */
@@ -132,12 +134,15 @@ export type Row = HeaderRow | SessionRow;
 
 export interface RowLayout {
   rows: Row[];
+  /** While filtering, parents can be present just to give a matching child context. */
+  matches?: string[];
   /** Content height in px. */
   height: number;
   indexByKey: ReadonlyMap<string, number>;
 }
 
 export interface LayoutOptions extends RowOptions {
+  touch?: boolean;
   /** Section key → collapsed, as the person left it. */
   collapsed: Readonly<Record<string, boolean>>;
   /** Sessions whose side chats are listed. */
@@ -160,8 +165,10 @@ export function isCollapsed(section: Pick<ListSection, "key" | "collapsedByDefau
 export function layoutRows(sections: readonly ListSection[], o: LayoutOptions): RowLayout {
   const rows: Row[] = [];
   let y = 0;
-  const searching = o.searching !== undefined && o.searching.length > 0;
+  const tokens = o.searching ?? [];
+  const searching = tokens.length > 0;
   const push = (row: Row) => {
+    if (o.touch) row.height = Math.max(row.height, 44);
     rows.push(row);
     y = row.top + row.height;
   };
@@ -185,20 +192,23 @@ export function layoutRows(sections: readonly ListSection[], o: LayoutOptions): 
     const compact = o.compact || section.compact === true;
     section.sessions.forEach((s, index) => {
       const all = s.sideChats.childIds.length > 0 ? o.sideChats(s.id) : [];
-      const children = searching ? all.filter((c) => matchesSession(c, o.searching as readonly string[])) : all;
+      const children = searching ? all.filter((c) => matchesSession(c, tokens)) : all;
       const open = children.length > 0 && (searching || o.expanded.has(s.id));
+      const actionLine = o.touch && !compact && (!!s.pullRequest || (!searching && children.length > 0));
       push({
         kind: "session",
         key: s.id,
         session: s,
         sectionKey: section.key,
         compact,
-        expanded: all.length > 0 ? open : undefined,
+        actionLine,
+        expanded: children.length > 0 ? open : undefined,
         level: 2,
         index,
         setSize: section.sessions.length,
         top: y + (rows.length === 0 ? 0 : ROW_GAP),
-        height: sessionRowHeight(s, { compact, showBranch: o.showBranch }),
+        // Swap the plain row's 6px bottom padding for the 2px gap and a 44px action line.
+        height: actionLine ? ROW_H.plain - 6 + 2 + 44 : sessionRowHeight(s, { compact, showBranch: o.showBranch }),
       });
       if (!open) return;
       children.forEach((child, childIndex) => {
@@ -219,8 +229,12 @@ export function layoutRows(sections: readonly ListSection[], o: LayoutOptions): 
     });
   });
   const indexByKey = new Map<string, number>();
-  rows.forEach((row, i) => indexByKey.set(row.key, i));
-  return { rows, height: y, indexByKey };
+  const matches: string[] | undefined = searching ? [] : undefined;
+  rows.forEach((row, i) => {
+    indexByKey.set(row.key, i);
+    if (matches && row.kind === "session" && (row.parentKey !== undefined || matchesSession(row.session, tokens))) matches.push(row.key);
+  });
+  return { rows, height: y, indexByKey, matches };
 }
 
 // ───────────────────────────── windowing ─────────────────────────────
@@ -330,14 +344,14 @@ export function sideIntent(layout: RowLayout, current: string | undefined, key: 
       if (row.collapsed) return { type: "toggleSection", sectionKey: row.sectionKey };
       return next && next.kind === "session" ? { type: "move", key: next.key } : undefined;
     }
-    return row.collapsed ? undefined : { type: "toggleSection", sectionKey: row.sectionKey };
+    return row.collapsed || layout.matches ? undefined : { type: "toggleSection", sectionKey: row.sectionKey };
   }
   if (key === "ArrowRight") {
     if (row.expanded === false) return { type: "toggleSideChats", chatId: row.session.id };
     if (row.expanded && next) return { type: "move", key: next.key };
     return undefined;
   }
-  if (row.expanded) return { type: "toggleSideChats", chatId: row.session.id };
+  if (row.expanded && !layout.matches) return { type: "toggleSideChats", chatId: row.session.id };
   if (row.parentKey !== undefined) return { type: "move", key: row.parentKey };
   const header = headerKey(row.sectionKey);
   return layout.indexByKey.has(header) ? { type: "move", key: header } : undefined;

@@ -104,25 +104,38 @@ struct PickerSearchField: View {
     var prompt: String
     @Binding var text: String
     var symbol = "magnifyingglass"
+    @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.faint)
-            TextField(prompt, text: $text)
+                .accessibilityHidden(true)
+            TextField(prompt, text: $text, prompt: Text(prompt).foregroundStyle(Palette.faint))
                 .font(.ui(15.5))
                 .foregroundStyle(Palette.text)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
+                .focused($focused)
+                .frame(minHeight: Metrics.minTarget)
+                .contentShape(Rectangle())
+                .onTapGesture { focused = true }
+                .accessibilityLabel(prompt)
             if !text.isEmpty {
-                Button { text = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(Palette.faint)
+                Button {
+                    text = ""
+                    focused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(Palette.faint)
+                        .frame(width: Metrics.minTarget, height: Metrics.minTarget)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear")
             }
         }
-        .padding(.horizontal, 12)
-        .frame(height: 40)
+        .padding(.leading, 12)
+        .padding(.trailing, text.isEmpty ? 12 : 0)
         .background(Palette.input, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }

@@ -39,7 +39,7 @@ export function SandboxTray({ chatId, record, hostOnline = true }: { chatId: str
   return (
     <div className="cmp-tray cmp-sandbox" data-tone={line.tone}>
       <div className="cmp-sandbox-row">
-        <button type="button" className="cmp-sandbox-open" onClick={open} aria-label={`${spoken}. Open the sandbox`}>
+        <button type="button" className="cmp-sandbox-open" onClick={open} aria-description="Open the sandbox">
           <span className="cmp-sandbox-glyph" aria-hidden="true">
             {line.busy ? <Spinner size={12} label="" /> : <Icon name={line.tone === "error" ? "danger-triangle" : "sandbox"} size={13} />}
           </span>
@@ -103,5 +103,5 @@ export function SandboxTray({ chatId, record, hostOnline = true }: { chatId: str
 /** "· 4 min", ticking once a second while it runs. */
 function Elapsed({ since }: { since: number }) {
   const now = useNow(1_000);
-  return <span className="cmp-sandbox-meta cmp-sandbox-time">· {durationText(now - since)}</span>;
+  return <span className="cmp-sandbox-meta cmp-sandbox-time" aria-hidden="true">· {durationText(now - since)}</span>;
 }

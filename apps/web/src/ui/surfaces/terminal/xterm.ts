@@ -198,6 +198,8 @@ export function terminalOptions(within: HTMLElement, onHover: (hover: LinkHover 
     cursorInactiveStyle: "outline",
     fontFamily: readFontFamily(within),
     fontSize: readFontSize(within),
+    // Keep ANSI output readable against the actual terminal background in both themes.
+    minimumContrastRatio: 4.5,
     // The desktop's 13/18 rhythm.
     lineHeight: 18 / 13,
     scrollback: SCROLLBACK_LINES,

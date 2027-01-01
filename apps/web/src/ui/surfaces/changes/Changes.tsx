@@ -11,7 +11,7 @@ import { useBackend, useLoadable, useLocalStorageState, useSessionView } from ".
 import { BackendError, userError, WORKING_TREE, type DiffScope, type SessionHandle } from "../../../lib/backend/backend";
 import type { CheckoutDiff } from "../../../lib/model/types";
 import { useStore } from "../../../lib/store";
-import { Button, Dialog, EmptyState, Icon, IconButton, SegmentedControl, Spinner, toast, toastError } from "../../primitives";
+import { Button, Dialog, EmptyState, Icon, IconButton, SegmentedControl, Spinner, focusHorizontalOverflow, toast, toastError } from "../../primitives";
 import { canCommit, canDiscard, DISCARD_COPY, snapshotOf, type TreeSnapshot } from "./commit";
 import { CommitDialog } from "./CommitDialog";
 import {
@@ -790,7 +790,7 @@ const FileSection = memo(
           {source.binary ? <span className="rp-files-tag">Binary</span> : <Totals additions={source.additions} deletions={source.deletions} />}
         </div>
         {open ? (
-          <div id={bodyId} className="rp-file-body" style={{ height: layout.height + BODY_PAD }}>
+          <div ref={focusHorizontalOverflow} id={bodyId} className="rp-file-body" role="group" aria-label={`Changes in ${source.path}`} style={{ height: layout.height + BODY_PAD }}>
             <div className="rp-file-inner" style={{ height: layout.height, ["--cols" as string]: file.maxColumns, ["--num-w" as string]: `${numWidth}px` }}>
               <div className="rp-rows" style={{ transform: `translateY(${offset}px)` }}>
                 {rows}

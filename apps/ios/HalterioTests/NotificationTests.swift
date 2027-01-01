@@ -46,6 +46,17 @@ struct NotificationTests {
         #expect(event.kind == .question(requestID: "q-1", prompt: "Which branch?"))
     }
 
+    @Test func approvalQuestionsKeepTheirWordingAndLongCommandsOpenTheSession() throws {
+        var request = permission()
+        request.kind = .permission(command: "Run the checks?")
+        #expect(plan(session(.working), session(.awaitingInput, pending: request)).deliver.first?.body == "Run the checks?")
+        for prompt in ["Check changes\nthen run the tests?", String(repeating: "a", count: 65), "  "] {
+            request.kind = .permission(command: prompt)
+            let event = try #require(plan(session(.working), session(.awaitingInput, pending: request)).deliver.first)
+            #expect(event.kind == .question(requestID: request.id, prompt: prompt))
+        }
+    }
+
     @Test func finishedAndFailedNotifyOnceOnTheWayIn() {
         #expect(plan(session(.working), session(.completed)).deliver.map(\.kind) == [.finished])
         #expect(plan(session(.working), session(.errored)).deliver.map(\.kind) == [.failed])

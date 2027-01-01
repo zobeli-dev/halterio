@@ -3,7 +3,7 @@
 
 import type { AuthState } from "../lib/backend/backend";
 import { useState, type FormEvent } from "react";
-import { Button, Icon, Spinner, TextField, toastError, ToastHost } from "../ui/primitives";
+import { Button, Spinner, TextField, toastError, ToastHost } from "../ui/primitives";
 import { useBackend } from "./backend-context";
 import { gateActions, type GateAction } from "./gate";
 import { leaveDemo } from "./router";
@@ -20,8 +20,8 @@ export function SignedOut({ auth }: { auth: Exclude<AuthState, { status: "signed
   if (auth.status === "needsWorkspace") return <WorkspaceGate auth={auth} />;
 
   return (
-    <div className="gate">
-      <Icon name="halterio-logo" className="gate-logo" style={{ width: 55.3, height: 48 }} />
+    <main className="gate">
+      <GateMark />
       <h1 className="gate-title">Sign in to Halterio</h1>
       <p className="gate-text">
         {auth.message ??
@@ -42,16 +42,21 @@ export function SignedOut({ auth }: { auth: Exclude<AuthState, { status: "signed
         <a href="https://halterio.com/">What is Halterio?</a>
         <a href="https://halterio.com/download">Get the desktop app</a>
       </p>
-    </div>
+    </main>
   );
+}
+
+// Keep the same mark and footprint as index.html's first paint.
+function GateMark() {
+  return <span className="gate-logo" aria-hidden="true" />;
 }
 
 /** The page while the session is checked, and while the signed-in shell's code loads. */
 export function GateLoading() {
   return (
-    <div className="gate">
+    <main className="gate">
       <Spinner size={18} label="Loading Halterio" />
-    </div>
+    </main>
   );
 }
 
@@ -83,8 +88,8 @@ function WorkspaceGate({ auth }: { auth: Extract<AuthState, { status: "needsWork
   };
 
   return (
-    <div className="gate">
-      <Icon name="halterio-logo" className="gate-logo" style={{ width: 55.3, height: 48 }} />
+    <main className="gate">
+      <GateMark />
       <h1 className="gate-title">{none ? "Create your workspace" : "Choose a workspace"}</h1>
       <p className="gate-text">
         {none ? "Halterio is organized around workspaces. Create one for yourself or your team. " : null}
@@ -100,13 +105,14 @@ function WorkspaceGate({ auth }: { auth: Extract<AuthState, { status: "needsWork
         </div>
       )}
       <form className="gate-create" onSubmit={create}>
-        {none ? null : <p className="gate-create-label">Or create a new one</p>}
+        <label className="gate-create-label" htmlFor="workspace-name">{none ? "Workspace name" : "Or create a new workspace"}</label>
         <TextField
-          aria-label="Workspace name"
-          placeholder="Workspace name"
+          id="workspace-name"
+          name="workspace"
+          placeholder={none ? "e.g. Studio" : "Workspace name"}
           value={name}
           maxLength={WORKSPACE_NAME_MAX}
-          autoFocus={none}
+          autoFocus={none && !window.matchMedia("(pointer: coarse)").matches}
           disabled={busy !== null}
           onChange={(e) => setName(e.target.value)}
         />
@@ -120,7 +126,7 @@ function WorkspaceGate({ auth }: { auth: Extract<AuthState, { status: "needsWork
         </Button>
       </div>
       <ToastHost />
-    </div>
+    </main>
   );
 }
 

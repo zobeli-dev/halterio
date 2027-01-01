@@ -20,31 +20,24 @@ export function DoneBlock({ rows, onOpen }: { rows: readonly DoneRow[]; onOpen: 
         <span className="ov-count">{rows.length}</span>
       </h3>
       {shown.map((row) => (
-        <div
-          key={row.chatId}
-          className="ov-done"
-          role="button"
-          tabIndex={0}
-          aria-label={`Open ${row.title}`}
-          data-testid={`hive-overview-done-${row.chatId}`}
-          onClick={() => onOpen(row.chatId)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              onOpen(row.chatId);
-            }
-          }}
-        >
-          <span className="ov-done-check" aria-hidden="true">
-            <Icon name="check" size={12} />
-          </span>
-          <span className="ov-done-text">
-            <span className="ov-done-title truncate">{row.title}</span>
-            {row.line !== undefined ? <span className="ov-done-line truncate">{row.line}</span> : <span className="ov-done-line ov-done-none truncate">No report kept</span>}
-          </span>
+        <div key={row.chatId} className="ov-done">
+          <button
+            type="button"
+            className="ov-done-open"
+            data-testid={`hive-overview-done-${row.chatId}`}
+            onClick={() => onOpen(row.chatId)}
+          >
+            <span className="ov-done-check" aria-hidden="true">
+              <Icon name="check" size={12} />
+            </span>
+            <span className="ov-done-text">
+              <span className="ov-done-title truncate"><span className="visually-hidden">Open </span>{row.title}</span>
+              {row.line !== undefined ? <span className="ov-done-line truncate">{row.line}</span> : <span className="ov-done-line ov-done-none truncate">No report kept</span>}
+            </span>
+          </button>
           <span className="ov-done-side">
             {row.pullRequest && safeUrl(row.pullRequest.url) ? (
-              <a className="ov-done-pr" href={safeUrl(row.pullRequest.url)} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} data-testid={`hive-overview-done-pr-${row.chatId}`}>
+              <a className="ov-done-pr" href={safeUrl(row.pullRequest.url)} target="_blank" rel="noopener noreferrer" data-testid={`hive-overview-done-pr-${row.chatId}`}>
                 {row.pullRequest.label}
               </a>
             ) : null}

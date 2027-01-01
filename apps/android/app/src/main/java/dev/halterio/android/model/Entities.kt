@@ -188,8 +188,14 @@ enum class Scope(val wire: String) {
 
     companion object {
         fun of(wire: String): Scope? = entries.firstOrNull { it.wire == wire }
+
+        /** AccountKind::Phone on a regular host. An account login alone never implies Admin. */
+        val phoneDefaults = listOf(Observe, Drive, Review, Cloud)
     }
 }
+
+/** Only this connection's EngineInfo can report the current grant. */
+enum class ScopeSource { Host, Pairing, AccountDefault }
 
 data class Host(
     val id: String,
@@ -202,7 +208,7 @@ data class Host(
     val addresses: List<String>,
     /** `halterio_remote::fingerprint`: four groups of four hex digits; empty without a pairing. */
     val fingerprint: String,
-    /** This phone paired with it (Direct Link): `scopes`, `addresses` and `fingerprint` are that pairing's. */
+    /** This phone paired with it (Direct Link): `addresses` and `fingerprint` are that pairing's. */
     val paired: Boolean = true,
     /** It is one of the signed-in Halterio account's computers, reachable through the account. */
     val onAccount: Boolean = false,
@@ -210,6 +216,7 @@ data class Host(
     val cloudComputerId: String? = null,
     /** The WSL distros it relays to this phone (W7c), by name. They belong to it: listed under it, never renamed or forgotten from the phone. */
     val distros: List<RelayedComputer> = emptyList(),
+    val scopeSource: ScopeSource = if (paired) ScopeSource.Pairing else ScopeSource.AccountDefault,
 ) {
     val isCloudComputer: Boolean get() = cloudComputerId != null
 }
@@ -224,7 +231,18 @@ data class PendingRequest(
     /** Wire ids for `respondInput` (live hosts only). */
     val questionId: String? = null,
     val options: List<String> = emptyList(),
+    val questions: List<RequestQuestion> = if (kind is Kind.Question) {
+        listOf(RequestQuestion(questionId ?: id, kind.prompt, kind.options))
+    } else emptyList(),
 ) {
+    val displayPrompt: String get() = when (kind) {
+        is Kind.Permission -> if (questionId == null) "Run ${kind.command}?" else kind.command
+        is Kind.Question -> kind.prompt
+    }
+    val allowsSession: Boolean get() = kind is Kind.Permission &&
+        ((questionId == null && options.isEmpty()) || options.any { ApprovalOption.of(it) == ApprovalOption.Session })
+    val needsReview: Boolean get() = questions.size > 1 || questions.any { it.needsReview }
+
     sealed interface Kind {
         data class Permission(val command: String) : Kind
         data class Question(val prompt: String, val options: List<String>) : Kind
