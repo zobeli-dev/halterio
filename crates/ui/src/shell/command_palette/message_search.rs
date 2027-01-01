@@ -285,18 +285,18 @@ impl Shell {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_color(theme.text_muted)
-                        .child(div().flex_none().child(SharedString::from(format!("{who}:"))))
                         .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(popover::search_highlight_ranges(
-                                    SharedString::from(snippet),
-                                    ranges,
-                                    theme,
-                                )),
-                        ),
+                                .flex_none()
+                                .child(SharedString::from(format!("{who}:"))),
+                        )
+                        .child(div().flex_1().min_w_0().truncate().child(
+                            popover::search_highlight_ranges(
+                                SharedString::from(snippet),
+                                ranges,
+                                theme,
+                            ),
+                        )),
                 )
                 .when_some(more, |row, more| {
                     row.child(

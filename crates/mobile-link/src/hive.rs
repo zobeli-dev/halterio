@@ -441,7 +441,11 @@ pub fn hive_rows(bugs: Vec<HiveMember>, chats: Vec<HiveChat>, now_ms: i64) -> Ve
 /// A search can find a conversation or crew member behind “more” while
 /// keeping each bug's real status, names and ordering.
 #[uniffi::export]
-pub fn hive_search_rows(bugs: Vec<HiveMember>, chats: Vec<HiveChat>, now_ms: i64) -> Vec<HiveBugRow> {
+pub fn hive_search_rows(
+    bugs: Vec<HiveMember>,
+    chats: Vec<HiveChat>,
+    now_ms: i64,
+) -> Vec<HiveBugRow> {
     let by_id: HashMap<&str, &HiveChat> = chats.iter().map(|c| (c.node.id.as_str(), c)).collect();
     let mut children: HashMap<&str, Vec<&HiveChat>> = HashMap::new();
     for chat in &chats {
