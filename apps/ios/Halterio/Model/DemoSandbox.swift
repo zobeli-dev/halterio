@@ -181,6 +181,11 @@ enum DemoSandbox {
         self.scenario = scenario
         guard let billing = workspace.thread("cloud-billing") else { return }
         let host = billing.computerID ?? billing.hostID
+        // The sandbox demo also exercises the editable settings switch.
+        if let index = workspace.hosts.firstIndex(where: { $0.id == host && $0.isCloudComputer }),
+           !workspace.hosts[index].scopes.contains(.admin) {
+            workspace.hosts[index].scopes.append(.admin)
+        }
         workspace.sandbox.records["cloud-billing"] = Self.billing(scenario, hostID: host, now: now)
         // The asleep computer's session: its sandbox as it last reported,
         // running a long test.

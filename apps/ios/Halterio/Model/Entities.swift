@@ -191,13 +191,14 @@ struct Host: Sendable, Hashable, Identifiable {
     var platform: String
     var link: LinkState
     var scopes: [Scope]
+    var accessSource: PhoneAccess.Source = .pairing
     var projects: [Project]
     var addresses: [String]
     /// `halterio_remote::fingerprint`: four groups of four hex digits; empty
     /// without a pairing.
     var fingerprint: String
-    /// This phone paired with it (Direct Link): `scopes`, `addresses` and
-    /// `fingerprint` are that pairing's.
+    /// This phone paired with it (Direct Link): `addresses` and `fingerprint`
+    /// are that pairing's. Its current connection can have different scopes.
     var paired = true
     /// It is one of the signed-in Halterio account's computers, reachable
     /// through the account.

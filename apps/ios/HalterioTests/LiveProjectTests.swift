@@ -21,9 +21,12 @@ struct LiveProjectTests {
         let directory = FileManager.default.temporaryDirectory.appending(path: "live-projects-\(UUID().uuidString)")
         let (workspace, live) = LiveBackend.makeWorkspace(store: PairedHostStore(directory: directory))
         let paired = try await live.pair(offer: offer)
-        try await waitUntil("connected") { workspace.host(paired.id)?.link.isOnline == true }
+        try await waitUntil("connected with access reported by the computer") {
+            workspace.host(paired.id)?.link.isOnline == true && workspace.host(paired.id)?.accessSource == .reported
+        }
         let host = try #require(workspace.host(paired.id))
         let granted = host.scopes.contains(.workspace)
+        #expect(granted == paired.scopes.contains("workspace"))
         let place = try #require(ProjectPlace.places(host).first)
 
         // A phone without `workspace` is refused in words it can act on.

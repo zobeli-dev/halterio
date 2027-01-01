@@ -44,12 +44,14 @@ import dev.halterio.android.design.LocalWallpaper
 import dev.halterio.android.model.AccessMode
 import dev.halterio.android.model.ChatIndicator
 import dev.halterio.android.model.DemoBackend
+import dev.halterio.android.model.DemoData
 import dev.halterio.android.model.Harness
 import dev.halterio.android.model.LinkState
 import dev.halterio.android.model.PendingRequest
 import dev.halterio.android.model.RequestAnswer
 import dev.halterio.android.model.RequestOptionDetail
 import dev.halterio.android.model.RequestQuestion
+import dev.halterio.android.model.ScopeSource
 import dev.halterio.android.model.Workspace
 import dev.halterio.android.model.WorkspaceBackend
 import dev.halterio.android.screens.RootView
@@ -173,6 +175,44 @@ class NavigationTests {
         field.assertIsFocused()
         compose.onNodeWithText("Review PR #214").assertIsDisplayed()
         compose.onNodeWithText("Search results page layout").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(fontScale = 2f)
+    fun phoneAccessDistinguishesAccountDefaultsFromAReportedEmptyGrant() {
+        act {
+            width = 320
+            DemoData.signIn(app.workspace, { null }, reachesCloud = false)
+            app.tab = Tab.Computers
+            app.push(Route.Computer("mini"))
+        }
+        compose.onNodeWithText("Computer details").assertIsDisplayed()
+        compose.onNodeWithText("Access for this phone").performScrollTo().assertIsDisplayed()
+        compose.onNode(hasText("Admin") and hasText("Off by default")).performScrollTo().assertIsDisplayed()
+        compose.onNode(hasText("Mac mini") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).assertIsDisplayed()
+        compose.onNode(hasText("Cloud") and hasText("Allowed by default")).performScrollTo().assertIsDisplayed()
+        act { app.workspace.projectAccess = mapOf("mini" to true) }
+        compose.onNode(hasText("Workspace") and hasText("Allowed")).performScrollTo().assertIsDisplayed()
+        act {
+            app.workspace.hosts = app.workspace.hosts.map {
+                if (it.id == "mini") it.copy(scopeSource = ScopeSource.Host, scopes = emptyList()) else it
+            }
+        }
+        compose.onNode(hasText("Drive") and hasText("Not allowed")).performScrollTo().assertIsDisplayed()
+        compose.onNode(hasText("Workspace") and hasText("Not allowed")).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Last reported by this computer.").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun offlinePairingShowsOnlySavedPermissionsAndNoCloudWhenSignedOut() {
+        act {
+            app.tab = Tab.Computers
+            app.push(Route.Computer("build-box"))
+        }
+        compose.onNodeWithText("Offline. Saved at pairing. Access may have changed.").performScrollTo().assertIsDisplayed()
+        compose.onNode(hasText("Drive") and hasText("Was allowed")).performScrollTo().assertIsDisplayed()
+        compose.onNode(hasText("Admin") and hasText("Wasn’t allowed")).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Cloud").assertDoesNotExist()
     }
 
     @Test

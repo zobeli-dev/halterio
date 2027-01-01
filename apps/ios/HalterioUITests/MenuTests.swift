@@ -17,6 +17,26 @@ final class MenuTests: XCTestCase {
         add(shot)
     }
 
+    @MainActor
+    func testComputerNameStaysWithThePhonesAccessDetails() {
+        let app = launch(["-screen", "accountComputer", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+        func header(_ title: String) -> XCUIElement {
+            app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier == 'screenTitle' AND label == %@", title)).firstMatch
+        }
+        XCTAssertTrue(header("Computer details").waitForExistence(timeout: 10))
+        // On iPad the detail column occupies the right side.
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.8))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.2))
+        start.press(forDuration: 0.1, thenDragTo: end)
+        XCTAssertTrue(header("Mac mini").waitForExistence(timeout: 5))
+        let admin = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Admin, Off by default'")).firstMatch
+        for _ in 0..<4 where !admin.isHittable { start.press(forDuration: 0.1, thenDragTo: end) }
+        XCTAssertTrue(admin.isHittable)
+        XCTAssertTrue(header("Mac mini").exists)
+        attach(app, "account-access")
+    }
+
     /// The project is picked on its own screen, which closes on the pick;
     /// another computer then starts from its own first project.
     func testPickingAProjectOnItsScreen() {

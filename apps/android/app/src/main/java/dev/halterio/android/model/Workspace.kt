@@ -213,6 +213,15 @@ class Workspace(val isDemo: Boolean) {
     // Reads
 
     fun host(id: String): Host? = hosts.firstOrNull { it.id == id }
+
+    /** Older hosts can still confirm a single permission with ListFolders or CloudComputers. */
+    fun confirmedScope(host: Host, permission: Scope): Boolean? = when {
+        !host.link.isOnline -> null
+        host.scopeSource == ScopeSource.Host -> permission in host.scopes
+        permission == Scope.Workspace -> projectAccess[host.id]
+        permission == Scope.Cloud -> cloud(host.id).access.scopeGranted
+        else -> null
+    }
     fun thread(id: String): ThreadSummary? = threads.firstOrNull { it.id == id }
 
     private val familiesKept = Kept({ listOf(threads) }) { SideChats.families(threads) }

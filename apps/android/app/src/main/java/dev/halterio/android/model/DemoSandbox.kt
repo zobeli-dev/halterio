@@ -161,6 +161,10 @@ object DemoSandbox {
         this.scenario = scenario
         val billing = workspace.thread("cloud-billing") ?: return
         val host = billing.computerId ?: billing.hostId
+        // The sandbox demo includes a host that explicitly lets the phone change sandbox settings.
+        workspace.hosts = workspace.hosts.map {
+            if (it.id == host && it.isCloudComputer) it.copy(scopes = (it.scopes + Scope.Admin).distinct(), scopeSource = ScopeSource.Host) else it
+        }
         val flakyRun = summary(run("r-2d1f", "npx playwright test checkout --repeat-each 200", now.minusSeconds(5 * 3600), cores = 4u))
         val records = mutableMapOf(
             "cloud-billing" to billing(scenario, host, now),

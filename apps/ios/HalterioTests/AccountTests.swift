@@ -21,15 +21,77 @@ struct AccountTests {
         let mini = try #require(workspace.host("mini"))
         #expect(!mini.paired && mini.onAccount)
         #expect(mini.link == .connected(.relay, rttMilliseconds: 92))
-        // Through the account the phone is a full peer of the computer.
-        #expect(Set(mini.scopes) == Set(Scope.allCases))
+        #expect(mini.accessSource == .accountDefault)
+        #expect(mini.scopes == [.observe, .drive, .review, .cloud])
         // The Cloud computer the phone reaches itself has its card in the
         // Cloud section, not among the computers.
         #expect(workspace.listedHosts.map(\.id) == ["studio", "air", "build-box", "mini"])
         let cloud = try #require(workspace.host("cloud-1"))
         #expect(cloud.isCloudComputer && cloud.kind == .cloud)
+        #expect(cloud.accessSource == .reported)
+        #expect(cloud.scopes == [.observe, .drive, .review, .workspace])
         #expect(workspace.accountComputer(cloud)?.name == "Cloud computer")
         #expect(workspace.cloudHost(try #require(cloud.cloudComputerID))?.id == "cloud-1")
+    }
+
+    @Test func aReportedGrantEvenAnEmptyOneReplacesSavedAccess() throws {
+        func read(_ json: String) throws -> PhoneAccess {
+            let reply = try Wire.decode(WirePhoneAccess.self, json)
+            return PhoneAccess(granted: reply.grantedScopes, pairing: ["observe", "workspace"],
+                               signedIn: true, cloudComputer: false, cloud: .available)
+        }
+        let older = try read(#"{"version":"older"}"#)
+        #expect(older.source == .pairing)
+        #expect(older.scopes == [.observe, .workspace, .cloud])
+        let denied = try read(#"{"grantedScopes":[]}"#)
+        #expect(denied.source == .reported)
+        #expect(denied.scopes.isEmpty)
+        let current = try read(#"{"grantedScopes":["admin","review","future","review"]}"#)
+        #expect(current.source == .reported)
+        #expect(current.scopes == [.review, .admin])
+    }
+
+    @Test func cloudAccessRequiresSignInAndAComputerThatCanOfferIt() {
+        for granted: [String]? in [nil, ["observe", "cloud"]] {
+            let signedOut = PhoneAccess(granted: granted, pairing: ["cloud"], signedIn: false,
+                                        cloudComputer: false, cloud: .available)
+            #expect(!signedOut.scopes.contains(.cloud))
+            let cloud = PhoneAccess(granted: granted, pairing: ["cloud"], signedIn: true,
+                                    cloudComputer: true, cloud: .available)
+            #expect(!cloud.scopes.contains(.cloud))
+        }
+        let missing = PhoneAccess(granted: nil, pairing: nil, signedIn: false, cloudComputer: false, cloud: .unknown)
+        #expect(missing.scopes.isEmpty)
+        let account = PhoneAccess(granted: nil, pairing: nil, signedIn: true, cloudComputer: false, cloud: .unknown)
+        #expect(account.source == .accountDefault)
+        #expect(account.scopes == [.observe, .drive, .review, .cloud])
+        let refused = PhoneAccess(granted: nil, pairing: nil, signedIn: true, cloudComputer: false, cloud: .unavailable(.missingScope))
+        #expect(refused.scopes == [.observe, .drive, .review])
+    }
+
+    @Test func currentProjectPermissionOutranksAnEarlierFolderProbe() throws {
+        let workspace = DemoBackend.makeWorkspace(speed: 0, signedIn: true)
+        var host = try #require(workspace.host("cloud-1"))
+        workspace.projectAccess[host.id] = false
+        #expect(workspace.addProjectBlocker(host) == nil)
+        host.scopes = []
+        workspace.projectAccess[host.id] = true
+        #expect(workspace.addProjectBlocker(host) != nil)
+    }
+
+    @Test func olderHostsCanStillConfirmIndividualPermissions() throws {
+        let workspace = DemoBackend.makeWorkspace(speed: 0, signedIn: true)
+        let air = try #require(workspace.host("air"))
+        #expect(workspace.phoneAccess(to: .workspace, on: air).source == .pairing)
+        workspace.projectAccess[air.id] = true
+        let folders = workspace.phoneAccess(to: .workspace, on: air)
+        #expect(folders.allowed && folders.source == .reported)
+        let cloud = workspace.phoneAccess(to: .cloud, on: air)
+        #expect(!cloud.allowed && cloud.source == .reported)
+        #expect(workspace.phoneAccess(to: .admin, on: air).source == .pairing)
+        let offline = try #require(workspace.host("build-box"))
+        workspace.projectAccess[offline.id] = true
+        #expect(workspace.phoneAccess(to: .workspace, on: offline).source == .pairing)
     }
 
     @Test func aCloudComputersSessionsAreItsOwn() throws {

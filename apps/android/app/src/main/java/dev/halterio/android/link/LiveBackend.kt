@@ -270,6 +270,11 @@ class LiveBackend(
         connections.values.forEach { it.reconnectNow() }
     }
 
+    /** A detail page can join a read already started by the connection. */
+    internal suspend fun refreshAccess(hostId: String) {
+        connections[hostId]?.refreshAccess()?.join()
+    }
+
     /**
      * Wi-Fi to mobile data, another Wi-Fi, a VPN: what was dialed before may
      * lead nowhere now, and what didn't answer before may.
@@ -839,6 +844,8 @@ class HostConnection(
 
     /** [link] goes through the account relay, not Direct Link. */
     private var viaRelay = false
+    private var reportedScopes: List<Scope>? = null
+    private var accessRead: Job? = null
     var state: LinkState = LinkState.Connecting
         private set
     var error: String? = null
@@ -1053,6 +1060,7 @@ class HostConnection(
             val connected = System.nanoTime()
             lastSeen = Instant.now()
             next = 1_000L
+            refreshAccess()
             bootstrap(link)
             backend.scheduleRebuild()
             val reason = link.closed()
@@ -1110,6 +1118,11 @@ class HostConnection(
     }
 
     private fun teardown() {
+        accessRead?.cancel()
+        accessRead = null
+        reportedScopes = null
+        backend.workspace?.let { it.projectAccess = it.projectAccess - id }
+        cloud = cloud.copy(access = CloudAccess.Unknown)
         cloudPoll?.cancel()
         cloudPoll = null
         relayedStats.clear()
@@ -1303,7 +1316,7 @@ class HostConnection(
         // Cloud belongs to the signed-in account, and a Cloud computer has
         // no Cloud of its own to offer.
         if (!usesCloud || cloudComputerId != null) return
-        cloud = try {
+        val answer = try {
             val list = WireCloudComputers.decode(parseJson(link.call("CloudComputers", "{}")) as? JsonObject ?: JsonObject(emptyMap()))
             val computers = list.computers.map { it.model }.filter { it.state != "deleting" }
             CloudState(
@@ -1321,6 +1334,8 @@ class HostConnection(
         } catch (failure: Exception) {
             CloudState()
         }
+        if (this.link !== link || !usesCloud) return
+        cloud = answer
         loadCloudCatalogs(link)
         backend.scheduleRebuild()
     }
@@ -1651,11 +1666,37 @@ class HostConnection(
 
     // Screen models
 
+    /** Best effort, in parallel with bootstrap. No reply from an old link can change a new one's grant. */
+    internal fun refreshAccess(): Job? {
+        val current = link ?: return null
+        accessRead?.takeIf { it.isActive }?.let { return it }
+        return scope.launch {
+            val answer = try {
+                grantedScopes(current.call("EngineInfo", Wire.json("includeGrantedScopes" to true)))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // A failed refresh leaves the last answer from this same connection intact.
+                return@launch
+            }
+            if (!isActive || link !== current || reportedScopes == answer) return@launch
+            reportedScopes = answer
+            backend.scheduleRebuild()
+        }.also { accessRead = it }
+    }
+
     val host: Host
         get() {
             // A Cloud computer goes by the name the account gave it.
             val cloudName = cloudComputerId?.let { computer -> backend.accountCloud?.computers?.firstOrNull { it.id == computer }?.name }
             val platform = if (link == null && deviceName == null) device?.platform ?: this.platform else this.platform
+            val access = hostAccess(
+                reported = reportedScopes,
+                pairing = paired?.takeUnless { viaRelay || pairingRevoked }?.scopes,
+                signedIn = usesCloud,
+                cloudComputer = cloudComputerId != null,
+                cloud = cloud.access,
+            )
             return Host(
                 id = id,
                 name = cloudName ?: deviceName?.takeIf { cloudComputerId == null && it.isNotEmpty() } ?: fallbackName,
@@ -1666,7 +1707,8 @@ class HostConnection(
                 },
                 platform = if (platform == "macos") "macOS" else platform.capitalizedFirst(),
                 link = state,
-                scopes = scopes,
+                scopes = access.scopes,
+                scopeSource = access.source,
                 projects = projects,
                 addresses = paired?.addresses.orEmpty(),
                 fingerprint = paired?.fingerprint.orEmpty(),
@@ -1675,36 +1717,6 @@ class HostConnection(
                 cloudComputerId = cloudComputerId,
                 distros = distros.map { RelayedComputer(it.id, it.name) },
             )
-        }
-
-    /**
-     * What this phone may do there. Through the account it is a full peer of
-     * the computer, as every signed-in device is. Over Direct Link: the scopes
-     * granted at pairing, with `cloud` as the host's last answer says: it can
-     * be granted or taken away since (MC1).
-     */
-    private val scopes: List<Scope>
-        get() {
-            val paired = paired
-            if (paired == null || viaRelay || (pairingRevoked && device != null)) {
-                return Scope.entries.filter { it != Scope.Cloud || cloudComputerId == null }
-            }
-            val scopes = paired.scopes.mapNotNull(Scope::of).filter { it != Scope.Cloud }.toMutableList()
-            // Signed out there is no Cloud on the phone, whatever was granted.
-            if (!usesCloud) return scopes
-            val atPairing = "cloud" in paired.scopes
-            val granted = when (val access = cloud.access) {
-                CloudAccess.Available -> true
-                CloudAccess.Unknown -> atPairing
-                is CloudAccess.Unavailable -> when (access.reason) {
-                    CloudUnavailable.MISSING_SCOPE, CloudUnavailable.HOST_TOO_OLD -> false
-                    // Signed out or no Cloud computer: the phone got past the scope check.
-                    CloudUnavailable.NOT_SIGNED_IN, CloudUnavailable.NO_CLOUD_COMPUTER -> true
-                    else -> atPairing
-                }
-            }
-            if (granted) scopes += Scope.Cloud
-            return scopes
         }
 
     /** Its own projects, then each WSL distro's under the distro's name (`projectSections`, W7c). */

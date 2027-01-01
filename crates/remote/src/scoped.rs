@@ -199,7 +199,15 @@ impl RpcService for ScopedService {
         let caller = halterio_rpc::Caller::DirectLink {
             device_id: self.device_id.clone(),
         };
-        let reply = halterio_rpc::narrowed_to(caller, inner.handle(method, params)).await;
+        // A computer's access page needs the actual grant on this connection.
+        // EngineInfo is otherwise shared across clients, so add it to this
+        // caller's successful reply only, after the normal policy check.
+        let include_grant = method == halterio_rpc::methods::ENGINE_INFO
+            && params.get("includeGrantedScopes").and_then(|v| v.as_bool()) == Some(true);
+        let mut reply = halterio_rpc::narrowed_to(caller, inner.handle(method, params)).await;
+        if include_grant && let Ok(RpcReply::Value(serde_json::Value::Object(info))) = &mut reply {
+            info.insert("grantedScopes".into(), serde_json::json!(scopes));
+        }
         let outcome = if reply.is_ok() {
             Outcome::Ok
         } else {
@@ -292,6 +300,43 @@ mod tests {
             Err("forbidden: paired devices can't forward calls to other devices".into())
         );
         assert_eq!(*inner.0.lock().unwrap(), [methods::WATCH_CHATS]);
+    }
+
+    #[tokio::test]
+    async fn engine_info_shows_only_this_connections_grant_when_requested() {
+        async fn read(service: &ScopedService, params: serde_json::Value) -> serde_json::Value {
+            let reply = service.handle(methods::ENGINE_INFO, params).await.unwrap();
+            let RpcReply::Value(info) = reply else {
+                panic!("EngineInfo must be a value");
+            };
+            info
+        }
+        let params = json!({"includeGrantedScopes": true});
+        let (inner, grant, service) = scoped(Scopes::phone());
+        assert_eq!(read(&service, json!({})).await, json!({"ok": true}));
+        assert_eq!(
+            read(&service, params.clone()).await["grantedScopes"],
+            json!(["observe", "drive", "review"])
+        );
+        let browser = ScopedService::new(
+            inner.clone(),
+            "host-1",
+            "browser",
+            Grant::new(crate::AccountKind::Browser.default_scopes()),
+        )
+        .over_account_relay(true);
+        assert_eq!(
+            read(&browser, params.clone()).await["grantedScopes"],
+            json!(["observe", "drive", "review", "workspace"])
+        );
+        grant.set(Scopes::phone().with(Scope::Cloud));
+        assert_eq!(
+            read(&service, params.clone()).await,
+            json!({"ok": true, "grantedScopes": ["observe", "drive", "review", "cloud"]})
+        );
+        grant.revoke();
+        assert!(call(&service, methods::ENGINE_INFO, params).await.is_err());
+        assert_eq!(inner.0.lock().unwrap().len(), 4);
     }
 
     #[tokio::test]

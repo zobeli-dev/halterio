@@ -13,6 +13,7 @@ import dev.halterio.android.model.ProjectPlace
 import dev.halterio.android.model.RemoteDrive
 import dev.halterio.android.model.RemotePath
 import dev.halterio.android.model.Scope
+import dev.halterio.android.model.ScopeSource
 import dev.halterio.android.model.Workspace
 import dev.halterio.android.model.WorkspaceException
 import dev.halterio.android.model.addProject
@@ -358,6 +359,18 @@ class ProjectAddingDemoTests {
         assertTrue(workspace.addProjectBlocker(workspace.host("studio")!!)!!.contains("Workspace"))
         assertTrue(ProjectErrors.isRefusal(Exception("forbidden: ListFolders needs the workspace scope")))
         assertFalse(ProjectErrors.isRefusal(Exception("No such folder.")))
+    }
+
+    @Test fun aReportedGrantSupersedesFolderProbesFromPreviousConnections() = runBlocking {
+        val workspace = demo()
+        val air = workspace.host("air")!!.copy(scopeSource = ScopeSource.Host, scopes = emptyList())
+        workspace.hosts = listOf(air)
+        workspace.projectAccess = mapOf(air.id to true)
+        assertNotNull(workspace.addProjectBlocker(air))
+        workspace.checkProjectAccess(air.id)
+        assertEquals(true, workspace.projectAccess[air.id]) // Did not ask ListFolders again.
+        workspace.projectAccess = mapOf(air.id to false)
+        assertNull(workspace.addProjectBlocker(air.copy(scopes = listOf(Scope.Workspace))))
     }
 
     @Test fun aPlaceIsTheComputerOrOneOfItsDistros() {

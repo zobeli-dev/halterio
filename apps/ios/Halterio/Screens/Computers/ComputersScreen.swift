@@ -210,6 +210,7 @@ struct ComputerDetailScreen: View {
     @Environment(\.isColumnRoot) private var isColumnRoot
     @State private var confirmForget = false
     @State private var addingProject = false
+    @State private var nameInView = true
 
     var body: some View {
         if let host = workspace.host(hostID) {
@@ -222,6 +223,7 @@ struct ComputerDetailScreen: View {
                             .background(Palette.panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         VStack(alignment: .leading, spacing: 4) {
                             Text(host.name).font(.ui(24, .bold))
+                                .onScrollVisibilityChange(threshold: 0.25) { nameInView = $0 }
                             LinkStateLine(host: host)
                             if !host.link.isOnline, let error = workspace.hostErrors[host.id] {
                                 Text(error).font(.ui(12.5)).foregroundStyle(Palette.muted)
@@ -281,26 +283,7 @@ struct ComputerDetailScreen: View {
                         }
                     }
 
-                    if host.paired, !host.isCloudComputer {
-                        GroupLabel("Access granted to this phone")
-                        SettingsGroup {
-                            // `cloud` means something only with the account.
-                            ForEach(Scope.allCases.filter { $0 != .cloud || workspace.signedIn }, id: \.self) { scope in
-                                SettingsRow {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(scope.title)
-                                        Text(scope.summary).font(.ui(12.5)).foregroundStyle(Palette.faint)
-                                    }
-                                    Spacer()
-                                    Image(systemName: host.scopes.contains(scope) ? "checkmark" : "minus")
-                                        .foregroundStyle(host.scopes.contains(scope) ? Palette.success : Palette.faint)
-                                }
-                            }
-                        }
-                        Text("Change access on \(host.name): Settings → Remote access.")
-                            .font(.ui(12.5)).foregroundStyle(Palette.faint)
-                            .padding(.horizontal, 22).padding(.top, 8)
-                    }
+                    PhoneAccessGroup(host: host)
 
                     GroupLabel("Connection")
                     SettingsGroup {
@@ -326,7 +309,7 @@ struct ComputerDetailScreen: View {
                         }
                     }
                     Text(connectionNote(host))
-                        .font(.ui(12.5)).foregroundStyle(Palette.faint)
+                        .font(.ui(13)).foregroundStyle(Palette.muted)
                         .padding(.horizontal, 22).padding(.top, 8)
 
                     if host.paired, !host.isCloudComputer {
@@ -348,11 +331,9 @@ struct ComputerDetailScreen: View {
                 .readableWidth()
             }
             .background(Palette.canvas)
-            .refreshable {
-                await workspace.refreshAccountCloud()
-                await workspace.loadSandboxSettings(host.id)
-            }
-            .screenHeader(ScreenHeader(title: "", centered: true))
+            .task(id: host.id) { await app.live?.connection(host.id)?.refreshAccess()?.value }
+            .refreshable { await refresh(host.id) }
+            .screenHeader(ScreenHeader(title: nameInView ? "Computer details" : host.name, centered: true))
             .confirmationDialog("Forget \(host.name)?", isPresented: $confirmForget, titleVisibility: .visible) {
                 Button("Forget", role: .destructive) {
                     // At the iPad's detail column root there's nothing to go
@@ -366,18 +347,88 @@ struct ComputerDetailScreen: View {
 }
 
 extension ComputerDetailScreen {
-    /// How the phone reaches this computer, and what that lets it do.
+    private func refresh(_ id: String) async {
+        let access = app.live?.connection(id)?.refreshAccess()
+        await workspace.refreshAccountCloud()
+        await workspace.loadSandboxSettings(id)
+        await access?.value
+    }
+
+    /// The route to a computer is independent of the access it grants.
     fileprivate func connectionNote(_ host: Host) -> String {
         if host.isCloudComputer {
-            return "One of your account’s Cloud computers. This phone connects to it directly, encrypted end to end, and can do everything there."
+            return "This phone connects directly to your Cloud computer with end-to-end encryption."
         }
         if host.onAccount, host.paired {
             return "Paired, and signed in to your Halterio account. The phone uses the pairing when it can reach \(host.name) directly, and your account otherwise."
         }
         if host.onAccount {
-            return "Signed in to your Halterio account. Through it this phone can do everything on \(host.name) that your account can."
+            return "This phone connects through your Halterio account."
         }
         return "Paired with this phone, encrypted end to end."
+    }
+}
+
+private struct PhoneAccessGroup: View {
+    var host: Host
+    @Environment(Workspace.self) private var workspace
+
+    var body: some View {
+        GroupLabel("Access for this phone")
+        Text(note)
+            .font(.ui(13)).foregroundStyle(Palette.muted)
+            .padding(.horizontal, 22).padding(.bottom, 10)
+        SettingsGroup {
+            ForEach(Scope.allCases.filter { $0 != .cloud || (workspace.signedIn && !host.isCloudComputer) }, id: \.self) { scope in
+                row(scope)
+            }
+        }
+        if !host.isCloudComputer {
+            Text("To change access, open Settings → Remote access on \(host.name).")
+                .font(.ui(13)).foregroundStyle(Palette.muted)
+                .padding(.horizontal, 22).padding(.top, 8)
+        }
+    }
+
+    private var note: String {
+        let source = switch host.accessSource {
+        case .reported: "Last reported by this computer. Pull down to refresh."
+        case .pairing: "Saved at pairing. Access may have changed."
+        case .accountDefault: "Unconfirmed permissions show the defaults for this phone."
+        }
+        if case .offline = host.link { return "Offline. " + source }
+        return source
+    }
+
+    private func row(_ scope: Scope) -> some View {
+        let (allowed, source) = workspace.phoneAccess(to: scope, on: host)
+        let label = switch source {
+        case .reported: allowed ? "Allowed" : "Not allowed"
+        case .pairing: allowed ? "Was allowed" : "Wasn’t allowed"
+        case .accountDefault: allowed ? "Allowed by default" : "Off by default"
+        }
+        let status = Text(label).font(.ui(13, .medium))
+            .foregroundStyle(allowed && source == .reported ? Palette.success : Palette.muted)
+        return SettingsRow {
+            VStack(alignment: .leading, spacing: 4) {
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        Text(scope.title).fixedSize()
+                        Spacer(minLength: 8)
+                        status.fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(scope.title)
+                        status
+                    }
+                }
+                Text(scope.summary).font(.ui(13)).foregroundStyle(Palette.muted)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 10)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -426,7 +477,7 @@ extension Scope {
     /// The wording of the desktop's approval sheet.
     var summary: String {
         switch self {
-        case .observe: "Threads, transcripts and status."
+        case .observe: "Sessions, transcripts and status."
         case .drive: "Start, steer and stop agents, answer prompts."
         case .review: "Read code changes and comment on pull requests."
         case .workspace: "Read and change files, branches and worktrees."

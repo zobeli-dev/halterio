@@ -1175,8 +1175,9 @@ private fun SandboxSwitchGroup(host: Host) {
     val note = when {
         error != null -> error
         canChange -> null
-        host.isCloudComputer -> "Change it in Halterio on your computer: Settings → Cloud."
-        else -> "Changing it needs Admin access on ${host.name}. Allow it there in Settings → Remote access, or change it there in Settings → Cloud."
+        !host.link.isOnline -> "Reconnect to ${host.name} to check this setting."
+        host.isCloudComputer -> "Change this in Settings → Cloud on your computer."
+        else -> "Change this on ${host.name} in Settings → Cloud. To change it from this phone, allow Admin in Settings → Remote access."
     }
     note?.let {
         Text(it, style = ui(12.5f), color = if (error != null) Palette.danger else Palette.faint, modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 8.dp))

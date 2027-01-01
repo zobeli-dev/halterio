@@ -931,16 +931,16 @@ object DemoData {
         workspace.hosts = workspace.hosts.map { if (it.id == "studio") it.copy(onAccount = true) else it } + listOf(
             Host(
                 "mini", "Mac mini", HostKind.Desktop, "macOS", LinkState.Connected(LinkPath.Relay, 92),
-                Scope.entries, listOf(notes), emptyList(), "", paired = false, onAccount = true,
+                Scope.phoneDefaults, listOf(notes), emptyList(), "", paired = false, onAccount = true,
             ),
         )
         if (!reachesCloud) return
         workspace.hosts = workspace.hosts + listOf(
             Host(
                 "cloud-1", computers.firstOrNull()?.name ?: "Cloud computer", HostKind.Cloud, "Linux",
-                LinkState.Connected(LinkPath.Internet, 64), Scope.entries.filter { it != Scope.Cloud }, listOf(billing),
+                LinkState.Connected(LinkPath.Internet, 64), listOf(Scope.Observe, Scope.Drive, Scope.Review, Scope.Workspace), listOf(billing),
                 listOf("wss://m-6f1d2a90-28655.on.boat.dev"), "c1d0-88a2-4be7-93f5",
-                paired = true, onAccount = false, cloudComputerId = computers.firstOrNull()?.id,
+                paired = true, onAccount = false, cloudComputerId = computers.firstOrNull()?.id, scopeSource = ScopeSource.Host,
             ),
         )
         // Its sessions are the Cloud computer's own now, not Studio's relay.

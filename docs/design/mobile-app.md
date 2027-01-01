@@ -562,20 +562,20 @@ screen, from there up a dialog (iOS: a large-detent sheet with form sizing; Andr
 - **GitHub** (signed in): the account's repositories, which fill the address.
 - Adding is `Mutate createSpace`; the screen waits until the project is listed, then
   closes on it selected.
-- Needs the pairing's **workspace** scope and the computer online. A phone paired by
-  code gets that scope only when it is ticked on the computer (at pairing, or later in
-  Settings → Remote access); through the Halterio account it always has it. The phone
-  goes by the computer's last answer, not by the scopes it kept from pairing, which go
-  stale. Otherwise the rows are dimmed under one line saying which ("Studio is offline. Projects are added while
+- Adding a project needs **Workspace** and a connection to the computer. On a
+  personal computer, allow Workspace when pairing or in Settings → Remote access.
+  Signing in alone doesn't grant it. The phone uses the computer's reported
+  permissions. On an older version it can check by asking for the home folder.
+  If blocked, the rows dim under an explanation ("Studio is offline. Projects are added while
   it’s connected.", "This device isn’t allowed to change projects on Air. Turn on
   Workspace for it there: Settings → Remote access.").
 
 ### 4.5a Cloud (mobile Cloud, MC1)
 
 The desktop's Run on → Cloud, through a computer that relays its Cloud computers
-(remote-control.md §5.3a): the computer is signed in and does the Cloud work. Over a
-pairing every call is checked against the phone's `cloud` scope there; through the
-account relay none is needed.
+(remote-control.md §5.3a). The computer is signed in and does the Cloud work. It
+checks the phone's `cloud` scope on both routes. A signed-in phone has that scope
+by default over the account relay.
 
 **Only signed in to Halterio** (§4.10, since 2026-11-16). Cloud is the account's. A phone
 that only paired shows the computers it paired with and nothing of Cloud, whatever the
@@ -737,12 +737,20 @@ revoked. Its card says how: **LAN**, **Tailnet**, or **Halterio account**. Offli
 computers are listed with when they were last seen and are not dialed until they come
 online.
 
-**What the phone may do.** Through the account the phone is a full peer of the computer,
-as every signed-in device and the web app are (`SECURITY.md`): no scopes apply, and the
-relay refuses only what it refuses everyone (secret requests, Computer Use, the design
-view, simulators, remote access and WSL settings). The apps still only use the calls
-their screens need. A paired computer's page shows its scopes; an account computer's says
-it is reached through the account.
+**What the phone may do.** A signed-in phone starts with Observe, Drive, Review
+and Cloud on a personal computer ([one connection model](one-connection-model.md) §4).
+The person at that computer can change access. The route and the permissions appear
+separately on the detail page. **Access for this phone** explains each permission
+and the computer's last answer. A phone asks on connection and when opening or
+refreshing the page (`EngineInfo` with `includeGrantedScopes`, see
+[remote control](remote-control.md) §5.3). An empty list means no permissions.
+
+An older computer can omit the list. Label saved permissions **Was allowed** or
+**Wasn’t allowed** on a direct pairing. On the account route use **Allowed by
+default** or **Off by default**. Individual answers from folder browsing and
+the Cloud list take precedence over those estimates. A new connection starts
+with a fresh check. Show a read-only sandbox setting and how to change it
+when this phone lacks Admin.
 
 **Cloud computers, with no computer in between (MC2).** Signed in, the Cloud section is
 the account's own list from Halterio (`GET /cloud/{org}/computers`), not a computer's:
@@ -752,12 +760,15 @@ the account's own list from Halterio (`GET /cloud/{org}/computers`), not a compu
   the section offers **Connect a cloud provider** ("Your cloud provider" below). The edge's own
   sentences point at the desktop's Settings pages, so `mobile-link` words refusals for
   the phone (`account_cloud::refusal_text`).
-- **The phone reaches a running one itself.** For each `ready` computer it hasn't paired
-  with, the phone asks the edge for a one-time offer (`POST …/computers/{id}/pair`) and
-  pairs with it over Direct Link at the computer's public address
-  (`Account.pair_cloud_computer`), one attempt a minute. From then on it is a host like any
-  other, end to end encrypted, with every scope, and it works with no other computer
-  online. Its card stays in the Cloud section and opens its page. A session it also gets
+- **The phone reaches a running one itself.** For a registered Cloud computer,
+  `Account.pair_cloud_computer` checks the account directory and resumes Direct
+  Link at its public address. Workspace is included so the phone can clone
+  repositories. When this phone creates a new computer, the edge supplies the
+  first pairing offer (`POST …/computers/{id}/pair`). The creator also gets
+  Terminal and Admin. The apps hide Cloud on a Cloud computer, which has no
+  computers of its own to offer. The connection is end-to-end encrypted and
+  works with no other computer online. Its card stays in the Cloud section and
+  opens its page. A session it also gets
   from a computer that relays the same Cloud computer is listed once, as the Cloud
   computer's own.
 - **A stopped one** is not dialed. Its sessions' composer says its state and offers

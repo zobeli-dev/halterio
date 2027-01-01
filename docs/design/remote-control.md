@@ -282,6 +282,12 @@ paired without learning it.
 
 ### 5.3 Scopes
 
+A client can ask for its current permissions by setting `includeGrantedScopes`
+to `true` in `EngineInfo`. After the usual access check, a scoped connection
+adds its own `grantedScopes` array to a successful reply. An empty array means
+no permissions. Older computers omit the field. Other calls keep their existing
+reply shape.
+
 | Scope | Grants | Example methods |
 | --- | --- | --- |
 | `observe` | read sessions, transcripts, status, diff stats | `WatchChats`, `WatchSessions`, `WatchSpaces`, `WatchDevices`, `WatchDocMessages`, `WatchQueue`, `WatchCheckoutDiffStats`, `ListHarnesses`, `ListModels`, `ListAgentAccounts`, `EngineInfo` |
@@ -302,10 +308,10 @@ An unknown op is denied. A paired device's `createChat` can't name another devic
 the host (except one the host relays for it), and starts a Cloud session
 (`cloud: true`) only with `cloud` as well as `drive`.
 
-Defaults: a phone gets `observe + drive + review`. A computer gets
-`observe + drive + review + workspace`. `terminal`, `admin` and `cloud` are always
-opt-in: the person at the host ticks them, and a client can't ask for them to be
-pre-checked.
+For a manual pairing, a phone starts with `observe + drive + review`. A computer
+starts with `observe + drive + review + workspace`. The person at the host can
+opt in to `terminal`, `admin` and `cloud`. A client can't ask for them to be
+pre-checked. [Account devices have their own defaults](one-connection-model.md#4-scopes-for-account-devices).
 
 Never callable over a Direct Link, whatever the scopes: the §5.2 methods, the Halterio
 account (sign-in, orgs, cloud providers, the credential vault, GitHub, and Cloud beyond the

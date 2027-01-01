@@ -756,7 +756,7 @@ enum DemoData {
         workspace.hosts.append(Host(
             id: "mini", name: "Mac mini", kind: .desktop, platform: "macOS",
             link: .connected(.relay, rttMilliseconds: 92),
-            scopes: Scope.allCases, projects: [notes],
+            scopes: PhoneAccess.accountDefaults, accessSource: .accountDefault, projects: [notes],
             addresses: [], fingerprint: "", paired: false, onAccount: true
         ))
         let computers = cloudComputers()
@@ -768,7 +768,7 @@ enum DemoData {
         workspace.hosts.append(Host(
             id: "cloud-1", name: computers.first?.name ?? "Cloud computer", kind: .cloud, platform: "Linux",
             link: .connected(.internet, rttMilliseconds: 64),
-            scopes: Scope.allCases.filter { $0 != .cloud }, projects: [billing],
+            scopes: [.observe, .drive, .review, .workspace], accessSource: .reported, projects: [billing],
             addresses: ["wss://m-6f1d2a90-28655.on.boat.dev"], fingerprint: "c1d0-88a2-4be7-93f5",
             paired: true, onAccount: false, cloudComputerID: computers.first?.id
         ))
