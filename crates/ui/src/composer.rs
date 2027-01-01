@@ -806,10 +806,20 @@ impl Wizard {
         self.picked.get(self.page).is_some_and(|p| !p.is_empty())
     }
 
+    /// Only a document editor without choices can return an empty document.
+    /// With options, clearing the editor restores the selected labels.
+    fn written_answer<'a>(question: &UserInputQuestion, text: &'a str) -> Option<&'a str> {
+        let text = if question.multiline {
+            text
+        } else {
+            text.trim()
+        };
+        (!text.is_empty() || (question.multiline && question.options.is_empty())).then_some(text)
+    }
+
     fn can_advance(&self, typed: &str) -> bool {
-        // An editor can intentionally return an empty document.
         self.current().is_some_and(|question| {
-            question.multiline || self.page_has_pick() || !typed.trim().is_empty()
+            self.page_has_pick() || Self::written_answer(question, typed).is_some()
         })
     }
 
@@ -900,12 +910,8 @@ impl Wizard {
             .iter()
             .enumerate()
             .map(|(ix, q)| {
-                let typed = self
-                    .typed
-                    .get(ix)
-                    .map(|s| if q.multiline { s.as_str() } else { s.trim() })
-                    .unwrap_or("");
-                let labels = if !typed.is_empty() || q.multiline {
+                let raw = self.typed.get(ix).map(String::as_str).unwrap_or_default();
+                let labels = if let Some(typed) = Self::written_answer(q, raw) {
                     vec![typed.to_string()]
                 } else {
                     self.picked
@@ -6916,9 +6922,14 @@ impl Composer {
             ComposerInputEvent::Submitted => this.on_submit(cx),
             ComposerInputEvent::ModifiedSubmitted => this.on_modified_submit(false, cx),
             ComposerInputEvent::BackgroundSubmitted => this.on_modified_submit(true, cx),
-            ComposerInputEvent::Edited | ComposerInputEvent::CursorMoved => {
+            ComposerInputEvent::Edited => {
+                if this.wizard.is_some() {
+                    this.advance_task = None;
+                    cx.notify();
+                }
                 this.on_input_edited(cx)
             }
+            ComposerInputEvent::CursorMoved => this.on_input_edited(cx),
             ComposerInputEvent::ViewportChanged => cx.notify(),
             // The slash popup and the mention popup share the input's
             // completion key routing; they are mutually exclusive by token
@@ -9144,6 +9155,7 @@ impl Composer {
             // so switching away and back must not erase the one visible
             // trace of a failed send.
             self.wizard = None;
+            self.advance_task = None;
             // Attachments stay stashed under their chat key (the map swap IS
             // the navigation); only the transient chrome resets.
             self.preview = None;
@@ -10879,27 +10891,52 @@ impl Composer {
         let Some(wizard) = self.wizard.as_mut() else {
             return;
         };
+        self.advance_task = None;
         let step = wizard.select(option_ix);
         let step = self.two_ways_after_pick(option_ix, step);
         match step {
-            WizardStep::AutoAdvance => self.schedule_auto_advance(cx),
+            WizardStep::AutoAdvance => self.schedule_auto_advance(option_ix, cx),
             WizardStep::Done(answers) => self.wizard_finish(answers, cx),
             WizardStep::Stay => {}
         }
         cx.notify();
     }
 
-    fn schedule_auto_advance(&mut self, cx: &mut Context<Self>) {
+    fn schedule_auto_advance(&mut self, option_ix: usize, cx: &mut Context<Self>) {
+        // A pick may only send itself. Even typing and clearing during the
+        // delay means the person has taken over and will submit explicitly.
+        let Some(wizard) = &self.wizard else { return };
+        let input = self.input.read(cx);
+        if !input.is_empty() {
+            return;
+        }
+        let revision = input.edit_revision;
+        let request_id = wizard.request_id.clone();
+        let page = wizard.page;
         self.advance_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(AUTO_ADVANCE_MS))
                 .await;
-            this.update(cx, |composer, cx| composer.wizard_advance(cx))
-                .ok();
+            this.update(cx, |composer, cx| {
+                let input = composer.input.read(cx);
+                if input.edit_revision == revision
+                    && input.is_empty()
+                    && composer.two_ways().is_none()
+                    && composer.wizard.as_ref().is_some_and(|wizard| {
+                        wizard.request_id == request_id
+                            && wizard.page == page
+                            && wizard.is_picked(option_ix)
+                    })
+                {
+                    composer.wizard_advance(cx);
+                }
+            })
+            .ok();
         }));
     }
 
     fn wizard_advance(&mut self, cx: &mut Context<Self>) {
+        self.advance_task = None;
         let text = paste_card::expand(self.input.read(cx).text()).into_owned();
         let Some(wizard) = self.wizard.as_mut() else {
             return;
@@ -10920,6 +10957,7 @@ impl Composer {
     }
 
     fn wizard_back(&mut self, cx: &mut Context<Self>) {
+        self.advance_task = None;
         let text = self.input.read(cx).text().to_string();
         if let Some(wizard) = self.wizard.as_mut() {
             wizard.set_typed(text);
@@ -10934,15 +10972,23 @@ impl Composer {
 
     /// Submit RespondInput and retire the panel.
     fn wizard_finish(&mut self, answers: Vec<UserInputAnswer>, cx: &mut Context<Self>) {
+        let Some(chat_id) = self.state.read(cx).selected_chat.clone() else {
+            return;
+        };
+        if self.current_key != chat_id {
+            return;
+        }
         // Armed to answer two ways (IM40): the fork goes first.
         if self.start_question_fork(&answers, cx) {
             return;
         }
-        let Some(wizard) = self.wizard.take() else {
+        let Some(request_id) = self.wizard.as_ref().map(|wizard| wizard.request_id.clone()) else {
             return;
         };
+        if !self.send_input_answer(chat_id, request_id, answers, cx) {
+            return;
+        }
         self.advance_task = None;
-        self.answered_requests.insert(wizard.request_id.clone());
         let draft = self
             .drafts
             .get(&self.current_key)
@@ -10955,24 +11001,19 @@ impl Composer {
             input.set_placeholder(placeholder, cx);
             input.set_key_context(MESSAGE_COMPOSER_CONTEXT, cx);
         });
-        let Some(chat_id) = self.state.read(cx).selected_chat.clone() else {
-            return;
-        };
-        self.send_input_answer(chat_id, wizard.request_id.clone(), answers, cx);
     }
 
-    /// `RespondInput` for `chat_id`'s question `request_id`; a failure puts
-    /// the panel back.
+    /// Keep the panel and its edited answer until we can start the request.
     fn send_input_answer(
         &mut self,
         chat_id: String,
         request_id: String,
         answers: Vec<UserInputAnswer>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let Some(engine) = self.state.read(cx).engine().cloned() else {
             crate::user_error::toast_engine_unavailable(&self.state, cx);
-            return;
+            return false;
         };
         let command = SessionCommandPayload::RespondInput {
             request_id: request_id.clone(),
@@ -10981,8 +11022,14 @@ impl Composer {
         let failure_chat = chat_id.clone();
         let params = match serde_json::to_value(&command) {
             Ok(value) => serde_json::json!({ "chatId": chat_id, "command": value }),
-            Err(_) => return,
+            Err(_) => return false,
         };
+        // Keep only this request's editor state until its host accepts the
+        // answer. A fork that finished off screen has no editor to restore.
+        let saved = self
+            .wizard
+            .take_if(|wizard| wizard.request_id == request_id && self.current_key == chat_id);
+        self.answered_requests.insert(request_id.clone());
         // `action_task`, NOT `send_task` — see `interrupt`.
         self.action_task = Some(cx.spawn(async move |this, cx| {
             let result = engine.client().call(methods::QUEUE_COMMAND, params).await;
@@ -10990,10 +11037,8 @@ impl Composer {
                 this.update(cx, |composer, cx| {
                     composer.failure =
                         Some(crate::user_error::rpc("send your answer", &err).into());
-                    composer.failure_key = Some(failure_chat);
-                    // The answer never left this device — put the panel back.
-                    composer.answered_requests.remove(&request_id);
-                    cx.notify();
+                    composer.failure_key = Some(failure_chat.clone());
+                    composer.restore_input_answer(&failure_chat, &request_id, saved, cx);
                 })
                 .ok();
                 return;
@@ -11009,12 +11054,39 @@ impl Composer {
                 let transcript = composer.state.read(cx).transcript.clone();
                 let still_pending = pending_input_request(&transcript)
                     .is_some_and(|(pending_id, _)| pending_id == request_id);
-                if still_pending && composer.answered_requests.remove(&request_id) {
-                    cx.notify();
+                if still_pending {
+                    composer.restore_input_answer(&failure_chat, &request_id, saved, cx);
                 }
             })
             .ok();
         }));
+        cx.notify();
+        true
+    }
+
+    fn restore_input_answer(
+        &mut self,
+        chat: &str,
+        request_id: &str,
+        saved: Option<Wizard>,
+        cx: &mut Context<Self>,
+    ) {
+        self.answered_requests.remove(request_id);
+        if self.current_key == chat && self.wizard.is_none() {
+            // Let the normal pending-request check stash any new chat draft
+            // and respect navigation, resolution and queue edits.
+            self.on_state_changed(cx);
+            if let Some(saved) = saved
+                && self
+                    .wizard
+                    .as_ref()
+                    .is_some_and(|active| active.request_id == request_id)
+            {
+                let text = saved.typed.get(saved.page).cloned().unwrap_or_default();
+                self.wizard = Some(saved);
+                self.input.update(cx, |input, cx| input.set_text(text, cx));
+            }
+        }
         cx.notify();
     }
 
@@ -11106,7 +11178,8 @@ impl Composer {
         let page = wizard.page;
         let last = page + 1 >= wizard.questions.len();
         let typed = self.input.read(cx).text();
-        let typed_empty = typed.trim().is_empty();
+        let overrides_pick =
+            wizard.page_has_pick() && Wizard::written_answer(&question, typed).is_some();
         let (submit_label, can_advance) = self.two_ways_submit(
             if last { "Submit" } else { "Next" },
             wizard.can_advance(typed),
@@ -11117,11 +11190,8 @@ impl Composer {
         let two_ways_toggle = self.render_two_ways_toggle(&theme, cx);
 
         let options = question.options.iter().enumerate().map(|(ix, label)| {
-            // Selection reads on the row only while no typed override exists
-            // (typed answers win — halterio question-panel.tsx `isSel`).
-            let picked = wizard.is_picked(ix) && typed_empty;
-            let fork_pick =
-                question_fork::fork_pick(ix, two_ways.as_ref(), wizard.is_picked(ix), &theme, cx);
+            let picked = wizard.is_picked(ix);
+            let fork_pick = question_fork::fork_pick(ix, two_ways.as_ref(), picked, &theme, cx);
             let description = question
                 .option_detail(ix)
                 .and_then(|d| d.description.clone());
@@ -11363,7 +11433,22 @@ impl Composer {
                     .pt(px(12.0))
                     .pb(px(4.0))
                     .px(px(4.0))
-                    .child(self.input.clone()),
+                    .child(self.input.clone())
+                    .when(overrides_pick, |el| {
+                        let hint = "Your text will be sent. Clear it to use your selection.";
+                        el.child(
+                            div()
+                                .id("wizard-override")
+                                .debug_selector(|| "wizard-override".into())
+                                .role(Role::Status)
+                                .aria_label(hint)
+                                .mt(px(4.0))
+                                .text_size(crate::typography::ui_rems(12.0))
+                                .line_height(crate::typography::ui_rems(16.0))
+                                .text_color(theme.text_muted)
+                                .child(hint),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -18197,6 +18282,21 @@ mod tests {
     }
 
     #[test]
+    fn wizard_multiline_choices_need_an_answer_and_keep_raw_text() {
+        let mut q = question("q", &["Postgres", "SQLite"], true);
+        q.multiline = true;
+        let mut wizard = Wizard::new("req".into(), vec![q]);
+        assert!(!wizard.can_advance(""));
+        assert!(wizard.can_advance("  \n"));
+        wizard.select(0);
+        wizard.select(1);
+        assert!(wizard.can_advance(""));
+        assert_eq!(wizard.answers()[0].labels, vec!["Postgres", "SQLite"]);
+        wizard.set_typed("  \n".into());
+        assert_eq!(wizard.answers()[0].labels, vec!["  \n"]);
+    }
+
+    #[test]
     fn wizard_editor_preserves_prefill_whitespace_and_empty_edits() {
         let mut q = question("editor", &[], false);
         q.multiline = true;
@@ -18204,6 +18304,7 @@ mod tests {
         let mut w = Wizard::new("req".into(), vec![q]);
         assert_eq!(w.answers()[0].labels, vec!["  first\nsecond\n"]);
         w.set_typed(String::new());
+        assert!(w.can_advance(""));
         assert_eq!(w.answers()[0].labels, vec![""]);
     }
 
@@ -18346,6 +18447,26 @@ mod tests {
             assert_eq!(c.input.read(cx).text(), "  initial\ntext\n");
             c.input.update(cx, |i, cx| i.set_text("answer", cx));
             c.wizard_advance(cx);
+            assert!(c.wizard.is_some(), "no engine: keep the panel open");
+            assert!(!c.answered_requests.contains("submit"));
+            assert_eq!(c.input.read(cx).text(), "answer");
+        });
+        // After reconnecting, the same answer can be sent and the ordinary draft restored.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _guard = runtime.enter();
+        let (out, _requests) = tokio::sync::mpsc::channel(16);
+        let (_replies, inbound) = tokio::sync::mpsc::channel(16);
+        state.update(cx, |state, _| {
+            state.set_test_engine(crate::state::EngineHandle::from_test_client(
+                halterio_rpc::RpcClient::new(out, inbound),
+            ));
+        });
+        composer.update(cx, |c, cx| {
+            c.wizard_advance(cx);
+            assert!(c.wizard.is_none());
             assert_eq!(c.input.read(cx).text(), "ordinary draft a");
         });
         state.update(cx, |s, _| s.transcript = transcript("expires", false));

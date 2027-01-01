@@ -94,11 +94,20 @@ pub(crate) fn anchor(transcript: &[SessionMessageEntry], request_id: &str) -> Op
 /// option label. `None` until the fork has an option that differs from the
 /// session's own answer.
 pub(crate) fn choice(wizard: &Wizard, two: &TwoWays) -> Option<(Vec<UserInputAnswer>, String)> {
+    let second = distinct_fork_option(wizard, two, wizard.typed.first()?)?;
+    Some((wizard.answers(), second.to_owned()))
+}
+
+/// Check the live editor when painting the button. The wizard only stores
+/// the text when advancing, so a saved pick can be hidden by a newer edit.
+fn distinct_fork_option<'a>(wizard: &'a Wizard, two: &TwoWays, typed: &str) -> Option<&'a str> {
     let question = wizard.questions.first()?;
-    let second = question.options.get(two.second?)?.clone();
-    let answers = wizard.answers();
-    let first = answers.first()?.labels.first()?;
-    (!first.trim().is_empty() && first.trim() != second.trim()).then_some((answers, second))
+    let second = question.options.get(two.second?)?;
+    let first = Wizard::written_answer(question, typed).or_else(|| {
+        let ix = *wizard.picked.first()?.first()?;
+        question.options.get(ix).map(String::as_str)
+    })?;
+    (!first.trim().is_empty() && first.trim() != second.trim()).then_some(second)
 }
 
 /// The step a pick takes while two ways are armed: it never sends at once.
@@ -288,13 +297,7 @@ impl Composer {
         match (self.two_ways(), self.wizard.as_ref()) {
             (Some(two), _) if two.forking => (SUBMITTING, false),
             (Some(two), Some(wizard)) => {
-                let typed = typed.trim();
-                let typed_differs = !typed.is_empty()
-                    && two
-                        .second
-                        .and_then(|ix| wizard.questions.first()?.options.get(ix))
-                        .is_some_and(|second| second.trim() != typed);
-                (SUBMIT, typed_differs || choice(wizard, two).is_some())
+                (SUBMIT, distinct_fork_option(wizard, two, typed).is_some())
             }
             _ => (label, can_advance),
         }
@@ -404,7 +407,6 @@ impl Composer {
         if on_screen {
             self.wizard_finish(answers, cx);
         } else {
-            self.answered_requests.insert(request_id.clone());
             self.send_input_answer(source.clone(), request_id, answers, cx);
         }
         cx.emit(ComposerEvent::QuestionForked {

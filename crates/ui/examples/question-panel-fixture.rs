@@ -8,6 +8,8 @@
 //! `picked` with Postgres for the session and
 //! SQLite for the fork, `dirty` the same with the uncommitted-changes note.
 //! HALTERIO_QUESTION_REVIEW picks the first plan and pages down to review it.
+//! HALTERIO_QUESTION_OVERRIDE types its text just after a numbered pick, while
+//! an ordinary question's automatic advance is still pending.
 //!
 //! `HALTERIO_FIXTURE_SIZE=640x480` and `HALTERIO_FIXTURE_LARGE=1` exercise
 //! the minimum app window and largest UI font. `--capture <dir>` saves a PNG.
@@ -100,6 +102,8 @@ fn storage_question() -> Vec<UserInputQuestion> {
 
 fn main() -> anyhow::Result<()> {
     let two_ways = std::env::var("HALTERIO_QUESTION_FORK").ok();
+    let review = std::env::var_os("HALTERIO_QUESTION_REVIEW").is_some();
+    let typed = std::env::var("HALTERIO_QUESTION_OVERRIDE").ok();
     let runtime = tokio::runtime::Runtime::new()?;
     let _guard = runtime.enter();
     tracing_subscriber::fmt().with_env_filter("warn").init();
@@ -179,7 +183,11 @@ fn main() -> anyhow::Result<()> {
                                     parts: vec![MessagePart::Input {
                                         id: "input".into(),
                                         request_id: "plan".into(),
-                                        questions: questions(),
+                                        questions: if typed.is_some() && !review {
+                                            storage_question()
+                                        } else {
+                                            questions()
+                                        },
                                         resolved: false,
                                     }],
                                     created_at: 0,
@@ -195,15 +203,15 @@ fn main() -> anyhow::Result<()> {
                     },
                 )
                 .expect("open the question panel fixture");
-            let window = gpui::AnyWindowHandle::from(window);
-            if std::env::var_os("HALTERIO_QUESTION_REVIEW").is_some() && two_ways.is_none() {
+            let handle = gpui::AnyWindowHandle::from(window);
+            if (review || typed.is_some()) && two_ways.is_none() {
                 cx.spawn(async move |cx| {
                     cx.background_executor()
                         .timer(std::time::Duration::from_millis(500))
                         .await;
-                    window
+                    handle
                         .update(cx, |_, w, cx| {
-                            for key in ["1", "pagedown"] {
+                            for key in ["1"].into_iter().chain(review.then_some("pagedown")) {
                                 let keystroke = gpui::Keystroke::parse(key).unwrap();
                                 w.dispatch_event(
                                     gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
@@ -220,10 +228,19 @@ fn main() -> anyhow::Result<()> {
                             }
                         })
                         .unwrap();
+                    if let Some(text) = typed {
+                        window
+                            .update(cx, |fixture, _, cx| {
+                                fixture
+                                    .composer
+                                    .update(cx, |composer, cx| composer.prefill(text, cx));
+                            })
+                            .unwrap();
+                    }
                 })
                 .detach();
             }
-            interaction_fixture::capture(window, "question-panel", 1200, cx);
+            interaction_fixture::capture(handle, "question-panel", 1200, cx);
             cx.activate(true);
         });
     Ok(())
