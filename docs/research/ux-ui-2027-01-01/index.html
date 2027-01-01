@@ -1,0 +1,704 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Halterio UX and UI audit</title>
+  <style>
+    @font-face { font-family: Hanken; src: url(../../../apps/web/public/fonts/HankenGrotesk-Regular.woff2); }
+    @font-face { font-family: Hanken; src: url(../../../apps/web/public/fonts/HankenGrotesk-SemiBold.woff2); font-weight: 600 800; }
+    :root {
+      color-scheme: light dark;
+      --canvas: #f6f6fb; --surface: #fff; --text: #21222c; --muted: #585c72; --rule: #d9dae4;
+      --active: #313e95; --focus: #495aca; --changed: #087457;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --canvas: #21222c; --surface: #282a36; --text: #f6f6fb; --muted: #c3c6d8; --rule: #44485c;
+        --active: #ffb34e; --focus: #a5b4fc; --changed: #71edc0;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--canvas); color: var(--text); font: 16px/1.45 Hanken, system-ui, sans-serif; }
+    main { max-width: 1280px; margin: auto; padding: 0 clamp(16px, 5%, 68px) 48px; }
+    a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: .21em; }
+    a:hover, a:focus-visible { color: var(--active); }
+    :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+    header, nav, .controls, figcaption, .step { display: flex; align-items: center; gap: 12px; }
+    header { flex-wrap: wrap; padding: 20px 0 14px; }
+    header img { width: 35px; height: 35px; }
+    h1 { font-size: 19px; font-weight: 650; margin: 0; letter-spacing: -.025em; }
+    header a { display: flex; align-items: center; margin-left: auto; min-height: 44px; }
+    nav { flex-wrap: wrap; gap: 0 20px; border-bottom: 1px solid var(--rule); }
+    nav a { min-height: 46px; padding: 10px 0; border-bottom: 3px solid transparent; text-decoration: none; color: var(--muted); font-weight: 600; }
+    nav a[aria-current] { color: var(--text); border-color: var(--active); }
+    .controls { flex-wrap: wrap; justify-content: space-between; margin: 24px 0 14px; }
+    select, .step a { background: var(--surface); color: var(--text); font: inherit; font-weight: 600; border: 1px solid var(--rule); border-radius: 8px; min-height: 44px; }
+    select { padding: 0 10px; min-width: 0; max-width: 100%; }
+    [hidden] { display: none; }
+    .step { gap: 8px; }
+    .step a { padding: 9px 15px; text-decoration: none; }
+    .step a:hover { border-color: var(--active); }
+    .position { color: var(--muted); font: 13px ui-monospace, monospace; margin-right: 6px; }
+    h2 { font-size: clamp(24px, 2.1rem, 36px); letter-spacing: -.035em; line-height: 1.15; margin: 0 0 8px; text-wrap: balance; }
+    p { margin: 0; max-width: 68ch; color: var(--muted); text-wrap: pretty; }
+    section { padding: 16px 0 28px; }
+    .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, max(288px, 42%)), 1fr)); gap: 28px 20px; margin-top: 24px; }
+    figure { min-width: 0; margin: 0; }
+    figure:only-child { grid-column: 1 / -1; }
+    figcaption { justify-content: space-between; padding-bottom: 8px; font-weight: 600; }
+    figcaption span { font-size: 13px; font-weight: 400; color: var(--muted); }
+    figure a { text-decoration: none; border-radius: 10px; }
+    .frame { display: grid; place-items: center; padding: 12px; border-radius: 10px; border: 1px solid var(--rule); background: var(--surface); }
+    .frame img { display: block; max-width: 100%; max-height: 604px; border-radius: 5px; box-shadow: 0 0 0 1px var(--rule); }
+    /* The test gives the application a 400 dp bottom inset in a 960 dp window.
+       Label that transparent space in the viewer. The links open the raw renders. */
+    #android-tablet-answer figure:nth-child(-n+2) .frame { position: relative; }
+    #android-tablet-answer figure:nth-child(-n+2) img {
+      background: repeating-linear-gradient(-45deg, transparent 0 7px, var(--rule) 7px 8px) center bottom / 100% 41.6667% no-repeat;
+    }
+    #android-tablet-answer figure:nth-child(-n+2) .frame::after {
+      content: "400 dp keyboard inset"; position: absolute; top: 79%; transform: translateY(-50%);
+      font: 600 14px Hanken, system-ui, sans-serif; color: var(--muted);
+      background: var(--surface); padding: 6px 12px; border-radius: 6px; border: 1px solid var(--rule);
+    }
+    figure .frame:hover { border-color: var(--active); }
+    figure:nth-child(2) b { color: var(--changed); }
+    figure:nth-child(3) { grid-column: 1 / -1; width: min(100%, 600px); justify-self: center; }
+    footer { border-top: 1px solid var(--rule); padding-top: 16px; font-size: 14px; }
+    @media (max-width: 700px) {
+      header { gap: 8px; }
+      h1 { font-size: 17px; }
+      header img { width: 28px; height: 28px; }
+      nav { gap: 0 14px; font-size: 15px; }
+      select { flex-basis: 100%; }
+      .controls { margin: 16px 0 0; }
+      .step { width: 100%; }
+      .position { margin-right: auto; }
+      .frame { padding: 7px; }
+    }
+    @media print {
+      header, .controls, nav { display: none; }
+      section[hidden] { display: block; }
+      section { break-before: page; }
+      .pair { grid-template-columns: 1fr 1fr; }
+      figure { break-inside: avoid; }
+      .frame img { max-height: 350px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <img src="../../../apps/web/public/brand/halterio-tile.svg" alt="">
+      <h1>Halterio · UX audit</h1>
+      <a href="README.md">Full report</a>
+    </header>
+    <nav aria-label="Platform">
+      <a href="#web-reply">Web</a>
+      <a href="#desktop">Desktop</a>
+      <a href="#ios-answer">iPhone</a>
+      <a href="#ipad-approval">iPad</a>
+      <a href="#android-composer">Android</a>
+    </nav>
+    <div class="controls" hidden>
+      <select aria-label="Visual check by platform and priority"></select>
+      <div class="step">
+        <span class="position" aria-live="polite"></span>
+        <a id="previous" href="#android-search" aria-label="Previous visual check">Previous</a>
+        <a id="next" href="#web-shelves" aria-label="Next visual check">Next</a>
+      </div>
+    </div>
+    <div aria-live="polite">
+      <section id="web-reply" data-platform="Web" data-check="P1 · Reply controls" aria-labelledby="title-web-reply">
+        <h2 id="title-web-reply">Stop a running agent</h2>
+        <p>At 390 × 366 the queue pushed Stop below the screen. The queue now scrolls above the reply box.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Before</b><span>Web</span></figcaption>
+            <a class="frame" href="images/web-reply-before.png" aria-label="Open full image. Only the top of the composer is visible below two queued messages.">
+              <img src="images/web-reply-before.png" alt="Only the top of the composer is visible below two queued messages.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>After</b><span>Web</span></figcaption>
+            <a class="frame" href="images/web-reply-after.png" aria-label="Open full image. The reply box and square Stop control sit above the status line.">
+              <img src="images/web-reply-after.png" alt="The reply box and square Stop control sit above the status line.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="web-shelves" data-platform="Web" data-check="P1 · Sidebar height" aria-labelledby="title-web-shelves">
+        <h2 id="title-web-shelves">Keep sessions in reach</h2>
+        <p>At 390 × 844 the main list had 12 pixels of padding and no room for a session. It now has 240 pixels including that padding.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Before</b><span>Web</span></figcaption>
+            <a class="frame" href="images/web-shelves-before.png" aria-label="Open full image. Open shelves occupy the sidebar.">
+              <img src="images/web-shelves-before.png" alt="Open shelves occupy the sidebar.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>After</b><span>Web</span></figcaption>
+            <a class="frame" href="images/web-shelves-after.png" aria-label="Open full image. Several sessions fit alongside the independently scrollable shelves.">
+              <img src="images/web-shelves-after.png" alt="Several sessions fit alongside the independently scrollable shelves.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="web-hive" data-platform="Web" data-check="P2 · Hive search" aria-labelledby="title-web-hive">
+        <h2 id="title-web-hive">Find a crew member</h2>
+        <p>Search keeps the parent for context. The result count and keyboard selection use only direct matches.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Before</b><span>Web</span></figcaption>
+            <a class="frame" href="images/web-hive-before.png" aria-label="Open full image. An unrelated crew appears above an empty result.">
+              <img src="images/web-hive-before.png" alt="An unrelated crew appears above an empty result.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>After</b><span>Web</span></figcaption>
+            <a class="frame" href="images/web-hive-after.png" aria-label="Open full image. The query returns Checkout and Checkout button copy.">
+              <img src="images/web-hive-after.png" alt="The query returns Checkout and Checkout button copy.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="web-account" data-platform="Web" data-check="P1 · Account recovery" aria-labelledby="title-web-account">
+        <h2 id="title-web-account">Switch accounts</h2>
+        <p>In a short window, the account recovery action used to land below the viewport. It now scrolls fully into reach.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Before</b><span>Web</span></figcaption>
+            <a class="frame" href="images/web-account-before.png" aria-label="Open full image. Use a different account extends below the bottom edge.">
+              <img src="images/web-account-before.png" alt="Use a different account extends below the bottom edge.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>After</b><span>Web</span></figcaption>
+            <a class="frame" href="images/web-account-after.png" aria-label="Open full image. The full account action fits in a 320 × 300 window.">
+              <img src="images/web-account-after.png" alt="The full account action fits in a 320 × 300 window.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="web-sign-in" data-platform="Web" data-check="P3 · Sign-in screen" aria-labelledby="title-web-sign-in">
+        <h2 id="title-web-sign-in">Recognize the sign-in flow</h2>
+        <p>The sign-in and workspace screens share the Halterio mark, theme and button sizes.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Before</b><span>Web</span></figcaption>
+            <a class="frame" href="images/web-sign-in-before.png" aria-label="Open full image. Original narrow sign-in screen.">
+              <img src="images/web-sign-in-before.png" alt="Original narrow sign-in screen.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>After</b><span>Web</span></figcaption>
+            <a class="frame" href="images/web-sign-in-after.png" aria-label="Open full image. Sign-in screen with the Halterio mark.">
+              <img src="images/web-sign-in-after.png" alt="Sign-in screen with the Halterio mark.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>Light theme</b><span>Web</span></figcaption>
+            <a class="frame" href="images/web-workspace-light.png" aria-label="Open full image. Workspace creation on a light canvas.">
+              <img src="images/web-workspace-light.png" alt="Workspace creation on a light canvas.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="web-focus" data-platform="Web" data-check="P2 · Keyboard navigation" aria-labelledby="title-web-focus">
+        <h2 id="title-web-focus">Follow focus</h2>
+        <p>The session, its menu and a pull request are separate targets. A missed project search also keeps its explicit actions separate from the results.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Keyboard focus</b><span>Web</span></figcaption>
+            <a class="frame" href="images/web-focus.png" aria-label="Open full image. Focus is on the pull request link.">
+              <img src="images/web-focus.png" alt="Focus is on the pull request link.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>Project picker</b><span>Web</span></figcaption>
+            <a class="frame" href="images/web-project.png" aria-label="Open full image. A search without a matching project.">
+              <img src="images/web-project.png" alt="A search without a matching project.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="web-answer" data-platform="Web" data-check="P1 · Written answers" aria-labelledby="title-web-answer">
+        <h2 id="title-web-answer">Check which answer will be sent</h2>
+        <p>After typing “Keep it local.” and tapping Redis, the form used to jump to question three. It now waits on the choice, explains that text takes precedence and keeps the draft after a failed send.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Before · 3 of 3</b><span>Web</span></figcaption>
+            <a class="frame" href="images/web-answer-before.png" aria-label="Open full image. The form has advanced to Responses before the previous answer could be reviewed.">
+              <img src="images/web-answer-before.png" alt="The form has advanced to Responses before the previous answer could be reviewed.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>After · 2 of 3</b><span>Web</span></figcaption>
+            <a class="frame" href="images/web-answer-after.png" aria-label="Open full image. Redis is selected and the written answer remains visible below a notice that it takes precedence.">
+              <img src="images/web-answer-after.png" alt="Redis is selected and the written answer remains visible below a notice that it takes precedence.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>After a failed send</b><span>Web</span></figcaption>
+            <a class="frame" href="images/web-answer-retry.png" aria-label="Open full image. The third question, typed answer and Submit button remain available after disconnection.">
+              <img src="images/web-answer-retry.png" alt="The third question, typed answer and Submit button remain available after disconnection.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="desktop" data-platform="Desktop" data-check="P1 · Session shelves" aria-labelledby="title-desktop">
+        <h2 id="title-desktop">Recover the sidebar</h2>
+        <p>At the minimum window size, expanded groups could push sessions and the footer out of the window. Both remain reachable as the groups scroll.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Before</b><span>Desktop</span></figcaption>
+            <a class="frame" href="images/desktop-before.png" aria-label="Open full image. Open groups occupy the sidebar at 640 × 480.">
+              <img src="images/desktop-before.png" alt="Open groups occupy the sidebar at 640 × 480.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>After</b><span>Desktop</span></figcaption>
+            <a class="frame" href="images/desktop-after.png" aria-label="Open full image. The session list and footer stay in view.">
+              <img src="images/desktop-after.png" alt="The session list and footer stay in view.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>After scrolling</b><span>Desktop</span></figcaption>
+            <a class="frame" href="images/desktop-after-scroll.png" aria-label="Open full image. The bottom of the expanded groups.">
+              <img src="images/desktop-after-scroll.png" alt="The bottom of the expanded groups.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="desktop-plan" data-platform="Desktop" data-check="P1 · Plan preview" aria-labelledby="title-desktop-plan">
+        <h2 id="title-desktop-plan">Read the plan</h2>
+        <p>The question referred to a preview the app never drew. The preview now scrolls with the options, leaving the answer and Submit in place.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Before</b><span>Desktop</span></figcaption>
+            <a class="frame" href="images/desktop-plan-before.png" aria-label="Open full image. The suggested plan is missing from the question.">
+              <img src="images/desktop-plan-before.png" alt="The suggested plan is missing from the question.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>After</b><span>Desktop</span></figcaption>
+            <a class="frame" href="images/desktop-plan-after.png" aria-label="Open full image. The plan appears in the question.">
+              <img src="images/desktop-plan-after.png" alt="The plan appears in the question.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>After paging down</b><span>Desktop</span></figcaption>
+            <a class="frame" href="images/desktop-plan-read.png" aria-label="Open full image. The end of the selected plan can be reviewed.">
+              <img src="images/desktop-plan-read.png" alt="The end of the selected plan can be reviewed.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="desktop-answer" data-platform="Desktop" data-check="P1 · Answer selection" aria-labelledby="title-desktop-answer">
+        <h2 id="title-desktop-answer">Choose or write an answer</h2>
+        <p>Editing stops the timer that would have submitted the selected option. The hint explains that the written answer will be sent. Clearing the field restores the selection.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Written answer</b><span>Desktop</span></figcaption>
+            <a class="frame" href="images/desktop-answer.png" aria-label="Open full image. A desktop question displays the selected option and explains that the typed answer takes precedence.">
+              <img src="images/desktop-answer.png" alt="A desktop question displays the selected option and explains that the typed answer takes precedence.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="desktop-retry" data-platform="Desktop" data-check="P2 · Failure messages" aria-labelledby="title-desktop-retry">
+        <h2 id="title-desktop-retry">Read a failed turn</h2>
+        <p>At a chat width of 330 pixels, retry actions covered the failure explanation. They move underneath it when space runs short.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Before</b><span>Desktop</span></figcaption>
+            <a class="frame" href="images/desktop-retry-before.png" aria-label="Open full image. Retry actions overlap the message.">
+              <img src="images/desktop-retry-before.png" alt="Retry actions overlap the message.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>After</b><span>Desktop</span></figcaption>
+            <a class="frame" href="images/desktop-retry-after.png" aria-label="Open full image. The failure and recovery controls occupy separate lines.">
+              <img src="images/desktop-retry-after.png" alt="The failure and recovery controls occupy separate lines.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>During countdown</b><span>Desktop</span></figcaption>
+            <a class="frame" href="images/desktop-countdown.png" aria-label="Open full image. Cancel remains available above the queued message.">
+              <img src="images/desktop-countdown.png" alt="Cancel remains available above the queued message.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="desktop-project" data-platform="Desktop" data-check="P1 · Project picker" aria-labelledby="title-desktop-project">
+        <h2 id="title-desktop-project">Search for a project</h2>
+        <p>Enter opens a matching project. Creating one now takes an explicit selection when there is no match.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Project picker</b><span>Desktop</span></figcaption>
+            <a class="frame" href="images/desktop-project.png" aria-label="Open full image. A missed search offers a way to clear the filter.">
+              <img src="images/desktop-project.png" alt="A missed search offers a way to clear the filter.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="ios-answer" data-platform="iPhone" data-check="P1 · Failed submission" aria-labelledby="title-ios-answer">
+        <h2 id="title-ios-answer">Edit a failed answer</h2>
+        <p>A written answer replaces the selections. That explanation, the full field and the retry action now stay visible together with the keyboard open.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Before this adjustment</b><span>iPhone</span></figcaption>
+            <a class="frame" href="images/ios-answer-before.png" aria-label="Open full image. The footer hides the explanation and clips the bottom of the field.">
+              <img src="images/ios-answer-before.png" alt="The footer hides the explanation and clips the bottom of the field.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>After</b><span>iPhone</span></figcaption>
+            <a class="frame" href="images/ios-answer-after.png" aria-label="Open full image. The replacement explanation is visible above the answer.">
+              <img src="images/ios-answer-after.png" alt="The replacement explanation is visible above the answer.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="ios-access" data-platform="iPhone" data-check="P2 · Computer permissions" aria-labelledby="title-ios-access">
+        <h2 id="title-ios-access">Check what this phone can do</h2>
+        <p>A signed-in phone was described as able to do everything. The detail page now labels defaults and shows the permissions a connected computer reports. Its name stays visible as you scroll.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Before</b><span>iPhone</span></figcaption>
+            <a class="frame" href="images/ios-access-before.png" aria-label="Open full image. Account details claim full control and show an editable sandbox switch.">
+              <img src="images/ios-access-before.png" alt="Account details claim full control and show an editable sandbox switch.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>After · defaults</b><span>iPhone</span></figcaption>
+            <a class="frame" href="images/ios-access-after.png" aria-label="Open full image. The Mac mini lists Workspace, Terminal and Admin as off by default.">
+              <img src="images/ios-access-after.png" alt="The Mac mini lists Workspace, Terminal and Admin as off by default.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>After · connected</b><span>iPhone</span></figcaption>
+            <a class="frame" href="images/ios-access-reported.png" aria-label="Open full image. The local test computer confirms Observe, Drive, Review and Cloud and shows the other permissions as unavailable.">
+              <img src="images/ios-access-reported.png" alt="The local test computer confirms Observe, Drive, Review and Cloud and shows the other permissions as unavailable.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="ios-plan" data-platform="iPhone" data-check="P1 · Multiple questions" aria-labelledby="title-ios-plan">
+        <h2 id="title-ios-plan">Review both questions</h2>
+        <p>Back preserves previous choices. A failed submission leaves the selections available for another attempt.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Question 1</b><span>iPhone</span></figcaption>
+            <a class="frame" href="images/ios-question-plan.png" aria-label="Open full image. The option, description and plan preview are visible.">
+              <img src="images/ios-question-plan.png" alt="The option, description and plan preview are visible.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>Question 2</b><span>iPhone</span></figcaption>
+            <a class="frame" href="images/ios-answer-retry.png" aria-label="Open full image. Two selections remain checked after the simulated error.">
+              <img src="images/ios-answer-retry.png" alt="Two selections remain checked after the simulated error.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="ios-search" data-platform="iPhone" data-check="P2 · Search recovery" aria-labelledby="title-ios-search">
+        <h2 id="title-ios-search">Recover from a missed search</h2>
+        <p>A miss now explains which terms work and offers a way back to all sessions with the keyboard open.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Before</b><span>iPhone</span></figcaption>
+            <a class="frame" href="images/ios-search-before.png" aria-label="Open full image. A search with no matching session.">
+              <img src="images/ios-search-before.png" alt="A search with no matching session.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>After</b><span>iPhone</span></figcaption>
+            <a class="frame" href="images/ios-search-after.png" aria-label="Open full image. The reset action is visible above the keyboard.">
+              <img src="images/ios-search-after.png" alt="The reset action is visible above the keyboard.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="ios-wallpaper" data-platform="iPhone" data-check="P2 · Label contrast" aria-labelledby="title-ios-wallpaper">
+        <h2 id="title-ios-wallpaper">Read over the wallpaper</h2>
+        <p>A stronger tint behind the top of each tab makes headings and secondary labels easier to distinguish.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Before this adjustment</b><span>iPhone</span></figcaption>
+            <a class="frame" href="images/ios-wallpaper-before.png" aria-label="Open full image. The account caption blends into a bright part of the wallpaper.">
+              <img src="images/ios-wallpaper-before.png" alt="The account caption blends into a bright part of the wallpaper.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>After</b><span>iPhone</span></figcaption>
+            <a class="frame" href="images/ios-wallpaper-after.png" aria-label="Open full image. The caption appears on a darker patch of the same wallpaper.">
+              <img src="images/ios-wallpaper-after.png" alt="The caption appears on a darker patch of the same wallpaper.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="ios-new" data-platform="iPhone" data-check="P2 · New session" aria-labelledby="title-ios-new">
+        <h2 id="title-ios-new">Choose a workspace</h2>
+        <p>The project and destination controls wrap when text grows. The model and access controls can move above the action row.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Larger text</b><span>iPhone</span></figcaption>
+            <a class="frame" href="images/ios-new-after.png" aria-label="Open full image. New session with the project, computer, branch and worktree choices visible.">
+              <img src="images/ios-new-after.png" alt="New session with the project, computer, branch and worktree choices visible.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="ipad-approval" data-platform="iPad" data-check="P1 · Approval labels" aria-labelledby="title-ipad-approval">
+        <h2 id="title-ipad-approval">Distinguish each decision</h2>
+        <p>With large text in split view, the column cut permission choices down to a few letters. The controls stack when they need more room.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Before this adjustment</b><span>iPad</span></figcaption>
+            <a class="frame" href="images/ipad-approval-before.png" aria-label="Open full image. The sidebar and thread show truncated permission labels.">
+              <img src="images/ipad-approval-before.png" alt="The sidebar and thread show truncated permission labels.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>After</b><span>iPad</span></figcaption>
+            <a class="frame" href="images/ipad-approval-after.png" aria-label="Open full image. Each permission choice has room for its full label.">
+              <img src="images/ipad-approval-after.png" alt="Each permission choice has room for its full label.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>With the Hive open</b><span>iPad</span></figcaption>
+            <a class="frame" href="images/ipad-crew-after.png" aria-label="Open full image. Crew details and larger text in split view.">
+              <img src="images/ipad-crew-after.png" alt="Crew details and larger text in split view.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="ipad-target" data-platform="iPad" data-check="P2 · Session details" aria-labelledby="title-ipad-target">
+        <h2 id="title-ipad-target">Check which computer needs approval</h2>
+        <p>The earlier split view had room for the choices but lost the computer name. The row now shows web-app and Studio above the request. At the standard size the status still fits beside them.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Before</b><span>iPad</span></figcaption>
+            <a class="frame" href="images/ipad-target-previous.png" aria-label="Open full image. The approval row shows a shortened project name and no computer name.">
+              <img src="images/ipad-target-previous.png" alt="The approval row shows a shortened project name and no computer name.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>After</b><span>iPad</span></figcaption>
+            <a class="frame" href="images/ipad-approval-after.png" aria-label="Open full image. The project web-app and computer Studio appear above the Needs you status.">
+              <img src="images/ipad-approval-after.png" alt="The project web-app and computer Studio appear above the Needs you status.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>Standard text</b><span>iPad</span></figcaption>
+            <a class="frame" href="images/ipad-target-regular.png" aria-label="Open full image. A compact sidebar keeps the short project, computer and status together.">
+              <img src="images/ipad-target-regular.png" alt="A compact sidebar keeps the short project, computer and status together.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="ipad-review" data-platform="iPad" data-check="P1 · Plan review" aria-labelledby="title-ipad-review">
+        <h2 id="title-ipad-review">Read a plan in split view</h2>
+        <p>The answer sheet keeps the selected session in context and shows the option details and preview before a choice is made.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Review sheet</b><span>iPad</span></figcaption>
+            <a class="frame" href="images/ipad-question-plan.png" aria-label="Open full image. Two choices and the first plan preview in the iPad sheet.">
+              <img src="images/ipad-question-plan.png" alt="Two choices and the first plan preview in the iPad sheet.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="android-composer" data-platform="Android" data-check="P2 · Composer settings" aria-labelledby="title-android-composer">
+        <h2 id="title-android-composer">Read the access setting</h2>
+        <p>At 175% text size, Edits was reduced to a single letter. The model and access setting now have their own line.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Before this adjustment</b><span>Android</span></figcaption>
+            <a class="frame" href="images/android-composer-before.png" aria-label="Open full image. The composer squeezes the access control to one letter.">
+              <img src="images/android-composer-before.png" alt="The composer squeezes the access control to one letter.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>After</b><span>Android</span></figcaption>
+            <a class="frame" href="images/android-composer-after.png" aria-label="Open full image. The Edits label and reply actions fit.">
+              <img src="images/android-composer-after.png" alt="The Edits label and reply actions fit.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="android-request" data-platform="Android" data-check="P1 · Approval scope" aria-labelledby="title-android-request">
+        <h2 id="title-android-request">Use the offered choices</h2>
+        <p>A two-choice permission offers Deny and Allow. A question with multiple answers provides checkboxes and submits the choices together.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Permission</b><span>Android</span></figcaption>
+            <a class="frame" href="images/android-permission.png" aria-label="Open full image. A one-time permission offers no session-wide action.">
+              <img src="images/android-permission.png" alt="A one-time permission offers no session-wide action.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>Multiple selections</b><span>Android</span></figcaption>
+            <a class="frame" href="images/android-question-checks.png" aria-label="Open full image. Unit tests and UI tests selected in the second question.">
+              <img src="images/android-question-checks.png" alt="Unit tests and UI tests selected in the second question.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="android-tablet-target" data-platform="Android" data-check="P2 · Session details" aria-labelledby="title-android-tablet-target">
+        <h2 id="title-android-tablet-target">Identify the session in a narrow column</h2>
+        <p>At 200% text size the project and computer were reduced to dots. A second line now names the computer. These are local Compose test renders at 800 × 960 dp.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Before</b><span>Tablet · 200%</span></figcaption>
+            <a class="frame" href="images/android-tablet-target-before.png" aria-label="Open full image. The sidebar contains a W and two ellipses beside Needs you.">
+              <img src="images/android-tablet-target-before.png" alt="The sidebar contains a W and two ellipses beside Needs you.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>After</b><span>Tablet · 200%</span></figcaption>
+            <a class="frame" href="images/android-tablet-target-after.png" aria-label="Open full image. The sidebar identifies web-app and Studio beside the open session.">
+              <img src="images/android-tablet-target-after.png" alt="The sidebar identifies web-app and Studio beside the open session.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="android-tablet-answer" data-platform="Android" data-check="P2 · Correct a failed answer" aria-labelledby="title-android-tablet-answer">
+        <h2 id="title-android-tablet-answer">Correct a failed answer above the keyboard</h2>
+        <p>The message covered the answer after submission failed. The dialog now fits the field, failure message and Submit button together. The hatched area shows how much room the Compose test reserved for the keyboard.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Before</b><span>Tablet · 200%</span></figcaption>
+            <a class="frame" href="images/android-tablet-answer-before.png" aria-label="Open full image. The top of the written answer is visible above the error message.">
+              <img src="images/android-tablet-answer-before.png" alt="The top of the written answer is visible above the error message.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>After</b><span>Tablet · 200%</span></figcaption>
+            <a class="frame" href="images/android-tablet-answer-after.png" aria-label="Open full image. The full answer Unit first is visible above the error message.">
+              <img src="images/android-tablet-answer-after.png" alt="The full answer Unit first is visible above the error message.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>Short window</b><span>320 × 360 dp</span></figcaption>
+            <a class="frame" href="images/android-short.png" aria-label="Open full image. At a height of 360 dp the override text, answer and retry action are visible.">
+              <img src="images/android-short.png" alt="At a height of 360 dp the override text, answer and retry action are visible.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="android-access" data-platform="Android" data-check="P2 · Computer permissions" aria-labelledby="title-android-access">
+        <h2 id="title-android-access">Check what this phone can do</h2>
+        <p>A signed-in phone was described as able to do everything. The detail page now labels defaults and shows the permissions a connected computer reports. Its name stays visible as you scroll.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Before</b><span>Android</span></figcaption>
+            <a class="frame" href="images/android-access-before.png" aria-label="Open full image. Account details claim full control and show an editable sandbox switch.">
+              <img src="images/android-access-before.png" alt="Account details claim full control and show an editable sandbox switch.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>After · defaults</b><span>Android</span></figcaption>
+            <a class="frame" href="images/android-access-after.png" aria-label="Open full image. The Mac mini lists Workspace, Terminal and Admin as off by default.">
+              <img src="images/android-access-after.png" alt="The Mac mini lists Workspace, Terminal and Admin as off by default.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>After · connected</b><span>Android</span></figcaption>
+            <a class="frame" href="images/android-access-reported.png" aria-label="Open full image. The local test computer confirms Observe, Drive, Review and Cloud and shows the other permissions as unavailable.">
+              <img src="images/android-access-reported.png" alt="The local test computer confirms Observe, Drive, Review and Cloud and shows the other permissions as unavailable.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="mobile-live" data-platform="Android" data-check="P1 · Shared request" aria-labelledby="title-mobile-live">
+        <h2 id="title-mobile-live">Answer from one of two phones</h2>
+        <p>Both phones had the same request open with different choices. Android submitted. The iPhone closed its form, and each transcript showed the same three answers.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Sent here</b><span>Android</span></figcaption>
+            <a class="frame" href="images/android-answered-live.png" aria-label="Open full image. The Android transcript shows Hybrid, Unit tests and Golden screenshots.">
+              <img src="images/android-answered-live.png" alt="The Android transcript shows Hybrid, Unit tests and Golden screenshots.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>Received here</b><span>iPhone</span></figcaption>
+            <a class="frame" href="images/ios-answered-live.png" aria-label="Open full image. The iPhone now shows the same answer and the reply field.">
+              <img src="images/ios-answered-live.png" alt="The iPhone now shows the same answer and the reply field.">
+            </a>
+          </figure>
+        </div>
+      </section>
+      <section id="android-search" data-platform="Android" data-check="P2 · Session search" aria-labelledby="title-android-search">
+        <h2 id="title-android-search">Search all conversations</h2>
+        <p>Search reaches work beyond the short Hive preview. A missed query can be cleared without dismissing the keyboard.</p>
+        <div class="pair">
+          <figure>
+            <figcaption><b>Hidden crew member</b><span>Android</span></figcaption>
+            <a class="frame" href="images/android-crew-after.png" aria-label="Open full image. Benchmark the list view is found beyond the short crew list.">
+              <img src="images/android-crew-after.png" alt="Benchmark the list view is found beyond the short crew list.">
+            </a>
+          </figure>
+          <figure>
+            <figcaption><b>No matches</b><span>Android</span></figcaption>
+            <a class="frame" href="images/android-search-after.png" aria-label="Open full image. A search recovery action is visible above the keyboard.">
+              <img src="images/android-search-after.png" alt="A search recovery action is visible above the keyboard.">
+            </a>
+          </figure>
+        </div>
+      </section>
+    </div>
+    <footer><p>1 January 2027 · Captured with sample data. Select an image to open the original. The report lists the build used for each comparison.</p></footer>
+  </main>
+  <script>
+    const cases = Array.from(document.querySelectorAll("main section"));
+    const platforms = document.querySelectorAll("nav a");
+    const picker = document.querySelector("select");
+    const group = new Map();
+    for (const section of cases) {
+      const area = section.dataset.platform;
+      if (!group.has(area)) {
+        const heading = document.createElement("optgroup");
+        heading.label = area;
+        picker.append(heading);
+        group.set(area, heading);
+      }
+      group.get(area).append(new Option(section.dataset.check, section.id));
+    }
+    function selectCase() {
+      const active = cases.find(section => "#" + section.id === location.hash) || cases[0];
+      const index = cases.indexOf(active);
+      for (const section of cases) section.hidden = section !== active;
+      for (const link of platforms) {
+        if (link.textContent === active.dataset.platform) link.setAttribute("aria-current", "true");
+        else link.removeAttribute("aria-current");
+      }
+      document.querySelector(".position").textContent = (index + 1) + " / " + cases.length;
+      document.querySelector("#previous").href = "#" + cases.at(index - 1).id;
+      document.querySelector("#next").href = "#" + cases[(index + 1) % cases.length].id;
+      picker.value = active.id;
+      document.title = active.querySelector("h2").textContent + " · Halterio";
+      window.scrollTo(0, 0);
+    }
+    // Preserve keyboard focus for consecutive Previous and Next actions.
+    function navigate(hash) {
+      if (hash !== location.hash) history.pushState(null, "", hash);
+      selectCase();
+    }
+    for (const link of document.querySelectorAll('a[href^="#"]')) {
+      link.addEventListener("click", event => {
+        if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.button !== 0) return;
+        event.preventDefault();
+        navigate(link.hash);
+      });
+    }
+    picker.addEventListener("change", () => navigate("#" + picker.value));
+    window.addEventListener("popstate", selectCase);
+    selectCase();
+    document.querySelector(".controls").hidden = false;
+  </script>
+</body>
+</html>
