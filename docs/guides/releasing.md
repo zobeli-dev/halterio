@@ -246,6 +246,9 @@ and says Boat works. The first release with cloud providers follows the order in
    the `halterio-app` service.
 5. The website, and then the phones.
 
+When `privacy.html` changed since the last deploy, set its “In effect from” date and its `lastmod` in
+`sitemap.xml` to the day it goes out. It goes out before the phone apps that do what it newly says.
+
 A later provider needs its own live check before its name goes into `CLOUD_PROVIDERS`, and only
 then on the website and in the changelog.
 
