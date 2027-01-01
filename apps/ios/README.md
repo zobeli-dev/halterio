@@ -89,7 +89,8 @@ over loopback), approves the phone with the `cloud` scope, and runs `LiveCloudTe
 paired only the phone sees no Cloud at all, whatever the grant; signed in to the fake
 edge it gets
 the Cloud computer list, Stop and Start, the computer's answer to a Cloud session, and a
-session on the Cloud computer driven by chat id. Needs `cargo build -p halterio`.
+session on the Cloud computer driven by chat id. Needs `cargo build -p halterio`
+and Node 22 or newer for the web rig's IPC client.
 
 ## Halterio account
 
@@ -106,13 +107,17 @@ arguments for testing:
   rig's (`scripts/web/dev-rig.sh start`).
 
 `scripts/ios/live-account-smoke.sh` starts that rig and runs `LiveAccountTests`: signed
-in, no pairing, the phone reaches a rig computer through the relay, runs a session on the
-mock agent, and loses it all on sign-out.
+in, no pairing, the phone reaches a rig computer through the relay, checks the
+permissions it reports, runs a session on the mock agent and loses it all on
+sign-out. Open a computer and scroll to **Access for this phone** to see those
+permissions. Pull down to refresh them.
 
 `scripts/mobile/live-account-cloud.sh --ios` checks a Cloud computer reached by the
-phone itself (MC2): a local engine stands in for the Cloud computer, a fake edge lists it
-and has it make the pairing offer, and `LiveAccountCloudTests` waits for the signed-in
-app to pair with it by itself and run a session there.
+phone itself (MC2). The Rust example and `LiveAccountCloudTests` each get a fresh
+local computer. The test service lists the computer's public identity when the
+creator pairs, so the app can check the pairing against the account directory.
+The signed-in app checks the creator's permissions, runs a session there, stops
+the computer and forgets the pairing on sign-out.
 
 The dev edge has no WorkOS, so it can't play a sign-in.
 `scripts/mobile/fake-account-edge.py` does, for trying the flow by hand: run it, launch

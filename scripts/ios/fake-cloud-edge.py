@@ -6,22 +6,22 @@ about Cloud computers, and 404 for everything else (the engine reads a 404 as
 "not deployed"):
 
   GET  /cloud/<org>/providers              one connected Boat account
+  GET  /account/devices                    the test phone and the new computer's public identity
+  POST /account/devices                    list the test phone for this run
   GET  /cloud/<org>/computers              the list, as the edge sends it, with how agents use Cloud
   PUT  /cloud/<org>/use                    change how agents use Cloud (kept while this runs)
   POST /cloud/<org>/computers/<id>/start   ready again (no machine is started)
   POST /cloud/<org>/computers/<id>/stop    stopped
   POST /cloud/<org>/computers/<id>/pair    a one-time offer from the "Cloud
                                            computer", as the edge has a real one
-                                           make (only with FAKE_EDGE_PAIR set)
+                                           make (only with FAKE_EDGE_BIN set)
 
 Usage: fake-cloud-edge.py <port> <org> <computer-device-id> [name]
 
-Env, for a signed-in phone pairing with the Cloud computer itself (MC2,
-scripts/mobile/live-account-cloud.sh):
-  FAKE_EDGE_PAIR     a shell command that runs `halterio remote pair --approve
-                     --json …` on the "Cloud computer"; $HALTERIO_CONTROLLER_NAME
-                     is the name the caller asked for
+Environment provided by scripts/mobile/cloud-test-host.sh
+  FAKE_EDGE_BIN      the local test CLI with the fixture's HOME, data folder and IPC port
   FAKE_EDGE_ADDRESS  where its Direct Link answers (host:port)
+  FAKE_EDGE_NEW      a computer whose identity is first pinned by this phone
 
 Nothing here talks to Boat or any real service: the "Cloud computer" is
 another local engine, paired with the desktop engine over loopback.
@@ -32,9 +32,11 @@ import os
 import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 
 PORT, ORG, DEVICE = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 NAME = sys.argv[4] if len(sys.argv) > 4 else "Cloud computer"
+DIRECTORY = {}
 COMPUTER = {
     "id": "cc-00000000-0000-4000-8000-000000000001",
     "name": NAME,
@@ -42,7 +44,7 @@ COMPUTER = {
     "machine": "default",
     "createdAt": 1793000000000,
     "address": os.environ.get("FAKE_EDGE_ADDRESS", "ws://127.0.0.1:1"),
-    "deviceId": DEVICE,
+    "deviceId": None if os.environ.get("FAKE_EDGE_NEW") else DEVICE,
     "version": "0.12.0",
     "provider": "boat",
     "screen": True,
@@ -88,6 +90,8 @@ class Edge(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?")[0]
+        if path == "/account/devices" and os.environ.get("FAKE_EDGE_NEW"):
+            return self._send(200, {"userId": "rig-user", "devices": list(DIRECTORY.values())})
         if path == f"/cloud/{ORG}/providers":
             return self._send(200, PROVIDERS)
         if path == f"/cloud/{ORG}/computers":
@@ -111,6 +115,16 @@ class Edge(BaseHTTPRequestHandler):
         self._send(200, USE)
 
     def do_POST(self):
+        if self.path == "/account/devices" and os.environ.get("FAKE_EDGE_NEW"):
+            # Only the public phone entry is needed for this loopback test.
+            length = int(self.headers.get("content-length") or 0)
+            phone = json.loads(self.rfile.read(length))
+            if phone.get("kind") != "phone" or not phone.get("deviceId", "").startswith("phone-"):
+                return self._send(400, {"error": "bad_request"})
+            DIRECTORY[phone["deviceId"]] = {
+                key: phone[key] for key in ("deviceId", "kind", "publicKey", "signingKey", "name", "platform")
+            }
+            return self._send(200, {"ok": True})
         prefix = f"/cloud/{ORG}/computers/{COMPUTER['id']}/"
         if self.path.startswith(prefix):
             action = self.path[len(prefix):]
@@ -118,7 +132,7 @@ class Edge(BaseHTTPRequestHandler):
                 COMPUTER["state"] = "ready" if action == "start" else "stopped"
                 print(f"COMPUTER {action}", flush=True)
                 return self._send(200, COMPUTER)
-            if action == "pair" and os.environ.get("FAKE_EDGE_PAIR"):
+            if action == "pair" and os.environ.get("FAKE_EDGE_BIN"):
                 return self._pair()
         self._send(404, {"error": "not_found"})
 
@@ -133,8 +147,9 @@ class Edge(BaseHTTPRequestHandler):
         except ValueError:
             name = "Halterio"
         pairing = subprocess.Popen(
-            os.environ["FAKE_EDGE_PAIR"], shell=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-            env={**os.environ, "HALTERIO_CONTROLLER_NAME": name},
+            [os.environ["FAKE_EDGE_BIN"], "remote", "pair", "--approve", "--json",
+             "--name", name, "--scopes", "observe,drive,review,workspace,terminal,admin"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
         )
         for line in pairing.stdout:
             try:
@@ -142,6 +157,13 @@ class Edge(BaseHTTPRequestHandler):
             except ValueError:
                 continue
             if event.get("event") == "offer":
+                # The app checks the new pairing against the directory.
+                # Keep only the public fields of this computer's offer.
+                offer = parse_qs(urlsplit(event["uri"]).query)
+                if offer.get("d") != [DEVICE] or not offer.get("k"):
+                    return self._send(502, {"error": "wrong_computer"})
+                DIRECTORY[DEVICE] = {"deviceId": DEVICE, "kind": "cloud", "publicKey": offer["k"][0]}
+                COMPUTER["deviceId"] = DEVICE
                 print(f"COMPUTER pair {name}", flush=True)
                 return self._send(200, {"link": event["uri"], "address": COMPUTER["address"], "name": name})
         self._send(502, {"error": "pair_failed", "message": "The Cloud computer didn't make an offer."})

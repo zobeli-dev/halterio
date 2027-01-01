@@ -20,15 +20,14 @@
 # computer, which refuses the mock agent (never signed in there) in its own
 # words on the row. The rig stays up for HALTERIO_RIG_HOLD seconds (600).
 #
-# Env: HALTERIO_BIN (default target/debug/halterio), WS_PATH (the `ws` module,
-# default edge/node_modules/ws), ANDROID_SERIAL. Never touches ~/.halterio, the
+# Env: HALTERIO_BIN (default target/debug/halterio), ANDROID_SERIAL.
+# Needs Node 22 or newer. Never touches ~/.halterio, the
 # running apps or the default ports.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 rig="${1:-$(mktemp -d)}"
 bin="${HALTERIO_BIN:-$root/target/debug/halterio}"
 adb="${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools/adb"
-export WS_PATH="${WS_PATH:-$root/edge/node_modules/ws}"
 [ -x "$bin" ] || { echo "FAIL: no $bin (cargo build -p halterio)"; exit 1; }
 port() { python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])'; }
 pids=()
@@ -40,7 +39,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-org=rig-org
+org="rig-org"
 edge_port="$(port)"
 engine() { # engine <name> <ipc-port> [edge]: env for an isolated engine
   local dir="$rig/$1"
@@ -76,36 +75,19 @@ for l in open(sys.argv[1]):
     except ValueError: continue
     if e.get("event") == "offer": print(e["uri"]); break' "$4"
 }
-ipc() { # ipc <name> <ipc-port> <method> <params-json>: one call over the engine's IPC
-  node -e '
-const WebSocket = require(process.env.WS_PATH);
-const [port, token, method, params] = process.argv.slice(1);
-const ws = new WebSocket(`ws://127.0.0.1:${port}`, { headers: { Authorization: `Bearer ${token}` } });
-ws.on("open", () => ws.send(JSON.stringify({ id: 1, method, params: JSON.parse(params) })));
-ws.on("message", (raw) => { const f = JSON.parse(raw.toString()); if (f.id !== 1) return;
-  if (f.err) { console.error(f.err); process.exit(1); } console.log(JSON.stringify(f.ok)); process.exit(0); });
-ws.on("error", (e) => { console.error(String(e)); process.exit(1); });
-' "$2" "$(cat "$rig/$1/data/ipc/ipc-token")" "$3" "$4"
-}
 
 cloud_ipc="$(port)"; cloud_link="$(port)"; desktop_ipc="$(port)"; desktop_link="$(port)"
 mkdir -p "$rig/cloud" "$rig/desktop"
 start cloud "$cloud_ipc"
 cli cloud "$cloud_ipc" remote enable --bind 127.0.0.1 --port "$cloud_link" --json >/dev/null
 cloud_id="$(cat "$rig/cloud/data/device-id")"
-python3 -I "$root/scripts/ios/fake-cloud-edge.py" "$edge_port" "$org" "$cloud_id" >"$rig/edge.log" 2>&1 &
-pids+=($!)
+source "$root/scripts/mobile/cloud-test-host.sh"
+start_test_cloud_edge "$edge_port" "$cloud_ipc" "$cloud_link"
 start desktop "$desktop_ipc" edge
 echo "PASS: engines up (cloud $cloud_id), fake edge on :$edge_port, rig in $rig"
 
-# The desktop pairs with its Cloud computer, as Settings → Cloud does.
-link="$(offer cloud "$cloud_ipc" observe,drive,review,workspace,terminal,admin "$rig/cloud-pair.jsonl")"
-cli desktop "$desktop_ipc" remote connect "$link" --address "127.0.0.1:$cloud_link" --json | tail -1 | grep -q '"paired"' \
-  || { echo "FAIL: desktop didn't pair with the Cloud computer"; exit 1; }
+connect_test_cloud_host "$desktop_ipc" "$cloud_ipc"
 echo "PASS: desktop paired with the Cloud computer"
-
-# A session on the Cloud computer, which the phone drives by chat id through the desktop.
-ipc cloud "$cloud_ipc" Mutate "{\"op\":\"createChat\",\"chatId\":\"$(uuidgen | tr 'A-Z' 'a-z')\",\"deviceId\":\"$cloud_id\",\"config\":{\"harness\":\"mock\",\"sandbox\":\"workspace-write\",\"modelOptions\":{}}}" >/dev/null
 echo "PASS: a session on the Cloud computer"
 
 # The phone pairs with the desktop, which grants it cloud.

@@ -29,8 +29,9 @@ struct LiveAccountCloudTests {
         let computer = try #require(workspace.accountCloud?.computers.first)
         #expect(workspace.accountCloud?.available == true)
         #expect(computer.status.running)
-        try await waitUntil("the phone connected to the Cloud computer") {
-            workspace.cloudHost(computer.id)?.link.isOnline == true
+        try await waitUntil("the Cloud computer reported the creator's permissions") {
+            workspace.cloudHost(computer.id)?.link.isOnline == true &&
+                workspace.cloudHost(computer.id)?.accessSource == .reported
         }
         let host = try #require(workspace.cloudHost(computer.id))
         #expect(host.isCloudComputer && host.kind == .cloud && host.paired)

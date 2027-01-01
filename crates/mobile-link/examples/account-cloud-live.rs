@@ -78,7 +78,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "paired with {} ({}) at {:?}, scopes {:?}",
         paired.name, paired.host_id, paired.addresses, paired.scopes
     );
-    assert_eq!(Some(paired.host_id.as_str()), computer["deviceId"].as_str());
+    // The edge learns a new computer's device id at its first pairing.
+    let updated: serde_json::Value = serde_json::from_str(&account.cloud_computers().await?)?;
+    let registered = updated["computers"]
+        .as_array()
+        .and_then(|all| all.iter().find(|c| c["id"] == computer_id))
+        .ok_or("the computer disappeared after pairing")?;
+    assert_eq!(registered["deviceId"], paired.host_id);
+    assert_eq!(
+        account.listed_key(paired.host_id.clone()).await?,
+        Some(paired.host_key.clone())
+    );
+    if let Some(previous_id) = computer["deviceId"].as_str() {
+        assert_eq!(previous_id, paired.host_id);
+    }
     for scope in [
         "observe",
         "drive",
