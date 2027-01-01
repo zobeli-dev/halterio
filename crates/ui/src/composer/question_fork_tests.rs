@@ -1,6 +1,5 @@
-//! IM40 in the composer: the question panel answered two ways sends one
-//! fork request, then the session's own answer, and hands the shell the
-//! fork with its first message.
+//! The composer's question panel, from an incoming question to the answer.
+//! A two-way answer sends the fork request first (IM40).
 
 use super::tests::composer_focus_window;
 use super::*;
@@ -239,6 +238,84 @@ fn panel(cx: &mut TestAppContext) -> Panel {
         _guard: guard,
         _runtime: runtime,
     }
+}
+
+#[gpui::test]
+fn a_plan_can_be_read_before_submitting_a_choice(cx: &mut TestAppContext) {
+    let mut panel = panel(cx);
+    panel.cx.simulate_resize(size(px(640.0), px(480.0)));
+    panel.cx.update(|window, _| window.set_rem_size(px(20.0)));
+    let mut plan = question(&["Postgres", "SQLite"], false);
+    plan.option_details = plan
+        .options
+        .iter()
+        .map(|name| halterio_proto::UserInputOptionDetail {
+            description: Some(format!("Plan for {name}")),
+            preview: Some(format!("Set up {name}\n").repeat(32)),
+        })
+        .collect();
+    panel.asked(vec![plan]);
+    assert!(panel.shown("wizard-preview-0"));
+    panel.click("wizard-submit");
+    panel
+        .window
+        .update(&mut panel.cx, |composer, window, cx| {
+            window.focus(&composer.wizard_focus, cx);
+        })
+        .unwrap();
+    panel.cx.simulate_keystrokes("enter");
+    assert!(
+        panel.sent().is_empty(),
+        "a dimmed button and Enter cannot send an empty answer"
+    );
+    assert!(panel.panel_up());
+
+    panel.click("wizard-option-1");
+    assert!(panel.shown("wizard-preview-1"));
+    assert!(!panel.shown("wizard-preview-0"));
+    panel
+        .cx
+        .executor()
+        .advance_clock(Duration::from_millis(AUTO_ADVANCE_MS * 4));
+    panel.cx.run_until_parked();
+    assert!(
+        panel.sent().is_empty(),
+        "the plan waits for an explicit submit"
+    );
+    // Opening the sidebar can leave just this much room for the composer.
+    panel.cx.simulate_resize(size(px(330.0), px(420.0)));
+    panel.cx.run_until_parked();
+    let scroll = panel.with_composer(|composer, _| composer.wizard_scroll.body.clone());
+    let submit = panel.cx.debug_bounds("wizard-submit").unwrap();
+    assert!(scroll.bounds().size.height > px(0.0));
+    assert!(scroll.bounds().bottom() < submit.top());
+    assert!(submit.right() <= px(330.0) && submit.bottom() <= px(420.0));
+    panel
+        .window
+        .update(&mut panel.cx, |composer, window, cx| {
+            window.focus(&composer.wizard_focus, cx);
+        })
+        .unwrap();
+    panel.cx.simulate_keystrokes("pagedown");
+    assert!(scroll.offset().y < px(0.0));
+    panel.cx.simulate_event(ScrollWheelEvent {
+        position: scroll.bounds().center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-2000.0))),
+        ..Default::default()
+    });
+    assert!(
+        panel.cx.debug_bounds("wizard-preview-1").unwrap().bottom() <= scroll.bounds().bottom()
+    );
+    assert_eq!(panel.cx.debug_bounds("wizard-submit").unwrap(), submit);
+    panel.click("wizard-submit");
+    let sent = panel.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["method"], methods::QUEUE_COMMAND);
+    assert_eq!(
+        sent[0]["params"]["command"]["answers"][0]["labels"],
+        serde_json::json!(["SQLite"])
+    );
+    assert!(!panel.panel_up());
 }
 
 #[gpui::test]

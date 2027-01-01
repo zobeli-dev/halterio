@@ -293,6 +293,26 @@ fn a_small_a_recent_or_a_codex_session_sends_straight_away(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn narrow_recent_session_sends_the_draft_from_the_arrow(cx: &mut TestAppContext) {
+    let mut card = card(cx);
+    card.cx.simulate_resize(size(px(330.0), px(420.0)));
+    card.cx.update(|window, _| window.set_rem_size(px(20.0)));
+    card.session("codex", 40_000, 10 * 60 * 1000);
+    let draft = "Review the new checkout form and list any blockers.";
+    card.with_composer(|composer, cx| {
+        composer.set_available_width(330.0, cx);
+        composer.prefill(draft.into(), cx);
+    });
+    let send = card.cx.debug_bounds("composer-send").unwrap();
+    assert!(send.right() <= px(330.0) && send.bottom() <= px(420.0));
+    card.click("composer-send");
+    let runs = card.runs();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].0, CHAT);
+    assert_eq!(runs[0].1, draft);
+}
+
+#[gpui::test]
 fn the_setting_off_sends_unasked(cx: &mut TestAppContext) {
     let mut card = card(cx);
     card.cx.update(|_, cx| {

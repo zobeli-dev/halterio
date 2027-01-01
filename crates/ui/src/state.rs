@@ -633,8 +633,8 @@ impl EngineHandle {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn from_test_client(client: RpcClient) -> Self {
+    #[cfg(any(test, feature = "agent-dialog-fixture"))]
+    pub fn from_test_client(client: RpcClient) -> Self {
         Self {
             inner: Arc::new(RemoteEngine {
                 client: Arc::new(client),

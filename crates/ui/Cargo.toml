@@ -19,8 +19,8 @@ composer-images-fixture = []
 composer-polish-fixture = []
 # IM21: the prompt library over a composer.
 prompt-library-fixture = []
-question-panel-fixture = []
-composer-footer-fixture = []
+question-panel-fixture = ["gpui_platform/test-support"]
+composer-footer-fixture = ["gpui_platform/test-support"]
 secret-request-fixture = []
 limit-resume-fixture = ["gpui_platform/test-support"]
 # IM20: the retry row after a provider error.

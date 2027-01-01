@@ -199,12 +199,13 @@ impl Composer {
             .flex_1()
             .min_w_0()
             .flex()
+            .flex_wrap()
             .items_baseline()
-            .gap(px(8.0))
+            .gap_x(px(8.0))
             .text_size(crate::typography::ui_rems(13.0))
             .child(
                 div()
-                    .flex_none()
+                    .min_w_0()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.text)
                     .child(SharedString::from(copy.headline)),
@@ -212,18 +213,18 @@ impl Composer {
             .child(
                 div()
                     .min_w_0()
-                    .truncate()
                     .text_color(theme.text_muted)
                     .child(SharedString::from(copy.detail)),
             );
-        let row = div()
-            .debug_selector(|| "retry-strip".into())
-            .min_h(px(ROW_HEIGHT))
-            .pl(px(8.0))
-            .pr(px(2.0))
-            .mb(px(4.0))
+        // Keep the countdown and cause readable. When the chat is narrow
+        // (e.g. beside the sidebar), move both actions to the next line.
+        let status = div()
+            .debug_selector(|| "retry-strip-status".into())
+            .flex_grow_1()
+            .flex_basis(crate::typography::ui_rems(240.0))
+            .min_w_0()
             .flex()
-            .items_center()
+            .items_start()
             .gap(px(8.0))
             .child(
                 icon(if gave_up {
@@ -232,6 +233,7 @@ impl Composer {
                     icons::REFRESH
                 })
                 .flex_none()
+                .mt(crate::typography::ui_rems(3.0))
                 .size(px(14.0))
                 .text_color(if gave_up {
                     theme.danger
@@ -239,9 +241,30 @@ impl Composer {
                     theme.text_muted
                 }),
             )
-            .child(text)
+            .child(text);
+        let actions = div()
+            .min_w_0()
+            .flex()
+            .flex_wrap()
+            .justify_end()
+            .items_center()
+            .gap(px(8.0))
             .child(dismiss)
             .children(retry_now);
+        let row = div()
+            .debug_selector(|| "retry-strip".into())
+            .min_h(px(ROW_HEIGHT))
+            .pl(px(8.0))
+            .pr(px(2.0))
+            .mb(px(4.0))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_end()
+            .gap_x(px(8.0))
+            .gap_y(px(4.0))
+            .child(status)
+            .child(actions);
         let surface = crate::queue::queue_panel_surface(&theme, cx.has_active_drag()).child(row);
         let inset = if above_queue {
             SIDE_INSET * 2.0
