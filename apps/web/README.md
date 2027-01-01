@@ -34,7 +34,7 @@ so it shows "Setting up Release train…").
 | `&demoCloud=asleep`, `stopped`, `new` | Start the Cloud computer asleep (woken on send), stopped, or just added and not paired yet. A new session on it then wakes or starts it first, and the canvas shows the Cloud card (`src/ui/new-session/CloudBoot.tsx`) until it is up. |
 | `&demoWorkspace=none`, `several` | Start signed in with no workspace chosen: a new account with none (the gate offers to create one), or two to pick from. |
 | `&demoLock=pending`, `waiting`, `off` | Start the account lock with Pixel 9 waiting to join (the banner's request card), with this browser waiting for an approval (its recovery code is `GJWC-XD5J-9GT7-C24X-VRKZ-XEC7`), or off, as on a new account. Without it the lock is on and nobody waits (`src/lib/backend/demo/account-lock.ts`). |
-| `&demoFail=send,create` | Make calls fail: `send`, `create`, `mutate`, `diff`, `pr`, `catalog`, `cloud`, `github` (GitHub isn’t connected for Cloud), `clone` (a new Cloud session’s clone), and the kinds each surface API's fixtures check (listed in the header of its `src/lib/backend/demo/apis/<name>.ts`): for example `commitDraft`, `commit`, `commitLost`, `push`, `openPr`, `discard`, `history`, `prComment` and `handoffRepo`. |
+| `&demoFail=send,create` | Simulate a failed call with `send`, `answer` (retry a pending question), `create`, `mutate`, `diff`, `pr`, `catalog`, `cloud`, `github` (GitHub isn’t connected for Cloud), `clone` (a new Cloud session’s clone), and the kinds each surface API's fixtures check (listed in the header of its `src/lib/backend/demo/apis/<name>.ts`): for example `commitDraft`, `commit`, `commitLost`, `push`, `openPr`, `discard`, `history`, `prComment` and `handoffRepo`. |
 | `&demoSandbox=none`, `busy` | Cloud sandboxes (`src/lib/backend/demo/fixtures/sandboxes.ts`). Without it the Cloud benchmark session’s sandbox runs `cargo bench` (its transcript calls `sandbox_run` in every outcome, with held changes and a public port), the relay session’s is ready, the audit session’s (Read only) stopped, and the edge lists one whose session isn’t here. `none`: no sandboxes and nothing working on the Cloud computer. `busy`: the Cloud computer and a workstation, twelve agents, thirteen sandboxes, 8 awake. The header’s count is worked out from the rows, as the edge counts them (creating, starting and ready ones). |
 | `&demoSandboxState=running` | The benchmark session’s sandbox in one state, for the line above the composer: `creating`, `starting`, `syncing`, `running`, `background`, `idle`, `stopped`, `error`, `held`, `heldSafety` (held for safety: Drop only), `deleted` (deleted on another device: the record stays a day). Its failure kinds (`sandbox`, `sandboxPatch`, `sandboxList`, `sandboxAction`, `sandboxNoRoute`) are in the header of `src/lib/backend/demo/apis/sandbox.ts`. |
 | `&demoProvider=none`, `reconnect`, `refused`, `several`, `unoffered`, `old` | The cloud providers (`src/lib/backend/demo/providers.ts`). Without it Boat is connected. `none`: nothing connected and no Cloud computer, so the Computers page offers every provider and a new session on Cloud asks to connect one. `reconnect`: Boat no longer accepts the sign-in. `refused`: Boat turns starts down with a billing problem. `several`: Boat, Fly.io Sprites and Daytona, so there are defaults to pick. `unoffered`: the server offers no cloud provider, so there is no Cloud to connect. `old`: an edge from before cloud providers, so nothing about them shows. An API key with “bad” in it is turned down; a sign-in opens halterio.com and is done after a few seconds. |
@@ -57,6 +57,8 @@ NODE_PATH="$PWD/target/ux-audit/tools/node_modules" node scripts/web/ux-smoke.mj
 ```
 
 Omit `--matrix` for the shorter keyboard, focus, touch and small-window checks.
+They include selecting an answer, overriding it with text, clearing the override
+and recovering all three pages after the demo computer disconnects.
 The full run opens all eight right-pane tools in both themes on wide and narrow
 screens. It captures each demo state and writes `violations.json` in
 `target/ux-audit/{chromium,webkit,firefox}/`. Inspect the captures for clipping and visual
@@ -92,6 +94,12 @@ reloads with the server's content security policy in force.
 eval "$(scripts/web/dev-rig.sh env)"
 NODE_PATH="$PWD/target/ux-audit/tools/node_modules" node scripts/web/ux-smoke.mjs --rig
 ```
+
+For an end-to-end answer check, start the rig with `HALTERIO_MOCK_QUESTION=1`
+and add `--questions` after `--rig` in the command above. This creates one mock
+session per browser in engine A's scratch project. Each browser writes an answer,
+chooses two options on the next page, goes back and submits at phone width.
+The check compares the mock agent's reply with the three expected labels.
 
 `src/lib/backend/live/commit.rig.test.ts` commits, discards and pushes (to a local bare
 repository) in engine a's scratch project and checks the result with git, and reads the

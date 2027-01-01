@@ -147,10 +147,13 @@ export function Composer({ chatId, autoFocus }: { chatId: string; /** Focus the 
         ? `${host.name} is offline — messages send when it’s back`
         : undefined;
 
+  // Reuse this keyed child while the normal composer is visible during acknowledgement.
+  // A refused or timed-out answer can then reappear with its own text, picks and error.
+  const panel = question && <QuestionPanel key={question.requestId} question={question} handle={handle} />;
   if (question && !question.answering) {
     return (
       <div className="cmp">
-        <QuestionPanel key={question.requestId} question={question} handle={handle} />
+        {panel}
         <Footer usage={host.usage} diffStat={diffStat} view={view} />
       </div>
     );
@@ -158,6 +161,7 @@ export function Composer({ chatId, autoFocus }: { chatId: string; /** Focus the 
 
   return (
     <div className="cmp">
+      {panel}
       <div className="cmp-trays">
         <ContinuedTray chatId={chatId} />
         {view?.sandbox ? <SandboxTray chatId={chatId} record={view.sandbox} hostOnline={view.devicePresence === "online" || view.devicePresence === "unknown"} /> : null}

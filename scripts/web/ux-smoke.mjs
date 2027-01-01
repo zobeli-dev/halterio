@@ -22,7 +22,7 @@ async function settle(page) {
   });
 }
 
-async function demo(browser, width, height, path = "/", query = "", light = false) {
+async function demo(browser, width, height, path = "/", query = "", light = false, speed = 0) {
   const touch = width < 1024;
   const colorScheme = light ? "light" : "dark";
   const page = await browser.newPage({
@@ -47,7 +47,7 @@ async function demo(browser, width, height, path = "/", query = "", light = fals
     }
     await route.fulfill({ path: file });
   });
-  const params = query === "signed-out" ? "" : "?demo=1&demoSpeed=0&" + query;
+  const params = query === "signed-out" ? "" : "?demo=1&demoSpeed=" + speed + "&" + query;
   await page.goto(origin + path + params, { waitUntil: "networkidle" });
   await page.locator("#root > :not(.boot)").first().waitFor();
   await settle(page);
@@ -291,7 +291,7 @@ async function smallScreens(browser, inspect) {
   await inspect(p, "edit-queued");
   await p.close();
 
-  const q = await demo(browser, 320, 366, approval);
+  const q = await demo(browser, 320, 366, approval, "demoFail=answer", false, 1);
   const next = button(q, "Next");
   assert(await next.isDisabled());
   await q.getByRole("button", { name: /^Token bucket/ }).click();
@@ -301,7 +301,61 @@ async function smallScreens(browser, inspect) {
   await next.click();
   await inView(next);
   await inspect(q, "question-second");
+  const answer = q.getByRole("textbox", { name: "Your own answer" });
+  const redis = q.getByRole("button", { name: /^Redis/ });
+  // Focus the override immediately after choosing, in one turn of the event loop.
+  await redis.evaluate((button) => {
+    button.focus();
+    button.click();
+    document.querySelector(".cmp-question-input").focus();
+  });
+  await q.waitForTimeout(350); // past the 220 ms single-choice timer
+  await focused(answer);
+  assert.equal(await q.locator(".cmp-question-count").textContent(), "2/3");
+  await answer.fill("Keep it local.");
+  await redis.click();
+  await q.waitForTimeout(350);
+  await inView(q.getByText("Your text replaces the selected option."));
+  await inView(button(q, "Clear answer"));
+  await inView(next);
+  await inspect(q, "question-override");
+  await button(q, "Clear answer").click();
+  await focused(answer);
+  assert.equal(await answer.inputValue(), "");
+  assert.equal(await redis.getAttribute("aria-pressed"), "true");
+  await next.click();
+  await button(q, "429 with Retry-After").click();
+  await answer.fill("Include a retry hint.");
+  const submit = button(q, "Submit");
+  await submit.click();
+  const failure = q.getByRole("alert").filter({ hasText: /disconnected/ });
+  await failure.waitFor();
+  await inView(failure);
+  await inView(answer);
+  await inView(submit);
+  assert.equal(await q.locator(".cmp-question-count").textContent(), "3/3");
+  assert.equal(await answer.inputValue(), "Include a retry hint.");
+  assert.equal(await q.locator('.cmp-option[aria-pressed="true"]').count(), 1);
+  await inspect(q, "question-retry");
+  await button(q, "Back").click();
+  assert.equal(await redis.getAttribute("aria-pressed"), "true");
+  await redis.click();
+  await submit.waitFor();
+  assert.equal(await answer.inputValue(), "Include a retry hint.");
   await q.close();
+
+  // Confirm the agent actually receives the override and the other pages' picks.
+  const completed = await demo(browser, 1250, 720, approval);
+  await completed.getByRole("button", { name: /^Token bucket/ }).click();
+  await button(completed, "Next").click();
+  await completed.getByRole("textbox", { name: "Your own answer" }).fill("Keep it local.");
+  await completed.getByRole("button", { name: /^Redis/ }).click();
+  await button(completed, "Next").click();
+  await button(completed, "429 with Retry-After").click();
+  await button(completed, "503").click();
+  await button(completed, "Submit").click();
+  await completed.getByText(/Token bucket per API key, Keep it local\., 429 with Retry-After, 503/).first().waitFor();
+  await completed.close();
 
   const gate = await demo(browser, 320, 300, "/", "demoWorkspace=several");
   await inspect(gate, "workspace-short");
@@ -508,8 +562,58 @@ async function localRig(browser) {
   await search.press("Escape");
   assert.equal(await search.inputValue(), "");
   await settle(p);
+  if (process.argv.includes("--questions")) await localQuestions(p, edge);
   assert.deepEqual(errors, []);
   await p.close();
+}
+
+// Opt in separately. The mock agent is hidden from the normal picker. Seed the
+// two-question turn on the scratch host, then use the browser for every answer.
+async function localQuestions(p, edge) {
+  const { ipcClient, loadManifest } = await import("./rig-lib.mjs");
+  const { HALTERIO_RIG_MANIFEST: path, HALTERIO_RIG_DIR: dir } = process.env;
+  assert(path && dir, "Load the local rig environment first");
+  const rig = loadManifest(path);
+  assert.equal(rig.edgeUrl, edge);
+  assert.equal(rig.rigDir, dir);
+  const engine = rig.engines[0];
+  assert.equal(engine.workspaceScope, "development");
+  assert.equal(engine.project, resolve(dir, "engine-a/project"));
+  const host = await ipcClient(engine);
+  const chatId = crypto.randomUUID();
+  try {
+    assert.equal((await host.call("EngineInfo")).deviceId, engine.deviceId);
+    const config = { harness: "mock", model: null, reasoning: null, sandbox: "workspace-write" };
+    await host.call("Mutate", { op: "createChat", chatId, spaceId: engine.spaceId, config });
+    const request = { ...config, prompt: "Check web answers", cwd: engine.project, autoApprove: false, resume: null };
+    await host.call("QueueCommand", { chatId, command: { kind: "run", messageId: crypto.randomUUID(), request } });
+  } finally {
+    host.close();
+  }
+  await p.locator('a[href="/s/' + chatId + '"]').first().click();
+  const panel = p.locator(".cmp-question");
+  const answer = panel.getByRole("textbox", { name: "Your own answer" });
+  const typed = "Coalesce updates for one frame";
+  await answer.fill(typed);
+  await button(panel, "Poll the doc host every 120ms").click();
+  await p.waitForTimeout(350);
+  await panel.getByText("Your text replaces the selected option.").waitFor();
+  await button(panel, "Next").click();
+  await button(panel, "Unit tests").click();
+  await button(panel, "Golden screenshots").click();
+  await button(panel, "Back").click();
+  assert.equal(await answer.inputValue(), typed);
+  await button(panel, "Next").click();
+  assert.equal(await panel.getByRole("button", { pressed: true }).count(), 2);
+  await p.setViewportSize({ width: 390, height: 395 });
+  const submit = button(panel, "Submit");
+  await inView(submit);
+  await submit.click();
+  const transcript = p.getByRole("region", { name: "Session transcript" });
+  await transcript.getByText(/Proceeding with the plan/).first().waitFor();
+  const reply = (await transcript.innerText()).replace(/\s+/g, " ");
+  assert(reply.includes("Locked in: " + typed + ", Unit tests, Golden screenshots."));
+  await panel.waitFor({ state: "hidden" });
 }
 
 const rig = process.argv.includes("--rig");

@@ -131,6 +131,18 @@ describe("DemoBackend", () => {
     b.dispose();
   });
 
+  test("a failed answer makes the same question available to retry", async () => {
+    const b = createDemoBackend({ speed: 0, fail: ["answer"] });
+    const q = b.session(S.rateLimit);
+    const unsub = q.question.subscribe(() => {});
+    const pending = q.respond("req-rate-1", [{ questionId: "q1", labels: ["Token bucket per API key"] }]);
+    expect(q.question.get()?.answering).toBe(true);
+    await expect(pending).rejects.toThrow("The computer disconnected");
+    expect(q.question.get()).toMatchObject({ requestId: "req-rate-1", answering: false });
+    unsub();
+    b.dispose();
+  });
+
   test("answering a question resolves it; stop interrupts; an offline host queues", async () => {
     const b = createDemoBackend({ speed: 0 });
     const q = b.session(S.rateLimit);

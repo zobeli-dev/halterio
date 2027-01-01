@@ -998,14 +998,21 @@ export function newWizard(questions: readonly UserInputQuestion[]): WizardState 
 
 export const hasPreviews = (q: UserInputQuestion): boolean => q.optionDetails?.some((d) => d.preview !== undefined && d.preview !== "") ?? false;
 
-/** Pick an option. Multi-select toggles; single-select replaces and asks to advance unless the page has previews to read. */
+/** Only a standalone editor can submit an empty document. Clearing text beside choices restores the picks. */
+export function writtenAnswer(q: UserInputQuestion, raw = ""): string | undefined {
+  const text = q.multiline ? raw : raw.trim();
+  return text !== "" || (q.multiline && q.options.length === 0) ? text : undefined;
+}
+
+/** Leave time to review previews and choices overridden by text, even on a single-select page. */
 export function wizardSelect(state: WizardState, questions: readonly UserInputQuestion[], option: number): { state: WizardState; advance: boolean } {
   const q = questions[state.page];
   if (!q || option < 0 || option >= q.options.length) return { state, advance: false };
   const current = state.picked[state.page] ?? [];
   const next = q.multiSelect ? (current.includes(option) ? current.filter((p) => p !== option) : [...current, option]) : [option];
   const picked = state.picked.map((p, i) => (i === state.page ? next : p));
-  return { state: { ...state, picked }, advance: !q.multiSelect && !hasPreviews(q) && state.page < questions.length - 1 };
+  const advance = !q.multiSelect && !hasPreviews(q) && state.page < questions.length - 1 && writtenAnswer(q, state.typed[state.page]) === undefined;
+  return { state: { ...state, picked }, advance };
 }
 
 /** The option whose preview shows: the latest pick that has one, else the first option that has one. */
@@ -1020,15 +1027,14 @@ export function previewOption(state: WizardState, q: UserInputQuestion): number 
 export function pageAnswered(state: WizardState, questions: readonly UserInputQuestion[], page = state.page): boolean {
   const q = questions[page];
   if (!q) return false;
-  return (state.picked[page]?.length ?? 0) > 0 || (state.typed[page] ?? "").trim() !== "";
+  return (state.picked[page]?.length ?? 0) > 0 || writtenAnswer(q, state.typed[page]) !== undefined;
 }
 
 /** composer.rs `Wizard::answers`: a typed answer wins over picks; a multiline answer is kept as typed. */
 export function wizardAnswers(state: WizardState, questions: readonly UserInputQuestion[]): UserInputAnswer[] {
   return questions.map((q, i) => {
-    const raw = state.typed[i] ?? "";
-    const typed = q.multiline ? raw : raw.trim();
-    const labels = typed !== "" || q.multiline ? [typed] : (state.picked[i] ?? []).map((p) => q.options[p]).filter((l): l is string => l !== undefined);
+    const typed = writtenAnswer(q, state.typed[i]);
+    const labels = typed !== undefined ? [typed] : (state.picked[i] ?? []).map((p) => q.options[p]).filter((l): l is string => l !== undefined);
     return { questionId: q.id, labels };
   });
 }

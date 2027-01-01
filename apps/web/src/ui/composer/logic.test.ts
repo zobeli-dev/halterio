@@ -563,6 +563,29 @@ describe("questions", () => {
     const one = [q("only")];
     expect(wizardSelect(newWizard(one), one, 0).advance).toBe(false);
   });
+  test("a pick waits for confirmation when text would be sent instead", () => {
+    const w = { ...newWizard(questions), typed: ["  custom  ", "", ""] };
+    const picked = wizardSelect(w, questions, 1);
+    expect(picked.advance).toBe(false);
+    expect(wizardAnswers(picked.state, questions)[0]?.labels).toEqual(["custom"]);
+    const cleared = { ...picked.state, typed: ["  ", "", ""] };
+    expect(wizardAnswers(cleared, questions)[0]?.labels).toEqual(["B"]);
+    expect(wizardSelect(cleared, questions, 0).advance).toBe(true);
+  });
+  test("an empty editor is a document, while an empty override leaves the picks intact", () => {
+    const qs = [q("with choices", { multiline: true }), q("editor", { multiline: true, options: [] })];
+    const w = newWizard(qs);
+    expect(pageAnswered(w, qs, 0)).toBe(false);
+    expect(pageAnswered(w, qs, 1)).toBe(true);
+    const picked = wizardSelect(w, qs, 2).state;
+    expect(wizardAnswers(picked, qs)).toEqual([
+      { questionId: "with choices", labels: ["C"] },
+      { questionId: "editor", labels: [""] },
+    ]);
+    const typed = { ...picked, typed: [" \n", ""] };
+    expect(wizardSelect(typed, qs, 1).advance).toBe(false);
+    expect(wizardAnswers(typed, qs)[0]?.labels).toEqual([" \n"]);
+  });
   test("a typed answer wins over picks; multiline answers are kept as typed", () => {
     const qs = [q("one"), q("two", { multiSelect: true }), q("notes", { options: [], multiline: true })];
     const w = { page: 0, picked: [[1], [0, 2], []], typed: ["  ", " my own ", " line 1\nline 2 "] };

@@ -5,8 +5,8 @@
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { PendingQuestion, SessionHandle } from "../../lib/backend/backend";
-import { Button, Icon } from "../primitives";
-import { enterAction, newWizard, optionForKey, pageAnswered, previewOption, stepIndex, wizardAnswers, wizardSelect, type WizardState } from "./logic";
+import { Button, Icon, IconButton } from "../primitives";
+import { enterAction, newWizard, optionForKey, pageAnswered, previewOption, stepIndex, wizardAnswers, wizardSelect, writtenAnswer, type WizardState } from "./logic";
 
 const AUTO_ADVANCE_MS = 220;
 
@@ -20,36 +20,45 @@ export function QuestionPanel({ question, handle }: { question: PendingQuestion;
   const advance = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const titleId = useId();
   const hintId = useId();
+  const overrideId = useId();
   const { page } = wizard;
   const q = questions[page];
   const last = page === questions.length - 1;
 
-  useEffect(() => () => clearTimeout(advance.current), []);
+  const cancelAdvance = () => clearTimeout(advance.current);
+  useEffect(() => () => clearTimeout(advance.current), [question.answering]);
   // Each page starts on its first option (or the text field when there are none).
   useEffect(() => {
     const first = options.current?.querySelector<HTMLElement>("button");
     (first ?? field.current)?.focus({ preventScroll: true });
-  }, [page]);
+  }, [page, question.answering]);
 
-  if (!q) return null;
+  // Keep the draft and page mounted while the host acknowledges the request.
+  if (!q || question.answering) return null;
   const picks = wizard.picked[page] ?? [];
   const typed = wizard.typed[page] ?? "";
-  const answered = pageAnswered(wizard, questions) || (q.multiline && q.options.length === 0);
+  const answered = pageAnswered(wizard, questions);
+  const overrides = picks.length > 0 && writtenAnswer(q, typed) !== undefined;
   const preview = previewOption(wizard, q);
   const previewText = preview !== undefined ? q.optionDetails?.[preview]?.preview : undefined;
 
   const goTo = (next: number) => {
-    clearTimeout(advance.current);
+    cancelAdvance();
     setWizard((w) => ({ ...w, page: Math.min(questions.length - 1, Math.max(0, next)) }));
   };
   const select = (index: number) => {
     const step = wizardSelect(wizard, questions, index);
     setWizard(step.state);
-    clearTimeout(advance.current);
+    cancelAdvance();
     if (step.advance) advance.current = setTimeout(() => goTo(page + 1), AUTO_ADVANCE_MS);
   };
+  const setText = (value: string) => {
+    cancelAdvance();
+    setWizard((w) => ({ ...w, typed: w.typed.map((t, i) => (i === page ? value : t)) }));
+  };
   const submit = () => {
-    if (sending) return;
+    if (sending || !answered) return;
+    cancelAdvance();
     setSending(true);
     setFailure(undefined);
     handle
@@ -64,6 +73,7 @@ export function QuestionPanel({ question, handle }: { question: PendingQuestion;
   };
 
   const onPanelKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (sending) return;
     const inField = e.target === field.current;
     const key = { key: e.key, shiftKey: e.shiftKey, altKey: e.altKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, isComposing: e.nativeEvent.isComposing, keyCode: e.nativeEvent.keyCode };
     if (!inField) {
@@ -112,10 +122,14 @@ export function QuestionPanel({ question, handle }: { question: PendingQuestion;
   const fieldProps = {
     ref: field,
     className: "cmp-question-input",
+    disabled: sending,
     value: typed,
     placeholder,
     "aria-label": "Your own answer",
-    onChange: (e: { target: { value: string } }) => setWizard((w) => ({ ...w, typed: w.typed.map((t, i) => (i === page ? e.target.value : t)) })),
+    "aria-describedby": overrides ? overrideId : undefined,
+    onFocus: cancelAdvance,
+    onPointerDown: cancelAdvance,
+    onChange: (e: { target: { value: string } }) => setText(e.target.value),
     onKeyDown: onFieldKey,
   };
 
@@ -145,7 +159,7 @@ export function QuestionPanel({ question, handle }: { question: PendingQuestion;
               {q.options.map((label, i) => {
                 const detail = q.optionDetails?.[i];
                 return (
-                  <button key={`${i}:${label}`} type="button" className="cmp-option" aria-pressed={picks.includes(i)} onClick={() => select(i)}>
+                  <button key={`${i}:${label}`} type="button" className="cmp-option" disabled={sending} aria-pressed={picks.includes(i)} onClick={() => select(i)}>
                     <span className="cmp-option-text">
                       <span className="cmp-option-label">{label}</span>
                       {detail?.description ? <span className="cmp-option-desc">{detail.description}</span> : null}
@@ -174,15 +188,28 @@ export function QuestionPanel({ question, handle }: { question: PendingQuestion;
           ) : null}
         </div>
       </div>
-      {q.multiline ? <textarea rows={3} {...fieldProps} /> : <input {...fieldProps} />}
-      <div className="cmp-question-actions">
-        {failure ? (
-          <span className="cmp-question-failure" role="alert">
-            {failure}
-          </span>
+      <div className="cmp-question-edit">
+        <div className="cmp-question-writing">
+          <div className="cmp-question-override" id={overrideId} role="status">
+            {overrides ? (picks.length === 1 ? "Your text replaces the selected option." : "Your text replaces the selected options.") : null}
+          </div>
+          {q.multiline ? <textarea rows={3} {...fieldProps} /> : <input {...fieldProps} />}
+        </div>
+        {overrides ? (
+          <IconButton icon="close" label="Clear answer" disabled={sending} onClick={() => {
+            setText("");
+            field.current?.focus();
+          }} />
         ) : null}
+      </div>
+      {failure ? (
+        <div className="cmp-question-failure" role="alert" tabIndex={0}>
+          {failure}
+        </div>
+      ) : null}
+      <div className="cmp-question-actions">
         <span className="cmp-spacer" />
-        {page > 0 ? <Button onClick={() => goTo(page - 1)}>Back</Button> : null}
+        {page > 0 ? <Button disabled={sending} onClick={() => goTo(page - 1)}>Back</Button> : null}
         {last ? (
           <Button variant="primary" disabled={!answered || sending} onClick={submit}>
             Submit

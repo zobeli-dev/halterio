@@ -113,11 +113,11 @@ import { RELAY_STREAM, RELAY_STREAM_SHOWN, demoReply, demoSubagentTranscript, de
 /** A connection state the demo can be started in (`?demoConn=`). */
 export type DemoConnection = "none" | "unreachable" | "reconnecting" | "offline";
 /** A kind of call the demo can be told to fail (`?demoFail=send,create,…`). */
-export type DemoFailure = "send" | "create" | "mutate" | "diff" | "pr" | "cloud" | "catalog" | "github" | "clone";
+export type DemoFailure = "send" | "answer" | "create" | "mutate" | "diff" | "pr" | "cloud" | "catalog" | "github" | "clone";
 /** The state the demo's Cloud computer starts in (`?demoCloud=`): asleep (its beat stopped), stopped, or just added and not paired yet. */
 export type DemoCloudState = "asleep" | "stopped" | "new";
 const DEMO_CONNECTIONS: readonly DemoConnection[] = ["none", "unreachable", "reconnecting", "offline"];
-const DEMO_FAILURES: readonly DemoFailure[] = ["send", "create", "mutate", "diff", "pr", "cloud", "catalog", "github", "clone"];
+const DEMO_FAILURES: readonly DemoFailure[] = ["send", "answer", "create", "mutate", "diff", "pr", "cloud", "catalog", "github", "clone"];
 const DEMO_CLOUD_STATES: readonly DemoCloudState[] = ["asleep", "stopped", "new"];
 
 export interface DemoOptions {
@@ -213,6 +213,7 @@ index 4b1d2aa..9e0c3f1 100644
 
 const FAIL_DETAIL: Record<DemoFailure, string> = {
   send: "The agent couldn’t start: its sign-in on this computer has expired.",
+  answer: "The computer disconnected. Try again when it’s back.",
   create: "The folder for this project no longer exists on that computer.",
   mutate: "The change wasn’t saved.",
   diff: "Git isn’t available in this folder.",
@@ -829,6 +830,12 @@ export function createDemoBackend(options: DemoOptions = {}): Backend {
         check(ACTION.answer);
         if (!hostOnline(chatId)) throw offline(ACTION.answer, chatId);
         s.answering.set(new Set([requestId]));
+        if (fails.has("answer")) {
+          // As in the live session, the question can reappear after a failed command.
+          await sleep(350);
+          s.answering.set(new Set());
+          throw new BackendError("rejected", ACTION.answer, { detail: FAIL_DETAIL.answer });
+        }
         void answer(s, requestId, answers.flatMap((a) => a.labels));
       },
       async limitResume(action) {
