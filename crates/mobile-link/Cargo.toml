@@ -34,5 +34,7 @@ tracing.workspace = true
 uniffi = { version = "0.32", features = ["cli"] }
 
 [dev-dependencies]
+async-trait.workspace = true
 # The proposal part's kind and its knownParts param are the doc crate's.
 halterio-doc.workspace = true
+tempfile.workspace = true

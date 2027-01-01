@@ -6,9 +6,9 @@
 //! signed by the signing key. Every computer of the account that has remote
 //! access on mirrors it as a paired device with a phone's default scopes, so
 //! the phone can resume Direct Link with it and no QR code.
-//! [`Account::connect_preferring_direct`] tries that first, on the addresses
-//! the computer listed, then Direct Link through the relay (`dl` frames,
-//! Noise end to end, P2). A computer whose Halterio is too old for that is
+//! [`crate::connect_computer`] prefers that, on the addresses the computer
+//! listed, over Direct Link through the relay (`dl` frames, Noise end to end,
+//! P2). A computer whose Halterio is too old for that is
 //! refused, never dialed plaintext (P6): only a Cloud session's machine
 //! ([`takes_plaintext`]) still gets the relay's plaintext frames.
 //!
@@ -29,24 +29,31 @@
 //! (Keychain / Keystore), minted the same way.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use halterio_remote::{SigningKey, client, directory_proof_message};
+use halterio_remote::{SigningKey, directory_proof_message};
 use serde::Deserialize;
 
 use crate::account::{Account, endpoint, http, malformed, send};
-use crate::{Link, LinkError, Transport, identity, on_runtime};
+use crate::{LinkError, identity, on_runtime};
 
-/// How long one Direct Link address gets before the next one, and the relay.
-const DIRECT_TRY: Duration = Duration::from_secs(3);
-/// How long a computer pinned to `dl` waits for the directory: without it
-/// there is no key to dial it with, and plaintext isn't an option.
-const PINNED_DIRECTORY_WAIT: Duration = Duration::from_secs(15);
+/// How long dials share one read of the directory: every computer needs it at
+/// the same moment when the app opens or comes back.
+const SHARED_FOR: Duration = Duration::from_secs(5);
+
+type DirectoryRead = futures::future::Shared<futures::future::BoxFuture<'static, Option<Arc<Listing>>>>;
+
+/// The directory as dials share it.
+#[derive(Default)]
+pub(crate) struct DirectoryReads {
+    last: Option<(SystemTime, Arc<Listing>)>,
+    under_way: Option<DirectoryRead>,
+}
 
 /// How the relay reaches a computer (WB-1).
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RelayPlan {
     /// Direct Link through the relay, with this host key.
     Dl([u8; 32]),
@@ -147,7 +154,7 @@ fn one() -> u64 {
     1
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Listing {
     pub user_id: String,
@@ -341,7 +348,53 @@ impl crate::account::Inner {
         let value = send(http().get(endpoint(&self.edge_url, &path)).bearer_auth(&token)).await?;
         let mut listing: Listing = serde_json::from_value(value).map_err(malformed)?;
         crate::account_lock::pin_listing(&mut crate::account::lock(&self.lock_pin), &mut listing);
+        // Every read counts for the dials after it, so what one just changed
+        // (the lock, this phone's own entry) is never dialed by an older list.
+        crate::account::lock(&self.directory_reads).last =
+            Some((SystemTime::now(), Arc::new(listing.clone())));
         Ok(listing)
+    }
+
+    /// The directory for a dial: one read for every computer dialed at the
+    /// same time. `None` when it couldn't be read. Pairing reads it itself
+    /// ([`Account::listed_key`]), always anew.
+    pub(crate) fn directory_shared(self: &Arc<Self>) -> DirectoryRead {
+        use futures::FutureExt as _;
+        let mut reads = crate::account::lock(&self.directory_reads);
+        if let Some((at, listing)) = &reads.last
+            && at.elapsed().is_ok_and(|age| age < SHARED_FOR)
+        {
+            return futures::future::ready(Some(listing.clone())).boxed().shared();
+        }
+        if let Some(read) = &reads.under_way {
+            return read.clone();
+        }
+        let inner = self.clone();
+        // Its own task: the read goes on when the dial that began it ends.
+        let task = crate::RUNTIME.spawn(async move {
+            let read = crate::wake::until_fresh(|| inner.directory()).await;
+            crate::account::lock(&inner.directory_reads).under_way = None;
+            read.ok().map(Arc::new)
+        });
+        let read = task.map(|read| read.ok().flatten()).boxed().shared();
+        reads.under_way = Some(read.clone());
+        read
+    }
+
+    /// Make the last reading too old to share.
+    #[cfg(test)]
+    pub(crate) fn age_directory(&self) {
+        if let Some((at, _)) = &mut crate::account::lock(&self.directory_reads).last {
+            *at -= SHARED_FOR * 2;
+        }
+    }
+
+    /// The directory as last read, however long ago.
+    pub(crate) fn directory_known(&self) -> Option<Arc<Listing>> {
+        crate::account::lock(&self.directory_reads)
+            .last
+            .as_ref()
+            .map(|(_, listing)| listing.clone())
     }
 }
 
@@ -387,111 +440,6 @@ impl Account {
             Ok(())
         })
         .await
-    }
-
-    /// Connect to computer `device_id`: over Direct Link with this phone's
-    /// account key when the computer listens where the phone can reach it
-    /// (the same network or tailnet), else through the relay: Direct Link
-    /// there too (sealed end to end, the phone's scopes on the computer)
-    /// (WB-1, P6: see the module docs). Plaintext frames are left for a Cloud
-    /// session's machine, which has no Direct Link.
-    pub async fn connect_preferring_direct(
-        &self,
-        device_id: String,
-        private_key: Vec<u8>,
-    ) -> Result<Arc<Link>, LinkError> {
-        let inner = self.inner.clone();
-        let own_id = account_device_id(private_key.clone())?;
-        let (direct, plan) = on_runtime({
-            let device_id = device_id.clone();
-            let inner = inner.clone();
-            let private_key = private_key.clone();
-            async move {
-                let advertised = inner
-                    .registry
-                    .lock()
-                    .await
-                    .supports(&device_id, halterio_rpc::device_room::RELAY_NOISE_V1);
-                if advertised == Some(true) {
-                    inner.pin_dl(&device_id);
-                }
-                let pinned = inner.is_dl_pinned(&device_id);
-                // A computer pinned to `dl` needs the directory for its key, so
-                // it waits longer for it than a Cloud session's machine.
-                let wait = if pinned || !takes_plaintext(&device_id) {
-                    PINNED_DIRECTORY_WAIT
-                } else {
-                    DIRECT_TRY
-                };
-                let listing = match tokio::time::timeout(wait, inner.directory()).await {
-                    Ok(Ok(listing)) => Some(listing),
-                    _ => None,
-                };
-                let plan = relay_plan(listing.as_ref(), &device_id, &own_id, advertised, pinned);
-                if matches!(plan, RelayPlan::Dl(_)) {
-                    inner.pin_dl(&device_id);
-                }
-                let Some((host_key, addresses)) = listing
-                    .as_ref()
-                    .and_then(|l| direct_route(l, &device_id, &own_id))
-                else {
-                    return Ok((None, plan));
-                };
-                let identity = identity(&private_key)?;
-                for address in addresses {
-                    let attempt = async {
-                        let link = client::resume(&address, &identity, &host_key).await.ok()?;
-                        link.client()
-                            .call(halterio_rpc::methods::ENGINE_INFO, serde_json::json!({}))
-                            .await
-                            .ok()?;
-                        Some(link)
-                    };
-                    if let Ok(Some(link)) = tokio::time::timeout(DIRECT_TRY, attempt).await {
-                        return Ok((
-                            Some(Arc::new(Link {
-                                client: link.shared_client(),
-                                transport: std::sync::Mutex::new(Some(Transport::Direct(link))),
-                                relay: false,
-                                address,
-                            })),
-                            plan,
-                        ));
-                    }
-                }
-                Ok((None, plan))
-            }
-        })
-        .await?;
-        if let Some(link) = direct {
-            return Ok(link);
-        }
-        let host_key = match plan {
-            RelayPlan::Plain => return self.connect(device_id).await,
-            RelayPlan::Refuse(message) => return Err(LinkError::Failed { message }),
-            RelayPlan::Dl(key) => key,
-        };
-        let identity = identity(&private_key)?;
-        let target = device_id.clone();
-        let keys: halterio_remote::relay::HostKeys =
-            Arc::new(move |id: &str| (id == target).then_some(host_key));
-        let dialer = halterio_remote::relay::RelayDialer::new(identity, keys);
-        let secured = on_runtime({
-            let device_id = device_id.clone();
-            async move { inner.relay_link(&device_id, Some(&dialer)).await }
-        })
-        .await;
-        match secured {
-            Ok(link) => Ok(Arc::new(link)),
-            Err(err @ (LinkError::Unreachable { .. } | LinkError::SignedOut)) => Err(err),
-            // WB-1: never plaintext to a computer that speaks Direct Link.
-            Err(err) => {
-                tracing::warn!(error = %err, "account: Direct Link through the relay failed");
-                Err(LinkError::Failed {
-                    message: NOT_SECURE.into(),
-                })
-            }
-        }
     }
 
     /// The key the account directory lists for computer `device_id`, or

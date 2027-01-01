@@ -43,11 +43,14 @@ import dev.halterio.android.link.ffi.Subscription
 import dev.halterio.android.link.ffi.cloudRefusal
 import dev.halterio.android.link.ffi.cloudStartFailure
 import dev.halterio.android.link.ffi.cloudWakingText
-import dev.halterio.android.link.ffi.connect
+import dev.halterio.android.link.ffi.AccountRoute
+import dev.halterio.android.link.ffi.PairedRoute
+import dev.halterio.android.link.ffi.appReturned
+import dev.halterio.android.link.ffi.connectComputer
+import dev.halterio.android.link.ffi.networkChanged
 import dev.halterio.android.link.ffi.pairWithCode
 import dev.halterio.android.link.ffi.pairWithOffer
 import dev.halterio.android.link.ffi.KnownHostKey
-import dev.halterio.android.link.ffi.pairedKeyShadowed
 import dev.halterio.android.link.ffi.pairingConflict
 import dev.halterio.android.link.ffi.pairingDirectoryUnreadable
 import dev.halterio.android.link.ffi.parseOffer
@@ -233,13 +236,32 @@ class LiveBackend(
         accountPoll = null
         connections.values.forEach { it.stop() }
         connections.clear()
+        network?.close()
+        network = null
         scope.coroutineContext[Job]?.cancel()
     }
 
-    /** Foregrounding retries at once instead of waiting out the backoff. */
+    /**
+     * Foregrounding retries at once instead of waiting out the backoff, and has
+     * every open link prove that it survived (`mobile-link`'s `wake`).
+     */
     fun reconnectNow() {
+        appReturned()
         connections.values.forEach { it.reconnectNow() }
     }
+
+    /**
+     * Wi-Fi to mobile data, another Wi-Fi, a VPN: what was dialed before may
+     * lead nowhere now, and what didn't answer before may.
+     */
+    fun networkDidChange() {
+        networkChanged()
+        connections.values.forEach { it.reconnectNow() }
+        if (appInForeground()) scope.launch { refreshAccount() }
+    }
+
+    /** Reports network changes ([networkDidChange]) until [shutdown]. */
+    var network: NetworkWatch? = null
 
     // Pairing
 
@@ -787,6 +809,9 @@ class HostConnection(
     /** The computer took this phone's pairing away: don't dial it again. */
     private var pairingRevoked = false
 
+    /** The account's way to this computer, while it has one; a dial under way takes it up. */
+    private val route by lazy { AccountRoute() }
+
     private val scope get() = backend.scope
     var link: Link? = null
         private set
@@ -912,6 +937,7 @@ class HostConnection(
         val leftAccount = device == null && this.device != null
         this.paired = paired
         this.device = device
+        updateRoute()
         if (leftAccount && viaRelay) {
             // Signed out: the relay link isn't this phone's to keep.
             stop()
@@ -935,8 +961,11 @@ class HostConnection(
     // Lifecycle
 
     fun start() {
+        updateRoute()
         runJob = scope.launch { runLoop() }
     }
+
+    private fun updateRoute() = route.set(backend.account.takeIf { device?.online == true })
 
     fun stop() {
         runJob?.cancel()
@@ -982,22 +1011,33 @@ class HostConnection(
             return ""
         }
 
+    private companion object {
+        /** A connection that held this long and then ended is dialed again at once: usually the phone slept or the network moved, not the computer. */
+        const val HELD_NANOS = 10_000_000_000L
+    }
+
     /** One connection, from dialing to its end. Returns the next retry's delay. */
     private suspend fun runOnce(delay: Long): Long {
         var next = delay
         state = LinkState.Connecting
         backend.scheduleRebuild()
         try {
-            val (link, path, rtt) = connectAny()
+            val (link, path) = connectAny()
             this.link = link
             viaRelay = path == LinkPath.Relay
             error = null
-            state = LinkState.Connected(path, rtt)
+            state = LinkState.Connected(path, link.roundTripMs().toInt())
+            val connected = System.nanoTime()
             lastSeen = Instant.now()
             next = 1_000L
             bootstrap(link)
             backend.scheduleRebuild()
             val reason = link.closed()
+            // `stale`: it didn't survive the phone's sleep or a network change.
+            if (reason == "stale" || System.nanoTime() - connected > HELD_NANOS) {
+                teardown()
+                return next
+            }
             error = if (reason == "closed") null else reason
         } catch (cancelled: CancellationException) {
             // Stopped meanwhile: a later run owns the connection's state.
@@ -1022,61 +1062,29 @@ class HostConnection(
     }
 
     /**
-     * Direct Link first, each address most recently successful first: it is
-     * end to end and usually the shorter way. Then, for one of the account's
-     * computers that is online, Direct Link with the phone's account key where
-     * the computer listens (the account device directory), and the account
-     * relay when that doesn't answer.
+     * The fastest way that works ([connectComputer]): Direct Link where the
+     * phone paired with it, each address most recently successful first; for
+     * one of the account's computers also where the account lists it, and the
+     * account relay a moment later.
      */
-    private suspend fun connectAny(): Triple<Link, LinkPath, Int> {
-        var last: Exception = LinkException.Unreachable("no address")
-        val paired = paired
-        if (paired != null && !pairingRevoked && !shadowedByAccount(paired)) {
-            val key = backend.identity.privateKey()
-            for (address in paired.addresses) {
-                val start = System.nanoTime()
-                try {
-                    val link = connect(address, key, paired.hostKey)
-                    backend.store.promote(address, id)
-                    return Triple(link, LiveMapping.linkPath(address), roundTrip(start))
-                } catch (error: LinkException) {
-                    last = error
-                    if (error is LinkException.Revoked) {
-                        pairingRevoked = true
-                        break
-                    }
-                }
-            }
-        }
-        val device = device
+    private suspend fun connectAny(): Pair<Link, LinkPath> {
         val account = backend.account
-        if (device != null && device.online && account != null) {
-            val start = System.nanoTime()
-            val link = try {
-                account.connectPreferringDirect(device.id, backend.identity.privateKey())
-            } finally {
-                // WB-1: keep what it learned, even from a refused dial.
-                backend.store.addDlPins(account.dlPins())
-            }
-            val path = if (link.isRelay()) LinkPath.Relay else LiveMapping.linkPath(link.address())
-            return Triple(link, path, roundTrip(start))
+        val route = paired?.takeIf { !pairingRevoked }?.let { PairedRoute(it.addresses, it.hostKey) }
+        val link = try {
+            connectComputer(id, backend.identity.privateKey(), route, account, this.route)
+        } catch (error: LinkException.Revoked) {
+            pairingRevoked = true
+            throw error
+        } finally {
+            // WB-1: keep what it learned, even from a refused dial.
+            account?.let { backend.store.addDlPins(it.dlPins()) }
         }
-        throw last
+        if (link.pairingRefused()) pairingRevoked = true
+        if (link.isRelay()) return link to LinkPath.Relay
+        val address = link.address()
+        if (paired?.addresses?.contains(address) == true) backend.store.promote(address, id)
+        return link to LiveMapping.linkPath(address)
     }
-
-    /**
-     * F1-14: the account lists this id with another key than the pairing's, so
-     * the pairing took over an account computer's id. Not dialed; the account
-     * route below reaches the real one. Unreadable directory: the pairing stands.
-     */
-    private suspend fun shadowedByAccount(paired: PairedHost): Boolean {
-        val account = backend.account ?: return false
-        val listed = withTimeoutOrNull(5_000) { runCatching { account.listedKey(id) }.getOrNull() }
-        return pairedKeyShadowed(paired.hostKey, listed)
-    }
-
-    /** A connect is about three round trips. */
-    private fun roundTrip(start: Long): Int = ((System.nanoTime() - start) / 1_000_000 / 3).toInt()
 
     private fun teardown() {
         cloudPoll?.cancel()

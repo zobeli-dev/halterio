@@ -1084,7 +1084,7 @@ apart.
 - **Keys** live in the Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`,
   no iCloud sync).
 - **As built (iOS-2).** `crates/mobile-link` exports `pair_with_offer`,
-  `pair_with_code`, `connect` and a `Link` with `call` / `subscribe` / `closed`;
+  `pair_with_code`, `connect_computer` and a `Link` with `call` / `subscribe` / `closed`;
   JSON crosses the boundary as strings. `scripts/ios/build-link.sh` builds it for the
   simulator and device, regenerates `apps/ios/Halterio/Link/Generated/` and packages
   `apps/ios/Frameworks/HalterioLink.xcframework` (Xcode runs it before each build).
@@ -1105,9 +1105,21 @@ apart.
   port then goes away.
 - **Commands** go through `QueueCommand` with client-made ids, so a retry after a
   reconnect is deduplicated by the host's command ledger (remote-control §8).
-- **Reconnect**: the last good address, then mDNS (`_halterio._tcp`), then the
-  offer's address list, with jittered backoff; foregrounding reconnects at once.
-  `EngineInfo` capabilities are checked first.
+- **Reconnect** (`dial.rs`, `wake.rs` in `crates/mobile-link`): one call,
+  `connect_computer`, tries a computer's ways side by side and keeps the first that
+  works. Direct addresses start 250 ms apart, the last good one first; the account
+  relay starts 500 ms after them, so Direct Link still wins at home. Sockets race,
+  handshakes take turns: a host refuses a third one at once and counts it as a
+  failure. The account's ways join a dial under way (`AccountRoute`), and the
+  dials of several computers share one reading of the directory (5 s).
+  - *F1-14 still comes first*: a pairing waits for the account's directory (5 s, or
+    1 s when an earlier reading is known, which then decides) and isn't dialed when
+    the account lists the computer with another key.
+  - *Coming back and changing network* (`app_returned`, `network_changed`): a live
+    link must answer within 2 s (8 s while an upload is under way), or it ends as
+    `stale` and is dialed again at once. Without that only the 25 s silence lease
+    finds a dead one. Dials and reads stuck on the old network start over.
+  - Otherwise retries back off with jitter.
 
 ### 6.4 Transcript performance budget
 

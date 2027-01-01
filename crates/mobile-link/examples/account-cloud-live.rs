@@ -16,7 +16,9 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use halterio_mobile_link::{Account, PairingDevice, StreamListener, connect, public_key};
+use halterio_mobile_link::{
+    Account, AccountRoute, PairedRoute, PairingDevice, StreamListener, connect_computer, public_key,
+};
 
 struct Collect(Mutex<Vec<String>>);
 
@@ -90,7 +92,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(public_key(key.clone())?.len(), 32);
 
     // From here on the phone reaches it by itself: no edge, no other computer.
-    let link = connect(paired.addresses[0].clone(), key, paired.host_key.clone()).await?;
+    let link = connect_computer(
+        paired.host_id.clone(),
+        key,
+        Some(PairedRoute {
+            addresses: paired.addresses.clone(),
+            host_key: paired.host_key.clone(),
+        }),
+        None,
+        AccountRoute::new(),
+    )
+    .await?;
     assert!(!link.is_relay());
     println!(
         "EngineInfo {}",

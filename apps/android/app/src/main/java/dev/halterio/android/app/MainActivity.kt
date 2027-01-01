@@ -234,6 +234,7 @@ class MainActivity : FragmentActivity() {
                     PairingDevice(deviceName(context), "android", BuildConfig.VERSION_NAME),
                 )
                 live.attach(workspace)
+                live.network = dev.halterio.android.link.NetworkWatch(context.applicationContext) { live.scope.launch { live.networkDidChange() } }
                 val edge = HalterioEdge.resolve(options.edgeUrl, options.devAccount, BuildConfig.DEBUG)
                 val account = AccountModel.live(live, AccountStore(context.noBackupFilesDir), edge)
                 val voice = VoiceModel(

@@ -1,11 +1,15 @@
 //! The dialing side: pair with a host, then resume to get an [`RpcClient`]
 //! over Direct Link, from one address ([`resume`]) or the first of several
-//! that answers ([`resume_any`]). The controller's paired-host list is
+//! that answers ([`resume_any`], or [`resume_fastest`] to try them side by
+//! side). The controller's paired-host list is
 //! [`crate::hosts`].
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures::StreamExt;
+use futures::stream::FuturesUnordered;
 use halterio_rpc::RpcClient;
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
@@ -205,6 +209,74 @@ pub async fn resume_any(
         }
     }
     Err(last)
+}
+
+/// How long [`resume_fastest`] gives an address before it dials the next one
+/// beside it (RFC 8305's connection attempt delay).
+pub const NEXT_ADDRESS_AFTER: Duration = Duration::from_millis(250);
+/// How long a connected address gets to finish the handshake before
+/// [`resume_fastest`] goes on with the others.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// Resume through the first of `addrs` that connects, in order of preference:
+/// each gets a head start of [`NEXT_ADDRESS_AFTER`] on the next one, so an
+/// address of a network this device has left costs that and not its whole
+/// [`DIAL_TIMEOUT`]. Returns the link and the address that worked.
+///
+/// Only the connections race. Handshakes run one at a time: a host lets a
+/// device have two at once and counts one it refuses as a failure
+/// ([`crate::slots`]), while a connection that closes before its handshake
+/// counts for nothing. Any failure goes on to the next address: on another
+/// network a different machine may answer there.
+pub async fn resume_fastest(
+    addrs: &[String],
+    identity: &Identity,
+    host_key: &[u8; KEY_LEN],
+) -> Result<(DirectLink, String)> {
+    let dial = |addr: String| async move {
+        let connected = tokio::time::timeout(DIAL_TIMEOUT, connect(&addr))
+            .await
+            .unwrap_or(Err(RemoteError::Timeout));
+        (addr, connected)
+    };
+    let mut rest: VecDeque<String> = addrs.iter().cloned().collect();
+    let mut dials = FuturesUnordered::new();
+    let mut next_at = tokio::time::Instant::now();
+    let mut last = RemoteError::WebSocket("no address to dial".into());
+    loop {
+        if dials.is_empty() || tokio::time::Instant::now() >= next_at {
+            match rest.pop_front() {
+                Some(addr) => {
+                    dials.push(dial(addr));
+                    next_at = tokio::time::Instant::now() + NEXT_ADDRESS_AFTER;
+                }
+                None if dials.is_empty() => return Err(last),
+                None => {}
+            }
+        }
+        tokio::select! {
+            Some((addr, connected)) = dials.next() => {
+                let resumed = match connected {
+                    Ok(ws) => tokio::time::timeout(
+                        HANDSHAKE_TIMEOUT,
+                        resume_over(ws, identity, host_key),
+                    )
+                    .await
+                    .unwrap_or(Err(RemoteError::Timeout)),
+                    Err(err) => Err(err),
+                };
+                match resumed {
+                    Ok(link) => return Ok((link, addr)),
+                    // The next one needn't wait out this one's head start.
+                    Err(err) => {
+                        last = err;
+                        next_at = tokio::time::Instant::now();
+                    }
+                }
+            }
+            _ = tokio::time::sleep_until(next_at), if !rest.is_empty() => {}
+        }
+    }
 }
 
 #[cfg(test)]

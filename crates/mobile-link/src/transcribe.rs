@@ -77,7 +77,9 @@ impl Link {
         sample_rate: u32,
     ) -> Result<String, LinkError> {
         let client = self.client.clone();
+        let sending = self.uploads.begin(pcm16.len());
         on_runtime(async move {
+            let _sending = sending;
             let upload = upload_id();
             let mut text = String::new();
             for (index, chunk) in chunks(&pcm16, sample_rate)?.into_iter().enumerate() {
