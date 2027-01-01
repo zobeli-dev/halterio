@@ -249,72 +249,84 @@ impl Account {
     /// call again: after the first read it asks only for what changed.
     pub async fn computers(&self) -> Result<Vec<AccountDevice>, LinkError> {
         let inner = self.inner.clone();
-        on_runtime(async move {
-            let token = inner.bearer().await?;
-            // One read at a time: each moves the cursor.
-            let mut mirror = inner.registry.lock().await;
-            let mut request = http()
-                .get(endpoint(
-                    &inner.edge_url,
-                    &format!("registry/{}/rows", inner.org_id),
-                ))
-                .bearer_auth(&token);
-            if let Some(cursor) = mirror.cursor {
-                request = request.query(&[("since", cursor)]);
+        // A read from before the phone slept or changed network asks again.
+        on_runtime(async move { crate::wake::until_fresh(|| inner.read_computers()).await }).await
+    }
+}
+
+impl crate::account::Inner {
+    async fn read_computers(self: &std::sync::Arc<Self>) -> Result<Vec<AccountDevice>, LinkError> {
+        let token = self.bearer().await?;
+        // One read at a time: each moves the cursor.
+        let mut mirror = self.registry.lock().await;
+        let mut request = http()
+            .get(endpoint(
+                &self.edge_url,
+                &format!("registry/{}/rows", self.org_id),
+            ))
+            .bearer_auth(&token);
+        if let Some(cursor) = mirror.cursor {
+            request = request.query(&[("since", cursor)]);
+        }
+        let response = request.send().await.map_err(crate::account::network)?;
+        let now = server_now(&response);
+        let value = crate::account::reply(response).await?;
+        let rows: Rows = serde_json::from_value(value).map_err(crate::account::malformed)?;
+        mirror.apply(rows);
+        *crate::account::lock(&self.relay_noise) = mirror
+            .devices
+            .keys()
+            .filter_map(|id| {
+                let speaks = mirror.supports(id, halterio_rpc::device_room::RELAY_NOISE_V1)?;
+                Some((id.clone(), speaks))
+            })
+            .collect();
+        let mut computers = mirror.computers(now);
+        // A fresh beat is proof. Without one, the relay knows whether
+        // the computer holds a connection to it.
+        let ask = mirror
+            .asked_at
+            .is_none_or(|at| at.elapsed() >= STATUS_EVERY);
+        if ask {
+            let asks = computers
+                .iter()
+                .filter(|computer| {
+                    !computer.online
+                        && computer
+                            .last_seen_ms
+                            .is_some_and(|seen| now - seen <= STATUS_WINDOW_MS)
+                })
+                .take(STATUS_ASKS)
+                .map(|computer| {
+                    let url =
+                        endpoint(&self.edge_url, &format!("device/{}/status", computer.id));
+                    let token = token.clone();
+                    let id = computer.id.clone();
+                    async move {
+                        let connected =
+                            crate::account::send(http().get(url).bearer_auth(token))
+                                .await
+                                .ok()
+                                .and_then(|value| value.get("hostConnected")?.as_bool())?;
+                        Some((id, connected))
+                    }
+                });
+            mirror.connected = futures::future::join_all(asks)
+                .await
+                .into_iter()
+                .flatten()
+                .collect();
+            mirror.asked_at = Some(std::time::Instant::now());
+        }
+        for computer in &mut computers {
+            if mirror.connected.get(&computer.id).copied().unwrap_or(false) {
+                computer.online = true;
             }
-            let response = request.send().await.map_err(crate::account::network)?;
-            let now = server_now(&response);
-            let value = crate::account::reply(response).await?;
-            let rows: Rows = serde_json::from_value(value).map_err(crate::account::malformed)?;
-            mirror.apply(rows);
-            let mut computers = mirror.computers(now);
-            // A fresh beat is proof. Without one, the relay knows whether
-            // the computer holds a connection to it.
-            let ask = mirror
-                .asked_at
-                .is_none_or(|at| at.elapsed() >= STATUS_EVERY);
-            if ask {
-                let asks = computers
-                    .iter()
-                    .filter(|computer| {
-                        !computer.online
-                            && computer
-                                .last_seen_ms
-                                .is_some_and(|seen| now - seen <= STATUS_WINDOW_MS)
-                    })
-                    .take(STATUS_ASKS)
-                    .map(|computer| {
-                        let url =
-                            endpoint(&inner.edge_url, &format!("device/{}/status", computer.id));
-                        let token = token.clone();
-                        let id = computer.id.clone();
-                        async move {
-                            let connected =
-                                crate::account::send(http().get(url).bearer_auth(token))
-                                    .await
-                                    .ok()
-                                    .and_then(|value| value.get("hostConnected")?.as_bool())?;
-                            Some((id, connected))
-                        }
-                    });
-                mirror.connected = futures::future::join_all(asks)
-                    .await
-                    .into_iter()
-                    .flatten()
-                    .collect();
-                mirror.asked_at = Some(std::time::Instant::now());
-            }
-            for computer in &mut computers {
-                if mirror.connected.get(&computer.id).copied().unwrap_or(false) {
-                    computer.online = true;
-                }
-            }
-            computers.sort_by_key(|computer| !computer.online);
-            *crate::account::lock(&inner.disconnected) =
-                Some((std::time::Instant::now(), mirror.disconnected(now)));
-            Ok(computers)
-        })
-        .await
+        }
+        computers.sort_by_key(|computer| !computer.online);
+        *crate::account::lock(&self.disconnected) =
+            Some((std::time::Instant::now(), mirror.disconnected(now)));
+        Ok(computers)
     }
 }
 

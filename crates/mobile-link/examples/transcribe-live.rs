@@ -9,7 +9,9 @@
 //!
 //! Exits non-zero when a step fails.
 
-use halterio_mobile_link::{PairingDevice, connect, pair_with_offer, public_key};
+use halterio_mobile_link::{
+    AccountRoute, PairedRoute, PairingDevice, connect_computer, pair_with_offer, public_key,
+};
 
 /// The samples of a PCM16 WAV file: the `data` chunk, after checking the format.
 fn pcm16(wav: &[u8]) -> Result<(Vec<u8>, u32), String> {
@@ -59,7 +61,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let host = pair_with_offer(offer, key.to_vec(), device).await?;
     println!("PASS: paired with {} ({:?})", host.name, host.scopes);
     let _ = public_key(key.to_vec())?;
-    let link = connect(host.addresses[0].clone(), key.to_vec(), host.host_key).await?;
+    let link = connect_computer(
+        host.host_id,
+        key.to_vec(),
+        Some(PairedRoute {
+            addresses: host.addresses,
+            host_key: host.host_key,
+        }),
+        None,
+        AccountRoute::new(),
+    )
+    .await?;
 
     let readiness = link.transcribe_readiness().await;
     println!("readiness: {readiness:?}");

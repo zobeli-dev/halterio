@@ -13,6 +13,7 @@ final class LiveBackend: WorkspaceBackend {
     var connections: [String: HostConnection] = [:]
     weak var workspace: Workspace?
     private var rebuildScheduled = false
+    private var network: NetworkWatch?
 
     // The Halterio account, when signed in (`LiveBackend+Account.swift`).
     var account: Account?
@@ -36,6 +37,7 @@ final class LiveBackend: WorkspaceBackend {
         workspace.backend = backend
         backend.workspace = workspace
         backend.start()
+        backend.network = NetworkWatch { [weak backend] in backend?.networkDidChange() }
         return (workspace, backend)
     }
 
@@ -72,9 +74,20 @@ final class LiveBackend: WorkspaceBackend {
         return ids
     }
 
-    /// Foregrounding retries at once instead of waiting out the backoff.
+    /// Foregrounding retries at once instead of waiting out the backoff, and
+    /// has every open link prove that it survived (`mobile-link`'s `wake`).
     func reconnectNow() {
+        appReturned()
         for connection in connections.values { connection.reconnectNow() }
+    }
+
+    /// Wi-Fi to cellular, another Wi-Fi, a VPN: what was dialed before may
+    /// lead nowhere now, and what didn't answer before may.
+    private func networkDidChange() {
+        networkChanged()
+        for connection in connections.values { connection.reconnectNow() }
+        guard UIApplication.shared.applicationState != .background else { return }
+        Task { await refreshAccount() }
     }
 
     // MARK: Pairing
@@ -498,6 +511,7 @@ final class HostConnection {
     private(set) var device: AccountDevice?
     /// The computer took this phone's pairing away: don't dial it again.
     private var pairingRevoked = false
+    private let route = AccountRoute()
     /// Weak: a connection's tasks (the Cloud poll) may outlive the backend.
     private(set) weak var backend: LiveBackend?
 
@@ -586,6 +600,7 @@ final class HostConnection {
         let leftAccount = device == nil && self.device != nil
         self.paired = paired
         self.device = device
+        updateRoute()
         if leftAccount, link?.isRelay() == true {
             // Signed out: the relay link isn't this phone's to keep.
             stop()
@@ -609,7 +624,14 @@ final class HostConnection {
     // MARK: Lifecycle
 
     func start() {
+        updateRoute()
         runTask = Task { await runLoop() }
+    }
+
+    /// Say whether the account has a way to this computer; a dial under way
+    /// takes it up.
+    private func updateRoute() {
+        route.set(account: device?.online == true ? backend?.account : nil)
     }
 
     func stop() {
@@ -657,15 +679,20 @@ final class HostConnection {
         return ""
     }
 
+    /// A connection that held this long and then ended is dialed again at
+    /// once: usually the phone slept or the network moved, not the computer.
+    private static let heldSeconds: Double = 10
+
     private func runOnce(_ delay: inout Double) async {
         state = .connecting
         backend?.scheduleRebuild()
         do {
-            let (link, path, rtt) = try await connectAny()
+            let (link, path) = try await connectAny()
             guard !Task.isCancelled else { return }
             self.link = link
             error = nil
-            state = .connected(path, rttMilliseconds: rtt)
+            state = .connected(path, rttMilliseconds: Int(link.roundTripMs()))
+            let connected = ContinuousClock.now
             lastSeen = .now
             delay = 1
             await bootstrap(link)
@@ -673,6 +700,11 @@ final class HostConnection {
             let reason = await link.closed()
             // Stopped meanwhile: a later run owns the connection's state.
             guard !Task.isCancelled else { return }
+            // `stale`: it didn't survive the phone's sleep or a network change.
+            if reason == "stale" || connected.duration(to: .now) > .seconds(Self.heldSeconds) {
+                teardown()
+                return
+            }
             error = reason == "closed" ? nil : reason
         } catch let failure as LinkError {
             guard !Task.isCancelled else { return }
@@ -702,48 +734,31 @@ final class HostConnection {
         }
     }
 
-    /// Direct Link first, each address most recently successful first: it
-    /// is end to end and usually the shorter way. Then, for one of the
-    /// account's computers that is online, Direct Link with the phone's
-    /// account key where the computer listens (the account device
-    /// directory), and the account relay when that doesn't answer.
-    /// F1-14: the account lists this id with another key than the pairing's,
-    /// so the pairing took over an account computer's id. Not dialed; the
-    /// account route reaches the real one. Unreadable directory: it stands.
-    private func shadowedByAccount(_ paired: PairedHost) async -> Bool {
-        guard let account = backend?.account else { return false }
-        let listed = try? await LiveBackend.listedKey(account, id)?.get()
-        return pairedKeyShadowed(pairedKey: paired.hostKey, listedKey: listed ?? nil)
-    }
-
-    private func connectAny() async throws -> (Link, LinkPath, Int) {
-        var last: Error = LinkError.Unreachable(message: "no address")
-        if let paired, !pairingRevoked, !(await shadowedByAccount(paired)) {
-            let key = try LinkIdentity.privateKey()
-            for address in paired.addresses {
-                let start = Date.now
-                do {
-                    let link = try await connect(address: address, privateKey: key, hostKey: paired.hostKey)
-                    backend?.store.promote(address, for: id)
-                    return (link, LiveMapping.linkPath(address), Int(Date.now.timeIntervalSince(start) * 1000 / 3))
-                } catch let error as LinkError {
-                    last = error
-                    if case .Revoked = error {
-                        pairingRevoked = true
-                        break
-                    }
-                }
-            }
+    /// The fastest way that works (`connectComputer`): Direct Link where the
+    /// phone paired with it, each address most recently successful first; for
+    /// one of the account's computers also where the account lists it, and the
+    /// account relay a moment later.
+    private func connectAny() async throws -> (Link, LinkPath) {
+        let account = backend?.account
+        // WB-1: keep what it learned, even from a refused dial.
+        defer { if let account { backend?.store.addDLPins(account.dlPins()) } }
+        do {
+            let link = try await connectComputer(
+                deviceId: id,
+                privateKey: try LinkIdentity.privateKey(),
+                paired: pairingRevoked ? nil : paired.map { PairedRoute(addresses: $0.addresses, hostKey: $0.hostKey) },
+                account: account,
+                route: route
+            )
+            if link.pairingRefused() { pairingRevoked = true }
+            if link.isRelay() { return (link, .relay) }
+            let address = link.address()
+            if paired?.addresses.contains(address) == true { backend?.store.promote(address, for: id) }
+            return (link, LiveMapping.linkPath(address))
+        } catch LinkError.Revoked {
+            pairingRevoked = true
+            throw LinkError.Revoked
         }
-        if let device, device.online, let account = backend?.account {
-            let start = Date.now
-            // WB-1: keep what it learned, even from a refused dial.
-            defer { backend?.store.addDLPins(account.dlPins()) }
-            let link = try await account.connectPreferringDirect(deviceId: device.id, privateKey: try LinkIdentity.privateKey())
-            let path: LinkPath = link.isRelay() ? .relay : LiveMapping.linkPath(link.address())
-            return (link, path, Int(Date.now.timeIntervalSince(start) * 1000 / 3))
-        }
-        throw last
     }
 
     private func teardown() {

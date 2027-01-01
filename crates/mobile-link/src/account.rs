@@ -16,7 +16,7 @@
 //!   refresh is single-flight and runs to its end even when its caller gave
 //!   up waiting.
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -34,15 +34,25 @@ const CALLBACK: &str = "halterio://auth/callback";
 
 // MARK: HTTP
 
-pub(crate) fn http() -> &'static reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(30))
-            .build()
-            .expect("reqwest client")
-    })
+static CLIENT: Mutex<Option<reqwest::Client>> = Mutex::new(None);
+
+pub(crate) fn http() -> reqwest::Client {
+    lock(&CLIENT)
+        .get_or_insert_with(|| {
+            reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(10))
+                .timeout(Duration::from_secs(30))
+                .build()
+                .expect("reqwest client")
+        })
+        .clone()
+}
+
+/// Let go of the kept connections: after a network change, or a while away,
+/// they may be dead, and a request on a dead one waits out its whole timeout.
+/// Requests under way keep the client they have.
+pub(crate) fn forget_connections() {
+    *lock(&CLIENT) = None;
 }
 
 pub(crate) fn endpoint(edge_url: &str, path: &str) -> String {
@@ -470,6 +480,11 @@ pub(crate) struct Inner {
     pub(crate) org_id: String,
     auth: Auth,
     pub(crate) registry: tokio::sync::Mutex<RegistryMirror>,
+    /// Which computers' rows advertise `relay-noise-v1`, as last read: apart
+    /// from [`Inner::registry`], which a read holds while it asks the edge.
+    pub(crate) relay_noise: Mutex<std::collections::HashMap<String, bool>>,
+    /// The directory as dials share it.
+    pub(crate) directory_reads: Mutex<crate::account_directory::DirectoryReads>,
     /// Computers seen speaking Direct Link through the relay (WB-1): never
     /// dialed plaintext again. The app stores them ([`Account::dl_pins`]).
     pub(crate) dl_pins: Mutex<std::collections::BTreeSet<String>>,
@@ -611,6 +626,8 @@ impl Account {
                     listener,
                 },
                 registry: Default::default(),
+                relay_noise: Default::default(),
+                directory_reads: Default::default(),
                 dl_pins: Default::default(),
                 lock_pin: Default::default(),
                 disconnected: Default::default(),
@@ -630,6 +647,8 @@ impl Account {
                 },
                 org_id,
                 registry: Default::default(),
+                relay_noise: Default::default(),
+                directory_reads: Default::default(),
                 dl_pins: Default::default(),
                 lock_pin: Default::default(),
                 disconnected: Default::default(),
@@ -652,7 +671,7 @@ impl Account {
     /// with `Unreachable` when it isn't online. Calls are plaintext to the
     /// edge, so only a Cloud session's machine is reached this way (it has no
     /// Direct Link); every other computer is refused here (WB-1, P6) and
-    /// reached with [`Account::connect_preferring_direct`].
+    /// reached with [`crate::connect_computer`].
     pub async fn connect(&self, device_id: String) -> Result<Arc<Link>, LinkError> {
         if !crate::account_directory::takes_plaintext(&device_id)
             || self.inner.is_dl_pinned(&device_id)
@@ -662,7 +681,7 @@ impl Account {
             });
         }
         let inner = self.inner.clone();
-        on_runtime(async move { inner.relay_link(&device_id, None).await.map(Arc::new) }).await
+        on_runtime(async move { inner.relay_link(&device_id, None).await.map(Link::live) }).await
     }
 
     /// End the sign-in on Halterio's side and at WorkOS (M-04). An edge from
@@ -750,11 +769,12 @@ impl Inner {
             halterio_rpc::methods::LIST_HARNESSES,
             serde_json::json!({ READINESS_PROBE_PARAM: true }),
         );
+        let asked = std::time::Instant::now();
         match tokio::time::timeout(Duration::from_secs(10), probe).await {
             Ok(Ok(_)) | Ok(Err(halterio_rpc::RpcError::Failed(_))) => {}
             Ok(Err(_)) | Err(_) => return Err(offline()),
         }
-        Ok(Link::relay(link, self.edge_url.clone()))
+        Ok(Link::relay(link, self.edge_url.clone(), asked.elapsed()))
     }
 }
 

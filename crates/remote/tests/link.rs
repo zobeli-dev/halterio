@@ -1085,3 +1085,71 @@ async fn the_lock_guard_revokes_every_pairing_it_would_refuse_on_a_cloud_compute
     assert!(desktop.host.set_lock_guard(Some(guard)).unwrap().is_empty());
     desktop.resume(&other, &other_paired).await;
 }
+
+/// An address that takes the connection and never says anything, as one on a
+/// network the phone has left behaves (only sooner than a lost SYN).
+async fn dead_address() -> (String, tokio::net::TcpListener) {
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    (socket.local_addr().unwrap().to_string(), socket)
+}
+
+/// Dead addresses ahead of the good one cost their head start, not their
+/// whole dial timeout (10 s each).
+#[tokio::test(flavor = "multi_thread")]
+async fn dead_addresses_dont_hold_up_the_one_that_works() {
+    let setup = Setup::new(HandshakeLimits::default()).await;
+    let (phone, paired) = setup.pair_phone(Scopes::phone()).await;
+    let (first, _one) = dead_address().await;
+    let (second, _two) = dead_address().await;
+    // Nothing listens here at all.
+    let closed = dead_address().await.0;
+    let addrs = [first, second, closed, setup.addr()];
+
+    let started = std::time::Instant::now();
+    let (link, addr) = client::resume_fastest(&addrs, &phone, &paired.host_key)
+        .await
+        .unwrap();
+    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+    assert_eq!(addr, setup.addr());
+    link.client()
+        .call(methods::LOCAL_DEVICE, json!({}))
+        .await
+        .unwrap();
+}
+
+/// Another machine may answer at an address on this network: its refusal
+/// doesn't end the search.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stranger_at_an_address_doesnt_end_the_search() {
+    let setup = Setup::new(HandshakeLimits::default()).await;
+    let stranger = Setup::new(HandshakeLimits::default()).await;
+    let (phone, paired) = setup.pair_phone(Scopes::phone()).await;
+    let addrs = [stranger.addr(), setup.addr()];
+    let (_link, addr) = client::resume_fastest(&addrs, &phone, &paired.host_key)
+        .await
+        .unwrap();
+    assert_eq!(addr, setup.addr());
+
+    let none = client::resume_fastest(&[stranger.addr()], &phone, &paired.host_key).await;
+    assert!(none.is_err());
+    assert!(client::resume_fastest(&[], &phone, &paired.host_key).await.is_err());
+}
+
+/// Many dials of a host with several addresses, the slower ones dropped each
+/// time, never add up to a block.
+#[tokio::test(flavor = "multi_thread")]
+async fn racing_addresses_never_blocks_the_phone() {
+    let setup = Setup::new(HandshakeLimits::default()).await;
+    let (phone, paired) = setup.pair_phone(Scopes::phone()).await;
+    let port = setup.listener.addrs()[0].port();
+    let addrs = [setup.addr(), format!("localhost:{port}"), setup.addr()];
+    for _ in 0..12 {
+        client::resume_fastest(&addrs, &phone, &paired.host_key)
+            .await
+            .unwrap();
+        // One given up on between its connection and its handshake.
+        let dial = client::resume_fastest(&addrs, &phone, &paired.host_key);
+        let _ = tokio::time::timeout(Duration::from_millis(1), dial).await;
+    }
+    setup.resume(&phone, &paired).await;
+}

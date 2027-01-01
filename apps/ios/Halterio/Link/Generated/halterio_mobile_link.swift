@@ -672,7 +672,7 @@ public protocol AccountProtocol: AnyObject, Sendable {
      * with `Unreachable` when it isn't online. Calls are plaintext to the
      * edge, so only a Cloud session's machine is reached this way (it has no
      * Direct Link); every other computer is refused here (WB-1, P6) and
-     * reached with [`Account::connect_preferring_direct`].
+     * reached with [`crate::connect_computer`].
      */
     func connect(deviceId: String) async throws  -> Link
     
@@ -765,16 +765,6 @@ public protocol AccountProtocol: AnyObject, Sendable {
      * Pins the app stored earlier (WB-1). Pins are only ever added.
      */
     func addDlPins(deviceIds: [String]) 
-    
-    /**
-     * Connect to computer `device_id`: over Direct Link with this phone's
-     * account key when the computer listens where the phone can reach it
-     * (the same network or tailnet), else through the relay: Direct Link
-     * there too (sealed end to end, the phone's scopes on the computer)
-     * (WB-1, P6: see the module docs). Plaintext frames are left for a Cloud
-     * session's machine, which has no Direct Link.
-     */
-    func connectPreferringDirect(deviceId: String, privateKey: Data) async throws  -> Link
     
     /**
      * The computers this phone has seen speak Direct Link through the relay
@@ -1025,7 +1015,7 @@ open func check()async throws   {
      * with `Unreachable` when it isn't online. Calls are plaintext to the
      * edge, so only a Cloud session's machine is reached this way (it has no
      * Direct Link); every other computer is refused here (WB-1, P6) and
-     * reached with [`Account::connect_preferring_direct`].
+     * reached with [`crate::connect_computer`].
      */
 open func connect(deviceId: String)async throws  -> Link  {
     return
@@ -1314,30 +1304,6 @@ open func addDlPins(deviceIds: [String])  {try! rustCall() {
         FfiConverterSequenceString.lower(deviceIds),uniffiCallStatus
     )
 }
-}
-    
-    /**
-     * Connect to computer `device_id`: over Direct Link with this phone's
-     * account key when the computer listens where the phone can reach it
-     * (the same network or tailnet), else through the relay: Direct Link
-     * there too (sealed end to end, the phone's scopes on the computer)
-     * (WB-1, P6: see the module docs). Plaintext frames are left for a Cloud
-     * session's machine, which has no Direct Link.
-     */
-open func connectPreferringDirect(deviceId: String, privateKey: Data)async throws  -> Link  {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_halterio_mobile_link_fn_method_account_connect_preferring_direct(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(deviceId),FfiConverterData.lower(privateKey)
-                )
-            },
-            pollFunc: ffi_halterio_mobile_link_rust_future_poll_u64,
-            completeFunc: ffi_halterio_mobile_link_rust_future_complete_u64,
-            freeFunc: ffi_halterio_mobile_link_rust_future_free_u64,
-            liftFunc: FfiConverterTypeLink_lift,
-            errorHandler: FfiConverterTypeLinkError_lift
-        )
 }
     
     /**
@@ -2056,6 +2022,147 @@ public func FfiConverterTypeAccountListener_lower(_ value: AccountListener) -> U
 
 
 /**
+ * Whether the account has a way to one computer: set while the account lists
+ * it as online. A dial under way takes it up: when the app opens, the pairing
+ * is dialed before the account has said anything.
+ */
+public protocol AccountRouteProtocol: AnyObject, Sendable {
+    
+    /**
+     * The account when the computer is online there, else nothing.
+     */
+    func set(account: Account?) 
+    
+}
+/**
+ * Whether the account has a way to one computer: set while the account lists
+ * it as online. A dial under way takes it up: when the app opens, the pairing
+ * is dialed before the account has said anything.
+ */
+open class AccountRoute: AccountRouteProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_halterio_mobile_link_fn_clone_accountroute(self.handle, $0) }
+    }
+public convenience init() {
+    let handle =
+        try! rustCall() {
+        uniffiCallStatus in
+    uniffi_halterio_mobile_link_fn_constructor_accountroute_new(uniffiCallStatus
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_halterio_mobile_link_fn_free_accountroute(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * The account when the computer is online there, else nothing.
+     */
+open func set(account: Account?)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_halterio_mobile_link_fn_method_accountroute_set(
+            self.uniffiCloneHandle(),
+        FfiConverterOptionTypeAccount.lower(account),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAccountRoute: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = AccountRoute
+
+    public static func lift(_ handle: UInt64) throws -> AccountRoute {
+        return AccountRoute(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: AccountRoute) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AccountRoute {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: AccountRoute, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAccountRoute_lift(_ handle: UInt64) throws -> AccountRoute {
+    return try FfiConverterTypeAccountRoute.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAccountRoute_lower(_ value: AccountRoute) -> UInt64 {
+    return FfiConverterTypeAccountRoute.lower(value)
+}
+
+
+
+
+
+
+/**
  * A connection to one computer: a resumed Direct Link, or the account
  * relay. Both speak the engine's RPC.
  */
@@ -2069,7 +2176,8 @@ public protocol LinkProtocol: AnyObject, Sendable {
     func call(method: String, params: String) async throws  -> String
     
     /**
-     * Resolves when the connection ends, with the reason.
+     * Resolves when the connection ends, with the reason: `closed` for a
+     * clean end, [`STALE`] for one that stopped answering.
      */
     func closed() async  -> String
     
@@ -2084,6 +2192,17 @@ public protocol LinkProtocol: AnyObject, Sendable {
      * Whether this goes through the account relay (not Direct Link).
      */
     func isRelay()  -> Bool
+    
+    /**
+     * Whether the computer turned the phone's pairing down while this link
+     * was made another way: don't dial the pairing again.
+     */
+    func pairingRefused()  -> Bool
+    
+    /**
+     * How long the computer took for its first answer, in ms.
+     */
+    func roundTripMs()  -> UInt32
     
     /**
      * A stream; each item reaches `listener` as JSON until cancelled.
@@ -2191,7 +2310,8 @@ open func call(method: String, params: String)async throws  -> String  {
 }
     
     /**
-     * Resolves when the connection ends, with the reason.
+     * Resolves when the connection ends, with the reason: `closed` for a
+     * clean end, [`STALE`] for one that stopped answering.
      */
 open func closed()async  -> String  {
     return
@@ -2230,6 +2350,31 @@ open func isRelay() -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_halterio_mobile_link_fn_method_link_is_relay(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Whether the computer turned the phone's pairing down while this link
+     * was made another way: don't dial the pairing again.
+     */
+open func pairingRefused() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_halterio_mobile_link_fn_method_link_pairing_refused(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * How long the computer took for its first answer, in ms.
+     */
+open func roundTripMs() -> UInt32  {
+    return try!  FfiConverterUInt32.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_halterio_mobile_link_fn_method_link_round_trip_ms(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -7702,6 +7847,69 @@ public func FfiConverterTypePairedHostRecord_lower(_ value: PairedHostRecord) ->
 }
 
 
+/**
+ * How this phone was paired with a computer.
+ */
+public struct PairedRoute: Equatable, Hashable {
+    /**
+     * Most recently successful first.
+     */
+    public var addresses: [String]
+    public var hostKey: Data
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Most recently successful first.
+         */addresses: [String], hostKey: Data) {
+        self.addresses = addresses
+        self.hostKey = hostKey
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PairedRoute: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePairedRoute: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PairedRoute {
+        return
+            try PairedRoute(
+                addresses: FfiConverterSequenceString.read(from: &buf), 
+                hostKey: FfiConverterData.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PairedRoute, into buf: inout [UInt8]) {
+        FfiConverterSequenceString.write(value.addresses, into: &buf)
+        FfiConverterData.write(value.hostKey, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePairedRoute_lift(_ buf: RustBuffer) throws -> PairedRoute {
+    return try FfiConverterTypePairedRoute.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePairedRoute_lower(_ value: PairedRoute) -> RustBuffer {
+    return FfiConverterTypePairedRoute.lower(value)
+}
+
+
 public struct PairingDevice: Equatable, Hashable {
     public var name: String
     public var platform: String
@@ -12578,6 +12786,30 @@ fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeAccount: FfiConverterRustBuffer {
+    typealias SwiftType = Account?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeAccount.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeAccount.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeAccountSandboxes: FfiConverterRustBuffer {
     typealias SwiftType = AccountSandboxes?
 
@@ -12762,6 +12994,30 @@ fileprivate struct FfiConverterOptionTypeLockToConfirm: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeLockToConfirm.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypePairedRoute: FfiConverterRustBuffer {
+    typealias SwiftType = PairedRoute?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypePairedRoute.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypePairedRoute.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -14303,23 +14559,6 @@ fileprivate func uniffiFutureContinuationCallback(handle: UInt64, pollResult: In
     }
 }
 /**
- * Resume with a paired host at `address`.
- */
-public func connect(address: String, privateKey: Data, hostKey: Data)async throws  -> Link  {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_halterio_mobile_link_fn_func_connect(FfiConverterString.lower(address),FfiConverterData.lower(privateKey),FfiConverterData.lower(hostKey)
-                )
-            },
-            pollFunc: ffi_halterio_mobile_link_rust_future_poll_u64,
-            completeFunc: ffi_halterio_mobile_link_rust_future_complete_u64,
-            freeFunc: ffi_halterio_mobile_link_rust_future_free_u64,
-            liftFunc: FfiConverterTypeLink_lift,
-            errorHandler: FfiConverterTypeLinkError_lift
-        )
-}
-/**
  * `halterio_remote::fingerprint`: four groups of four hex digits.
  */
 public func fingerprint(publicKey: Data)throws  -> String  {
@@ -15370,6 +15609,30 @@ public func continuationLines(sessions: [ContinuationNode]) -> [ContinuationLine
 })
 }
 /**
+ * Connect to computer `device_id` through the fastest way that works:
+ * `paired` when this phone is paired with it, and the account's ways (Direct
+ * Link at the listed addresses, the relay) as long as `route` has them.
+ * `account` is the one signed in, whether or not it lists the computer.
+ * Starts over by itself when the network changes meanwhile.
+ *
+ * `Revoked` when the computer turned the pairing down and nothing else
+ * worked; when something else did, [`Link::pairing_refused`] says so.
+ */
+public func connectComputer(deviceId: String, privateKey: Data, paired: PairedRoute?, account: Account?, route: AccountRoute)async throws  -> Link  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_halterio_mobile_link_fn_func_connect_computer(FfiConverterString.lower(deviceId),FfiConverterData.lower(privateKey),FfiConverterOptionTypePairedRoute.lower(paired),FfiConverterOptionTypeAccount.lower(account),FfiConverterTypeAccountRoute_lower(route)
+                )
+            },
+            pollFunc: ffi_halterio_mobile_link_rust_future_poll_u64,
+            completeFunc: ffi_halterio_mobile_link_rust_future_complete_u64,
+            freeFunc: ffi_halterio_mobile_link_rust_future_free_u64,
+            liftFunc: FfiConverterTypeLink_lift,
+            errorHandler: FfiConverterTypeLinkError_lift
+        )
+}
+/**
  * The bugs in a `WatchSidebarPreferences` item (`SidebarPreferencesState`),
  * oldest first. Empty for an item without any, or one that doesn't parse.
  */
@@ -15996,6 +16259,25 @@ public func transcribeSampleRate() -> UInt32  {
     )
 })
 }
+/**
+ * The app came back to the foreground. Cheap when everything still works.
+ */
+public func appReturned()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_halterio_mobile_link_fn_func_app_returned(uniffiCallStatus
+    )
+}
+}
+/**
+ * The phone's default network is another one than before (not the first one
+ * the app sees).
+ */
+public func networkChanged()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_halterio_mobile_link_fn_func_network_changed(uniffiCallStatus
+    )
+}
+}
 
 private enum InitializationResult {
     case ok
@@ -16011,9 +16293,6 @@ private let initializationResult: InitializationResult = {
     let scaffolding_contract_version = ffi_halterio_mobile_link_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
-    }
-    if (uniffi_halterio_mobile_link_checksum_func_connect() != 8315) {
-        return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_halterio_mobile_link_checksum_func_fingerprint() != 43647) {
         return InitializationResult.apiChecksumMismatch
@@ -16258,6 +16537,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_halterio_mobile_link_checksum_func_continuation_lines() != 60059) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_halterio_mobile_link_checksum_func_connect_computer() != 35619) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_halterio_mobile_link_checksum_func_hive_bugs() != 15182) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -16396,19 +16678,31 @@ private let initializationResult: InitializationResult = {
     if (uniffi_halterio_mobile_link_checksum_func_transcribe_sample_rate() != 50807) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_halterio_mobile_link_checksum_func_app_returned() != 20488) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_halterio_mobile_link_checksum_func_network_changed() != 48758) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_halterio_mobile_link_checksum_method_link_address() != 11557) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_halterio_mobile_link_checksum_method_link_call() != 42539) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_halterio_mobile_link_checksum_method_link_closed() != 59205) {
+    if (uniffi_halterio_mobile_link_checksum_method_link_closed() != 30165) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_halterio_mobile_link_checksum_method_link_disconnect() != 51569) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_halterio_mobile_link_checksum_method_link_is_relay() != 23502) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_halterio_mobile_link_checksum_method_link_pairing_refused() != 16979) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_halterio_mobile_link_checksum_method_link_round_trip_ms() != 30756) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_halterio_mobile_link_checksum_method_link_subscribe() != 23510) {
@@ -16432,7 +16726,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_halterio_mobile_link_checksum_method_account_check() != 62273) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_halterio_mobile_link_checksum_method_account_connect() != 1078) {
+    if (uniffi_halterio_mobile_link_checksum_method_account_connect() != 58573) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_halterio_mobile_link_checksum_method_account_org_id() != 7333) {
@@ -16475,9 +16769,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_halterio_mobile_link_checksum_method_account_add_dl_pins() != 14818) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_halterio_mobile_link_checksum_method_account_connect_preferring_direct() != 63291) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_halterio_mobile_link_checksum_method_account_dl_pins() != 31735) {
@@ -16552,10 +16843,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_halterio_mobile_link_checksum_method_accountlistener_on_signed_out() != 2370) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_halterio_mobile_link_checksum_method_accountroute_set() != 29652) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_halterio_mobile_link_checksum_constructor_account_dev() != 62196) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_halterio_mobile_link_checksum_constructor_account_new() != 43445) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_halterio_mobile_link_checksum_constructor_accountroute_new() != 64448) {
         return InitializationResult.apiChecksumMismatch
     }
 

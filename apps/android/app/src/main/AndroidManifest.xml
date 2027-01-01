@@ -3,6 +3,8 @@
 
     <!-- Direct Link dials the computer on the LAN or tailnet; the Halterio account goes through its edge. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- To dial again when the phone changes network (link/NetworkWatch.kt). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Scanning the pairing QR code shown on the computer, and Camera in the composer's + menu. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />

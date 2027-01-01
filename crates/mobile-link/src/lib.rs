@@ -23,11 +23,12 @@
 //! Every async export runs on this crate's own Tokio runtime, so the app side
 //! can await from any executor.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
 
 use halterio_remote::{Identity, Offer, PairRequest, PairingClient, PairingCode, client};
 
-use halterio_rpc::methods;
 use tokio::runtime::Runtime;
 
 uniffi::setup_scaffolding!();
@@ -45,6 +46,7 @@ mod cloud_sandbox_picture;
 mod cloud_sandbox_several;
 mod cloud_use;
 mod continuation;
+mod dial;
 mod hive;
 mod hive_answers;
 mod hive_done;
@@ -59,6 +61,9 @@ mod side_chats;
 mod signed_rows;
 mod snooze;
 mod transcribe;
+mod wake;
+#[cfg(test)]
+mod wake_tests;
 pub use account::{
     Account, AccountListener, AccountOrg, AccountTokens, AccountUser, SignInRequest, SignedIn,
     begin_sign_in, create_workspace, finish_sign_in, sign_in_code,
@@ -107,6 +112,7 @@ pub use hive::{
     hive_bugs, hive_face, hive_rows, hive_species, is_hive_kickoff, merge_hive_bugs,
     parse_hive_file, parse_hive_home,
 };
+pub use dial::{AccountRoute, PairedRoute, connect_computer};
 pub use hive_done::{HiveDoneRow, hive_done, hive_done_shown};
 pub use hive_files::{hive_card_note, hive_tidy_line};
 pub use hive_place::{
@@ -134,6 +140,7 @@ pub use snooze::{
     snooze_activity_ms, snooze_hides, snooze_presets, snooze_wake_label, snoozed_shelf,
 };
 pub use transcribe::{TranscribeReadiness, transcribe_max_seconds, transcribe_sample_rate};
+pub use wake::{app_returned, network_changed};
 
 static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
@@ -514,15 +521,56 @@ pub struct Link {
     transport: Mutex<Option<Transport>>,
     relay: bool,
     address: String,
+    /// How long its first answer took.
+    round_trip: Duration,
+    /// It stopped answering and was let go of after a wake ([`wake`]).
+    stale: AtomicBool,
+    /// Uploads under way, which an answer may have to wait behind.
+    uploads: wake::Uploads,
+    /// The pairing was refused on the way to this link ([`dial`]).
+    pairing_refused: AtomicBool,
 }
 
+/// What [`Link::closed`] says for a link that no longer answered when the app
+/// came back or the network changed: dial again at once, nothing to show.
+const STALE: &str = "stale";
+
 impl Link {
-    pub(crate) fn relay(link: halterio_rpc::device_room::DeviceLink, address: String) -> Self {
+    pub(crate) fn direct(link: client::DirectLink, address: String, round_trip: Duration) -> Self {
+        Link {
+            client: link.shared_client(),
+            transport: Mutex::new(Some(Transport::Direct(link))),
+            relay: false,
+            address,
+            round_trip,
+            stale: AtomicBool::new(false),
+            uploads: Default::default(),
+            pairing_refused: AtomicBool::new(false),
+        }
+    }
+
+    /// Share the link, and from now on check at every wake that it still
+    /// answers.
+    pub(crate) fn live(self) -> Arc<Self> {
+        let link = Arc::new(self);
+        wake::watch_link(&link);
+        link
+    }
+
+    pub(crate) fn relay(
+        link: halterio_rpc::device_room::DeviceLink,
+        address: String,
+        round_trip: Duration,
+    ) -> Self {
         Link {
             client: link.client(),
             transport: Mutex::new(Some(Transport::Relay(link))),
             relay: true,
             address,
+            round_trip,
+            stale: AtomicBool::new(false),
+            uploads: Default::default(),
+            pairing_refused: AtomicBool::new(false),
         }
     }
 
@@ -551,44 +599,21 @@ fn relay_end(code: &str) -> Option<&'static str> {
     }
 }
 
-/// Resume with a paired host at `address`.
-#[uniffi::export]
-pub async fn connect(
-    address: String,
-    private_key: Vec<u8>,
-    host_key: Vec<u8>,
-) -> Result<Arc<Link>, LinkError> {
-    on_runtime(async move {
-        let identity = identity(&private_key)?;
-        let host_key: [u8; 32] = host_key
-            .as_slice()
-            .try_into()
-            .map_err(|_| LinkError::Failed {
-                message: "a host key is 32 bytes".into(),
-            })?;
-        let link = client::resume(&address, &identity, &host_key).await?;
-        // Fail fast on a revoked key: the host drops it right after the handshake.
-        link.client()
-            .call(methods::ENGINE_INFO, serde_json::json!({}))
-            .await
-            .map_err(|err| match err {
-                halterio_rpc::RpcError::Closed => LinkError::Revoked,
-                other => other.into(),
-            })?;
-        Ok(Arc::new(Link {
-            client: link.shared_client(),
-            transport: Mutex::new(Some(Transport::Direct(link))),
-            relay: false,
-            address,
-        }))
-    })
-    .await
-}
-
 #[uniffi::export]
 impl Link {
     pub fn address(&self) -> String {
         self.address.clone()
+    }
+
+    /// How long the computer took for its first answer, in ms.
+    pub fn round_trip_ms(&self) -> u32 {
+        self.round_trip.as_millis().try_into().unwrap_or(u32::MAX)
+    }
+
+    /// Whether the computer turned the phone's pairing down while this link
+    /// was made another way: don't dial the pairing again.
+    pub fn pairing_refused(&self) -> bool {
+        self.pairing_refused.load(Ordering::Acquire)
     }
 
     /// Whether this goes through the account relay (not Direct Link).
@@ -607,7 +632,9 @@ impl Link {
     /// One request; `params` and the reply are JSON.
     pub async fn call(&self, method: String, params: String) -> Result<String, LinkError> {
         let client = self.client.clone();
+        let upload = self.uploads.begin(params.len());
         on_runtime(async move {
+            let _upload = upload;
             let params: serde_json::Value =
                 serde_json::from_str(&params).map_err(|err| LinkError::Failed {
                     message: format!("params: {err}"),
@@ -648,7 +675,8 @@ impl Link {
         }))
     }
 
-    /// Resolves when the connection ends, with the reason.
+    /// Resolves when the connection ends, with the reason: `closed` for a
+    /// clean end, [`STALE`] for one that stopped answering.
     pub async fn closed(self: Arc<Self>) -> String {
         let client = self.client.clone();
         // Wait without holding the link, so dropping it still closes it.
@@ -656,8 +684,11 @@ impl Link {
         drop(self);
         on_runtime(async move {
             client.closed().await;
+            let link = link.upgrade();
+            if link.as_ref().is_some_and(|link| link.stale.load(Ordering::Acquire)) {
+                return Ok(STALE.into());
+            }
             Ok(link
-                .upgrade()
                 .and_then(|link| link.end_reason())
                 .unwrap_or_else(|| "closed".into()))
         })

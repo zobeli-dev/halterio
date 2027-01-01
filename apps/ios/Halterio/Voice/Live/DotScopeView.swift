@@ -60,7 +60,7 @@ final class DotScopeMTKView: MTKView {
         isUserInteractionEnabled = false
     }
 
-    @available(*, unavailable) required init(coder: NSCoder) { fatalError("init(coder:) isn't used") }
+    @available(*, unavailable) required init(coder: NSCoder) { fatalError("init(coder:) is unused") }
 
     func show(insets: SIMD2<Float>, isStill: Bool, isPaused paused: Bool) {
         guard let renderer else { return }

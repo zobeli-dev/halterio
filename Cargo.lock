@@ -4456,6 +4456,7 @@ dependencies = [
 name = "halterio-mobile-link"
 version = "0.14.0"
 dependencies = [
+ "async-trait",
  "base64 0.22.1",
  "chrono",
  "futures",
@@ -4468,6 +4469,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "thiserror 2.0.20",
  "tokio",
  "tracing",
