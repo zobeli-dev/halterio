@@ -23,6 +23,7 @@ const out = (line) => { document.getElementById("out").textContent = line; retur
 const ua = navigator.userAgent.match(/(Firefox|Edg|Chrome|Version)\\/[\\d.]+/)?.[0] ?? navigator.userAgent;
 const realOpen = indexedDB.open.bind(indexedDB);
 const idb = { open: (_name, version) => realOpen("halterio-device-check", version), deleteDatabase: (n) => indexedDB.deleteDatabase(n) };
+const userId = "device-check"; // Reload as the same test user.
 const S = crypto.subtle;
 async function check(keys) {
   const peer = await S.generateKey({ name: "X25519" }, false, ["deriveBits"]);
@@ -44,13 +45,13 @@ try {
   if (!first) {
     const provider = browserDeviceKeys(idb);
     await provider.forget();
-    const keys = await provider.load();
+    const keys = await provider.load(userId);
     if (!(await check(keys))) throw new Error("DH or signature failed on first load");
     sessionStorage.setItem("first", keys.deviceId);
     location.reload();
   } else {
     sessionStorage.removeItem("first");
-    const keys = await browserDeviceKeys(idb).load();
+    const keys = await browserDeviceKeys(idb).load(userId);
     const ok = keys.deviceId === first && (await check(keys));
     await out((ok ? "OK   " : "FAIL ") + ua + ": v" + (await storedVersion()) + (keys.deviceId === first ? ", same device after reload" : ", NEW device after reload") + ", DH + signature " + ((await check(keys)) ? "work" : "FAIL"));
   }

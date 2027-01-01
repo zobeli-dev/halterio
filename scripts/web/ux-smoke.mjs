@@ -7,7 +7,7 @@ import { resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
-const { chromium, webkit } = require("playwright");
+const { chromium, firefox, webkit } = require("playwright");
 const dist = fileURLToPath(new URL("../../apps/web/dist/", import.meta.url));
 const origin = "https://demo.halterio.test";
 const relay = "/s/d0c1a7e2-relay-working";
@@ -26,7 +26,8 @@ async function demo(browser, width, height, path = "/", query = "", light = fals
   const touch = width < 1024;
   const colorScheme = light ? "light" : "dark";
   const page = await browser.newPage({
-    viewport: { width, height }, isMobile: touch, hasTouch: touch, reducedMotion: "reduce",
+    // Firefox offers touch and a narrow viewport, without mobile viewport emulation.
+    viewport: { width, height }, isMobile: touch && browser.browserType() !== firefox, hasTouch: touch, reducedMotion: "reduce",
     colorScheme, locale: "en-US", serviceWorkers: "block",
   });
   page.setDefaultTimeout(5000);
@@ -461,13 +462,65 @@ async function matrix(browser) {
   console.log(name, count, "states passed axe " + axe.version);
 }
 
-await access(dist + "index.html");
-for (const engine of [chromium, webkit]) {
+// Unlike the demo, this follows the sign-in redirect and loads the sidebar over
+// the app server's normal content security policy, with two local mock engines.
+async function localRig(browser) {
+  const { HALTERIO_RIG_APP_URL: site, HALTERIO_RIG_EDGE_URL: edge } = process.env;
+  assert.match(site ?? "", /^http:\/\/localhost:\d+$/, "Load the local URLs with scripts/web/dev-rig.sh env");
+  assert.match(edge ?? "", /^http:\/\/127\.0\.0\.1:\d+$/);
+  const desktop = { width: 1250, height: 770 };
+  const p = await browser.newPage({ viewport: desktop, serviceWorkers: "block", reducedMotion: "reduce" });
+  const errors = [];
+  p.setDefaultTimeout(15_000);
+  p.on("pageerror", (e) => errors.push(e.message));
+  await p.exposeFunction("recordBlockedDirective", (directive) => errors.push(directive));
+  await p.addInitScript(() => {
+    document.addEventListener("securitypolicyviolation", (event) => window.recordBlockedDirective(event.effectiveDirective));
+  });
+  await p.route("**/*", (route) => new URL(route.request().url()).origin === site ? route.continue() : route.abort());
+  await p.routeWebSocket("**/*", (socket) => {
+    if (new URL(socket.url()).origin === edge.replace(/^http:/, "ws:")) socket.connectToServer();
+    else socket.close();
+  });
+  const response = await p.goto(site);
+  assert(response.headers()["content-security-policy"]);
+  await button(p, "Sign in").click();
+  const computers = p.locator(".sb-nav-row", { hasText: "Computers" }).getByText("2", { exact: true });
+  await computers.waitFor();
+  const search = p.getByRole("searchbox", { name: "Search sessions" });
+  const recover = async () => {
+    await search.fill("ux-check-" + Date.now());
+    await button(p, "Show all sessions").click();
+    assert.equal(await search.inputValue(), "");
+    assert(await search.evaluate((el) => document.activeElement === el));
+  };
+  await recover();
+  await p.setViewportSize({ width: 390, height: 499 });
+  const show = button(p, "Show sidebar");
+  await show.click();
+  await recover();
+  await p.keyboard.press("Escape");
+  await show.waitFor();
+  await p.setViewportSize(desktop);
+  await p.reload();
+  await computers.waitFor();
+  await search.fill("check-reload");
+  await search.press("Escape");
+  assert.equal(await search.inputValue(), "");
+  await settle(p);
+  assert.deepEqual(errors, []);
+  await p.close();
+}
+
+const rig = process.argv.includes("--rig");
+if (!rig) await access(dist + "index.html");
+for (const engine of [chromium, webkit, firefox]) {
   const browser = await engine.launch();
   try {
-    if (process.argv.includes("--matrix")) await matrix(browser);
+    if (rig) await localRig(browser);
+    else if (process.argv.includes("--matrix")) await matrix(browser);
     else await smoke(browser, async () => {});
-    console.log(engine.name(), browser.version(), "interactions passed");
+    console.log(engine.name(), browser.version(), rig ? "local rig" : "demo", "interactions passed");
   } finally {
     await browser.close();
   }

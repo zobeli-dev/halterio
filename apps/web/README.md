@@ -52,14 +52,14 @@ engine, or listening server.
 ```sh
 (cd apps/web && bun install --frozen-lockfile && bun run build)
 npm install --prefix target/ux-audit/tools --no-save playwright@1.56.1 axe-core@4.14.1
-target/ux-audit/tools/node_modules/.bin/playwright install chromium webkit
+target/ux-audit/tools/node_modules/.bin/playwright install chromium webkit firefox
 NODE_PATH="$PWD/target/ux-audit/tools/node_modules" node scripts/web/ux-smoke.mjs --matrix
 ```
 
 Omit `--matrix` for the shorter keyboard, focus, touch and small-window checks.
 The full run opens all eight right-pane tools in both themes on wide and narrow
 screens. It captures each demo state and writes `violations.json` in
-`target/ux-audit/{chromium,webkit}/`. Inspect the captures for clipping and visual
+`target/ux-audit/{chromium,webkit,firefox}/`. Inspect the captures for clipping and visual
 hierarchy even when axe reports no violations.
 
 ### Against real engines (the local rig)
@@ -81,6 +81,18 @@ Open `$HALTERIO_RIG_APP_URL` (by default **http://localhost:5190**; `localhost`,
 a build. `bun server/test/rig-proof.ts` checks sign-in, the token, the registry socket and
 the proxy against it, and fails if the server talks to another rig's edge. The mock agent is hidden
 from the agent picker, as on the desktop; it is the default for sessions the rig made.
+
+To check the signed-in UI, leave the local app and both mock engines running.
+In a second terminal at the repository root, use the Playwright install above.
+The browser check uses a fresh profile in each engine, follows the development
+sign-in, waits for both computers, exercises search recovery at two sizes and
+reloads with the server's content security policy in force.
+
+```sh
+eval "$(scripts/web/dev-rig.sh env)"
+NODE_PATH="$PWD/target/ux-audit/tools/node_modules" node scripts/web/ux-smoke.mjs --rig
+```
+
 `src/lib/backend/live/commit.rig.test.ts` commits, discards and pushes (to a local bare
 repository) in engine a's scratch project and checks the result with git, and reads the
 project's GitHub repository for a hand-off; it leaves the project on `main`, clean. `HALTERIO_MOCK_DELAY_MS=60 scripts/web/dev-rig.sh restart` paces its replies so streaming
