@@ -562,30 +562,41 @@ async function localRig(browser) {
   await search.press("Escape");
   assert.equal(await search.inputValue(), "");
   await settle(p);
-  if (process.argv.includes("--questions")) await localQuestions(p, edge);
+  if (process.argv.includes("--questions")) {
+    // Both computers share the same sidebar. Each answer must go to the
+    // session on the host that asked, including after switching at phone width.
+    const first = await localQuestions(p, edge, "a");
+    await button(p, "Show sidebar").click();
+    const second = await localQuestions(p, edge, "b");
+    await p.reload();
+    await checkReply(p, second);
+    await button(p, "Show sidebar").click();
+    await p.locator('a[href="/s/' + first.chatId + '"]').first().click();
+    await checkReply(p, first);
+  }
   assert.deepEqual(errors, []);
   await p.close();
 }
 
 // Opt in separately. The mock agent is hidden from the normal picker. Seed the
 // two-question turn on the scratch host, then use the browser for every answer.
-async function localQuestions(p, edge) {
+async function localQuestions(p, edge, computer) {
   const { ipcClient, loadManifest } = await import("./rig-lib.mjs");
   const { HALTERIO_RIG_MANIFEST: path, HALTERIO_RIG_DIR: dir } = process.env;
   assert(path && dir, "Load the local rig environment first");
   const rig = loadManifest(path);
   assert.equal(rig.edgeUrl, edge);
   assert.equal(rig.rigDir, dir);
-  const engine = rig.engines[0];
+  const engine = rig.engines[computer === "a" ? 0 : 1];
   assert.equal(engine.workspaceScope, "development");
-  assert.equal(engine.project, resolve(dir, "engine-a/project"));
+  assert.equal(engine.project, resolve(dir, "engine-" + computer + "/project"));
   const host = await ipcClient(engine);
   const chatId = crypto.randomUUID();
   try {
     assert.equal((await host.call("EngineInfo")).deviceId, engine.deviceId);
     const config = { harness: "mock", model: null, reasoning: null, sandbox: "workspace-write" };
     await host.call("Mutate", { op: "createChat", chatId, spaceId: engine.spaceId, config });
-    const request = { ...config, prompt: "Check web answers", cwd: engine.project, autoApprove: false, resume: null };
+    const request = { ...config, prompt: "Check web answers on " + computer, cwd: engine.project, autoApprove: false, resume: null };
     await host.call("QueueCommand", { chatId, command: { kind: "run", messageId: crypto.randomUUID(), request } });
   } finally {
     host.close();
@@ -593,7 +604,7 @@ async function localQuestions(p, edge) {
   await p.locator('a[href="/s/' + chatId + '"]').first().click();
   const panel = p.locator(".cmp-question");
   const answer = panel.getByRole("textbox", { name: "Your own answer" });
-  const typed = "Coalesce updates for one frame";
+  const typed = computer === "a" ? "Coalesce updates for one frame" : "Keep the existing schedule";
   await answer.fill(typed);
   await button(panel, "Poll the doc host every 120ms").click();
   await p.waitForTimeout(350);
@@ -609,11 +620,18 @@ async function localQuestions(p, edge) {
   const submit = button(panel, "Submit");
   await inView(submit);
   await submit.click();
+  await checkReply(p, { chatId, typed });
+  await panel.waitFor({ state: "hidden" });
+  return { chatId, typed };
+}
+
+async function checkReply(p, { chatId, typed }) {
+  await p.waitForURL((url) => url.pathname === "/s/" + chatId);
   const transcript = p.getByRole("region", { name: "Session transcript" });
+  await transcript.getByText("Locked in: " + typed, { exact: false }).first().waitFor();
   await transcript.getByText(/Proceeding with the plan/).first().waitFor();
   const reply = (await transcript.innerText()).replace(/\s+/g, " ");
   assert(reply.includes("Locked in: " + typed + ", Unit tests, Golden screenshots."));
-  await panel.waitFor({ state: "hidden" });
 }
 
 const rig = process.argv.includes("--rig");

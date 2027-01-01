@@ -96,10 +96,11 @@ NODE_PATH="$PWD/target/ux-audit/tools/node_modules" node scripts/web/ux-smoke.mj
 ```
 
 For an end-to-end answer check, start the rig with `HALTERIO_MOCK_QUESTION=1`
-and add `--questions` after `--rig` in the command above. This creates one mock
-session per browser in engine A's scratch project. Each browser writes an answer,
-chooses two options on the next page, goes back and submits at phone width.
-The check compares the mock agent's reply with the three expected labels.
+and add `--questions` after `--rig` in the command above. This creates a mock
+session on each of the two scratch computers per browser. Write-in answers differ
+by computer. Each browser chooses two options on the next page, goes back and
+submits at phone width. The check compares both replies with the expected labels,
+reloads the second session and reopens the first to confirm they stayed separate.
 
 `src/lib/backend/live/commit.rig.test.ts` commits, discards and pushes (to a local bare
 repository) in engine a's scratch project and checks the result with git, and reads the
