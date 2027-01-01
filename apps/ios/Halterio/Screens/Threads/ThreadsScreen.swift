@@ -197,6 +197,9 @@ struct ThreadsScreen: View {
                         .fill(filterOnline ? Palette.success : Palette.faint)
                         .frame(width: 6, height: 6)
                     Text(hostFilter.flatMap { workspace.host($0)?.name } ?? "All computers")
+                    if workspace.isUpdating(hostFilter) {
+                        Text("Updating…").foregroundStyle(Palette.muted)
+                    }
                     Chevron()
                 }
             }

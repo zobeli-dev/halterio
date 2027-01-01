@@ -2493,6 +2493,241 @@ public func FfiConverterTypeLink_lower(_ value: Link) -> UInt64 {
 
 
 /**
+ * The store. One per app; every call is cheap enough for the main thread.
+ */
+public protocol SavedSessionsProtocol: AnyObject, Sendable {
+    
+    /**
+     * Computer `id` as last seen.
+     */
+    func computer(id: String)  -> SavedComputer?
+    
+    /**
+     * The app no longer knows computer `id`. Gone from the phone on return.
+     */
+    func forget(id: String) 
+    
+    /**
+     * Keep what a stream of computer `id` just said. Written a moment later.
+     */
+    func keep(id: String, stream: SavedStream, json: String) 
+    
+    /**
+     * The account's computers as it just listed them.
+     */
+    func keepAccountDevices(devices: [AccountDevice]) 
+    
+    /**
+     * The phone is signed in with `account`: its computers as last listed,
+     * none of them known to be online. Another account's data goes.
+     */
+    func signedIn(account: Account, paired: [String])  -> [AccountDevice]
+    
+    /**
+     * Signed out: everything of the account goes, its Cloud computers on
+     * the `paired` ones included. Gone from the phone on return.
+     */
+    func signedOut(paired: [String]) 
+    
+}
+/**
+ * The store. One per app; every call is cheap enough for the main thread.
+ */
+open class SavedSessions: SavedSessionsProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_halterio_mobile_link_fn_clone_savedsessions(self.handle, $0) }
+    }
+    /**
+     * Kept in `directory`, which the app made and excluded from backups.
+     */
+public convenience init(directory: String) {
+    let handle =
+        try! rustCall() {
+        uniffiCallStatus in
+    uniffi_halterio_mobile_link_fn_constructor_savedsessions_new(
+        FfiConverterString.lower(directory),uniffiCallStatus
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_halterio_mobile_link_fn_free_savedsessions(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * Computer `id` as last seen.
+     */
+open func computer(id: String) -> SavedComputer?  {
+    return try!  FfiConverterOptionTypeSavedComputer.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_halterio_mobile_link_fn_method_savedsessions_computer(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(id),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The app no longer knows computer `id`. Gone from the phone on return.
+     */
+open func forget(id: String)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_halterio_mobile_link_fn_method_savedsessions_forget(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(id),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * Keep what a stream of computer `id` just said. Written a moment later.
+     */
+open func keep(id: String, stream: SavedStream, json: String)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_halterio_mobile_link_fn_method_savedsessions_keep(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(id),
+        FfiConverterTypeSavedStream_lower(stream),
+        FfiConverterString.lower(json),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * The account's computers as it just listed them.
+     */
+open func keepAccountDevices(devices: [AccountDevice])  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_halterio_mobile_link_fn_method_savedsessions_keep_account_devices(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceTypeAccountDevice.lower(devices),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * The phone is signed in with `account`: its computers as last listed,
+     * none of them known to be online. Another account's data goes.
+     */
+open func signedIn(account: Account, paired: [String]) -> [AccountDevice]  {
+    return try!  FfiConverterSequenceTypeAccountDevice.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_halterio_mobile_link_fn_method_savedsessions_signed_in(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeAccount_lower(account),
+        FfiConverterSequenceString.lower(paired),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Signed out: everything of the account goes, its Cloud computers on
+     * the `paired` ones included. Gone from the phone on return.
+     */
+open func signedOut(paired: [String])  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_halterio_mobile_link_fn_method_savedsessions_signed_out(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceString.lower(paired),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSavedSessions: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = SavedSessions
+
+    public static func lift(_ handle: UInt64) throws -> SavedSessions {
+        return SavedSessions(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: SavedSessions) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SavedSessions {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: SavedSessions, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSavedSessions_lift(_ handle: UInt64) throws -> SavedSessions {
+    return try FfiConverterTypeSavedSessions.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSavedSessions_lower(_ value: SavedSessions) -> UInt64 {
+    return FfiConverterTypeSavedSessions.lower(value)
+}
+
+
+
+
+
+
+/**
  * Receives one stream's items. Called on a link thread; Swift hops to its
  * own actor.
  */
@@ -10121,6 +10356,71 @@ public func FfiConverterTypeSandboxToolInput_lower(_ value: SandboxToolInput) ->
 
 
 /**
+ * A computer as last seen: each stream's JSON.
+ */
+public struct SavedComputer: Equatable, Hashable {
+    public var devices: String
+    public var spaces: String
+    public var chats: String
+    public var preferences: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(devices: String, spaces: String, chats: String, preferences: String) {
+        self.devices = devices
+        self.spaces = spaces
+        self.chats = chats
+        self.preferences = preferences
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SavedComputer: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSavedComputer: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SavedComputer {
+        return
+            try SavedComputer(
+                devices: FfiConverterString.read(from: &buf), 
+                spaces: FfiConverterString.read(from: &buf), 
+                chats: FfiConverterString.read(from: &buf), 
+                preferences: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SavedComputer, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.devices, into: &buf)
+        FfiConverterString.write(value.spaces, into: &buf)
+        FfiConverterString.write(value.chats, into: &buf)
+        FfiConverterString.write(value.preferences, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSavedComputer_lift(_ buf: RustBuffer) throws -> SavedComputer {
+    return try FfiConverterTypeSavedComputer.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSavedComputer_lower(_ value: SavedComputer) -> RustBuffer {
+    return FfiConverterTypeSavedComputer.lower(value)
+}
+
+
+/**
  * One snoozed session, as a host publishes it.
  */
 public struct SessionSnooze: Equatable, Hashable {
@@ -12536,6 +12836,101 @@ public func FfiConverterTypeSandboxWatchItem_lower(_ value: SandboxWatchItem) ->
 
 
 /**
+ * One of a computer's streams.
+ */
+
+public enum SavedStream: Equatable, Hashable {
+    
+    /**
+     * `WatchDevices`
+     */
+    case devices
+    /**
+     * `WatchSpaces`
+     */
+    case spaces
+    /**
+     * `WatchChats`
+     */
+    case chats
+    /**
+     * `WatchSidebarPreferences`
+     */
+    case preferences
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SavedStream: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSavedStream: FfiConverterRustBuffer {
+    typealias SwiftType = SavedStream
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SavedStream {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .devices
+        
+        case 2: return .spaces
+        
+        case 3: return .chats
+        
+        case 4: return .preferences
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SavedStream, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .devices:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .spaces:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .chats:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .preferences:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSavedStream_lift(_ buf: RustBuffer) throws -> SavedStream {
+    return try FfiConverterTypeSavedStream.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSavedStream_lower(_ value: SavedStream) -> RustBuffer {
+    return FfiConverterTypeSavedStream.lower(value)
+}
+
+
+
+/**
  * When a preset ends.
  */
 
@@ -13210,6 +13605,30 @@ fileprivate struct FfiConverterOptionTypeSandboxToolChip: FfiConverterRustBuffer
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeSandboxToolChip.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeSavedComputer: FfiConverterRustBuffer {
+    typealias SwiftType = SavedComputer?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeSavedComputer.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeSavedComputer.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -16846,6 +17265,24 @@ private let initializationResult: InitializationResult = {
     if (uniffi_halterio_mobile_link_checksum_method_accountroute_set() != 29652) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_halterio_mobile_link_checksum_method_savedsessions_computer() != 9472) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_halterio_mobile_link_checksum_method_savedsessions_forget() != 20597) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_halterio_mobile_link_checksum_method_savedsessions_keep() != 42912) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_halterio_mobile_link_checksum_method_savedsessions_keep_account_devices() != 47181) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_halterio_mobile_link_checksum_method_savedsessions_signed_in() != 23180) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_halterio_mobile_link_checksum_method_savedsessions_signed_out() != 32871) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_halterio_mobile_link_checksum_constructor_account_dev() != 62196) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -16853,6 +17290,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_halterio_mobile_link_checksum_constructor_accountroute_new() != 64448) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_halterio_mobile_link_checksum_constructor_savedsessions_new() != 37324) {
         return InitializationResult.apiChecksumMismatch
     }
 

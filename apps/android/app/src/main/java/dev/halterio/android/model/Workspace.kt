@@ -44,6 +44,13 @@ class Workspace(val isDemo: Boolean) {
     }
 
     var hosts by mutableStateOf(listOf<Host>())
+
+    /** Whether the list still shows the last launch's sessions, of [hostId] or any computer, while it connects. */
+    fun isUpdating(hostId: String?): Boolean {
+        val connecting = hosts.filter { it.link is LinkState.Connecting && (hostId == null || it.id == hostId) }.map { it.id }
+        return connecting.isNotEmpty() && threads.any { it.saved && it.hostId in connecting }
+    }
+
     var threads: List<ThreadSummary>
         get() = threadsState.value
         set(value) {

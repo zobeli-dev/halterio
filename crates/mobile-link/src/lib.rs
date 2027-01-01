@@ -57,6 +57,7 @@ mod hive_route;
 mod hive_schedule;
 mod hive_words;
 mod relayed;
+mod saved;
 mod side_chats;
 mod signed_rows;
 mod snooze;
@@ -133,6 +134,7 @@ pub use relayed::{
     ProjectRow, ProjectSection, RelayedDevice, project_sections, relayed_device_name,
     relayed_distros,
 };
+pub use saved::{SavedComputer, SavedSessions, SavedStream};
 pub use side_chats::{ChatFamily, ChatNode, ChatStatus, SideChatRow, chat_families};
 pub use signed_rows::seal_queue_command;
 pub use snooze::{

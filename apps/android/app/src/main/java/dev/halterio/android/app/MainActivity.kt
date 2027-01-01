@@ -37,6 +37,7 @@ import dev.halterio.android.link.LinkIdentity
 import dev.halterio.android.link.LiveBackend
 import dev.halterio.android.link.PairedHostStore
 import dev.halterio.android.link.ffi.PairingDevice
+import dev.halterio.android.link.ffi.SavedSessions
 import dev.halterio.android.link.refreshAccount
 import dev.halterio.android.lock.AppLock
 import dev.halterio.android.lock.LockScreen
@@ -232,6 +233,7 @@ class MainActivity : FragmentActivity() {
                     PairedHostStore(File(context.filesDir, "Link")),
                     LinkIdentity(context.noBackupFilesDir),
                     PairingDevice(deviceName(context), "android", BuildConfig.VERSION_NAME),
+                    SavedSessions(File(context.noBackupFilesDir, "Saved").path),
                 )
                 live.attach(workspace)
                 live.network = dev.halterio.android.link.NetworkWatch(context.applicationContext) { live.scope.launch { live.networkDidChange() } }

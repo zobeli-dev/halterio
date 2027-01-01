@@ -275,6 +275,9 @@ struct ThreadSummary: Sendable, Hashable, Identifiable {
     /// shared rules say "New conversation", "New bug" or quote the preview
     /// themselves (H13). `nil` where the two are the same (the demo).
     var rawTitle: String? = nil
+    /// From the last launch: its computer hasn't answered yet, so whether it
+    /// runs or waits isn't known.
+    var saved = false
 }
 
 struct ToolLine: Sendable, Hashable, Identifiable {

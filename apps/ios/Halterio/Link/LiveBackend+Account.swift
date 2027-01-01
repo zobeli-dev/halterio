@@ -17,13 +17,15 @@ extension LiveBackend {
         account?.addDlPins(deviceIds: Array(store.dlPins))
         // F3-4: the account lock as this phone pinned it.
         if !store.lockPin.isEmpty { account?.setAccountLockPin(pin: store.lockPin) }
-        accountDevices = []
+        accountDevices = account.flatMap { saved?.signedIn(account: $0, paired: store.hosts.map(\.id)) } ?? []
+        accountAsked = account == nil
         cloudPairing = []
         cloudPairAttempts = [:]
         guard account != nil else {
             accountCloud = nil
             workspace?.sandbox.account = nil
             for host in store.hosts where host.cloudComputerID != nil { store.remove(host.id) }
+            saved?.signedOut(paired: store.hosts.map(\.id))
             start()
             for connection in connections.values { connection.accountChanged() }
             return
@@ -91,6 +93,7 @@ extension LiveBackend {
         // A read that failed keeps what was known: offline isn't signed out.
         if let listed, listed != accountDevices {
             accountDevices = listed
+            saved?.keepAccountDevices(devices: listed)
         }
         if let providers, providers != accountCloud?.providers { accountCloud?.providers = providers }
         if let cloudJSON, let list = try? Wire.decode(WireCloudComputers.self, cloudJSON) {
@@ -99,6 +102,11 @@ extension LiveBackend {
             apply(list, account: account)
         }
         start()
+        if !accountAsked {
+            accountAsked = true
+            // Those that waited to hear whether they are online.
+            for connection in connections.values where connection.link == nil { connection.reconnectNow() }
+        }
     }
 
     func apply(_ list: WireCloudComputers, account: Account) {

@@ -45,6 +45,9 @@ import dev.halterio.android.link.ffi.cloudStartFailure
 import dev.halterio.android.link.ffi.cloudWakingText
 import dev.halterio.android.link.ffi.AccountRoute
 import dev.halterio.android.link.ffi.PairedRoute
+import dev.halterio.android.link.ffi.SavedComputer
+import dev.halterio.android.link.ffi.SavedSessions
+import dev.halterio.android.link.ffi.SavedStream
 import dev.halterio.android.link.ffi.appReturned
 import dev.halterio.android.link.ffi.connectComputer
 import dev.halterio.android.link.ffi.networkChanged
@@ -170,6 +173,8 @@ class LiveBackend(
     val store: PairedHostStore,
     val identity: LinkIdentity,
     val device: PairingDevice,
+    /** What the last launch knew, shown until the computers answer. Null in tests. */
+    val saved: SavedSessions? = null,
 ) : WorkspaceBackend {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     internal val connections = mutableMapOf<String, HostConnection>()
@@ -183,6 +188,9 @@ class LiveBackend(
 
     /** The account's computers as the registry room last listed them. */
     internal var accountDevices: List<AccountDevice> = emptyList()
+
+    /** Whether the account said, or failed to say, which computers it has: until then [accountDevices] are the last launch's. */
+    internal var accountAsked = true
     internal var accountCloud: AccountCloud? = null
     internal var accountPoll: Job? = null
 
@@ -210,7 +218,10 @@ class LiveBackend(
         val devices = accountDevices.associateBy { it.id }
         val paired = store.hosts.associateBy { it.id }
         for (id in connections.keys.toList()) {
-            if (id !in paired && id !in devices) connections.remove(id)?.stop()
+            if (id !in paired && id !in devices) {
+                connections.remove(id)?.stop()
+                saved?.forget(id)
+            }
         }
         for (id in orderedHostIds) {
             // A new or forgotten pairing starts over; the account's row only
@@ -220,7 +231,14 @@ class LiveBackend(
                 connection.update(paired[id], devices[id])
             } else {
                 connection?.stop()
-                connections[id] = HostConnection(id, paired[id], devices[id], this).also { it.start() }
+                // Another machine under the same id.
+                val was = connection?.paired?.hostKey
+                val now = paired[id]?.hostKey
+                if (was != null && now != null && !was.contentEquals(now)) saved?.forget(id)
+                connections[id] = HostConnection(id, paired[id], devices[id], this).also { fresh ->
+                    saved?.computer(id)?.let(fresh::restore)
+                    fresh.start()
+                }
             }
         }
         scheduleRebuild()
@@ -989,7 +1007,9 @@ class HostConnection(
                 continue
             }
             error = reason.ifEmpty { null }
-            state = LinkState.Offline(lastKnownSeen)
+            // At launch the account hasn't said yet whether it is online.
+            val asking = reason.isEmpty() && device != null && !backend.accountAsked
+            state = if (asking) LinkState.Connecting else LinkState.Offline(lastKnownSeen)
             backend.scheduleRebuild()
             sleep(3_600_000L)
         }
@@ -1111,24 +1131,55 @@ class HostConnection(
 
     // Streams
 
+    private fun applyDevices(items: kotlinx.serialization.json.JsonElement) {
+        val devices = items.objects.mapNotNull(WireDevice::decode)
+        devices.firstOrNull { it.id == id }?.let {
+            deviceName = it.name
+            platform = it.platform
+            capabilities = it.capabilities
+        }
+        allRelayed = devices.filter { it.isRelayed }
+        refilterRelayed()
+    }
+
+    private fun applySpaces(items: kotlinx.serialization.json.JsonElement) {
+        spaces = items.objects.mapNotNull(WireSpace::decode).associateBy { it.id }
+    }
+
+    private fun applyChats(items: kotlinx.serialization.json.JsonElement) {
+        allChats = items.objects.mapNotNull(WireChat::decode).associateBy { it.id }
+        refilterChats()
+    }
+
+    private fun applyPreferences(json: String) {
+        hive = hiveBugs(json)
+        sandboxRows = dev.halterio.android.link.ffi.sandboxRecords(json)
+        snoozes = sidebarSnoozes(json).groupBy { it.sessionId }.mapValues { (_, rows) -> rows.maxOf { it.untilMs } }
+    }
+
+    /** The sessions are the last launch's ([restore]): what runs or waits isn't known until the computer has sent these. */
+    private val savedUntil = mutableSetOf<String>()
+
+    /** Show what the last launch knew until the computer answers (`mobile-link`'s `saved`). */
+    fun restore(last: SavedComputer) {
+        runCatching {
+            applyDevices(parseJson(last.devices))
+            applySpaces(parseJson(last.spaces))
+            applyChats(parseJson(last.chats))
+            applyPreferences(last.preferences)
+        }
+        savedUntil += listOf("WatchChats", "WatchSessions")
+    }
+
+    /** For the next launch. Not from a connection that was replaced or forgotten meanwhile. */
+    private fun keep(stream: SavedStream, json: String) {
+        if (backend.connections[id] === this) backend.saved?.keep(id, stream, json)
+    }
+
     private suspend fun bootstrap(link: Link) {
-        watch(link, "WatchDevices") { items ->
-            val devices = items.objects.mapNotNull(WireDevice::decode)
-            devices.firstOrNull { it.id == id }?.let {
-                deviceName = it.name
-                platform = it.platform
-                capabilities = it.capabilities
-            }
-            allRelayed = devices.filter { it.isRelayed }
-            refilterRelayed()
-        }
-        watch(link, "WatchSpaces") { items ->
-            spaces = items.objects.mapNotNull(WireSpace::decode).associateBy { it.id }
-        }
-        watch(link, "WatchChats") { items ->
-            allChats = items.objects.mapNotNull(WireChat::decode).associateBy { it.id }
-            refilterChats()
-        }
+        watch(link, "WatchDevices", SavedStream.DEVICES, ::applyDevices)
+        watch(link, "WatchSpaces", SavedStream.SPACES, ::applySpaces)
+        watch(link, "WatchChats", SavedStream.CHATS, ::applyChats)
         watch(link, "WatchSessions") { items ->
             sessions = items.objects.mapNotNull(WireSession::decode).associateBy { it.chatId }
             followPendingQuestions()
@@ -1138,9 +1189,8 @@ class HostConnection(
         }
         // The Hive (H5): the bugs are rows of the sidebar preferences.
         val preferences = StreamBridge(scope) { json ->
-            hive = hiveBugs(json)
-            sandboxRows = dev.halterio.android.link.ffi.sandboxRecords(json)
-            snoozes = sidebarSnoozes(json).groupBy { it.sessionId }.mapValues { (_, rows) -> rows.maxOf { it.untilMs } }
+            applyPreferences(json)
+            keep(SavedStream.PREFERENCES, json)
             backend.scheduleRebuild()
         }
         try {
@@ -1427,10 +1477,14 @@ class HostConnection(
     private fun cloudFailure(message: String): String = cloudStartFailure(message, host.name, backend.device.name)
 
     /** Subscribe; each item is parsed and applied on the main thread, in order. */
-    private suspend fun watch(link: Link, method: String, apply: (kotlinx.serialization.json.JsonElement) -> Unit) {
+    private suspend fun watch(
+        link: Link, method: String, stream: SavedStream? = null, apply: (kotlinx.serialization.json.JsonElement) -> Unit,
+    ) {
         val bridge = StreamBridge(scope) { json ->
             val value = runCatching { parseJson(json) }.getOrNull() ?: return@StreamBridge
             apply(value)
+            savedUntil -= method
+            if (stream != null) keep(stream, json)
             backend.scheduleRebuild()
         }
         try {
@@ -1733,6 +1787,7 @@ class HostConnection(
             onCloudComputer = cloudComputerId != null || computer != null || relayed[chat.deviceId]?.isCloudComputer == true,
             // A hand-off reads "From <title>: …" (H16).
             preview = chat.lastMessagePreview?.let { previewWords(it).second ?: it },
+            saved = savedUntil.isNotEmpty(),
         )
     }
 

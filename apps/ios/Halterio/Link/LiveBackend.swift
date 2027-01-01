@@ -10,6 +10,8 @@ import UIKit
 @MainActor
 final class LiveBackend: WorkspaceBackend {
     let store: PairedHostStore
+    /// What the last launch knew, shown until the computers answer. Nil in tests.
+    let saved: SavedSessions?
     var connections: [String: HostConnection] = [:]
     weak var workspace: Workspace?
     private var rebuildScheduled = false
@@ -19,6 +21,9 @@ final class LiveBackend: WorkspaceBackend {
     var account: Account?
     /// The account's computers as the registry room last listed them.
     var accountDevices: [AccountDevice] = []
+    /// Whether the account said, or failed to say, which computers it has:
+    /// until then `accountDevices` are the last launch's.
+    var accountAsked = true
     var accountCloud: AccountCloud?
     var accountPoll: Task<Void, Never>?
     /// Cloud computers this phone is pairing with now, and when it last tried.
@@ -27,13 +32,14 @@ final class LiveBackend: WorkspaceBackend {
 
     var isLive: Bool { true }
 
-    init(store: PairedHostStore) {
+    init(store: PairedHostStore, saved: SavedSessions? = nil) {
         self.store = store
+        self.saved = saved
     }
 
     static func makeWorkspace(store: PairedHostStore = PairedHostStore(directory: PairedHostStore.appSupportDirectory())) -> (Workspace, LiveBackend) {
         let workspace = Workspace(isDemo: false)
-        let backend = LiveBackend(store: store)
+        let backend = LiveBackend(store: store, saved: SavedSessions.onThisPhone())
         workspace.backend = backend
         backend.workspace = workspace
         backend.start()
@@ -50,6 +56,7 @@ final class LiveBackend: WorkspaceBackend {
         for id in connections.keys where paired[id] == nil && devices[id] == nil {
             connections[id]?.stop()
             connections[id] = nil
+            saved?.forget(id: id)
         }
         for id in orderedHostIDs {
             // A new or forgotten pairing starts over; the account's row only
@@ -57,9 +64,14 @@ final class LiveBackend: WorkspaceBackend {
             if let connection = connections[id], connection.paired?.hostKey == paired[id]?.hostKey {
                 connection.update(paired: paired[id], device: devices[id])
             } else {
-                connections[id]?.stop()
+                if let old = connections[id] {
+                    old.stop()
+                    // Another machine under the same id.
+                    if let was = old.paired?.hostKey, let now = paired[id]?.hostKey, was != now { saved?.forget(id: id) }
+                }
                 let connection = HostConnection(id: id, paired: paired[id], device: devices[id], backend: self)
                 connections[id] = connection
+                if let last = saved?.computer(id: id) { connection.restore(last) }
                 connection.start()
             }
         }
@@ -548,6 +560,9 @@ final class HostConnection {
     /// Sends in flight to a Cloud computer that was asleep: chat → its name.
     private var waking: [String: String] = [:]
     private var sessions: [String: WireSession] = [:]
+    /// The sessions are the last launch's (`restore`): what runs or waits
+    /// isn't known until the computer has sent these.
+    private var savedUntil: Set<String> = []
     private var diffStats: [String: WireDiffStat] = [:]
     /// Diff stats of relayed devices' checkouts, kept apart so the host's
     /// own snapshots don't drop them (MC1).
@@ -658,7 +673,9 @@ final class HostConnection {
                 continue
             }
             error = reason.isEmpty ? nil : reason
-            state = .offline(lastSeen: lastKnownSeen)
+            // At launch the account hasn't said yet whether it is online.
+            let asking = reason.isEmpty && device != nil && backend?.accountAsked == false
+            state = asking ? .connecting : .offline(lastSeen: lastKnownSeen)
             backend?.scheduleRebuild()
             await sleep(seconds: 3600)
         }
@@ -794,25 +811,53 @@ final class HostConnection {
 
     // MARK: Streams
 
+    private func apply(devices: [WireDevice]) {
+        if let device = devices.first(where: { $0.id == id }) {
+            deviceName = device.name
+            platform = device.platform
+        }
+        capabilities = Dictionary(devices.map { ($0.id, $0.capabilities) }, uniquingKeysWith: { $1 })
+        allRelayed = devices.filter(\.isRelayed)
+        refilterRelayed()
+    }
+
+    private func apply(spaces: [WireSpace]) {
+        self.spaces = Dictionary(spaces.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+    }
+
+    private func apply(chats: [WireChat]) {
+        allChats = Dictionary(chats.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+        refilterChats()
+    }
+
+    private func apply(preferences json: String) {
+        hive = hiveBugs(preferencesJson: json)
+        // Sessions' Cloud sandboxes (`cloud-sandbox:<chatId>` rows).
+        sandboxRows = sandboxRecords(preferencesJson: json)
+        snoozes = Dictionary(sidebarSnoozes(preferencesJson: json).map { ($0.sessionId, $0.untilMs) }, uniquingKeysWith: max)
+    }
+
+    /// Show what the last launch knew until the computer answers
+    /// (`mobile-link`'s `saved`).
+    func restore(_ last: SavedComputer) {
+        if let devices = try? Wire.decode([WireDevice].self, last.devices) { apply(devices: devices) }
+        if let spaces = try? Wire.decode([WireSpace].self, last.spaces) { apply(spaces: spaces) }
+        if let chats = try? Wire.decode([WireChat].self, last.chats) { apply(chats: chats) }
+        apply(preferences: last.preferences)
+        savedUntil = ["WatchChats", "WatchSessions"]
+    }
+
+    /// For the next launch. Not from a connection that was replaced or
+    /// forgotten meanwhile.
+    private func keep(_ stream: SavedStream, _ json: String) {
+        guard let backend, backend.connections[id] === self else { return }
+        backend.saved?.keep(id: id, stream: stream, json: json)
+    }
+
     private func bootstrap(_ link: Link) async {
-        await watch(link, "WatchDevices") { [weak self] (devices: [WireDevice]) in
-            guard let self else { return }
-            if let device = devices.first(where: { $0.id == self.id }) {
-                self.deviceName = device.name
-                self.platform = device.platform
-            }
-            self.capabilities = Dictionary(devices.map { ($0.id, $0.capabilities) }, uniquingKeysWith: { $1 })
-            self.allRelayed = devices.filter(\.isRelayed)
-            self.refilterRelayed()
-        }
-        await watch(link, "WatchSpaces") { [weak self] (spaces: [WireSpace]) in
-            self?.spaces = Dictionary(spaces.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
-        }
-        await watch(link, "WatchChats") { [weak self] (chats: [WireChat]) in
-            guard let self else { return }
-            self.allChats = Dictionary(chats.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
-            self.refilterChats()
-        }
+        await watch(link, "WatchDevices", keep: .devices) { [weak self] (devices: [WireDevice]) in self?.apply(devices: devices) }
+        await watch(link, "WatchSpaces", keep: .spaces) { [weak self] (spaces: [WireSpace]) in self?.apply(spaces: spaces) }
+        await watch(link, "WatchChats", keep: .chats) { [weak self] (chats: [WireChat]) in self?.apply(chats: chats) }
         await watch(link, "WatchSessions") { [weak self] (sessions: [WireSession]) in
             guard let self else { return }
             self.sessions = Dictionary(sessions.map { ($0.chatId, $0) }, uniquingKeysWith: { $1 })
@@ -824,10 +869,8 @@ final class HostConnection {
         // The Hive (H5): the bugs are rows of the sidebar preferences.
         let preferences = StreamBridge { [weak self] json in
             guard let self else { return }
-            self.hive = hiveBugs(preferencesJson: json)
-            // Sessions' Cloud sandboxes (`cloud-sandbox:<chatId>` rows).
-            self.sandboxRows = sandboxRecords(preferencesJson: json)
-            self.snoozes = Dictionary(sidebarSnoozes(preferencesJson: json).map { ($0.sessionId, $0.untilMs) }, uniquingKeysWith: max)
+            self.apply(preferences: json)
+            self.keep(.preferences, json)
             self.backend?.scheduleRebuild()
         }
         if let subscription = try? await link.subscribe(method: "WatchSidebarPreferences", params: "{}", listener: preferences) {
@@ -1082,10 +1125,14 @@ final class HostConnection {
     private static var phoneName: String { LiveBackend.deviceInfo.name }
 
     /// Subscribe, decoding each item as `T` (array snapshots).
-    private func watch<T: Decodable & Sendable>(_ link: Link, _ method: String, _ apply: @escaping @MainActor (T) -> Void) async {
+    private func watch<T: Decodable & Sendable>(
+        _ link: Link, _ method: String, keep stream: SavedStream? = nil, _ apply: @escaping @MainActor (T) -> Void
+    ) async {
         let listener = StreamBridge { [weak self] json in
             guard let value = try? Wire.decode(T.self, json) else { return }
             apply(value)
+            self?.savedUntil.remove(method)
+            if let stream { self?.keep(stream, json) }
             self?.backend?.scheduleRebuild()
         }
         if let subscription = try? await link.subscribe(method: method, params: "{}", listener: listener) {
@@ -1363,7 +1410,8 @@ final class HostConnection {
                 onCloudComputer: cloudComputerID != nil || computer != nil || relayed[chat.deviceId]?.isCloudComputer == true,
                 // A hand-off reads "From <title>: …" (H16).
                 preview: chat.lastMessagePreview.map { previewWords($0).handoff ?? $0 },
-                rawTitle: chat.title
+                rawTitle: chat.title,
+                saved: !savedUntil.isEmpty
             )
         }
     }
