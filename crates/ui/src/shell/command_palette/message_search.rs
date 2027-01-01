@@ -17,12 +17,12 @@ pub(super) const INDEXING_RETRY: Duration = Duration::from_secs(2);
 /// Hits asked for: enough for the Sessions tab after title matches go.
 pub(super) const LIMIT: u16 = 60;
 
-/// The Messages section's request state. Hits of the last answer stay up
-/// while a newer query runs.
+/// The Messages section's request state. Keep partial hits during indexing
+/// of the same query only.
 #[derive(Default)]
 pub(super) struct MessageQuery {
     generation: u64,
-    loading: bool,
+    pub(super) loading: bool,
     indexing: bool,
     error: Option<SharedString>,
     pub(super) hits: Vec<MessageSearchHit>,
@@ -37,13 +37,11 @@ impl MessageQuery {
         };
     }
 
-    /// Shown beside the section title. "Searching…" only over earlier hits:
-    /// an empty section that then finds nothing would only flicker.
+    /// Shown beside the section title. While the first answer is pending,
+    /// the palette only shows a progress hint if it has no other results.
     pub(super) fn status(&self) -> Option<SharedString> {
         if self.indexing {
             Some("Indexing…".into())
-        } else if self.loading && !self.hits.is_empty() {
-            Some("Searching…".into())
         } else {
             self.error.clone()
         }
@@ -150,11 +148,10 @@ impl Shell {
             return;
         };
         let query = palette.search.read(cx).text().trim().to_owned();
+        palette.messages.clear();
         let Some(engine) = engine.filter(|_| query.chars().count() >= MIN_QUERY_CHARS) else {
-            palette.messages.clear();
             return;
         };
-        palette.messages.generation += 1;
         palette.messages.loading = true;
         let generation = palette.messages.generation;
         let request = SearchMessagesRequest {
@@ -293,7 +290,7 @@ impl Shell {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .overflow_hidden()
+                                .truncate()
                                 .child(popover::search_highlight_ranges(
                                     SharedString::from(snippet),
                                     ranges,

@@ -64,10 +64,7 @@ impl Shell {
 
     fn ensure_settings_search(&mut self, cx: &mut Context<Self>) -> &mut SettingsSearch {
         if self.settings_search.is_none() {
-            let input = cx.new(|cx| {
-                ComposerInput::with_context("Search settings", "PaletteSearch", cx)
-                    .with_accessibility_role(gpui::Role::SearchInput)
-            });
+            let input = search_field::input("Search settings", cx);
             let events = cx.subscribe(&input, |this: &mut Shell, _, event, cx| {
                 if matches!(event, ComposerInputEvent::Edited) {
                     this.refresh_settings_search(cx);
@@ -241,32 +238,17 @@ impl Shell {
                             .flex_none()
                             .text_color(theme.text_muted),
                     )
-                    .child(div().flex_1().min_w_0().child(input))
+                    .child(div().flex_1().min_w_0().child(input.clone()))
                     .when(empty && !focused, |el| {
                         el.child(popover::kbd_hint(theme, "/"))
                     })
                     .when(!empty, |el| {
-                        el.child(
-                            div()
-                                .id("settings-search-clear")
-                                .flex_none()
-                                .role(gpui::Role::Button)
-                                .aria_label("Clear settings search")
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Some(state) = this.settings_search.as_ref() {
-                                        let input = state.input.clone();
-                                        input.update(cx, |input, cx| input.set_text("", cx));
-                                    }
-                                    this.refresh_settings_search(cx);
-                                    cx.stop_propagation();
-                                }))
-                                .child(
-                                    icon(icons::CLOSE)
-                                        .size(px(14.0))
-                                        .text_color(theme.text_muted),
-                                ),
-                        )
+                        el.child(search_field::clear_button(
+                            "settings-search-clear",
+                            "Clear settings search",
+                            input,
+                            theme,
+                        ))
                     }),
             )
             .into_any_element()

@@ -4,7 +4,7 @@
 //! (waking counts as activity). A session that asks a question comes back
 //! early. Snoozes live in the synced registry, so every device agrees.
 
-use super::sidebar_shelf::ShelfRow;
+use super::sidebar_shelf::{DockedShelf, ShelfRow};
 use super::*;
 use chrono::{Datelike, Duration as ChronoDuration, Local, NaiveTime, TimeZone, Timelike};
 
@@ -281,7 +281,7 @@ impl Shell {
         &mut self,
         theme: &Theme,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<DockedShelf> {
         // The simpler interface shows snoozed sessions on the Later shelf.
         if self.simple_ui() {
             return None;

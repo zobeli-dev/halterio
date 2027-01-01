@@ -416,7 +416,7 @@ fn typing_stays_fast_on_a_long_transcript() {
 // ---- on a window ----
 
 fn with_window(test: impl FnOnce(Entity<Transcript>, gpui::AnyWindowHandle, &mut App) + 'static) {
-    gpui_platform::headless().run(move |cx| {
+    let run = move |cx: &mut App| {
         cx.set_global(Theme::dark());
         crate::composer::init(cx, Default::default());
         let state = cx.new(|_| AppState::new());
@@ -438,6 +438,18 @@ fn with_window(test: impl FnOnce(Entity<Transcript>, gpui::AnyWindowHandle, &mut
             )
             .unwrap();
         test(transcript.unwrap(), window.into(), cx);
+    };
+    // macOS requires the native application on the process main thread.
+    // libtest runs each test on a worker, even with one test thread.
+    #[cfg(target_os = "macos")]
+    {
+        let cx = gpui::TestAppContext::single();
+        cx.update(run);
+        cx.quit();
+    }
+    #[cfg(not(target_os = "macos"))]
+    gpui_platform::headless().run(move |cx| {
+        run(cx);
         cx.spawn(async move |cx| cx.update(|cx| cx.quit())).detach();
     });
 }

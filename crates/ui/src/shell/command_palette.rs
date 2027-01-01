@@ -60,8 +60,8 @@ pub(super) struct CommandPalette {
     _search_events: Subscription,
 }
 
-/// An asynchronous workspace section's request state. Rows from the last
-/// answer stay up while a newer query runs.
+/// An asynchronous workspace section's request state. An index refresh keeps
+/// its partial rows, but a new query must not open the previous query's hits.
 #[derive(Default)]
 struct WorkspaceQuery<T> {
     /// Bumped per request; an answer to an older one is dropped.
@@ -86,7 +86,7 @@ impl<T: Default> WorkspaceQuery<T> {
 
     /// Start a request; the returned generation identifies its answer.
     fn begin(&mut self) -> u64 {
-        self.generation += 1;
+        self.clear();
         self.loading = true;
         self.generation
     }
@@ -217,6 +217,16 @@ impl Tab {
             Self::Commands => "Commands",
             Self::Files => "Files",
             Self::Drafts => "Drafts",
+        }
+    }
+
+    fn placeholder(self) -> &'static str {
+        match self {
+            Self::All => "Search sessions, commands and files…",
+            Self::Threads => "Search sessions and messages…",
+            Self::Commands => "Search commands and settings…",
+            Self::Files => "Search file names and contents…",
+            Self::Drafts => "Search saved drafts…",
         }
     }
 
@@ -509,6 +519,67 @@ fn row_position(active: Option<&RowKey>, fallback: usize, rows: &[&PaletteRow]) 
 }
 
 impl CommandPalette {
+    /// Only when the selected tab has neither rows nor a section status.
+    fn empty_text(&self, shell: &Shell, cx: &App) -> (&'static str, SharedString) {
+        let query = self.search.read(cx).text().trim();
+        let (title, hint) = match self.tab {
+            Tab::All | Tab::Threads if self.messages.loading => ("Searching messages…", ""),
+            Tab::All => (
+                "No results",
+                "Try a session title, a command or a file name.",
+            ),
+            Tab::Threads if query.is_empty() => (
+                "No recent sessions",
+                "Search across all projects, including settled sessions.",
+            ),
+            Tab::Threads => (
+                "No matching sessions",
+                "Try a project, branch or words from a message.",
+            ),
+            Tab::Commands => ("No matching commands", "Try an action or a setting name."),
+            Tab::Files if shell.active_chat.is_empty() => {
+                ("No session open", "Open a session to search its files.")
+            }
+            Tab::Files if palette_workspace(shell, cx).is_none() => (
+                "File search unavailable",
+                "Open a connected session with a working folder.",
+            ),
+            Tab::Files if query.is_empty() && (self.files.loading || self.files.indexing) => {
+                ("Looking for recent files…", "")
+            }
+            Tab::Files if query.is_empty() => (
+                "No recent files",
+                "Files you open or change in this workspace show up here.",
+            ),
+            Tab::Files if query.chars().count() < MIN_WORKSPACE_QUERY_CHARS => (
+                "Keep typing",
+                "Enter at least two characters to search file names and contents.",
+            ),
+            Tab::Files => (
+                "No matching files",
+                "Try a file name or text in this workspace.",
+            ),
+            Tab::Drafts if !query.is_empty() => (
+                "No matching drafts",
+                "Try a project, session title or words from a saved prompt.",
+            ),
+            Tab::Drafts => {
+                let shortcut = &shell.settings.keymap.save_file;
+                let hint = if shortcut.is_empty() {
+                    "Set a shortcut for “Save file or draft” in Settings → Shortcuts.".into()
+                } else {
+                    format!(
+                        "Press {} in the composer to keep a prompt for later.",
+                        badge_combo(shortcut)
+                    )
+                    .into()
+                };
+                return ("No drafts", hint);
+            }
+        };
+        (title, hint.into())
+    }
+
     fn active_position(&self, rows: &[&PaletteRow]) -> usize {
         row_position(self.active.as_ref(), self.active_index, rows)
     }
@@ -537,9 +608,7 @@ impl Shell {
             return;
         }
         self.close_add_space(cx);
-        let search = cx.new(|cx| {
-            ComposerInput::with_context("Search sessions, commands and files…", "PaletteSearch", cx)
-        });
+        let search = search_field::input(Tab::All.placeholder(), cx);
         let events = cx.subscribe(&search, |this, _, event, cx| {
             if matches!(event, ComposerInputEvent::Edited) {
                 if let Some(palette) = this.command_palette.as_mut() {
@@ -579,6 +648,9 @@ impl Shell {
         };
         if palette.tab != tab {
             palette.tab = tab;
+            palette
+                .search
+                .update(cx, |input, cx| input.set_placeholder(tab.placeholder(), cx));
             palette.reset_active();
             palette.scroll.set_offset(gpui::point(px(0.0), px(0.0)));
             cx.notify();
@@ -1459,26 +1531,29 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let sections = self.palette_sections(cx);
+        let empty = if sections.is_empty() {
+            Some(self.command_palette.as_ref()?.empty_text(self, cx))
+        } else {
+            None
+        };
         let palette = self.command_palette.as_mut()?;
         if std::mem::take(&mut palette.focus_pending) {
             window.focus(&palette.search.focus_handle(cx), cx);
         }
-        let row_count = sections
-            .iter()
-            .map(|section| section.rows.len())
-            .sum::<usize>();
-        let active = palette.active_position(&flat_rows(&sections));
+        let rows = flat_rows(&sections);
+        let row_count = rows.len();
+        let active = palette.active_position(&rows);
         let search = palette.search.clone();
         let query = search.read(cx).text().to_string();
         let focus = palette.focus.clone();
         let scroll = palette.scroll.clone();
         let current_tab = palette.tab;
-        let files_loading = palette.files.loading || palette.files.indexing;
         let theme = Theme::of(cx).for_popup();
-        let drafts_hint = format!(
-            "Press {} in the composer to keep a prompt for later.",
-            crate::settings::badge_combo(&self.settings.keymap.save_file)
-        );
+        let action = match rows.get(active).map(|row| &row.kind) {
+            Some(RowKind::Draft(_)) => "Apply",
+            Some(RowKind::Command(_)) => "Run",
+            _ => "Open",
+        };
         let draft_hints = current_tab == Tab::Drafts && row_count > 0;
         let mut children = Vec::new();
         let mut ix = 0;
@@ -1531,19 +1606,7 @@ impl Shell {
             .flex_col()
             .gap(px(SIDEBAR_LIST_GAP))
             .children(children)
-            .when(sections.is_empty(), |el| {
-                let (title, hint) = match (current_tab, query.is_empty()) {
-                    (Tab::Drafts, true) => ("No drafts", drafts_hint.as_str()),
-                    (Tab::Files, true) if files_loading => ("Looking for recent files…", ""),
-                    (Tab::Files, true) => (
-                        "No recent files",
-                        "Files you open or change in this workspace show up here.",
-                    ),
-                    _ => (
-                        "No results",
-                        "Try a command, session title, project, device, or words from a message.",
-                    ),
-                };
+            .when_some(empty, |el, (title, hint)| {
                 el.child(palette_empty(&theme, title, hint))
             });
         let body = palette_results_fade(body, &scroll);
@@ -1552,6 +1615,7 @@ impl Shell {
             .px(px(12.0))
             .py(px(6.0))
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(px(4.0))
             .border_b_1()
@@ -1569,7 +1633,10 @@ impl Shell {
                     .child(tab.label())
                     .child(popover::kbd_hint(&theme, &combo))
             }));
+        // The tab strip and footer can wrap at larger text sizes. Keep both
+        // in view and let only the results scroll in a short window.
         let card = palette_card("command-palette", &focus, viewport, &theme)
+            .max_h(viewport.height - px(palette_top(viewport) + 16.0))
             .key_context(KEY_CONTEXT)
             .on_action(cx.listener(|this, action: &SelectPaletteTab, _, cx| {
                 if let Some(tab) = Tab::ALL.get(action.0) {
@@ -1625,27 +1692,36 @@ impl Shell {
             )
             .child(palette_header(
                 &theme,
-                search.into_any_element(),
-                popover::kbd_hint(&theme, &crate::settings::badge_combo("mod-k")),
+                search.clone().into_any_element(),
+                if query.is_empty() {
+                    popover::kbd_hint(&theme, &badge_combo("mod-k"))
+                } else {
+                    div().child(search_field::clear_button(
+                        "palette-clear-search",
+                        "Clear search",
+                        search,
+                        &theme,
+                    ))
+                },
             ))
             .child(tabs)
             .child(body)
             .child(
                 palette_footer()
-                    .child(command_key_hint(&theme, "↑ ↓", "Navigate"))
+                    .when(row_count > 0, |footer| {
+                        footer
+                            .child(command_key_hint(&theme, "↑ ↓", "Navigate"))
+                            .child(command_key_hint(&theme, "↵", action))
+                    })
                     .when(draft_hints, |footer| {
                         let delete = if cfg!(target_os = "macos") {
                             "⌘⌫".to_string()
                         } else {
                             crate::settings::badge_combo("mod-backspace")
                         };
-                        footer
-                            .child(command_key_hint(&theme, "↵", "Apply"))
-                            .child(command_key_hint(&theme, &delete, "Delete"))
+                        footer.child(command_key_hint(&theme, &delete, "Delete"))
                     })
-                    .when(!draft_hints, |footer| {
-                        footer.child(command_key_hint(&theme, "↵", "Open"))
-                    })
+                    .child(command_key_hint(&theme, "Tab", "Switch tab"))
                     .child(command_key_hint(&theme, "Esc", "Close")),
             );
         Some(palette_overlay(viewport, card))
@@ -1670,7 +1746,7 @@ fn palette_section_header(
         .text_color(theme.text_muted)
         .child(title)
         .when_some(status, |header, status| {
-            header.child(div().min_w_0().truncate().opacity(0.7).child(status))
+            header.child(div().min_w_0().child(status))
         })
 }
 
@@ -2634,6 +2710,88 @@ mod tests {
     }
 
     #[gpui::test]
+    fn empty_results_explain_the_selected_scope(cx: &mut TestAppContext) {
+        let (window, _dir, _engine) = engine_palette(cx, true);
+        type_query(window, "  ë ", cx);
+        window
+            .update(cx, |shell, _, cx| {
+                shell.select_palette_tab(Tab::Files, cx);
+                let palette = shell.command_palette.as_ref().unwrap();
+                assert!(shell.palette_sections(cx).is_empty());
+                assert!(
+                    palette
+                        .empty_text(shell, cx)
+                        .1
+                        .contains("at least two characters")
+                );
+                shell.active_chat.clear();
+                let palette = shell.command_palette.as_ref().unwrap();
+                assert_eq!(palette.empty_text(shell, cx).0, "No session open");
+            })
+            .unwrap();
+        type_query(window, "  ", cx);
+        window
+            .update(cx, |shell, _, cx| {
+                shell.select_palette_tab(Tab::Drafts, cx);
+                shell.settings.keymap.save_file.clear();
+                let palette = shell.command_palette.as_ref().unwrap();
+                let (title, hint) = palette.empty_text(shell, cx);
+                assert_eq!(title, "No drafts");
+                assert!(hint.contains("Settings"));
+            })
+            .unwrap();
+        type_query(window, "missing\nphrase", cx);
+        window
+            .update(cx, |shell, _, cx| {
+                for (tab, title) in [
+                    (Tab::Drafts, "No matching drafts"),
+                    (Tab::Commands, "No matching commands"),
+                    (Tab::Threads, "Searching messages…"),
+                ] {
+                    shell.select_palette_tab(tab, cx);
+                    let palette = shell.command_palette.as_ref().unwrap();
+                    assert_eq!(palette.search.read(cx).text(), "missing phrase");
+                    assert_eq!(palette.empty_text(shell, cx).0, title);
+                }
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn enter_during_a_new_search_cannot_open_an_earlier_hit(cx: &mut TestAppContext) {
+        let (window, _dir, mut engine) = file_search_palette(cx);
+        type_query(window, "release", cx);
+        let request = answer_file_index(&mut engine, "ready", cx);
+        engine.reply(
+            &request,
+            serde_json::json!([name_match("release.md", "file")]),
+        );
+        cx.run_until_parked();
+        window
+            .update(cx, |shell, _, _| {
+                let palette = shell.command_palette.as_mut().unwrap();
+                assert_eq!(palette.files.results.len(), 1);
+                let hit = message_hit("deploy-thread", "a release", 1);
+                palette
+                    .messages
+                    .set_hits(vec![serde_json::from_value(hit).unwrap()], false);
+            })
+            .unwrap();
+        assert_eq!(message_rows(window, cx), ["deploy-thread"]);
+        type_query(window, "elsewhere", cx);
+        window
+            .update(cx, |shell, window, cx| {
+                for tab in [Tab::Threads, Tab::Files] {
+                    shell.select_palette_tab(tab, cx);
+                    assert!(flat_rows(&shell.palette_sections(cx)).is_empty());
+                    shell.activate_palette_selection(window, cx);
+                    assert!(shell.command_palette.is_some());
+                }
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
     fn stale_file_answers_are_dropped(cx: &mut TestAppContext) {
         let (window, _dir, mut engine) = engine_palette(cx, true);
         type_query(window, "ab", cx);
@@ -3077,6 +3235,27 @@ mod tests {
         cx.simulate_keystrokes(window.into(), &platform_combo("mod-2"));
         assert_eq!(palette_tab(window, cx), None);
         assert_eq!(selected_chat(window, cx).as_deref(), Some("second"));
+    }
+
+    #[gpui::test]
+    fn clearing_a_search_keeps_the_tab_and_focus_for_the_next_query(cx: &mut TestAppContext) {
+        let (window, _dir) = keyed_palette_window(cx);
+        open_palette(window, cx);
+        cx.simulate_keystrokes(window.into(), "tab");
+        type_query(window, "nonexistent", cx);
+        draw(window, cx);
+
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+        let clear = visual.debug_bounds("palette-clear-search").unwrap();
+        assert!(clear.size.width >= px(24.0) && clear.size.height >= px(24.0));
+        visual.simulate_click(clear.center(), gpui::Modifiers::default());
+        draw(window, cx);
+        assert_eq!(palette_tab(window, cx), Some(Tab::Threads));
+        assert!(visual.debug_bounds("palette-clear-search").is_none());
+        cx.simulate_input(window.into(), "second");
+        cx.simulate_keystrokes(window.into(), "enter");
+        assert_eq!(selected_chat(window, cx).as_deref(), Some("second"));
+        assert_eq!(palette_tab(window, cx), None);
     }
 
     #[gpui::test]

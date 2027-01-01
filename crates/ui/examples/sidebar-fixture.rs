@@ -3,6 +3,8 @@
 //! keeps one list; otherwise rows group by attention.
 //! HALTERIO_SIDEBAR_USAGE seeds agent accounts for the footer's usage card (HALTERIO_OPEN_USAGE opens it).
 //! HALTERIO_SIDEBAR_CUSTOM_ICON gives the API server project a chosen glyph (Settings → Projects).
+//! HALTERIO_SIDEBAR_SEARCH=<query> opens the project filter with a search.
+//! HALTERIO_SIDEBAR_FILTER=empty|settled filters to a project with no sessions or only a settled one.
 //! HALTERIO_SIDEBAR_CANVAS opens the new-session canvas instead of a session (=no-project with "Don't work in a project" picked: no explorer toggle).
 //! HALTERIO_SIDEBAR_QUEUE_NOTICE (with CANVAS) targets an offline remote project.
 //! HALTERIO_SIDEBAR_THEME=<variant id> picks the theme (e.g. halterio-night); HALTERIO_PALETTE_LIGHT the light appearance.
@@ -12,7 +14,8 @@
 //! HALTERIO_SIDEBAR_SNOOZE snoozes two sessions and opens the Snoozed shelf (=menu also opens a session menu's Snooze page).
 //! HALTERIO_SIDEBAR_SNOOZE_PICK opens chat-4's Pick a time page at its default (=past: today at midnight, refused; =bulk: for three selected sessions, in 3 days at 14:30).
 //! HALTERIO_SIDEBAR_WORKING turns on the Working section with three sessions running, one of them pinned (=open opens the shelf).
-//! HALTERIO_SIDEBAR_SETTLED opens the Settled section (closed on launch, as in the app).
+//! HALTERIO_SIDEBAR_SETTLED opens the Settled section (=full fills a page to exercise the dock at short heights).
+//! HALTERIO_SIDEBAR_SCROLL_SHELVES captures the bottom of the dock on short windows.
 //! HALTERIO_SIDEBAR_TABS opens four session tabs in the titlebar (=many opens twelve, =menu opens the second tab's menu).
 //! HALTERIO_SIDEBAR_PROJECTS shows the Projects sidebar, with a project without sessions, one on an offline computer and a session outside any project
 //! (=hide-empty with Empty projects off, =menu with the API server project's menu open, =view-menu with ⋯ → Sidebar open; =sessions-menu opens that menu in the Sessions sidebar).
@@ -105,6 +108,8 @@ fn main() -> anyhow::Result<()> {
         settings.sidebar_organization = if by_project { settings::SidebarOrganization::ByProject } else if std::env::var_os("HALTERIO_SIDEBAR_IN_ONE_LIST").is_some() { settings::SidebarOrganization::InOneList } else { settings::SidebarOrganization::ByAttention };
         settings.sidebar_working_section = std::env::var_os("HALTERIO_SIDEBAR_WORKING").is_some();
         let projects = std::env::var("HALTERIO_SIDEBAR_PROJECTS").ok();
+        let filter = std::env::var("HALTERIO_SIDEBAR_FILTER").ok();
+        if filter.is_some() { settings.space_filter = Some("docs".into()); }
         if projects.as_deref().is_some_and(|what| what != "sessions-menu") { settings.sidebar_view = settings::SidebarView::Projects; }
         settings.sidebar_projects_show_empty = projects.as_deref() != Some("hide-empty");
         let tabs = std::env::var("HALTERIO_SIDEBAR_TABS").ok();
@@ -200,8 +205,14 @@ fn main() -> anyhow::Result<()> {
                 s.sessions.push(serde_json::from_value(serde_json::json!({"chatId":chat,"deviceId":device,"status":status,"startedAt":chrono::Utc::now(),"updatedAt":chrono::Utc::now()})).unwrap());
             }
             s.chats[8].archived = true;
-            if projects.is_some() {
+            if projects.is_some() || filter.is_some() {
                 s.spaces.push(serde_json::from_value(serde_json::json!({"id":"docs","deviceId":"local","path":"/Users/alex/docs-site","createdAt":"2026-10-01T00:00:00Z"})).unwrap());
+            }
+            if filter.as_deref() == Some("settled") {
+                s.chats[8].space_id = Some("docs".into());
+                s.chats[8].device_id = "local".into();
+            }
+            if projects.is_some() {
                 s.devices.push(serde_json::from_value(serde_json::json!({"id":"boat","name":"Boat","platform":"linux","lastSeenAt":"2026-11-01T00:00:00Z"})).unwrap());
                 s.spaces.push(serde_json::from_value(serde_json::json!({"id":"mobile","deviceId":"boat","path":"/home/alex/mobile","createdAt":"2026-10-20T00:00:00Z"})).unwrap());
                 let mut loose = s.chats[1].clone();
@@ -396,6 +407,15 @@ fn main() -> anyhow::Result<()> {
                     halterio_proto::snooze::SidebarSnooze { session_id: "chat-6".into(), until_ms: now + 26 * 3_600_000 },
                 ];
             }
+            if std::env::var("HALTERIO_SIDEBAR_SETTLED").as_deref() == Ok("full") {
+                for ix in 0..10 {
+                    let mut settled = s.chats[8].clone();
+                    settled.id = format!("settled-{ix}");
+                    settled.title = Some(format!("Review release notes for 0.{}", 14 - ix));
+                    settled.created_at -= chrono::Duration::days(ix + 1);
+                    s.chats.push(settled);
+                }
+            }
             if running.as_deref() == Some("sending") { s.begin_pending_send("browser-fixture", "fixture-reply", chrono::Utc::now()); }
             if std::env::var("HALTERIO_SIDEBAR_CANVAS").is_ok_and(|what| what == "empty") { s.chats.clear(); s.sessions.clear(); }
             if std::env::var("HALTERIO_SIDEBAR_CANVAS").is_ok_and(|what| what == "first-run") { s.chats.clear(); s.sessions.clear(); s.spaces.clear(); s.selected_space = None; s.no_project = false; }
@@ -517,9 +537,14 @@ fn main() -> anyhow::Result<()> {
         let transcript = if std::env::var("HALTERIO_SIDEBAR_HIVE").as_deref() == Ok("starters") { let now = chrono::Utc::now().timestamp_millis(); Some(serde_json::json!([{"id": "k1", "role": "user", "createdAt": now - 90_000, "deviceId": "local", "parts": [{"id": "t", "kind": "text", "text": halterio_proto::hive::kickoff_prompt("Keep PRs green")}]}, {"id": "a1", "role": "assistant", "createdAt": now - 60_000, "deviceId": "local", "status": "complete", "parts": [{"id": "t", "kind": "text", "text": "Hi, I’m Keep PRs green. I review the pull requests waiting on you, run their tests and draft the comments. I report first and post nothing until you say so.\n\nI’ve proposed a timer for weekday mornings; it starts once you approve it."}]}])) } else { transcript };
         // A bug proposes another bug (HALTERIO_SIDEBAR_HIVE=proposal…): the person's ask, Checkout's reply, and the card.
         let transcript = if std::env::var("HALTERIO_SIDEBAR_HIVE").is_ok_and(|what| what.starts_with("proposal")) { let now = chrono::Utc::now().timestamp_millis(); let mut card = fixture_proposal(); card["id"] = "hp1".into(); card["kind"] = "hiveProposal".into(); Some(serde_json::json!([{"id": "u1", "role": "user", "createdAt": now - 120_000, "deviceId": "local", "parts": [{"id": "t", "kind": "text", "text": "The release notes keep slipping. Can someone own them?"}]}, {"id": "a1", "role": "assistant", "createdAt": now - 90_000, "deviceId": "local", "status": "complete", "parts": [{"id": "t", "kind": "text", "text": "Release notes are their own area of work, separate from the checkout, so I’d give them a bug of their own rather than a session in my crew. Here is a proposal: press the button to look it over."}]}, {"id": "hp1", "role": "system", "createdAt": now - 60_000, "deviceId": "local", "status": "complete", "parts": [card]}])) } else { transcript };
-        if transcript.is_none() && capture.is_none() { return; }
+        let project_search = std::env::var("HALTERIO_SIDEBAR_SEARCH").ok();
+        if transcript.is_none() && capture.is_none() && project_search.is_none() { return; }
         cx.spawn(async move |cx| {
             cx.background_executor().timer(std::time::Duration::from_millis(800)).await;
+            // Open after the composer's initial focus request, just as a click would.
+            if let Some(query) = project_search {
+                let _ = window.update(cx, |shell, w, cx| shell.fixture_search_projects(&query, w, cx));
+            }
             if let Some(entries) = transcript {
                 state.update(cx, |s, cx| { s.receive_transcript_frame(halterio_doc::TranscriptFrame::Reset { reset: serde_json::from_value(entries).unwrap() }, cx).unwrap(); cx.notify(); });
             }
@@ -527,7 +552,20 @@ fn main() -> anyhow::Result<()> {
             cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
             let _ = std::fs::create_dir_all(&dir);
             let file = dir.join("sidebar.png");
+            if std::env::var_os("HALTERIO_SIDEBAR_SCROLL_SHELVES").is_some() {
+                let _ = window.update(cx, |shell, _, cx| shell.fixture_scroll_shelves(cx));
+            }
             let any: gpui::AnyWindowHandle = window.into();
+            if std::env::var("HALTERIO_SIDEBAR_HIVE").as_deref() == Ok("jump") {
+                // The shell reconciles hints with the active window's held modifiers.
+                let _ = any.update(cx, |_, w, cx| {
+                    let event = gpui::ModifiersChangedEvent {
+                        modifiers: gpui::Modifiers::secondary_key(),
+                        ..Default::default()
+                    };
+                    w.dispatch_event(gpui::PlatformInput::ModifiersChanged(event), cx);
+                });
+            }
             let _ = any.update(cx, |_, w, cx| { w.draw(cx).clear(); match w.render_to_image() { Ok(image) => { image.save(&file).ok(); } Err(err) => eprintln!("capture failed: {err:#}") } });
             cx.update(|cx| cx.quit());
         }).detach();
