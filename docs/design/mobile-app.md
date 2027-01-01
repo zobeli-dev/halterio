@@ -171,9 +171,11 @@ The same shape as the iPad's (§3.1), in Android's units and window classes.
 - Groups: **Needs you** (`AwaitingInput`, `Errored`, unseen finished turns), **Running**
   (`Working`), **Recent**. The grouping and the held-open-row rule are the desktop's
   (`halterio_proto::view::attention_group`, sidebar spec §3.6).
-- Row, three lines as on the desktop (sidebar spec §3.5):
-  1. project chip, project name, `· computer` (only when more than one is paired),
-     status on the right.
+- A session row normally uses three lines, as on the desktop (sidebar spec §3.5).
+  1. Project chip, project name, computer and status. A single-computer list
+     omits the host, but a relayed session still shows its Cloud computer or
+     WSL distribution. At large text sizes or in a narrow split column, the
+     computer, status or side-chat count can use the next line.
   2. title, 16.5/500, one line.
   3. branch (mono), `+adds −dels`, provider mark. Running rows show the latest
      activity instead ("Editing src/theme/toggle.tsx…", "$ cargo test").
@@ -311,8 +313,10 @@ the computer a row switch goes to is `crates/mobile-link/src/hive_route.rs` (`hi
   - An answer is independent of the chat draft. Submit sends all the question IDs
     and labels in one `respondInput` for the displayed request. The card stays
     while the command is in flight. Offline, the person can still review a plan.
-    A failed send keeps the answers for a retry. A newer request supersedes the
-    old one, including when a response to the old one is still in flight.
+    A failed send keeps the answers for a retry. Keep the written answer in
+    view when the keyboard or a failure message takes space from the page.
+    A newer request supersedes the old one, including when a response to the
+    old one is still in flight.
 - **Composer**: glass capsule. `+` (photo, file from Files, paste), model chip
   (provider mark, model, effort), access chip, then:
   - idle: **Send**.

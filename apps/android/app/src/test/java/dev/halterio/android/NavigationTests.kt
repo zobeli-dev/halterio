@@ -1,6 +1,8 @@
 package dev.halterio.android
 
 import android.app.Application
+import android.graphics.Insets
+import android.view.WindowInsets
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.runtime.CompositionLocalProvider
@@ -9,6 +11,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -23,9 +27,12 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -34,6 +41,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import dev.halterio.android.app.AppModel
@@ -68,6 +76,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 
 /** Moving between screens on the scripted demo, with the app's own `RootView`. */
 @RunWith(RobolectricTestRunner::class)
@@ -439,6 +448,59 @@ class NavigationTests {
     }
 
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun threadRowKeepsShortNamesAndStatusOnOneLine() {
+        act {
+            app.workspace.hive = emptyList()
+            app.workspace.threads = listOf(app.workspace.thread("fix-auth")!!)
+        }
+        val project = fullLabel("web-app")
+        val computer = fullLabel("Studio")
+        val status = fullLabel("Needs you")
+        assertTrue(project.right < computer.left && computer.right < status.left)
+        assertTrue(status.center.y in project.top..project.bottom && computer.center.y in project.top..project.bottom)
+    }
+
+    @Test
+    @Config(fontScale = 2f, qualifiers = "w800dp-h960dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun tabletRowKeepsTheApprovalTargetVisibleWhenTextDoubles() {
+        act {
+            width = 800
+            app.workspace.hive = emptyList()
+            app.workspace.threads = listOf(app.workspace.thread("fix-auth")!!)
+        }
+        fullLabel("WA")
+        val project = fullLabel("web-app")
+        val computer = fullLabel("Studio")
+        val status = fullLabel("Needs you")
+        assertFalse(project.overlaps(computer) || computer.overlaps(status) || project.overlaps(status))
+        act {
+            app.workspace.threads = listOf(app.workspace.thread("fix-auth")!!.copy(
+                computerId = "distro", computerName = "Ubuntu on Windows",
+            ))
+        }
+        fullLabel("Ubuntu on Windows")
+        compose.onNodeWithText("Studio", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("Open").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals("fix-auth", app.openThreadId)
+    }
+
+    private fun fullLabel(text: String): Rect {
+        val node = compose.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed()
+        val layouts = mutableListOf<TextLayoutResult>()
+        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val layout = layouts.single()
+        val bounds = node.fetchSemanticsNode().boundsInRoot
+        val last = layout.lineCount - 1
+        assertFalse("$text was truncated", layout.didOverflowHeight || layout.isLineEllipsized(last))
+        assertEquals(text.length, layout.getLineEnd(last, visibleEnd = true))
+        assertTrue("$text overflows $bounds", (0..last).all { layout.getLineRight(it) <= bounds.width + 0.5f })
+        return bounds
+    }
+
+    @Test
     @Config(fontScale = 2f, qualifiers = "w800dp-h960dp")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun tabletListAndThreadShareOneApprovalAtLargeTextSizes() {
@@ -599,6 +661,104 @@ class NavigationTests {
         compose.waitForIdle()
         assertEquals(listOf(expected, expected), responses.calls)
         assertEquals("A separate follow-up", app.drafts["fix-auth"])
+    }
+
+    @Test
+    @Config(fontScale = 2f, qualifiers = "w320dp-h360dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun writtenOverrideAndRetryStayReachableInAShortWindow() {
+        checkWrittenOverride()
+    }
+
+    @Test
+    @Config(fontScale = 2f, qualifiers = "w320dp-h640dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun writtenOverrideAndRetryStayReachableAboveTheKeyboard() {
+        checkWrittenOverride(keyboardHeightDp = 280)
+    }
+
+    @Test
+    @Config(fontScale = 2f, qualifiers = "w800dp-h960dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun writtenOverrideAndRetryStayReachableInTheTabletDialog() {
+        checkWrittenOverride(keyboardHeightDp = 400)
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h960dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun tappingTabletQuestionTextKeepsItOpenButTheBackdropClosesIt() {
+        act { width = 800 }
+        val replies = pending(question(RequestQuestion("checks", "Review checks", emptyList())))
+        compose.onNodeWithText("Review and answer").performClick()
+        val dialog = compose.onNode(isDialog())
+        compose.onNode(hasText("Review checks") and hasAnyAncestor(isDialog()))
+            .assertHasNoClickAction().performTouchInput { click() }
+        dialog.assertExists()
+        dialog.performTouchInput { click(Offset(10f, 10f)) }
+        compose.waitForIdle()
+        dialog.assertDoesNotExist()
+        compose.onNodeWithText("Review and answer").assertIsDisplayed()
+        assertTrue(replies.calls.isEmpty())
+    }
+
+    private fun checkWrittenOverride(keyboardHeightDp: Int = 0) {
+        act { width = compose.activity.resources.configuration.screenWidthDp }
+        val responses = pending(question(
+            RequestQuestion("checks", "Which checks?", listOf("Unit tests", "UI tests"), multiSelect = true),
+        ))
+        responses.hold = true
+        compose.onNodeWithText("Review and answer").performScrollTo().performClick()
+        for (choice in listOf("Unit tests", "UI tests")) {
+            compose.onNodeWithText(choice).performScrollTo().performClick().assertIsOn()
+        }
+        val field = compose.onNodeWithContentDescription("Your answer")
+        val submit = compose.onNodeWithText("Submit")
+        field.performScrollTo().performClick()
+        if (keyboardHeightDp > 0) {
+            // A picker has its own window. Deliver the inset to that window,
+            // then check the action actually moved before using it.
+            val original = submit.fetchSemanticsNode().boundsInWindow
+            val keyboard = with(compose.density) { keyboardHeightDp.dp.roundToPx() }
+            val keyboardTop = compose.runOnIdle {
+                val dialog = checkNotNull(ShadowDialog.getLatestDialog())
+                val window = checkNotNull(dialog.window).decorView
+                val insets = WindowInsets.Builder()
+                    .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, keyboard))
+                    .setVisible(WindowInsets.Type.ime(), true)
+                    .build()
+                window.dispatchApplyWindowInsets(insets)
+                window.height - keyboard
+            }
+            compose.waitForIdle()
+            val moved = submit.fetchSemanticsNode().boundsInWindow
+            assertTrue("The keyboard must cover the old position", original.bottom > keyboardTop)
+            assertTrue("Submit at $moved overlaps the keyboard at $keyboardTop", moved.bottom <= keyboardTop)
+            field.assertIsFocused().assertIsDisplayed()
+        }
+        field.performTextInput("Unit first")
+        field.assertIsFocused().assertIsDisplayed().assertTextContains("Unit first")
+        val note = compose.onNodeWithText("Your text replaces the selected options.")
+        if (!note.isDisplayed()) note.performScrollTo()
+        note.assertIsDisplayed().assertHasNoClickAction()
+        assertFullButton("Submit")
+        submit.performClick()
+        act { checkNotNull(responses.reply).invoke(false) }
+        val error = compose.onNodeWithText(checkNotNull(app.workspace.responseError("fix-auth")))
+        error.assertIsDisplayed().assertHasNoClickAction()
+        val buttonBounds = submit.fetchSemanticsNode().boundsInRoot
+        field.assertIsDisplayed().assertTextContains("Unit first").assertHeightIsAtLeast(32.dp)
+        val answerRect = field.fetchSemanticsNode().boundsInWindow
+        val errorRect = error.fetchSemanticsNode().boundsInWindow
+        val actionRect = submit.fetchSemanticsNode().boundsInWindow
+        assertTrue("Answer $answerRect, warning $errorRect, action $actionRect", answerRect.bottom <= errorRect.top && errorRect.bottom <= actionRect.top)
+        assertEquals(field.fetchSemanticsNode().size.height.toFloat(), answerRect.height, 1f)
+        assertEquals(buttonBounds, submit.fetchSemanticsNode().boundsInRoot)
+        responses.hold = false
+        submit.assertIsEnabled().performClick()
+        compose.waitForIdle()
+        val expected = "request" to Workspace.Decision.Answers(listOf(RequestAnswer("checks", listOf("Unit first"))))
+        assertEquals(listOf(expected, expected), responses.calls)
     }
 
     @Test

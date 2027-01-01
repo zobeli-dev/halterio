@@ -1,10 +1,12 @@
 package dev.halterio.android.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
@@ -27,10 +31,12 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -149,7 +155,9 @@ internal fun QuestionRequest(
                     subtitle = if (questions.size > 1) "Question ${page + 1} of ${questions.size}" else "${request.harness.displayName} asks",
                 )
                 key(page) {
-                    QuestionPage(current, draft, !submitting, Modifier.weight(1f))
+                    BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+                        QuestionPage(current, draft, enabled = !submitting, failed = last && error != null, compact = maxHeight < 400.dp)
+                    }
                 }
                 PickerFooter {
                     val missing = questions.indices.firstOrNull { drafts[it].answer(questions[it]) == null }
@@ -186,12 +194,17 @@ internal fun QuestionRequest(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun QuestionPage(question: RequestQuestion, draft: AnswerDraft, enabled: Boolean, modifier: Modifier) {
+private fun QuestionPage(question: RequestQuestion, draft: AnswerDraft, enabled: Boolean, failed: Boolean, compact: Boolean) {
     val shape = RoundedCornerShape(14.dp)
+    // The IME and failure banner can leave a short page even in a tablet
+    // dialog. Tighten vertical gaps before asking the user to scroll.
+    val inset = if (compact) 10.dp else 18.dp
+    val controlInset = if (compact) 10.dp else 14.dp
     Column(
-        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(top = inset),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp),
     ) {
         Text(question.prompt, style = ui(18f, FontWeight.SemiBold), color = Palette.text, modifier = Modifier.semantics { heading() })
         if (question.multiSelect) {
@@ -214,7 +227,7 @@ private fun QuestionPage(question: RequestQuestion, draft: AnswerDraft, enabled:
                         Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(shape)
                             .background(if (picked) Palette.requestFill else Palette.selected)
                             .border(1.dp, if (picked) Palette.accent else Palette.hairline, shape)
-                            .then(action).padding(14.dp),
+                            .then(action).padding(horizontal = 14.dp, vertical = controlInset),
                         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (question.multiSelect) {
@@ -258,14 +271,21 @@ private fun QuestionPage(question: RequestQuestion, draft: AnswerDraft, enabled:
             else -> "Your text replaces the selected options."
         }
         Text(fieldTitle, style = ui(14f, FontWeight.SemiBold), color = Palette.muted)
+        val allowsEmpty = question.multiline && question.options.isEmpty()
         val focus = LocalFocusManager.current
+        val answer = remember { BringIntoViewRequester() }
+        // The retry message takes room from the page just as the editor
+        // loses focus. Keep a written answer visible above the new footer.
+        LaunchedEffect(failed) {
+            if (failed && draft.text.isNotEmpty()) answer.bringIntoView()
+        }
         BasicTextField(
             draft.text, { draft.text = it }, enabled = enabled, minLines = if (question.multiline) 4 else 1, maxLines = 8,
             textStyle = ui(16f).copy(color = Palette.text), cursorBrush = SolidColor(Palette.accent),
             keyboardOptions = KeyboardOptions(imeAction = if (question.multiline) ImeAction.Default else ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
             decorationBox = { input ->
-                Box {
+                Box(contentAlignment = Alignment.CenterStart) {
                     if (draft.text.isEmpty()) {
                         Text(
                             if (question.options.isEmpty()) "Type your answer…" else "Or type your answer…",
@@ -275,11 +295,12 @@ private fun QuestionPage(question: RequestQuestion, draft: AnswerDraft, enabled:
                     input()
                 }
             },
-            modifier = Modifier.fillMaxWidth().background(Palette.input, shape).border(1.dp, Palette.edge, shape)
-                .padding(14.dp).semantics { contentDescription = "Your answer" },
+            modifier = Modifier.fillMaxWidth().bringIntoViewRequester(answer).padding(bottom = if (allowsEmpty) 0.dp else inset)
+                .heightIn(min = 48.dp).background(Palette.input, shape).border(1.dp, Palette.edge, shape)
+                .padding(horizontal = 14.dp, vertical = controlInset).semantics { contentDescription = "Your answer" },
         )
-        if (question.multiline && question.options.isEmpty()) {
-            Text("An empty answer is allowed.", style = ui(13f), color = Palette.muted)
+        if (allowsEmpty) {
+            Text("An empty answer is allowed.", style = ui(13f), color = Palette.muted, modifier = Modifier.padding(bottom = inset))
         }
     }
 }

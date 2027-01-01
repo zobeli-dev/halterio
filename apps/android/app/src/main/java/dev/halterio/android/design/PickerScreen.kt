@@ -16,7 +16,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
@@ -154,8 +153,9 @@ fun PickerScreen(onDismiss: () -> Unit, content: @Composable (close: () -> Unit)
                     Box(Modifier.fillMaxSize().background(Palette.panel).systemBarsPadding().imePadding()) { content(close) }
                 }
                 is Adaptive.Picker.Dialog -> Box(
-                    // A tap beside the dialog closes it.
-                    Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, onClick = close)
+                    // Inside taps are consumed by the card below. A clickable
+                    // ancestor would merge its text into a full-screen button.
+                    Modifier.fillMaxSize().pointerInput(close) { detectTapGestures { close() } }
                         .systemBarsPadding().imePadding().padding(Adaptive.PICKER_MARGIN_DP.dp),
                     contentAlignment = Alignment.Center,
                 ) {

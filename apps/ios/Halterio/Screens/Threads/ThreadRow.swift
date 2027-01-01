@@ -22,40 +22,7 @@ struct ThreadRow: View {
                 app.openThread(thread.id)
             } label: {
                 VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 7) {
-                        ProjectChip(project: thread.project)
-                        Text(thread.project.name)
-                            .foregroundStyle(Palette.muted)
-                            .layoutPriority(2)
-                        if let computer = workspace.cloudPlaceName(of: thread) {
-                            // A session on a Cloud computer says so (MC1).
-                            Label("· \(computer)", systemImage: "cloud")
-                                .labelStyle(CloudPlaceLabelStyle())
-                                .foregroundStyle(Palette.faint)
-                        } else if thread.computerID != nil, let place = workspace.placeName(of: thread) {
-                            // A WSL distro the computer relays: its name.
-                            Text("· \(place)").foregroundStyle(Palette.faint)
-                        } else if showHost, let host {
-                            Text("· \(host.name)").foregroundStyle(Palette.faint)
-                        }
-                        Spacer(minLength: 8)
-                        if let rollup = family?.rollup {
-                            // Ahead of the host name, which truncates first:
-                            // the label picks the longest form that fits.
-                            SideChatRollupLabel(side: rollup, needsYou: family?.rollupNeedsYou)
-                                .layoutPriority(1)
-                        }
-                        if let corner, thread.indicator != .working {
-                            Text(corner)
-                                .foregroundStyle(Palette.faint)
-                                .fixedSize()
-                        } else {
-                            StatusLabel(indicator: thread.indicator)
-                                .fixedSize()
-                        }
-                    }
-                    .font(.rowMeta)
-                    .lineLimit(1)
+                    heading(host: host, family: family)
 
                     Text(thread.title)
                         .font(.rowTitle)
@@ -131,6 +98,73 @@ struct ThreadRow: View {
             }
         }
         .accessibilityElement(children: .contain)
+    }
+
+    /// Keep the project and computer together when they fit. In a narrow
+    /// sidebar the status gets its own line before either name is truncated.
+    private func heading(host: Host?, family: SideChatFamily?) -> some View {
+        let cloud = workspace.cloudPlaceName(of: thread)
+        let place = cloud ?? (thread.computerID != nil ? workspace.placeName(of: thread) : nil)
+            ?? (showHost ? host?.name : nil)
+        let project = HStack(spacing: 7) {
+            ProjectChip(project: thread.project).lineLimit(1).minimumScaleFactor(0.4)
+            Text(thread.project.name)
+        }
+        let computer = Group {
+            if let cloud {
+                Label(cloud, systemImage: "cloud").labelStyle(CloudPlaceLabelStyle())
+            } else if let place {
+                Text(place)
+            }
+        }
+        let names = HStack(spacing: 7) {
+            project
+            if place != nil {
+                HStack(spacing: 4) {
+                    Text("·").accessibilityHidden(true)
+                    computer
+                }
+            }
+        }
+        let badges = Group {
+            if let rollup = family?.rollup {
+                SideChatRollupLabel(side: rollup, needsYou: family?.rollupNeedsYou)
+            }
+            if let corner, thread.indicator != .working {
+                Text(corner)
+            } else {
+                StatusLabel(indicator: thread.indicator)
+            }
+        }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 7) {
+                names
+                Spacer(minLength: 8)
+                HStack(spacing: 7) { badges }
+            }
+            .lineLimit(1)
+            VStack(alignment: .leading, spacing: 4) {
+                ViewThatFits(in: .horizontal) {
+                    names.lineLimit(1)
+                    VStack(alignment: .leading, spacing: 2) {
+                        project
+                        computer.padding(.leading, 27)
+                    }
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                }
+                if family?.rollup != nil || corner != nil || thread.indicator != .idle {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 7) { badges }
+                        VStack(alignment: .leading, spacing: 2) { badges }
+                    }
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .font(.rowMeta)
+        .foregroundStyle(Palette.muted)
     }
 
     @ViewBuilder
@@ -209,7 +243,7 @@ struct RowPressStyle: ButtonStyle {
     }
 }
 
-/// "· Cloud computer" with a small cloud after the dot.
+/// A Cloud computer's name with a small cloud after it.
 struct CloudPlaceLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 4) {
