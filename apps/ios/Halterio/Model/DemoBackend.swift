@@ -201,7 +201,11 @@ final class DemoBackend: WorkspaceBackend {
         }
     }
 
-    func responded(threadID: String, decision: Workspace.Decision, in workspace: Workspace) {
+    func respond(threadID: String, decision: Workspace.Decision, requestID: String, in workspace: Workspace, completion: @escaping (Bool) -> Void) {
+        #if DEBUG
+        if requestID == "demo-failed" { return completion(false) }
+        #endif
+        completion(true)
         run(threadID, in: workspace) { [self] in
             switch decision {
             case .deny:
@@ -211,6 +215,9 @@ final class DemoBackend: WorkspaceBackend {
                 )
             case let .answer(option):
                 try await stream("Going with “\(option)”.", into: threadID, workspace: workspace)
+            case let .answers(answers):
+                let labels = answers.flatMap(\.labels).joined(separator: ", ")
+                try await stream("Going with “\(labels)”.", into: threadID, workspace: workspace)
             case .allow, .allowForThread:
                 if let index = workspace.index(of: threadID) {
                     workspace.threads[index].activity = "$ pnpm add -D msw@2"

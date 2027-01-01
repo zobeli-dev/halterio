@@ -83,8 +83,9 @@ struct ThreadRow: View {
             }
             .buttonStyle(RowPressStyle())
 
-            if case let .permission(command)? = thread.pending?.kind {
-                PermissionStrip(threadID: thread.id, command: command, online: host?.link.isOnline ?? false)
+            if let pending = thread.pending, case .permission = pending.kind {
+                PermissionStrip(threadID: thread.id, request: pending)
+                    .id(pending.id)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 12)
             }
@@ -152,27 +153,48 @@ struct ThreadRow: View {
     }
 }
 
-/// "Run `pnpm add -D msw@2`?" with Deny / Open / Allow, answered from the list.
+/// Offer approval here only after verifying that the whole request is visible.
 private struct PermissionStrip: View {
     var threadID: String
-    var command: String
-    var online: Bool
+    var request: PendingRequest
 
     @Environment(AppModel.self) private var app
     @Environment(Workspace.self) private var workspace
+    @State private var visibleHeight: CGFloat = 0
+    @State private var fullHeight: CGFloat = .infinity
+
+    private var prompt: some View {
+        Text(verbatim: request.displayPrompt)
+            .font(.ui(13, .medium))
+            .foregroundStyle(Palette.text)
+    }
 
     var body: some View {
+        let status = RequestStatus(workspace, threadID: threadID, request: request)
         VStack(alignment: .leading, spacing: 8) {
-            Text("Run \(Text(command).font(.uiMono(12, .medium)))?")
-                .font(.ui(13, .medium))
-                .foregroundStyle(Palette.text)
+            prompt
                 .lineLimit(2)
-            PermissionActions(secondary: .open { app.openThread(threadID) }) { decision in
-                workspace.respond(to: threadID, decision)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(alignment: .topLeading) {
+                    prompt
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .hidden()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                }
+            status
+            if fullHeight <= visibleHeight && !request.displayPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                PermissionActions(secondary: .open { app.openThread(threadID) }, enabled: status.canRespond) { decision in
+                    workspace.respond(to: threadID, decision, requestID: request.id)
+                }
+            } else {
+                Button("Open to review") { app.openThread(threadID) }
+                    .buttonStyle(CapsuleButtonStyle(expand: true, multiline: true))
             }
-            .disabled(!online)
-            .sensoryFeedback(.success, trigger: workspace.thread(threadID)?.pending == nil)
         }
+        .sensoryFeedback(.success, trigger: workspace.thread(threadID)?.pending == nil)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background(Color.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 12, style: .continuous))

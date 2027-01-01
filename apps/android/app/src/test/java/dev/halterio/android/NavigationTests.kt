@@ -16,7 +16,12 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
@@ -28,6 +33,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import dev.halterio.android.app.AppModel
@@ -38,9 +44,18 @@ import dev.halterio.android.design.LocalWallpaper
 import dev.halterio.android.model.AccessMode
 import dev.halterio.android.model.ChatIndicator
 import dev.halterio.android.model.DemoBackend
+import dev.halterio.android.model.Harness
+import dev.halterio.android.model.LinkState
 import dev.halterio.android.model.PendingRequest
+import dev.halterio.android.model.RequestAnswer
+import dev.halterio.android.model.RequestOptionDetail
+import dev.halterio.android.model.RequestQuestion
+import dev.halterio.android.model.Workspace
+import dev.halterio.android.model.WorkspaceBackend
 import dev.halterio.android.screens.RootView
+import dev.halterio.android.screens.sideChatPreview
 import dev.halterio.android.wallpaper.WallpaperStore
+import kotlinx.coroutines.Job
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -347,6 +362,239 @@ class NavigationTests {
         compose.onNodeWithText(answer).performClick()
         compose.waitForIdle()
         assertEquals(null, app.workspace.thread("fix-auth")?.pending)
+    }
+
+    private class Responses(backend: WorkspaceBackend) : WorkspaceBackend by backend {
+        val calls = mutableListOf<Pair<String, Workspace.Decision>>()
+        var hold = false
+        var reply: ((Boolean) -> Unit)? = null
+
+        override fun respond(
+            threadId: String, decision: Workspace.Decision, requestId: String, workspace: Workspace, complete: (Boolean) -> Unit,
+        ): Job? {
+            calls += requestId to decision
+            if (hold) reply = complete else complete(true)
+            return null
+        }
+    }
+
+    private fun pending(request: PendingRequest, open: Boolean = true): Responses {
+        val workspace = app.workspace
+        val responses = Responses(checkNotNull(workspace.backend))
+        act {
+            workspace.backend = responses
+            workspace.hive = emptyList()
+            workspace.threads = listOf(workspace.thread("fix-auth")!!.copy(pending = request))
+            if (open) app.push(Route.Thread("fix-auth"))
+        }
+        return responses
+    }
+
+    private fun question(vararg questions: RequestQuestion): PendingRequest {
+        val first = questions.first()
+        return PendingRequest(
+            "request", Harness.ClaudeCode, PendingRequest.Kind.Question(first.prompt, first.options),
+            first.id, first.options, questions.toList(),
+        )
+    }
+
+    @Test
+    @Config(fontScale = 2f, qualifiers = "w800dp-h960dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun tabletListAndThreadShareOneApprovalAtLargeTextSizes() {
+        act { width = 800 }
+        val request = PendingRequest(
+            "folder", Harness.ClaudeCode, PendingRequest.Kind.Permission("Run tests?"),
+            "run", listOf("Allow once", "Deny", "Allow for this session"),
+        )
+        val responses = pending(request, open = false)
+        responses.hold = true
+        assertFullButton("Open", scroll = true)
+        compose.onNodeWithText("Open").performClick()
+        compose.waitForIdle()
+        // The narrow sidebar remains beside the open session.
+        assertFullButton("Open", scroll = true)
+        assertFullButton("Allow for session", scroll = true)
+        compose.onNodeWithText("Allow for session").performClick()
+        compose.onNodeWithText("Allow for session").assertIsNotEnabled()
+        val once = compose.onAllNodes(hasText("Allow"))
+        assertEquals(2, once.fetchSemanticsNodes().size)
+        once[0].assertIsNotEnabled()
+        once[1].assertIsNotEnabled()
+        assertEquals(listOf("folder" to Workspace.Decision.AllowForThread), responses.calls)
+        act { checkNotNull(responses.reply).invoke(true) }
+        compose.onNodeWithText("Allow").assertDoesNotExist()
+    }
+
+    @Test
+    fun lateApprovalCannotClearTheNextRequestOrSubmitTwice() {
+        val first = PendingRequest("first", Harness.Codex, PendingRequest.Kind.Permission("Run the tests?"), "run", listOf("Yes", "No"))
+        val responses = pending(first)
+        responses.hold = true
+        compose.onNodeWithText("Allow").performClick()
+        compose.onNodeWithText("Allow").assertIsNotEnabled()
+        act { app.workspace.respond("fix-auth", Workspace.Decision.Allow, requestId = first.id) }
+        assertEquals(listOf("first" to Workspace.Decision.Allow), responses.calls)
+
+        val next = first.copy(id = "next", kind = PendingRequest.Kind.Permission("Run the build?"))
+        act { app.workspace.update("fix-auth") { it.copy(pending = next) } }
+        compose.onNodeWithText("Run the build?").assertIsDisplayed()
+        compose.onNodeWithText("Allow").assertIsEnabled()
+        act { checkNotNull(responses.reply).invoke(true) }
+        assertEquals(next, app.workspace.thread("fix-auth")?.pending)
+        compose.onNodeWithText("Run the build?").assertIsDisplayed()
+    }
+
+    @Test
+    fun binaryApprovalShowsTheRealPromptAndOpenStillWorksOffline() {
+        val prompt = "Allow access to this folder?"
+        val responses = pending(
+            PendingRequest("folder", Harness.ClaudeCode, PendingRequest.Kind.Permission(prompt), "permission", listOf("Yes", "No")),
+            open = false,
+        )
+        val hosts = app.workspace.hosts
+        act { app.workspace.hosts = hosts.map { it.copy(link = LinkState.Connecting) } }
+        assertEquals(prompt, sideChatPreview(app.workspace.thread("fix-auth")!!))
+        compose.onNodeWithText(prompt).assertIsDisplayed()
+        compose.onNodeWithText("Deny").assertIsNotEnabled()
+        compose.onNodeWithText("Allow").assertIsNotEnabled()
+        compose.onNodeWithText("Open").assertIsEnabled().performClick()
+        compose.onNodeWithText("Claude Code requests approval").assertIsDisplayed()
+        compose.onNodeWithText(prompt).assertIsDisplayed()
+        compose.onNodeWithText("Allow for session").assertDoesNotExist()
+        compose.onNodeWithText("Allow").assertIsNotEnabled()
+        assertTrue(responses.calls.isEmpty())
+        act { app.workspace.hosts = hosts }
+        compose.onNodeWithText("Allow").assertIsEnabled().performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("folder" to Workspace.Decision.Allow), responses.calls)
+    }
+
+    @Test
+    @Config(fontScale = 2f)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun longPermissionRequiresOpeningTheWholeCommandBeforeAllowing() {
+        val prompt = "Run ./check " + "--project web ".repeat(20) + "--include-all?"
+        act { width = 320 }
+        val responses = pending(
+            PendingRequest("checks", Harness.ClaudeCode, PendingRequest.Kind.Permission(prompt), "check", listOf("Deny", "Allow")),
+            open = false,
+        )
+        compose.onNodeWithText("Allow").assertDoesNotExist()
+        compose.onNodeWithText("Open to review").performScrollTo().performClick()
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(prompt).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val layout = layouts.single()
+        assertFalse(layout.hasVisualOverflow)
+        assertEquals(prompt.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = true))
+        compose.onNodeWithText("Allow for session").assertDoesNotExist()
+        assertFullButton("Allow", scroll = true)
+        compose.onNodeWithText("Allow").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("checks" to Workspace.Decision.Allow), responses.calls)
+    }
+
+    @Test
+    fun planReviewSubmitsAllQuestionsAndKeepsSelectionsAcrossPages() {
+        val preview = "1. Run tests\n2. Release a small batch\n3. Check results"
+        val responses = pending(question(
+            RequestQuestion(
+                "rollout", "Review the rollout", listOf("Start the rollout", "Change the plan"),
+                listOf(RequestOptionDetail("Release to a small group first", preview), RequestOptionDetail(preview = "Edit the rollout")),
+            ),
+            RequestQuestion("checks", "Which checks?", listOf("Unit tests", "UI tests"), multiSelect = true),
+        ))
+        compose.onNodeWithText("Start the rollout").assertDoesNotExist()
+        compose.onNodeWithText("Review and answer").performClick()
+        compose.onNodeWithText("Next").assertIsNotEnabled()
+        compose.onNodeWithText("Change the plan").performClick()
+        compose.onNodeWithText("Edit the rollout").assertIsDisplayed()
+        compose.onNodeWithText("Start the rollout").performClick()
+        compose.onNodeWithText("Release to a small group first").assertIsDisplayed()
+        compose.onNodeWithText(preview).assertIsDisplayed()
+        compose.onNodeWithText("Next").performClick()
+        compose.onNodeWithText("Submit").assertIsNotEnabled()
+        compose.onNodeWithText("Unit tests").performClick()
+        compose.onNodeWithText("UI tests").performClick()
+        compose.onNodeWithText("Back").performClick()
+        compose.onNodeWithText("Start the rollout").assertIsSelected()
+        compose.onNodeWithText("Next").performClick()
+        compose.onNodeWithText("Unit tests").assertIsOn()
+        compose.onNodeWithText("UI tests").assertIsOn()
+        assertTrue(responses.calls.isEmpty())
+        compose.onNodeWithText("Submit").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("request" to Workspace.Decision.Answers(listOf(
+            RequestAnswer("rollout", listOf("Start the rollout")), RequestAnswer("checks", listOf("Unit tests", "UI tests")),
+        ))), responses.calls)
+        compose.onNodeWithText("Submit").assertDoesNotExist()
+    }
+
+    @Test
+    fun writtenAnswerRetriesWithoutChangingTheChatDraft() {
+        act { app.setDraft("fix-auth", "A separate follow-up") }
+        val responses = pending(question(RequestQuestion("review", "Which tests?", listOf("Smoke tests", "All tests"))))
+        responses.hold = true
+        compose.onNodeWithText("Write an answer").performClick()
+        val field = compose.onNodeWithContentDescription("Your answer")
+        val option = compose.onNode(hasText("Smoke tests") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+        field.performTextReplacement("   ")
+        compose.onNodeWithText("Submit").assertIsNotEnabled()
+        option.performClick()
+        compose.onNodeWithText("Your text replaces the selected option.").assertDoesNotExist()
+        field.performTextReplacement("  Run just the changed tests  ")
+        compose.onNodeWithText("Your text replaces the selected option.").assertExists()
+        compose.onNodeWithText("Submit").performClick()
+        compose.onNodeWithText("Submit").assertIsNotEnabled()
+        act { checkNotNull(responses.reply).invoke(false) }
+        compose.waitForIdle()
+        val failure = checkNotNull(app.workspace.responseError("fix-auth"))
+        compose.onNodeWithText(failure).assertIsDisplayed()
+        field.assertTextContains("  Run just the changed tests  ")
+        option.assertIsSelected()
+        val expected = "request" to Workspace.Decision.Answers(listOf(RequestAnswer("review", listOf("Run just the changed tests"))))
+        assertEquals(listOf(expected), responses.calls)
+        responses.hold = false
+        compose.onNodeWithText("Submit").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(expected, expected), responses.calls)
+        assertEquals("A separate follow-up", app.drafts["fix-auth"])
+    }
+
+    @Test
+    @Config(fontScale = 2f, qualifiers = "w320dp-h640dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun largeTextReviewLetsAnOfflineReaderReachTheLastQuestion() {
+        val preview = "Build the app\n".repeat(12) + "Review both phones"
+        act { width = 320 }
+        val responses = pending(question(
+            RequestQuestion("plan", "Review the rollout", listOf("Use this plan"), listOf(RequestOptionDetail(preview = preview))),
+            RequestQuestion("note", "Add a note", emptyList()),
+        ))
+        act { app.workspace.hosts = app.workspace.hosts.map { it.copy(link = LinkState.Connecting) } }
+        compose.onNodeWithText("Review and answer").performScrollTo().performClick()
+        compose.onNodeWithText("Reconnect to submit your answer.").assertIsDisplayed()
+        val next = compose.onNodeWithText("Next").assertIsEnabled().fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithContentDescription("Your answer").performScrollTo().assertIsDisplayed()
+        assertEquals(next, compose.onNodeWithText("Next").fetchSemanticsNode().boundsInRoot)
+        compose.onNodeWithText("Next").performClick()
+        compose.onNodeWithText("Add a note").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Your answer").performTextReplacement("Check the tablet too")
+        compose.onNodeWithText("Submit").assertIsNotEnabled()
+        compose.onNodeWithText("Back").assertIsEnabled().performClick()
+        compose.onNodeWithText("Use this plan").assertIsDisplayed()
+        assertTrue(responses.calls.isEmpty())
+    }
+
+    @Test
+    fun multilineQuestionKeepsPrefillAndAllowsAnIntentionalEmptyDocument() {
+        val initial = "  Keep indentation\n"
+        val responses = pending(question(RequestQuestion("edit", "Edit the note", emptyList(), multiline = true, prefill = initial)))
+        compose.onNodeWithText("Review and answer").performClick()
+        compose.onNodeWithContentDescription("Your answer").assertTextContains(initial).performTextReplacement("")
+        compose.onNodeWithText("Submit").assertIsEnabled().performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("request" to Workspace.Decision.Answers(listOf(RequestAnswer("edit", listOf(""))))), responses.calls)
     }
 
     @Test

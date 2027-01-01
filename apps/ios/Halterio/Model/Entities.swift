@@ -232,6 +232,22 @@ struct PendingRequest: Sendable, Hashable, Identifiable {
     /// Wire ids for `respondInput` (live hosts only).
     var questionID: String? = nil
     var options: [String] = []
+    var questions: [RequestQuestion]
+
+    init(id: String, harness: Harness, kind: Kind, questionID: String? = nil,
+         options: [String] = [], questions: [RequestQuestion]? = nil) {
+        self.id = id
+        self.harness = harness
+        self.kind = kind
+        self.questionID = questionID
+        self.options = options
+        switch kind {
+        case .permission:
+            self.questions = []
+        case let .question(prompt, labels):
+            self.questions = questions ?? [RequestQuestion(id: questionID ?? id, prompt: prompt, options: labels)]
+        }
+    }
 }
 
 struct ThreadSummary: Sendable, Hashable, Identifiable {

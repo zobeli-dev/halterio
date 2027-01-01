@@ -327,14 +327,9 @@ final class LiveBackend: WorkspaceBackend {
         Task { await connection.send(text, chatID: threadID, steer: steer, thread: thread) }
     }
 
-    func responded(threadID: String, decision: Workspace.Decision, in workspace: Workspace) {
-        guard let connection = connection(forThread: threadID) else { return }
-        Task { await connection.respond(chatID: threadID, decision: decision) }
-    }
-
-    func respondNow(threadID: String, decision: Workspace.Decision, requestID: String?, in workspace: Workspace) async -> Bool {
-        guard let connection = connection(forThread: threadID) else { return false }
-        return await connection.respond(chatID: threadID, decision: decision, requestID: requestID)
+    func respond(threadID: String, decision: Workspace.Decision, requestID: String, in workspace: Workspace, completion: @escaping (Bool) -> Void) {
+        guard let connection = connection(forThread: threadID) else { return completion(false) }
+        Task { completion(await connection.respond(chatID: threadID, decision: decision, requestID: requestID)) }
     }
 
     func configured(threadID: String, model: ModelChoice, access: AccessMode, in workspace: Workspace) {
@@ -1507,17 +1502,16 @@ final class HostConnection {
     }
 
     @discardableResult
-    /// With `requestID` (MB-2) only that request is answered, never a later one.
-    func respond(chatID: String, decision: Workspace.Decision, requestID: String? = nil) async -> Bool {
+    /// Only answer the request that was displayed, including on the lock screen.
+    func respond(chatID: String, decision: Workspace.Decision, requestID: String) async -> Bool {
         guard let entries = transcripts[chatID]?.entries,
               let pending = LiveMapping.pendingRequest(entries, harness: .other),
-              requestID == nil || pending.id == requestID,
-              let questionID = pending.questionID,
-              let label = LiveMapping.label(for: decision, options: pending.options) else { return false }
+              pending.id == requestID,
+              let answers = pending.answers(for: decision), !answers.isEmpty else { return false }
         return await command(chatID: chatID, [
             "kind": "respondInput",
             "requestId": pending.id,
-            "answers": [["questionId": questionID, "labels": [label]]],
+            "answers": answers.map { ["questionId": $0.questionID, "labels": $0.labels] as [String: Any] },
         ])
     }
 

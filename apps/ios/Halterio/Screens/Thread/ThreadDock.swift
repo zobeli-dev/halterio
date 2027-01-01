@@ -60,7 +60,8 @@ struct RequestCard: View {
     var request: PendingRequest
 
     @Environment(Workspace.self) private var workspace
-    @State private var answered = 0
+    @State private var reviewing = false
+    @State private var answers = RequestDraft()
     @State private var contentHeight: CGFloat = .infinity
 
     var body: some View {
@@ -76,20 +77,26 @@ struct RequestCard: View {
         .background(Palette.requestFill, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Palette.requestEdge))
-        .sensoryFeedback(.success, trigger: answered)
+        .sensoryFeedback(.success, trigger: workspace.thread(threadID)?.pending == nil)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pending-request")
+        .pickerScreen(isPresented: $reviewing) {
+            RequestAnswerSheet(threadID: threadID, request: request, draft: $answers)
+        }
     }
 
     private var contents: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let status = RequestStatus(workspace, threadID: threadID, request: request)
+        return VStack(alignment: .leading, spacing: 10) {
             switch request.kind {
             case let .permission(command):
-                Label("\(request.harness.name) wants to run a command", systemImage: "shield")
+                let demoCommand = request.questionID == nil
+                Label(demoCommand ? "\(request.harness.name) wants to run a command" : "\(request.harness.name) requests approval", systemImage: "shield")
                     .font(.ui(13, .semibold))
                     .foregroundStyle(Palette.needsYou)
-                Text(command)
-                    .font(.uiMono(13, .medium))
+                Text(verbatim: command)
+                    .font(demoCommand ? .uiMono(13, .medium) : .ui(15))
+                    .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(Palette.text)
                     .padding(.horizontal, 11)
                     .padding(.vertical, 9)
@@ -97,25 +104,38 @@ struct RequestCard: View {
                     .background(Palette.codeBlock, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.hairline))
                     .textSelection(.enabled)
-                PermissionActions(secondary: .allowForSession, respond: respond)
+                status
+                PermissionActions(secondary: request.allowsSession ? .allowForSession : nil, enabled: status.canRespond, respond: respond)
             case let .question(prompt, options):
                 Label("\(request.harness.name) asks", systemImage: "questionmark.bubble")
                     .font(.ui(13, .semibold))
                     .foregroundStyle(Palette.needsYou)
-                Text(prompt).font(.ui(15)).foregroundStyle(Palette.text)
-                ForEach(Array(options.enumerated()), id: \.offset) { _, option in
-                    Button(option) { respond(.answer(option)) }
-                        .buttonStyle(CapsuleButtonStyle(height: 40, expand: true, multiline: true))
+                Text(verbatim: prompt)
+                    .font(.ui(15))
+                    .foregroundStyle(Palette.text)
+                    .lineLimit(request.needsReview ? 3 : nil)
+                status
+                if request.needsReview {
+                    // This also opens offline so the plan and all questions can be read.
+                    Button("Review and answer") { reviewing = true }
+                        .buttonStyle(CapsuleButtonStyle(kind: .primary, height: 44, expand: true, multiline: true))
+                } else {
+                    ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                        Button(option) { respond(.answer(option)) }
+                            .buttonStyle(CapsuleButtonStyle(height: 40, expand: true, multiline: true))
+                            .responseEnabled(status.canRespond)
+                    }
+                    Button("Write an answer") { reviewing = true }
+                        .buttonStyle(CapsuleButtonStyle(kind: .ghost, expand: true, multiline: true))
+                        .responseEnabled(status.canRespond)
                 }
-                Text("Or reply below.").font(.ui(12.5)).foregroundStyle(Palette.faint)
             }
         }
         .padding(14)
     }
 
     private func respond(_ decision: Workspace.Decision) {
-        answered += 1
-        workspace.respond(to: threadID, decision)
+        workspace.respond(to: threadID, decision, requestID: request.id)
     }
 }
 
@@ -131,24 +151,40 @@ struct PermissionActions: View {
         }
     }
 
-    var secondary: Secondary
+    var secondary: Secondary?
+    var enabled: Bool
     var respond: (Workspace.Decision) -> Void
 
     var body: some View {
-        PermissionLayout(expand: secondary.expandsPair) {
-            Button("Deny") { respond(.deny) }
-                .buttonStyle(CapsuleButtonStyle(kind: .ghost, expand: true, multiline: true))
-            switch secondary {
-            case let .open(open):
-                Button("Open", action: open)
-                    .buttonStyle(CapsuleButtonStyle(expand: true, multiline: true))
-            case .allowForSession:
-                Button("Allow for session") { respond(.allowForThread) }
-                    .buttonStyle(CapsuleButtonStyle(expand: true, multiline: true))
+        if let secondary {
+            PermissionLayout(expand: secondary.expandsPair) {
+                deny
+                switch secondary {
+                case let .open(open):
+                    Button("Open", action: open)
+                        .buttonStyle(CapsuleButtonStyle(expand: true, multiline: true))
+                case .allowForSession:
+                    Button("Allow for session") { respond(.allowForThread) }
+                        .buttonStyle(CapsuleButtonStyle(expand: true, multiline: true))
+                        .responseEnabled(enabled)
+                }
+                allow
             }
-            Button("Allow") { respond(.allow) }
-                .buttonStyle(CapsuleButtonStyle(kind: .primary, expand: true, multiline: true))
+        } else {
+            HStack(spacing: 8) { deny; allow }
         }
+    }
+
+    private var deny: some View {
+        Button("Deny") { respond(.deny) }
+            .buttonStyle(CapsuleButtonStyle(kind: .ghost, expand: true, multiline: true))
+            .responseEnabled(enabled)
+    }
+
+    private var allow: some View {
+        Button("Allow") { respond(.allow) }
+            .buttonStyle(CapsuleButtonStyle(kind: .primary, expand: true, multiline: true))
+            .responseEnabled(enabled)
     }
 }
 

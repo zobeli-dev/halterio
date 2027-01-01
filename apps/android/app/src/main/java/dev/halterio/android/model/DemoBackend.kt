@@ -88,13 +88,24 @@ class DemoBackend(
         }
     }
 
-    override fun responded(threadId: String, decision: Workspace.Decision, workspace: Workspace) {
+    override fun respond(
+        threadId: String, decision: Workspace.Decision, requestId: String, workspace: Workspace, complete: (Boolean) -> Unit,
+    ): Job? {
+        if (requestId == "demo-failed") {
+            complete(false)
+            return null
+        }
+        complete(true)
         run(threadId) {
             when (decision) {
                 Workspace.Decision.Deny -> stream(
                     "Okay, I won't run that. I'll stub the request in the test with a small fake fetch instead.", threadId, workspace,
                 )
                 is Workspace.Decision.Answer -> stream("Going with “${decision.label}”.", threadId, workspace)
+                is Workspace.Decision.Answers -> {
+                    val labels = decision.items.flatMap { it.labels }.joinToString(", ")
+                    stream("Going with “$labels”.", threadId, workspace)
+                }
                 Workspace.Decision.Allow, Workspace.Decision.AllowForThread -> {
                     workspace.update(threadId) { it.copy(activity = "$ pnpm add -D msw@2") }
                     pause(1.2)
@@ -111,6 +122,7 @@ class DemoBackend(
             }
             workspace.finishTurn(threadId)
         }
+        return null
     }
 
     override fun stopped(threadId: String, workspace: Workspace) {

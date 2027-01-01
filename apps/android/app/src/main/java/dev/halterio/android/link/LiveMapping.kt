@@ -7,6 +7,7 @@ import dev.halterio.android.link.ffi.sandboxTool
 import dev.halterio.android.model.SandboxToolLine
 import dev.halterio.android.model.HiveProposal
 import dev.halterio.android.model.AccessMode
+import dev.halterio.android.model.ApprovalOption
 import dev.halterio.android.model.ChatIndicator
 import dev.halterio.android.model.DiffFile
 import dev.halterio.android.model.DiffLine
@@ -200,17 +201,18 @@ object LiveMapping {
             for (part in entry.parts.asReversed()) {
                 if (part.kind != "input" || part.resolved) continue
                 val requestId = part.requestId ?: continue
-                val question = part.questions?.firstOrNull() ?: continue
-                val prompt = if (question.header.isEmpty()) question.question else "${question.header}: ${question.question}"
-                val lowered = question.options.map { it.lowercase() }
-                val permission = lowered.any { it.startsWith("allow") || it.startsWith("approve") || it == "yes" } &&
-                    lowered.any { it.startsWith("deny") || it.startsWith("reject") || it == "no" }
+                val questions = part.questions ?: continue
+                val question = questions.firstOrNull() ?: continue
+                val pages = questions.map { it.page }
+                val permission = pages.size == 1 && !pages.first().needsReview &&
+                    ApprovalOption.canSummarize(question.options, question.header)
                 return PendingRequest(
                     id = requestId,
                     harness = harness,
-                    kind = if (permission) PendingRequest.Kind.Permission(question.question) else PendingRequest.Kind.Question(prompt, question.options),
+                    kind = if (permission) PendingRequest.Kind.Permission(question.question) else PendingRequest.Kind.Question(pages.first().prompt, question.options),
                     questionId = question.id,
                     options = question.options,
+                    questions = if (permission) emptyList() else pages,
                 )
             }
         }
@@ -218,20 +220,7 @@ object LiveMapping {
     }
 
     /** The host's option label for a phone decision on a permission prompt. */
-    fun label(decision: Workspace.Decision, options: List<String>): String? {
-        val lowered = options.map { it.lowercase() }
-        fun first(match: (String) -> Boolean): String? = lowered.indexOfFirst(match).takeIf { it >= 0 }?.let { options[it] }
-        val allowish = { s: String -> s.startsWith("allow") || s.startsWith("approve") || s == "yes" }
-        return when (decision) {
-            is Workspace.Decision.Answer -> decision.label
-            Workspace.Decision.Deny -> first { it.startsWith("deny") || it.startsWith("reject") || it == "no" }
-            Workspace.Decision.AllowForThread ->
-                first { (it.startsWith("allow") || it.startsWith("approve")) && ("session" in it || "always" in it || "thread" in it) }
-                    ?: first(allowish)
-            Workspace.Decision.Allow ->
-                first { allowish(it) && "session" !in it && "always" !in it } ?: first(allowish)
-        }
-    }
+    fun label(decision: Workspace.Decision, options: List<String>): String? = ApprovalOption.label(decision, options)
 
     // Diffs
 

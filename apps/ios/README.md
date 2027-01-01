@@ -77,6 +77,11 @@ with `HALTERIO_HARNESS=mock`): it turns on loopback remote access, opens a pairi
 offer and approves it, while `LiveHostTests` in the simulator pairs, starts a thread,
 streams the reply, sends a follow-up, archives and forgets the host.
 
+To check a real multi-question round trip, start a scratch host with
+`HALTERIO_HARNESS=mock HALTERIO_MOCK_QUESTION=1` and run
+`HALTERIO_LIVE_TEST=LiveRequestTests scripts/ios/live-smoke.sh <data-dir> <ipc-port>`.
+The test checks that the agent echoes all three selected labels across two questions.
+
 `scripts/ios/live-cloud-smoke.sh [rig-dir]` checks Cloud through a paired computer (MC1)
 with nothing real behind it: it builds a rig of two headless engines (a "desktop" signed
 in to a fake edge, `scripts/ios/fake-cloud-edge.py`, and its "Cloud computer", paired
@@ -150,6 +155,11 @@ enroll Face ID (Features → Face ID → Enrolled, or
 `… notifyutil -p com.apple.BiometricKit_Sim.pearl.match` (or `.nomatch`).
 
 ## Captures
+
+For a request in a debug build, use `-screen thread -demoSpeed 0 -requestFixture plan`.
+Replace `plan` with `binary`, `long`, `editor`, `offline` or `failed` to check two-choice
+permissions, clipping, prefilled text, disconnection or a failed answer. Use
+`-screen threads` for the same request in the session list.
 
 The app uses your paired computers. Like the desktop's fixtures, `-screen` switches to
 the scripted demo and opens a screen (`-demo YES` for the demo without one):

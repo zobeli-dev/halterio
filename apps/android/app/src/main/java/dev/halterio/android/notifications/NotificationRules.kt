@@ -53,7 +53,11 @@ data class NotificationEvent(
     /** The notification's text under the session title. */
     val body: String
         get() = when (kind) {
-            is Kind.Permission -> if (kind.command.isEmpty()) "Asks for permission." else "Wants to run ${kind.command}"
+            is Kind.Permission -> when {
+                kind.command.isEmpty() -> "Asks for permission."
+                kind.command.endsWith("?") -> kind.command
+                else -> "Wants to run ${kind.command}"
+            }
             is Kind.Question -> kind.prompt.ifEmpty { "Has a question for you." }
             Kind.Waiting -> "Waiting on you."
             Kind.Finished -> "The turn ended."
@@ -164,7 +168,14 @@ object NotificationRules {
         val key = new.needsYouKey
         if (key != null && key != old.needsYouKey) {
             return when (val kind = new.pending?.kind) {
-                is PendingRequest.Kind.Permission -> make(NotificationEvent.Kind.Permission(key, kind.command))
+                is PendingRequest.Kind.Permission -> {
+                    // The system can truncate a notification. Keep quick actions
+                    // for short single-line prompts only, as on iOS.
+                    val command = kind.command
+                    if (command.length > 64 || command.isBlank() || command.any { it in "\r\n\u000B\u000C\u0085\u2028\u2029" }) {
+                        make(NotificationEvent.Kind.Question(key, command))
+                    } else make(NotificationEvent.Kind.Permission(key, command))
+                }
                 is PendingRequest.Kind.Question -> make(NotificationEvent.Kind.Question(key, kind.prompt))
                 null -> make(NotificationEvent.Kind.Waiting)
             }

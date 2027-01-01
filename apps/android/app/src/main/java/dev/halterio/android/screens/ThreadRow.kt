@@ -34,16 +34,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.halterio.android.app.AppModel
 import dev.halterio.android.app.LocalApp
+import dev.halterio.android.design.CapsuleButton
 import dev.halterio.android.design.DiffCounts
-import dev.halterio.android.design.Fonts
 import dev.halterio.android.design.GlassTint
 import dev.halterio.android.design.HalterioMenu
 import dev.halterio.android.design.MenuItem
@@ -140,9 +137,9 @@ fun ThreadRow(
                     Metadata(thread)
                 }
             }
-            val permission = thread.pending?.kind as? PendingRequest.Kind.Permission
-            if (permission != null) {
-                PermissionStrip(thread.id, permission.command, host?.link?.isOnline ?: false)
+            val request = thread.pending
+            if (request?.kind is PendingRequest.Kind.Permission) {
+                PermissionStrip(thread.id, request, host?.link?.isOnline == true)
             }
             if (blocked != null) {
                 SideChatNotice(blocked, { app.selectSideChat(blocked.id, thread.id) }, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
@@ -187,12 +184,17 @@ private fun Metadata(thread: ThreadSummary) {
     }
 }
 
-/** "Run `pnpm add -D msw@2`?" with Deny / Open / Allow, answered from the list. */
+/** Only offer a quick approval when the entire request is on screen. */
 @Composable
-private fun PermissionStrip(threadId: String, command: String, online: Boolean) {
+private fun PermissionStrip(threadId: String, request: PendingRequest, online: Boolean) {
     val app = LocalApp.current
+    val workspace = app.workspace
     val haptics = rememberHaptics()
     val shape = RoundedCornerShape(12.dp)
+    val prompt = request.displayPrompt
+    var fits by remember(request.id, prompt) { mutableStateOf(false) }
+    val submitting = workspace.isAnswering(threadId)
+    val open = { app.selectThread(threadId) }
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp).fillMaxWidth()
@@ -200,19 +202,22 @@ private fun PermissionStrip(threadId: String, command: String, online: Boolean) 
             .padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
         Text(
-            buildAnnotatedString {
-                append("Run ")
-                withStyle(SpanStyle(fontFamily = Fonts.mono, fontWeight = FontWeight.Medium)) { append(command) }
-                append("?")
+            prompt, style = ui(13f, FontWeight.Medium), color = Palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            onTextLayout = { layout ->
+                fits = prompt.isNotBlank() && !layout.hasVisualOverflow && !layout.isLineEllipsized(layout.lineCount - 1)
             },
-            style = ui(13f, FontWeight.Medium), color = Palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 6.dp),
         )
-        PermissionActions(
-            onDeny = { haptics.warning(); app.workspace.respond(threadId, Workspace.Decision.Deny) },
-            secondary = "Open", onSecondary = { app.selectThread(threadId) },
-            onAllow = { haptics.success(); app.workspace.respond(threadId, Workspace.Decision.Allow) },
-            online = online,
-        )
+        RequestStatus(online, submitting, workspace.responseError(threadId))
+        if (fits) {
+            PermissionActions(
+                enabled = online && !submitting,
+                onDeny = { haptics.warning(); workspace.respond(threadId, Workspace.Decision.Deny, requestId = request.id) },
+                onOpen = open,
+                onAllow = { haptics.success(); workspace.respond(threadId, Workspace.Decision.Allow, requestId = request.id) },
+            )
+        } else {
+            CapsuleButton("Open to review", open, expand = true, multiline = true)
+        }
     }
 }

@@ -12,6 +12,7 @@ final class Workspace {
         case allowForThread
         case deny
         case answer(String)
+        case answers([RequestAnswer])
     }
 
     var hosts: [Host] = []
@@ -24,6 +25,9 @@ final class Workspace {
 
     var threads: [ThreadSummary] = [] {
         didSet {
+            if !requestDeliveries.isEmpty {
+                requestDeliveries = requestDeliveries.filter { thread($0.key)?.pending?.id == $0.value.requestID }
+            }
             families = SideChats.families(threads)
             refreshHive()
             onThreadsChange?(oldValue)
@@ -230,25 +234,7 @@ final class Workspace {
         backend?.closed(threadID: threadID, in: self)
     }
 
-    func respond(to threadID: String, _ decision: Decision) {
-        guard let index = index(of: threadID), threads[index].pending != nil else { return }
-        threads[index].pending = nil
-        threads[index].indicator = .working
-        backend?.responded(threadID: threadID, decision: decision, in: self)
-    }
-
-    /// `respond`, waiting until the computer took the answer: a lock-screen
-    /// Allow or Deny has to finish before iOS suspends the app again.
-    /// Answer the session's pending request; with `requestID` (a
-    /// notification's, MB-2), only when that is the one pending.
-    func respondNow(to threadID: String, _ decision: Decision, requestID: String? = nil) async -> Bool {
-        guard let index = index(of: threadID), let pending = threads[index].pending else { return false }
-        if let requestID, pending.id != requestID { return false }
-        threads[index].pending = nil
-        threads[index].indicator = .working
-        guard let backend else { return true }
-        return await backend.respondNow(threadID: threadID, decision: decision, requestID: requestID, in: self)
-    }
+    var requestDeliveries: [String: RequestDelivery] = [:]
 
     /// Send a message. While a turn runs it is queued, unless `steer` asks the
     /// agent to take it now.
@@ -722,9 +708,8 @@ protocol WorkspaceBackend: AnyObject {
     /// `ListCommands` and `ListSkills` for a session (`threadID`) or a
     /// project (`spaceID`) on New session.
     func slashCommands(hostID: String, harness: String, threadID: String?, spaceID: String?, in workspace: Workspace) async throws -> [SlashRow]
-    func responded(threadID: String, decision: Workspace.Decision, in workspace: Workspace)
-    /// The same answer, returning once the computer took it (or didn't).
-    func respondNow(threadID: String, decision: Workspace.Decision, requestID: String?, in workspace: Workspace) async -> Bool
+    /// Complete after queuing the answer on the computer, or synchronously in the demo.
+    func respond(threadID: String, decision: Workspace.Decision, requestID: String, in workspace: Workspace, completion: @escaping (Bool) -> Void)
     func stopped(threadID: String, in workspace: Workspace)
     func changeRequest(url: String, hostID: String, refresh: Bool, in workspace: Workspace) async throws -> ChangeRequestDetail
     func postComment(url: String, body: String, hostID: String, in workspace: Workspace) async throws -> ChangeRequestComment
@@ -812,10 +797,6 @@ protocol WorkspaceBackend: AnyObject {
 /// The demo keeps everything in the store.
 extension WorkspaceBackend {
     var isLive: Bool { false }
-    func respondNow(threadID: String, decision: Workspace.Decision, requestID: String?, in workspace: Workspace) async -> Bool {
-        responded(threadID: threadID, decision: decision, in: workspace)
-        return true
-    }
     func opened(threadID: String, in workspace: Workspace) {}
     func closed(threadID: String, in workspace: Workspace) {}
     func markedSeen(threadID: String, in workspace: Workspace) {}

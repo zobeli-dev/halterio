@@ -512,6 +512,9 @@ struct WireQuestion: Decodable, Sendable, Hashable {
     var question: String
     var options: [String]
     var multiSelect: Bool
+    var optionDetails: [RequestOptionDetail]
+    var multiline: Bool
+    var prefill: String?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -520,9 +523,19 @@ struct WireQuestion: Decodable, Sendable, Hashable {
         question = try c.lenient(.question, "")
         options = try c.lenient(.options, [])
         multiSelect = try c.lenient(.multiSelect, false)
+        optionDetails = try c.lenient(.optionDetails, [])
+        multiline = try c.lenient(.multiline, false)
+        prefill = try c.decodeIfPresent(String.self, forKey: .prefill)
     }
 
-    enum CodingKeys: String, CodingKey { case id, header, question, options, multiSelect }
+    enum CodingKeys: String, CodingKey { case id, header, question, options, multiSelect, optionDetails, multiline, prefill }
+
+    var page: RequestQuestion {
+        RequestQuestion(
+            id: id, prompt: header.isEmpty ? question : "\(header): \(question)", options: options,
+            optionDetails: optionDetails, multiSelect: multiSelect, multiline: multiline, prefill: prefill
+        )
+    }
 }
 
 struct WireDiffStatLine: Decodable, Sendable, Hashable {

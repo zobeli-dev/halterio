@@ -224,7 +224,18 @@ data class PendingRequest(
     /** Wire ids for `respondInput` (live hosts only). */
     val questionId: String? = null,
     val options: List<String> = emptyList(),
+    val questions: List<RequestQuestion> = if (kind is Kind.Question) {
+        listOf(RequestQuestion(questionId ?: id, kind.prompt, kind.options))
+    } else emptyList(),
 ) {
+    val displayPrompt: String get() = when (kind) {
+        is Kind.Permission -> if (questionId == null) "Run ${kind.command}?" else kind.command
+        is Kind.Question -> kind.prompt
+    }
+    val allowsSession: Boolean get() = kind is Kind.Permission &&
+        ((questionId == null && options.isEmpty()) || options.any { ApprovalOption.of(it) == ApprovalOption.Session })
+    val needsReview: Boolean get() = questions.size > 1 || questions.any { it.needsReview }
+
     sealed interface Kind {
         data class Permission(val command: String) : Kind
         data class Question(val prompt: String, val options: List<String>) : Kind

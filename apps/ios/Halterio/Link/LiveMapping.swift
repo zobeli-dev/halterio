@@ -193,17 +193,17 @@ enum LiveMapping {
     static func pendingRequest(_ entries: [WireEntry], harness: Harness) -> PendingRequest? {
         for entry in entries.reversed() {
             for part in entry.parts.reversed() where part.kind == "input" && !part.resolved {
-                guard let requestID = part.requestId, let question = part.questions?.first else { continue }
-                let prompt = question.header.isEmpty ? question.question : "\(question.header): \(question.question)"
-                let lowered = question.options.map { $0.lowercased() }
-                let permission = lowered.contains { $0.hasPrefix("allow") || $0.hasPrefix("approve") || $0 == "yes" }
-                    && lowered.contains { $0.hasPrefix("deny") || $0.hasPrefix("reject") || $0 == "no" }
+                guard let requestID = part.requestId, let questions = part.questions, let question = questions.first else { continue }
+                let pages = questions.map(\.page)
+                let permission = pages.count == 1 && !pages[0].needsReview &&
+                    ApprovalOption.canSummarize(question.options, header: question.header)
                 return PendingRequest(
                     id: requestID,
                     harness: harness,
-                    kind: permission ? .permission(command: question.question) : .question(prompt: prompt, options: question.options),
+                    kind: permission ? .permission(command: question.question) : .question(prompt: pages[0].prompt, options: question.options),
                     questionID: question.id,
-                    options: question.options
+                    options: question.options,
+                    questions: pages
                 )
             }
         }
@@ -212,20 +212,7 @@ enum LiveMapping {
 
     /// The host's option label for a phone decision on a permission prompt.
     static func label(for decision: Workspace.Decision, options: [String]) -> String? {
-        let lowered = options.map { $0.lowercased() }
-        func first(_ match: (String) -> Bool) -> String? {
-            lowered.firstIndex(where: match).map { options[$0] }
-        }
-        switch decision {
-        case let .answer(label): return label
-        case .deny: return first { $0.hasPrefix("deny") || $0.hasPrefix("reject") || $0 == "no" }
-        case .allowForThread:
-            return first { ($0.hasPrefix("allow") || $0.hasPrefix("approve")) && ($0.contains("session") || $0.contains("always") || $0.contains("thread")) }
-                ?? first { $0.hasPrefix("allow") || $0.hasPrefix("approve") || $0 == "yes" }
-        case .allow:
-            return first { ($0.hasPrefix("allow") || $0.hasPrefix("approve") || $0 == "yes") && !$0.contains("session") && !$0.contains("always") }
-                ?? first { $0.hasPrefix("allow") || $0.hasPrefix("approve") || $0 == "yes" }
-        }
+        ApprovalOption.label(for: decision, options: options)
     }
 
     // MARK: Diffs

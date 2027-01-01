@@ -229,7 +229,9 @@ fun CapsuleButton(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val (foreground, background) = when (kind) {
-        ButtonKind.Primary -> Palette.onPlate to SolidColor(if (pressed) Palette.platePressed else Palette.plate)
+        ButtonKind.Primary -> if (enabled) {
+            Palette.onPlate to SolidColor(if (pressed) Palette.platePressed else Palette.plate)
+        } else Palette.muted to SolidColor(Palette.selected)
         ButtonKind.Secondary -> Palette.text to SolidColor(Palette.selected)
         ButtonKind.Ghost -> Palette.muted to SolidColor(Color.Transparent)
     }
@@ -250,7 +252,12 @@ fun CapsuleButton(
                 .background(background)
                 .then(if (multiline) Modifier else click)
                 .padding(horizontal = if (kind == ButtonKind.Ghost) 8.dp else 14.dp, vertical = if (multiline) 5.dp else 0.dp)
-                .alpha(if (!enabled) 0.4f else if (pressed && kind != ButtonKind.Primary) 0.75f else 1f),
+                .alpha(when {
+                    kind == ButtonKind.Primary -> 1f
+                    !enabled -> 0.4f
+                    pressed -> 0.75f
+                    else -> 1f
+                }),
         ) {
             if (busy) {
                 CircularProgressIndicator(color = foreground, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))

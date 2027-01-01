@@ -26,7 +26,10 @@ import dev.halterio.android.link.ffi.snoozeHides
 import dev.halterio.android.link.ffi.snoozedShelf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import java.time.Instant
 import java.util.UUID
 
@@ -41,6 +44,7 @@ class Workspace(val isDemo: Boolean) {
         data object AllowForThread : Decision
         data object Deny : Decision
         data class Answer(val label: String) : Decision
+        data class Answers(val items: List<RequestAnswer>) : Decision
     }
 
     var hosts by mutableStateOf(listOf<Host>())
@@ -56,6 +60,9 @@ class Workspace(val isDemo: Boolean) {
         set(value) {
             val old = threadsState.value
             threadsState.value = value
+            if (requestDeliveries.isNotEmpty()) {
+                requestDeliveries = requestDeliveries.filter { (id, delivery) -> thread(id)?.pending?.id == delivery.requestId }
+            }
             // A bug's turn ending (H10).
             pruneHiveAnswers()
             onThreadsChange?.invoke(old)
@@ -453,19 +460,43 @@ class Workspace(val isDemo: Boolean) {
         backend?.closed(threadId, this)
     }
 
-    fun respond(threadId: String, decision: Decision) {
-        if (thread(threadId)?.pending == null) return
-        update(threadId) { it.copy(pending = null, indicator = ChatIndicator.Working) }
-        backend?.responded(threadId, decision, this)
+    private data class RequestDelivery(val requestId: String, val failed: Boolean = false)
+    private var requestDeliveries by mutableStateOf(mapOf<String, RequestDelivery>())
+
+    fun isAnswering(threadId: String): Boolean = requestDeliveries[threadId]?.failed == false
+    fun responseError(threadId: String): String? =
+        if (requestDeliveries[threadId]?.failed == true) "Couldn’t send your answer. Try again." else null
+
+    fun respond(threadId: String, decision: Decision, requestId: String? = null) {
+        submitAnswer(threadId, decision, requestId) {}
     }
 
-    /** The same answer, returning once the computer took it (true) or couldn't (false): a notification's Allow or Deny. */
-    /** Answer the session's pending request; with `requestId` (a notification's, MB-2), only when that is the one pending. */
-    suspend fun respondNow(threadId: String, decision: Decision, requestId: String? = null): Boolean {
-        val pending = thread(threadId)?.pending ?: return false
-        if (requestId != null && pending.id != requestId) return false
-        update(threadId) { it.copy(pending = null, indicator = ChatIndicator.Working) }
-        return backend?.respondNow(threadId, decision, this, requestId) ?: true
+    /** A notification waits for the same delivery, and can cancel it on timeout. */
+    suspend fun respondNow(threadId: String, decision: Decision, requestId: String? = null): Boolean =
+        suspendCancellableCoroutine { result ->
+            val job = submitAnswer(threadId, decision, requestId) { result.resume(it) }
+            result.invokeOnCancellation { job?.cancel() }
+        }
+
+    private fun submitAnswer(threadId: String, decision: Decision, requestId: String?, complete: (Boolean) -> Unit): Job? {
+        val thread = thread(threadId)
+        val pending = thread?.pending
+        val target = backend
+        if (pending == null || requestId != null && pending.id != requestId || isAnswering(threadId) ||
+            host(thread.hostId)?.link?.isOnline != true || target == null || pending.answersFor(decision) == null
+        ) {
+            complete(false)
+            return null
+        }
+        requestDeliveries = requestDeliveries + (threadId to RequestDelivery(pending.id))
+        return target.respond(threadId, decision, pending.id, this) { accepted ->
+            // A watch update can replace the prompt before the call completes.
+            if (thread(threadId)?.pending?.id == pending.id) {
+                if (accepted) update(threadId) { it.copy(pending = null, indicator = ChatIndicator.Working) }
+                else requestDeliveries = requestDeliveries + (threadId to RequestDelivery(pending.id, failed = true))
+            }
+            complete(accepted)
+        }
     }
 
     // Attachments
@@ -798,13 +829,8 @@ class Workspace(val isDemo: Boolean) {
  */
 interface WorkspaceBackend {
     fun sent(text: String, threadId: String, steer: Boolean, workspace: Workspace)
-    fun responded(threadId: String, decision: Workspace.Decision, workspace: Workspace)
-
-    /** The same answer, returning once the computer took it (or didn't). The demo keeps it in the store. */
-    suspend fun respondNow(threadId: String, decision: Workspace.Decision, workspace: Workspace, requestId: String? = null): Boolean {
-        responded(threadId, decision, workspace)
-        return true
-    }
+    /** Complete after queuing on the computer, or synchronously in the demo. */
+    fun respond(threadId: String, decision: Workspace.Decision, requestId: String, workspace: Workspace, complete: (Boolean) -> Unit): Job?
     fun stopped(threadId: String, workspace: Workspace)
     suspend fun changeRequest(url: String, hostId: String, refresh: Boolean, workspace: Workspace): ChangeRequestDetail
     suspend fun postComment(url: String, body: String, hostId: String, workspace: Workspace): ChangeRequestComment

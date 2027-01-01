@@ -82,11 +82,7 @@ struct SideChatNotice: View {
     /// The question, or the command waiting on permission, once its
     /// transcript has arrived.
     static func ask(_ pending: PendingRequest?) -> String? {
-        switch pending?.kind {
-        case let .question(prompt, _): prompt
-        case let .permission(command): "Run \(command)?"
-        case nil: nil
-        }
+        pending?.displayPrompt
     }
 }
 

@@ -98,10 +98,12 @@ import dev.halterio.android.model.TranscriptEntry
 import dev.halterio.android.model.Workspace
 import dev.halterio.android.model.WorkspaceBackend
 import dev.halterio.android.model.WorkspaceException
+import dev.halterio.android.model.answersFor
 import dev.halterio.android.model.capitalizedFirst
 import dev.halterio.android.model.defaultCloudComputer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -475,14 +477,15 @@ class LiveBackend(
         return connection.slashCommands(place)
     }
 
-    override fun responded(threadId: String, decision: Workspace.Decision, workspace: Workspace) {
-        val connection = connectionForThread(threadId) ?: return
-        scope.launch { connection.respond(threadId, decision) }
-    }
-
-    override suspend fun respondNow(threadId: String, decision: Workspace.Decision, workspace: Workspace, requestId: String?): Boolean {
-        val connection = connectionForThread(threadId) ?: return false
-        return connection.respond(threadId, decision, requestId)
+    override fun respond(
+        threadId: String, decision: Workspace.Decision, requestId: String, workspace: Workspace, complete: (Boolean) -> Unit,
+    ): Job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        var accepted = false
+        try {
+            accepted = connectionForThread(threadId)?.respond(threadId, decision, requestId) == true
+        } finally {
+            complete(accepted)
+        }
     }
 
     override fun configured(threadId: String, model: ModelChoice, access: AccessMode, workspace: Workspace) {
@@ -2010,19 +2013,18 @@ class HostConnection(
         return ok
     }
 
-    /** Whether the computer took the answer. With `requestId` (MB-2) only that request is answered, never a later one. */
-    suspend fun respond(chatId: String, decision: Workspace.Decision, requestId: String? = null): Boolean {
+    /** Only answer the request that was displayed, including on the lock screen. */
+    suspend fun respond(chatId: String, decision: Workspace.Decision, requestId: String): Boolean {
         val entries = transcripts[chatId]?.entries ?: return false
         val pending = LiveMapping.pendingRequest(entries, Harness.Other) ?: return false
-        if (requestId != null && pending.id != requestId) return false
-        val questionId = pending.questionId ?: return false
-        val label = LiveMapping.label(decision, pending.options) ?: return false
+        if (pending.id != requestId) return false
+        val answers = pending.answersFor(decision)?.takeIf { it.isNotEmpty() } ?: return false
         return command(
             chatId,
             mapOf(
                 "kind" to "respondInput",
                 "requestId" to pending.id,
-                "answers" to listOf(mapOf("questionId" to questionId, "labels" to listOf(label))),
+                "answers" to answers.map { mapOf("questionId" to it.questionId, "labels" to it.labels) },
             ),
         )
     }

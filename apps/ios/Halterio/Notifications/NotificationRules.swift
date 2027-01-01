@@ -61,7 +61,10 @@ struct NotificationEvent: Sendable, Hashable {
     /// The notification's text under the session title.
     var body: String {
         switch kind {
-        case let .permission(_, command): command.isEmpty ? "Asks for permission." : "Wants to run \(command)"
+        case let .permission(_, command):
+            if command.isEmpty { "Asks for permission." }
+            else if command.hasSuffix("?") { command }
+            else { "Wants to run \(command)" }
         case let .question(_, prompt): prompt.isEmpty ? "Has a question for you." : prompt
         case .waiting: "Waiting on you."
         case .finished: "The turn ended."
@@ -187,7 +190,14 @@ enum NotificationRules {
         }
         if let key = new.needsYouKey, key != old.needsYouKey {
             switch new.pending?.kind {
-            case let .permission(command)?: return make(.permission(requestID: key, command: command))
+            case let .permission(command)?:
+                // The system can truncate a notification. Keep quick actions
+                // for short single-line prompts only, as on Android.
+                if command.utf16.count > 64 || command.contains(where: \.isNewline)
+                    || command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return make(.question(requestID: key, prompt: command))
+                }
+                return make(.permission(requestID: key, command: command))
             case let .question(prompt, _)?: return make(.question(requestID: key, prompt: prompt))
             case nil: return make(.waiting)
             }

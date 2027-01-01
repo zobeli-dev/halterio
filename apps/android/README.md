@@ -170,6 +170,11 @@ cd apps/android
 ./gradlew :app:testDebugUnitTest                 # JVM unit tests
 ```
 
+In the debug app, `halterio://demo?screen=thread&speed=0&requestFixture=plan`
+shows a two-question review. Replace `plan` with `binary`, `long`, `editor`,
+`offline` or `failed` for a two-choice permission, clipping, prefilled text,
+disconnection or a failed answer. Use `screen=threads` for the session list.
+
 Or open `apps/android` in Android Studio. `scripts/android/install-device.sh` builds,
 installs and launches. Builds are arm64-v8a, which covers phones and the emulator on Apple
 silicon; `HALTERIO_ANDROID_ABIS="arm64-v8a x86_64"` adds more.

@@ -49,9 +49,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -128,7 +130,9 @@ fun ThreadDock(thread: ThreadSummary, host: Host?, draft: String, onDraft: (Stri
         // Measure the composer before allocating the remaining keyboard viewport
         // to the request. Short requests keep just their natural height.
         thread.pending?.let { request ->
-            key(request.id) { RequestCard(thread.id, request, Modifier.weight(1f, fill = false)) }
+            key(thread.id, request.id) {
+                RequestCard(thread.id, request, host?.link?.isOnline == true, Modifier.weight(1f, fill = false))
+            }
         }
         workspace.queued[thread.id]?.takeIf { it.isNotEmpty() }?.let { QueueChips(thread.id, it) }
         // Its Cloud sandbox, when it has one (docs/design/cloud-sandboxes.md §10.3).
@@ -155,12 +159,16 @@ fun ThreadDock(thread: ThreadSummary, host: Host?, draft: String, onDraft: (Stri
 
 /** Permission and question requests (`respondInput`). */
 @Composable
-fun RequestCard(threadId: String, request: PendingRequest, modifier: Modifier = Modifier) {
+fun RequestCard(threadId: String, request: PendingRequest, online: Boolean, modifier: Modifier = Modifier) {
     val workspace = LocalApp.current.workspace
     val haptics = rememberHaptics()
+    val submitting = workspace.isAnswering(threadId)
+    val error = workspace.responseError(threadId)
+    val enabled = online && !submitting
     fun respond(decision: Workspace.Decision) {
+        if (!enabled) return
         if (decision == Workspace.Decision.Deny) haptics.warning() else haptics.success()
-        workspace.respond(threadId, decision)
+        workspace.respond(threadId, decision, requestId = request.id)
     }
     val shape = RoundedCornerShape(22.dp)
     Column(
@@ -171,7 +179,7 @@ fun RequestCard(threadId: String, request: PendingRequest, modifier: Modifier = 
     ) {
         when (val kind = request.kind) {
             is PendingRequest.Kind.Permission -> {
-                Label(Icons.Rounded.Shield, "${request.harness.displayName} wants to run a command")
+                Label(Icons.Rounded.Shield, "${request.harness.displayName} requests approval")
                 val codeShape = RoundedCornerShape(10.dp)
                 SelectionContainer {
                     Text(
@@ -180,50 +188,63 @@ fun RequestCard(threadId: String, request: PendingRequest, modifier: Modifier = 
                             .border(1.dp, Palette.hairline, codeShape).padding(horizontal = 11.dp, vertical = 9.dp),
                     )
                 }
+                RequestStatus(online, submitting, error)
                 PermissionActions(
+                    enabled = enabled,
                     onDeny = { respond(Workspace.Decision.Deny) },
-                    secondary = "Allow for session", onSecondary = { respond(Workspace.Decision.AllowForThread) },
+                    onAllowSession = if (request.allowsSession) ({ respond(Workspace.Decision.AllowForThread) }) else null,
                     onAllow = { respond(Workspace.Decision.Allow) },
-                    expand = true,
                 )
             }
             is PendingRequest.Kind.Question -> {
                 Label(Icons.AutoMirrored.Rounded.LiveHelp, "${request.harness.displayName} asks")
-                Text(kind.prompt, style = ui(15f), color = Palette.text)
-                for (option in kind.options) {
-                    CapsuleButton(option, { respond(Workspace.Decision.Answer(option)) }, height = 40.dp, expand = true, multiline = true)
-                }
-                Text("Or reply below.", style = ui(12.5f), color = Palette.faint)
+                QuestionRequest(request, online, submitting, error, ::respond)
             }
         }
     }
 }
 
+@Composable
+internal fun RequestStatus(online: Boolean, submitting: Boolean, error: String?, question: Boolean = false) {
+    val status = when {
+        submitting -> "Submitting…"
+        !online -> if (question) "Reconnect to submit your answer." else "Reconnect to respond."
+        else -> error ?: return
+    }
+    Text(
+        status, style = ui(13f), color = if (online && !submitting) Palette.danger else Palette.muted,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
 /** Keep the same action order when the full labels need a column. */
 @Composable
 internal fun PermissionActions(
+    enabled: Boolean,
     onDeny: () -> Unit,
-    secondary: String,
-    onSecondary: () -> Unit,
     onAllow: () -> Unit,
-    expand: Boolean = false,
-    online: Boolean = true,
+    onOpen: (() -> Unit)? = null,
+    onAllowSession: (() -> Unit)? = null,
 ) {
-    // Measure the actual three buttons once. Composing a second set for a
+    // Measure the actual buttons once. Composing a second set for a
     // fallback layout would also expose its actions to accessibility.
     Layout(modifier = Modifier.fillMaxWidth(), content = {
-        CapsuleButton("Deny", onDeny, kind = ButtonKind.Ghost, enabled = online, expand = true, multiline = true)
-        CapsuleButton(secondary, onSecondary, expand = true, multiline = true)
-        CapsuleButton("Allow", onAllow, kind = ButtonKind.Primary, enabled = online, expand = true, multiline = true)
+        CapsuleButton("Deny", onDeny, kind = ButtonKind.Ghost, enabled = enabled, expand = true, multiline = true)
+        if (onOpen != null) {
+            CapsuleButton("Open", onOpen, expand = true, multiline = true)
+        } else if (onAllowSession != null) {
+            CapsuleButton("Allow for session", onAllowSession, enabled = enabled, expand = true, multiline = true)
+        }
+        CapsuleButton("Allow", onAllow, kind = ButtonKind.Primary, enabled = enabled, expand = true, multiline = true)
     }) { buttons, constraints ->
         val width = constraints.maxWidth
         val gap = 8.dp.roundToPx()
-        val (deny, middle, allow) = buttons.map { it.maxIntrinsicWidth(Constraints.Infinity) }
-        val pair = width - deny - gap * 2
-        if (pair < middle + allow) {
+        val widths = buttons.map { it.maxIntrinsicWidth(Constraints.Infinity) }.toMutableList()
+        val spare = width - widths.sum() - gap * buttons.lastIndex
+        if (spare < 0) {
             val rows = buttons.map { it.measure(Constraints.fixedWidth(width)) }
             val spacing = 4.dp.roundToPx()
-            layout(width, rows.sumOf { it.height } + spacing * 2) {
+            layout(width, rows.sumOf { it.height } + spacing * rows.lastIndex) {
                 var y = 0
                 for (row in rows) {
                     row.placeRelative(0, y)
@@ -233,14 +254,19 @@ internal fun PermissionActions(
         } else {
             // Share the remaining space in the dock, without squeezing either
             // label. In the list, leave the spare room after Deny.
-            val second = if (expand) (pair / 1.7f).toInt().coerceIn(middle, pair - allow) else middle
-            val last = if (expand) pair - second else allow
-            val widths = listOf(deny, second, last)
+            if (onOpen == null) {
+                widths[widths.lastIndex - 1] += spare / 2
+                widths[widths.lastIndex] += spare - spare / 2
+            }
             val cells = buttons.mapIndexed { i, button -> button.measure(Constraints.fixedWidth(widths[i])) }
             val height = cells.maxOf { it.height }
             layout(width, height) {
-                val offsets = listOf(0, width - last - gap - second, width - last)
-                cells.forEachIndexed { i, cell -> cell.placeRelative(offsets[i], (height - cell.height) / 2) }
+                var x = 0
+                cells.forEachIndexed { i, cell ->
+                    if (i == 1 && onOpen != null) x += spare
+                    cell.placeRelative(x, (height - cell.height) / 2)
+                    x += cell.width + gap
+                }
             }
         }
     }

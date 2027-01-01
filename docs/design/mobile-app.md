@@ -178,10 +178,9 @@ The same shape as the iPad's (§3.1), in Android's units and window classes.
   3. branch (mono), `+adds −dels`, provider mark. Running rows show the latest
      activity instead ("Editing src/theme/toggle.tsx…", "$ cargo test").
 - Needs you rows are cards. A pending **permission** request adds an inline strip with
-  the command and **Deny / Open / Allow**. Questions and plan approvals only offer
-  **Open**, since they need reading.
-  When labels need more room, the actions stack in the same order. In the thread,
-  **Allow for session** stays distinct from **Allow**, including at large text sizes.
+  the command and **Deny / Open / Allow**. If the prompt would be clipped, the strip
+  offers **Open to review**. Questions and plans also open in the thread.
+  When labels need more room, the actions stack in the same order.
 - Swipe: right = mark seen, left = archive (the `Mutate` operations the `drive` scope
   allows).
 - Snooze (T21, [inbox.md](inbox.md) T1): the desktop's presets (In 1 hour, This evening,
@@ -298,10 +297,22 @@ the computer a row switch goes to is `crates/mobile-link/src/hive_route.rs` (`hi
   line expands it (command output, the edit's hunk).
 - Streaming: new text fades in (the veil). The view follows the tail only after a
   send, a jump, or when the reader is already at the bottom.
-- **Pending request card** docked above the composer, warning-tinted:
-  - permission: tool and command, **Deny / Allow for session / Allow**.
-  - question: the options as buttons, plus free text in the composer.
-  - plan: summary, **Keep planning / Approve plan**.
+- The **pending request card** sits above the composer.
+  - A permission shows the full prompt, **Deny** and **Allow**. **Allow for session**
+    appears only when the agent offers that exact scope. A yes/no poll keeps its
+    own labels. Codex's yes/no approval headers identify permission requests.
+    Custom scopes keep the agent's wording.
+  - A simple question offers its choices and **Write an answer**. A plan preview,
+    a description, multiple questions or selections, or an editable document gets
+    **Review and answer**. The sheet shows one question at a time with the preview,
+    **Back**, **Next** and **Submit**. A written answer overrides the selections
+    for that question. Clearing it restores the selections. Multiline documents
+    preserve whitespace and can be intentionally empty.
+  - An answer is independent of the chat draft. Submit sends all the question IDs
+    and labels in one `respondInput` for the displayed request. The card stays
+    while the command is in flight. Offline, the person can still review a plan.
+    A failed send keeps the answers for a retry. A newer request supersedes the
+    old one, including when a response to the old one is still in flight.
 - **Composer**: glass capsule. `+` (photo, file from Files, paste), model chip
   (provider mark, model, effort), access chip, then:
   - idle: **Send**.
@@ -894,9 +905,11 @@ Built 2026-11-26 on iOS and Android (iOS-3's notifications and Live Activity):
 `apps/ios/Halterio/Notifications/`, `apps/ios/HalterioWidgets/`,
 `apps/android/…/notifications/`.
 
-- Categories: **Needs you** (a permission request: **Allow** / **Deny**; a question:
-  **Open**), **Finished**, **Failed**. "Allow for session" stays in the session itself:
-  one tap on a lock screen shouldn't widen what an agent may do for the rest of a session.
+- Categories are **Needs you**, **Finished** and **Failed**. A short permission prompt
+  offers **Allow** and **Deny**. Questions, multiline prompts, blank prompts and prompts
+  longer than 64 UTF-16 units open the session for review. The length limit keeps
+  quick actions to brief prompts where the system might truncate the text.
+  **Allow for session** stays in the session itself.
 - What notifies (`NotificationRules`, the same in both apps and unit-tested): a session
   *moving into* Needs you (or to a new request while it waits), into Finished (a
   finished turn nobody has seen) or into Failed. A session that first appears (a
