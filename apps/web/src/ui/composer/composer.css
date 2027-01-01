@@ -2,9 +2,13 @@
 
 .cmp {
   position: relative;
+  display: flex;
   flex: none;
+  flex-direction: column;
   width: 100%;
   max-width: calc(var(--transcript-w) + 2 * var(--transcript-gutter));
+  /* Always leave room to read the conversation, even with the software keyboard open. */
+  max-height: calc(100% - clamp(48px, 21%, 150px));
   margin: 0 auto;
   padding: 0 calc(var(--transcript-gutter) - 16px) 4px;
 }
@@ -15,6 +19,7 @@
 /* ── pill: radius 26, 1px border, blurred tint ── */
 .cmp-pill-wrap {
   position: relative;
+  flex: none;
   width: 100%;
   max-width: var(--composer-max-w);
   margin: 0 auto;
@@ -38,8 +43,8 @@
   display: block;
   width: 100%;
   height: 76px;
-  min-height: 76px;
-  max-height: 260px;
+  min-height: 52px;
+  max-height: clamp(52px, var(--app-height, 100dvh) * 0.24, 260px);
   padding: 16px 16px 4px;
   overflow-y: auto;
   border: 0;
@@ -79,7 +84,10 @@
   pointer-events: none;
 }
 .cmp-status {
+  max-height: 4.5em;
   padding: 6px 16px 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
   color: var(--text-muted);
   font-size: var(--text-12);
   line-height: 16px;
@@ -91,7 +99,7 @@
 /* Attachment strip: 64px thumbs, 8px apart. */
 .cmp-attachments {
   display: flex;
-  flex-wrap: wrap;
+  overflow-x: auto;
   gap: 8px;
   margin: 0;
   padding: 12px 14px 0;
@@ -100,6 +108,7 @@
 }
 .cmp-attachment {
   position: relative;
+  flex: none;
   width: 64px;
   height: 64px;
 }
@@ -245,7 +254,7 @@
   gap: 8px;
   align-items: center;
   min-width: 0;
-  max-width: 45%;
+  max-width: min(60%, 280px);
   height: 28px;
   padding: 0 8px;
   border-radius: var(--radius-row);
@@ -269,7 +278,7 @@
 }
 .cmp-model-effort {
   flex: none;
-  color: var(--text-subline);
+  color: var(--text-muted);
   font-weight: 400;
 }
 
@@ -282,7 +291,20 @@
 .mp-card {
   display: flex;
   flex-direction: column;
-  height: min(var(--mp-h, 392px), calc(100dvh - 16px));
+  height: min(var(--mp-h, 392px), calc(var(--app-height, 100dvh) - 18px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.dialog-panel .mp-card {
+  max-height: calc(var(--app-height, 100dvh) - 34px);
+}
+.dialog-panel .mp-done {
+  display: block;
+  min-width: 44px;
+  min-height: 36px;
+}
+.dialog-panel .mp-empty .mp-done {
+  height: 44px;
 }
 .mp-body {
   display: flex;
@@ -372,9 +394,20 @@
 .mp-search-input:focus-visible {
   outline: none;
 }
+.mp-search:focus-within {
+  border-bottom-color: var(--focus-ring);
+}
+.mp-done {
+  display: none;
+  color: var(--accent);
+  font-weight: 500;
+}
 .mp-alert {
   flex: none;
+  max-height: 40%;
   padding: 6px 12px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   border-bottom: 1px solid var(--hairline-08);
   color: var(--danger-muted);
   font-size: var(--text-12);
@@ -399,18 +432,26 @@
 .mp-row {
   display: flex;
   flex: none;
-  gap: 8px;
   align-items: center;
   height: 32px;
-  padding: 0 4px 0 8px;
+  padding-right: 4px;
   border-radius: var(--radius-menu-item);
   color: var(--text);
+}
+.mp-choice {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px;
   cursor: pointer;
 }
 .mp-row[data-active] {
   background: var(--ink-05);
 }
-.mp-row[aria-selected="true"] {
+.mp-row[data-selected] {
   background: var(--selected);
   box-shadow: inset 0 0 0 1px var(--ring-selected);
 }
@@ -429,16 +470,13 @@
   flex: none;
   color: var(--text-popup-muted);
 }
-.mp-row-fill {
-  flex: 1;
-}
 .mp-star {
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: var(--radius-menu-item);
   color: var(--text-popup-muted);
   opacity: 0;
@@ -457,7 +495,8 @@
 .mp-kbd {
   flex: none;
   min-width: 22px;
-  color: color-mix(in srgb, var(--text-popup-muted) 50%, transparent);
+  margin-left: 8px;
+  color: var(--text-popup-muted);
   font-family: inherit;
   font-size: var(--text-11);
   text-align: right;
@@ -594,6 +633,8 @@
   gap: 8px;
   align-items: center;
   padding: 16px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   color: var(--text-popup-muted);
   font-size: var(--text-12);
   text-align: center;
@@ -609,10 +650,11 @@
 /* Phones: the reasoning column moves under the list. */
 @media (max-width: 600px) {
   .mp-card {
-    height: min(520px, calc(100dvh - 16px));
+    height: min(520px, calc(var(--app-height, 100dvh) - 18px));
   }
   .mp-body {
     flex-wrap: wrap;
+    min-height: 224px;
   }
   .mp-main {
     flex: 1 1 calc(100% - 48px);
@@ -620,11 +662,11 @@
   }
   .mp-rail,
   .mp-main {
-    height: 60%;
+    height: 54%;
   }
   .mp-side {
     width: 100%;
-    height: 40%;
+    height: 46%;
     border-top: 1px solid var(--hairline-08);
     border-left: 0;
   }
@@ -633,6 +675,42 @@
   }
   .mp-star {
     opacity: 1;
+  }
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .mp-done {
+    display: block;
+    min-width: 44px;
+    height: 100%;
+  }
+}
+@media (pointer: coarse) {
+  .mp-search {
+    gap: 4px;
+    height: 46px;
+    padding-right: 4px;
+  }
+  .mp-tab,
+  .mp-star,
+  .mp-search .icon-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .mp-tab[aria-selected="true"]::after {
+    right: -2px;
+  }
+  .mp-search-input,
+  .mp-row,
+  .mp-level,
+  .mp-settings .cmp-picker-row,
+  .mp-settings .cmp-picker-choice,
+  .mp-footer .mp-tag,
+  .mp-speed-seg {
+    min-height: 44px;
+  }
+  .mp-speed,
+  .mp-footer {
+    height: 48px;
   }
 }
 
@@ -763,7 +841,7 @@
   line-height: 14px;
 }
 
-/* ── "/" and "@" popup: the pill's width, above it ── */
+/* ── "/" and "@" popup: the pill's width, above it or below on a short canvas ── */
 .cmp-popup {
   position: absolute;
   right: 0;
@@ -776,13 +854,15 @@
   font-size: var(--text-13);
   animation: float-in-up var(--dur-menu-in) var(--ease);
 }
-.cmp-pill-wrap:has(.cmp-status) .cmp-popup {
-  bottom: calc(100% + 6px - 22px);
+.cmp-popup[data-below] {
+  top: calc(100% + 6px);
+  bottom: auto;
 }
 .cmp-popup-list {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-height: 0;
   max-height: 270px;
   overflow-y: auto;
 }
@@ -815,7 +895,7 @@
 .cmp-popup-detail {
   flex: 1;
   min-width: 0;
-  color: var(--text-popup-faint);
+  color: var(--text-popup-muted);
   font-size: var(--text-12);
 }
 /* H16: "Hive" over the bugs "@" offers. */
@@ -868,10 +948,21 @@
   flex-direction: column;
   align-items: center;
   width: 100%;
+  min-height: 0;
   max-width: var(--composer-max-w);
   margin: 0 auto;
+  overflow-y: auto;
+  scroll-padding-bottom: 18px;
+}
+/* Leave the last tray tucked behind the pill without clipping its controls at the scroll edge. */
+.cmp-trays:not(:empty) {
+  margin-bottom: -18px;
+}
+.cmp-tray:last-child {
+  margin-bottom: 0;
 }
 .cmp-tray {
+  flex: none;
   width: calc(100% - 32px);
   margin-bottom: -18px;
   padding: 4px 4px 22px;
@@ -1331,8 +1422,10 @@
 /* ── footer: 24px ── */
 .cmp-footer {
   display: flex;
+  flex: none;
   gap: 8px;
   align-items: center;
+  width: 100%;
   max-width: var(--composer-max-w);
   height: var(--session-footer-h);
   margin: 2px auto 0;
@@ -1408,7 +1501,7 @@
   color: var(--diff-add);
 }
 .cmp-del {
-  color: var(--diff-del);
+  color: var(--danger-muted);
 }
 .cmp-pr-open {
   color: var(--success-muted);
@@ -1421,14 +1514,26 @@
 }
 
 /* ── question panel: replaces the pill; radius 26, padding 16 ── */
+/* Give the choices priority over the transcript when space is tight. */
+.cmp:has(.cmp-question) {
+  max-height: calc(100% - clamp(12px, 100% - 340px, 110px));
+}
 .cmp-question {
   display: flex;
   flex-direction: column;
+  width: 100%;
+  min-height: 0;
   max-width: var(--composer-max-w);
-  max-height: min(72vh, 640px);
+  max-height: clamp(310px, var(--app-height, 100dvh) * 0.72, 640px);
   margin: 0 auto;
-  padding: 16px;
+  padding: clamp(8px, var(--app-height, 100dvh) * 0.1 - 30px, 16px) 16px;
   border-color: var(--border);
+  overflow-wrap: anywhere;
+}
+.cmp-question-content {
+  margin: 0 -6px;
+  padding: 0 6px;
+  overflow-y: auto;
 }
 .cmp-question-head {
   display: flex;
@@ -1437,7 +1542,7 @@
   min-height: 20px;
 }
 .cmp-question-header {
-  color: color-mix(in srgb, var(--text-muted) 60%, transparent);
+  color: var(--text-faint);
   font-size: var(--text-10-5);
   font-weight: 500;
   letter-spacing: 0.08em;
@@ -1445,6 +1550,7 @@
 }
 .cmp-question-count {
   display: inline-flex;
+  flex: none;
   align-items: center;
   height: 20px;
   padding: 0 6px;
@@ -1463,17 +1569,14 @@
 }
 .cmp-question-hint {
   margin-top: 4px;
-  color: color-mix(in srgb, var(--text-muted) 65%, transparent);
+  color: var(--text-muted);
   font-size: var(--text-12);
 }
 .cmp-question-body {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  min-height: 0;
-  margin: 12px -6px 0;
-  padding: 0 6px;
-  overflow-y: auto;
+  margin-top: 8px;
 }
 .cmp-options {
   display: flex;
@@ -1514,7 +1617,7 @@
   font-weight: 500;
 }
 .cmp-option-desc {
-  color: color-mix(in srgb, var(--text-muted) 75%, transparent);
+  color: var(--text-muted);
   font-size: var(--text-12);
   line-height: 16px;
 }
@@ -1542,7 +1645,7 @@
 }
 .cmp-preview-label {
   padding: 8px 12px 0;
-  color: color-mix(in srgb, var(--text-muted) 60%, transparent);
+  color: var(--text-faint);
   font-size: var(--text-10);
   font-weight: 500;
   letter-spacing: 0.08em;
@@ -1561,8 +1664,8 @@
 .cmp-question-input {
   flex: none;
   width: 100%;
-  margin-top: 12px;
-  padding: 12px 2px 4px;
+  margin-top: 8px;
+  padding: 8px 2px 4px;
   border: 0;
   border-top: 1px solid var(--hairline-06);
   outline: none;
@@ -1574,7 +1677,7 @@
 }
 .cmp-question-input:focus-visible {
   outline: none;
-  border-top-color: var(--border-strong);
+  border-top-color: var(--accent);
 }
 .cmp-question-input::placeholder {
   color: var(--text-faint);
@@ -1613,6 +1716,14 @@
 
 /* ── touch: the composer's controls 44px apart, each taking taps in 44 × 44. ── */
 @media (pointer: coarse) {
+  .cmp-popup-row {
+    height: 44px;
+  }
+  .cmp-input,
+  .cmp-question-input,
+  .mp-search-input {
+    font-size: 16px;
+  }
   .cmp-actions {
     gap: 16px;
   }

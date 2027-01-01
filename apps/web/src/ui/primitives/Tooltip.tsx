@@ -71,7 +71,7 @@ export function Tooltip({ label, side = "bottom", delay = 450, children }: Toolt
             >
               {label}
             </div>,
-            document.body,
+            anchor.current?.closest("dialog") ?? document.body,
           )
         : null}
     </span>

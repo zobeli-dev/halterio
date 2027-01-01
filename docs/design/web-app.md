@@ -608,8 +608,10 @@ words:
 - **The section** (`src/ui/hive/HiveSection.tsx`) sits under the search row, on the
   desktop and in the phone drawer: face, name, age and the desktop's line (`bugLine`,
   `bugStatus` in `src/lib/model/hive.ts`), up to four crew rows, then "N more". A bug
-  leaves the session list; snoozed or settled it is on its shelf like any session. The
-  search filters bugs by name. A bug's menu is its right-click or its ⋯ (always shown on
+  leaves the session list. Snoozed or settled, it is on its shelf like any session.
+  Search includes conversations and the full crew, even behind “more”. A lead may
+  appear for context. Only direct matches count, and Enter opens the first one.
+  A bug's menu is its right-click or its ⋯ (always shown on
   a touch screen): Overview, Edit…, Take out of the Hive.
 - **Faces** are SVG in device pixels (`faceDotMetrics` at the screen's pixel ratio), so
   dots land on whole pixels as the desktop snaps them; the tones on dark and light are CSS
@@ -718,6 +720,15 @@ overlaid pane stays clear of the titlebar's buttons (`TITLEBAR_CLUSTER`) and lea
 least `OVERLAY_GAP` of the conversation in view beside a docked sidebar. The conversation
 under a drawer, an overlay or a covering pane stays mounted and inert, so its scroll and
 draft survive. The drawer closes on any navigation and when the window changes tier.
+Opening the drawer moves focus to navigation. Escape closes a nested menu first,
+then the drawer, restoring focus at each step. An open shelf leaves space for
+the session list. At very short heights the column scrolls to the account footer.
+When the keyboard is up, the reply box stays in reach and the trays above it scroll.
+On phones the model picker is a modal with a Done button. On wide screens it stays
+anchored to the model button. Tab accepts a suggestion while typing. Shift+Tab
+can focus the suggestions, where arrows navigate and Escape returns to the draft.
+Code blocks and file diffs take a keyboard stop while their lines overflow.
+Left and Right scroll across the code.
 
 Resizing never loses state: the open session, the pane's tabs and drafts are untouched,
 and crossing into or out of the phone tier carries the pane's open state across
@@ -732,9 +743,11 @@ Touch (`@media (pointer: coarse)` and `(hover: none)`):
   segmented options; each feature's coarse block for its own controls), and neighbours
   sit 44 px apart on touch (titlebar, pane header, queue actions, Hive header), so no
   area covers another control. Menu items, sidebar nav rows, shelf headers, Hive crew
-  rows and queued messages are 44 px tall. Sidebar session rows are 45–63 px; side chat
-  and compact rows (29 px) and the virtual list's group headers (28 px) stay as they are,
-  because the list's virtualization fixes their heights.
+  rows and queued messages are 44 px tall. Full sidebar rows are 45–63 px.
+  When a side chat or pull request is available on touch, the full row is
+  85 px tall with a 44 px action line. The menu sits in its own column.
+  For a coarse pointer the virtual list reserves at least 44 px for each compact
+  row, side chat and group header so adjacent menus have separate touch targets.
 - Nothing is hover-only: a sidebar row's ⋯ (with Settle and the rest), the Hive's ⋯, a
   message's strip (time, Copy), the model picker's star, attachment and queue actions,
   and the selected pane tab's close button show without hover. Unselected tabs show no

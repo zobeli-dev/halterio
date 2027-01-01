@@ -14,11 +14,12 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useBackend } from "../../app/hooks";
+import { useCompact } from "../../app/layout";
 import type { DeviceCatalog, Loadable } from "../../lib/backend/backend";
 import type { ChatConfig, HarnessDescriptor, HarnessId, Model } from "../../lib/model/types";
 import { agentName } from "../../lib/model/view";
 import { constantStore, useStore, type ReadableStore } from "../../lib/store";
-import { AgentMark, Icon, IconButton, Popover, Spinner, Tooltip } from "../primitives";
+import { AgentMark, Dialog, Icon, IconButton, Popover, Spinner, Tooltip } from "../primitives";
 import {
   accessModes,
   accessMode,
@@ -70,7 +71,8 @@ export function ModelPicker({ deviceId, deviceName, config: saved, onChange }: M
   const backend = useBackend();
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const room = useRoom(anchor, open);
+  const compact = useCompact();
+  const room = useRoom(anchor, open && !compact);
   const catalog = deviceId !== undefined ? backend.catalog(deviceId) : undefined;
   const agents = useStore(catalog ? catalog.agents : NO_AGENTS);
   const models = useStore(catalog ? catalog.models(saved.harness) : NO_MODELS);
@@ -90,7 +92,8 @@ export function ModelPicker({ deviceId, deviceName, config: saved, onChange }: M
         : (config.model ?? "Select model"));
 
   const name = agents.data?.find((a) => a.id === config.harness)?.name ?? agentName(config.harness);
-  const summary = `${name}, ${title}${effort ? `, ${effort} effort` : ""}`;
+  const summary = `${name}, ${title}${effort ? ` ${effort} effort` : ""}`;
+  const close = () => setOpen(false);
 
   const trigger = (
     <button
@@ -101,20 +104,30 @@ export function ModelPicker({ deviceId, deviceName, config: saved, onChange }: M
       aria-expanded={open}
       aria-label={`Agent and model: ${summary}`}
       disabled={!catalog}
-      onClick={() => setOpen(!open)}
+      onClick={(event) => {
+        event.currentTarget.focus({ preventScroll: true });
+        setOpen(!open);
+      }}
     >
       <AgentMark agent={config.harness} size={14} />
       <span className="truncate cmp-model-name">{title}</span>
-      {effort ? <span className="cmp-model-effort">{effort}</span> : null}
+      {effort ? <span className="cmp-model-effort"> {effort}</span> : null}
     </button>
   );
 
+  const panel = catalog ? (
+    <Panel catalog={catalog} agents={agents} deviceName={deviceName} config={config} onChange={onChange} height={room} onClose={close} />
+  ) : null;
   return (
     <>
       {catalog ? trigger : <Tooltip label="Choose a computer first" side="top">{trigger}</Tooltip>}
-      <Popover open={open} onClose={() => setOpen(false)} anchor={anchor} placement="top-end" width={552} className="mp" ariaLabel="Agent and model">
-        {catalog ? <Panel catalog={catalog} agents={agents} deviceName={deviceName} config={config} onChange={onChange} height={room} /> : null}
-      </Popover>
+      {compact ? (
+        <Dialog panel open={open} onClose={close} title="Agent and model" width={552}>{panel}</Dialog>
+      ) : (
+        <Popover open={open} onClose={close} anchor={anchor} placement="top-end" width={552} className="mp" ariaLabel="Agent and model">
+          {panel}
+        </Popover>
+      )}
     </>
   );
 }
@@ -165,10 +178,12 @@ interface PanelProps {
   config: ChatConfig;
   onChange: (config: ChatConfig) => void;
   height: number;
+  onClose: () => void;
 }
 
-function Panel({ catalog, agents, deviceName, config, onChange, height }: PanelProps) {
+function Panel({ catalog, agents, deviceName, config, onChange, height, onClose }: PanelProps) {
   const listId = useId();
+  const search = useRef<HTMLInputElement>(null);
   const [favorites, setFavorites] = useState<FavoriteModel[]>(() => loadFavorites(storage()));
   // The favorites tab when stars exist (t3's initial selection), else the agent's own.
   const [view, setView] = useState<"favorites" | HarnessId>(() => (favorites.length > 0 ? "favorites" : config.harness));
@@ -203,6 +218,8 @@ function Panel({ catalog, agents, deviceName, config, onChange, height }: PanelP
   }, [active, listId]);
 
   const star = (row: ModelRow) => {
+    // Removing a favorite removes the focused button along with it.
+    if (view === "favorites") search.current?.focus({ preventScroll: true });
     const next = toggleFavorite(favorites, row.harness, row.model.id);
     setFavorites(next);
     saveFavorites(storage(), next);
@@ -260,6 +277,7 @@ function Panel({ catalog, agents, deviceName, config, onChange, height }: PanelP
     return (
       <div className="mp-empty" role="alert">
         {agents.error?.message ?? "Couldn’t load the agents."}
+        <button type="button" className="mp-done" onClick={onClose}>Done</button>
       </div>
     );
   }
@@ -269,6 +287,7 @@ function Panel({ catalog, agents, deviceName, config, onChange, height }: PanelP
         <Icon name="terminal" size={20} />
         <span className="mp-empty-title">No agents available</span>
         <span>Enable an installed agent in Settings → Providers on {deviceName ?? "this computer"}, or install an agent CLI there.</span>
+        <button type="button" className="mp-done" onClick={onClose}>Done</button>
       </div>
     );
   }
@@ -313,30 +332,44 @@ function Panel({ catalog, agents, deviceName, config, onChange, height }: PanelP
           <div className="mp-search">
             <Icon name="magnifer" size={14} />
             <input
+              ref={search}
               data-autofocus=""
               className="mp-search-input"
               value={query}
               placeholder="Search…"
               aria-label={view === "favorites" ? "Search starred models" : `Search ${agentName(view)} models`}
               role="combobox"
-              aria-expanded="true"
-              aria-controls={listId}
-              aria-activedescendant={rows.length > 0 ? `${listId}-${active}` : undefined}
+              aria-autocomplete="list"
+              aria-expanded={rows.length > 0}
+              aria-controls={rows.length > 0 ? listId : undefined}
+              aria-activedescendant={rows[active] ? `${listId}-${active}` : undefined}
               autoComplete="off"
               spellCheck={false}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={onSearchKey}
             />
             {loading || refreshing ? <Spinner size={12} label="Loading models" /> : null}
-            {view !== "favorites" ? <IconButton icon="refresh" label={refreshing ? "Refreshing models" : "Refresh models"} size={24} tooltipSide="top" disabled={refreshing} onClick={refresh} /> : null}
+            {query ? (
+              <IconButton icon="close" label="Clear model search" size={24} onClick={() => {
+                setQuery("");
+                search.current?.focus({ preventScroll: true });
+              }} />
+            ) : view !== "favorites" ? (
+              <IconButton icon="refresh" label={refreshing ? "Refreshing models" : "Refresh models"} size={24} tooltipSide="top" disabled={refreshing} onClick={refresh} />
+            ) : null}
+            <button type="button" className="mp-done" onClick={onClose}>Done</button>
           </div>
           {failure ? (
             <div className="mp-alert" role="alert">
               {failure}
             </div>
           ) : null}
-          <div id={listId} role="listbox" aria-label="Models" className="mp-list">
-            {note ? <div className="mp-note">{note}</div> : null}
+          <div className="mp-list">
+            {note ? <div className="mp-note" role="status">{note}</div> : null}
+            {/* Star buttons share a row with each option, but must be independent of the listbox. */}
+            {rows.length > 0 ? (
+              <div id={listId} role="listbox" aria-label="Models" className="visually-hidden" aria-owns={rows.map((_, i) => `${listId}-${i}`).join(" ")} />
+            ) : null}
             {rows.map((row, i) => {
               const selected = isSelected(row);
               const starred = isFavorite(favorites, row.harness, row.model.id);
@@ -344,31 +377,35 @@ function Panel({ catalog, agents, deviceName, config, onChange, height }: PanelP
               return (
                 <div
                   key={`${row.harness}:${row.model.id}`}
-                  id={`${listId}-${i}`}
-                  role="option"
-                  aria-selected={selected}
                   className="mp-row"
+                  data-selected={selected ? "" : undefined}
                   data-active={i === active ? "" : undefined}
                   onPointerMove={() => i !== active && setActive(i)}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => pick(row)}
                 >
-                  <AgentMark agent={row.harness} size={14} />
-                  <span className="truncate mp-row-label">{row.model.label}</span>
-                  {detail ? <span className="truncate mp-row-detail">{detail}</span> : null}
-                  {selected ? <Icon name="check" size={13} className="mp-row-check" /> : null}
-                  <span className="mp-row-fill" />
+                  <div
+                    className="mp-choice"
+                    id={`${listId}-${i}`}
+                    role="option"
+                    aria-selected={selected}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      setActive(i);
+                      pick(row);
+                    }}
+                  >
+                    <AgentMark agent={row.harness} size={14} />
+                    <span className="truncate mp-row-label">{row.model.label}</span>
+                    {detail ? <span className="truncate mp-row-detail">{detail}</span> : null}
+                    {selected ? <Icon name="check" size={13} className="mp-row-check" /> : null}
+                  </div>
                   <button
                     type="button"
-                    tabIndex={-1}
+                    tabIndex={i === active ? 0 : -1}
                     className="mp-star"
                     data-on={starred ? "" : undefined}
                     aria-label={starred ? `Unstar ${row.model.label}` : `Star ${row.model.label}`}
                     aria-pressed={starred}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      star(row);
-                    }}
+                    onClick={() => star(row)}
                   >
                     <Icon name={starred ? "star-bold" : "star"} size={13} />
                   </button>

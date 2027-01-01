@@ -129,7 +129,7 @@
   align-items: center;
   min-height: 20px;
   margin-bottom: 6px;
-  color: color-mix(in srgb, var(--text-muted) 70%, transparent);
+  color: var(--text-faint);
   font-size: var(--text-12);
   font-weight: 500;
 }
@@ -137,7 +137,7 @@
   display: inline-flex;
   gap: 6px;
   align-items: center;
-  height: 20px;
+  min-height: 24px;
   margin-left: -4px;
   padding: 0 4px;
   border-radius: var(--radius-xs);
@@ -146,6 +146,11 @@
 }
 .rp-section-toggle:hover {
   color: var(--text);
+}
+@media (pointer: coarse) {
+  .rp-section-toggle {
+    min-height: 44px;
+  }
 }
 .rp-count {
   flex: none;

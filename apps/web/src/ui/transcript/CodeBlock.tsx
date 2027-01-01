@@ -2,7 +2,7 @@
 // the code. Colours arrive after the highlighter's lazy chunk loads and never move a line.
 
 import { memo, useEffect, useState, type ReactNode } from "react";
-import { IconButton } from "../primitives";
+import { IconButton, focusHorizontalOverflow } from "../primitives";
 import { highlight, highlightedNow } from "./markdown/highlight";
 import type { CodeBlockProps } from "./markdown/Markdown";
 import type { CodeNode } from "./markdown/parse";
@@ -40,16 +40,17 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, live }: CodeBlock
     };
   }, [code, lang, live]);
   const tree = painted && painted.code === code ? painted.tree : null;
+  const language = (Object.hasOwn(LABELS, lang) ? LABELS[lang] : undefined) ?? (lang || "text");
   return (
     <div className="md-code" data-lang={lang} data-wrap={wrap || undefined}>
       <div className="md-code-head" data-nocopy="">
-        <span className="md-code-lang">{(Object.hasOwn(LABELS, lang) ? LABELS[lang] : undefined) ?? (lang || "text")}</span>
+        <span className="md-code-lang">{language}</span>
         <span className="md-code-actions">
-          <IconButton icon="wrap-text" label="Wrap long lines" size={22} iconSize={13} pressed={wrap} tooltipSide="top" onClick={() => setWrap(!wrap)} />
+          <IconButton icon="wrap-text" label="Wrap long lines" size={24} iconSize={13} pressed={wrap} tooltipSide="top" onClick={() => setWrap(!wrap)} />
           <CopyButton text={code} label="Copy code" />
         </span>
       </div>
-      <pre>
+      <pre ref={focusHorizontalOverflow} role="group" aria-label={`${language} code`}>
         <code>{tree ? paint(tree) : code}</code>
       </pre>
     </div>

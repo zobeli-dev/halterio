@@ -13,7 +13,7 @@ export { Dialog } from "./Dialog";
 export { ErrorBoundary } from "./ErrorBoundary";
 export type { ErrorBoundaryProps } from "./ErrorBoundary";
 export { ToastHost, toast, toastError } from "./Toast";
-export { ScrollArea } from "./ScrollArea";
+export { ScrollArea, focusHorizontalOverflow } from "./ScrollArea";
 export { Resizer } from "./Resizer";
 export { SegmentedControl, TextField } from "./Fields";
 export type { SegmentedOption } from "./Fields";

@@ -45,8 +45,8 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
-/** A 22px copy button that shows a check for a moment after it copies. */
-export function CopyButton({ text, label, size = 22, className }: { text: string | (() => string); label: string; size?: 22 | 24; className?: string }) {
+/** A copy button that shows a check for a moment after it copies. */
+export function CopyButton({ text, label, size = 24, className }: { text: string | (() => string); label: string; size?: 22 | 24; className?: string }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);

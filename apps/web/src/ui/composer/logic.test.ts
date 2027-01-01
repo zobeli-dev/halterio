@@ -80,7 +80,9 @@ describe("keys", () => {
     expect(popupKey({ key: "ArrowDown" })).toBe("next");
     expect(popupKey({ key: "ArrowUp" })).toBe("previous");
     expect(popupKey({ key: "Tab" })).toBe("accept");
+    expect(popupKey({ key: "Tab", shiftKey: true })).toBeUndefined();
     expect(popupKey({ key: "Enter" })).toBe("accept");
+    expect(popupKey({ key: "Enter", altKey: true })).toBeUndefined();
     expect(popupKey({ key: "Enter", shiftKey: true })).toBeUndefined();
     expect(popupKey({ key: "Escape" })).toBe("dismiss");
     expect(popupKey({ key: "x" })).toBeUndefined();

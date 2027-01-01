@@ -10,9 +10,11 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import { appViewport } from "../../app/viewport";
+import { popoverPosition, tabEdge, tabStops, type Placement } from "./overlay";
 import { Icon, type IconName } from "./Icon";
 
-export type Placement = "bottom-start" | "bottom-end" | "top-start" | "top-end" | "right-start";
+export type { Placement } from "./overlay";
 
 export interface PopoverProps {
   open: boolean;
@@ -39,6 +41,7 @@ export interface PopoverProps {
  */
 export function Popover({ open, onClose, anchor, placement = "bottom-start", width, offset = 6, className, role = "dialog", ariaLabel, autoFocus = true, children }: PopoverProps) {
   const card = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLElement | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -47,29 +50,8 @@ export function Popover({ open, onClose, anchor, placement = "bottom-start", wid
     const a = anchor.current?.getBoundingClientRect();
     const el = card.current;
     if (!a || !el) return;
-    const margin = 8;
-    const w = el.offsetWidth;
-    const h = el.offsetHeight;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    let left: number;
-    let top: number;
-    if (placement === "right-start") {
-      left = a.right + offset;
-      top = a.top - 4;
-      if (left + w > vw - margin) left = a.left - w - offset;
-    } else {
-      left = placement.endsWith("end") ? a.right - w : a.left;
-      const below = a.bottom + offset;
-      const above = a.top - offset - h;
-      const wantTop = placement.startsWith("top");
-      const fitsBelow = below + h <= vh - margin;
-      const fitsAbove = above >= margin;
-      top = wantTop ? (fitsAbove || !fitsBelow ? above : below) : fitsBelow || !fitsAbove ? below : above;
-    }
-    left = Math.min(Math.max(margin, left), Math.max(margin, vw - w - margin));
-    top = Math.min(Math.max(margin, top), Math.max(margin, vh - h - margin));
-    setPos({ left, top, maxHeight: vh - margin * 2 });
+    const viewport = appViewport(window.innerHeight, window.visualViewport);
+    setPos(popoverPosition(a, { width: el.offsetWidth, height: el.offsetHeight }, { ...viewport, width: window.innerWidth }, placement, offset));
   }, [anchor, placement, offset]);
 
   useLayoutEffect(() => {
@@ -83,12 +65,27 @@ export function Popover({ open, onClose, anchor, placement = "bottom-start", wid
     if (el && ro) ro.observe(el);
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
+    window.visualViewport?.addEventListener("resize", place);
+    window.visualViewport?.addEventListener("scroll", place);
     return () => {
       ro?.disconnect();
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
+      window.visualViewport?.removeEventListener("resize", place);
+      window.visualViewport?.removeEventListener("scroll", place);
     };
   }, [open, place]);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const el = card.current;
+    // A context menu can hang from a positioning span. Return to the real control.
+    const previous = document.activeElement;
+    trigger.current = anchor.current?.matches("button, a[href], [tabindex]") ? anchor.current : previous instanceof HTMLElement ? previous : null;
+    return () => {
+      if (el?.contains(document.activeElement) || document.activeElement === document.body) trigger.current?.focus({ preventScroll: true });
+    };
+  }, [open, anchor]);
 
   useEffect(() => {
     if (!open) return;
@@ -99,17 +96,9 @@ export function Popover({ open, onClose, anchor, placement = "bottom-start", wid
       if (target instanceof Element && target.closest("[data-popover]")) return;
       closeRef.current();
     };
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopPropagation();
-      closeRef.current();
-      anchor.current?.focus();
-    };
     document.addEventListener("pointerdown", onDown, true);
-    document.addEventListener("keydown", onKey, true);
     return () => {
       document.removeEventListener("pointerdown", onDown, true);
-      document.removeEventListener("keydown", onKey, true);
     };
   }, [open, anchor]);
 
@@ -136,12 +125,22 @@ export function Popover({ open, onClose, anchor, placement = "bottom-start", wid
       role={role}
       aria-label={ariaLabel}
       tabIndex={-1}
+      onKeyDownCapture={(e) => {
+        if (e.defaultPrevented || e.nativeEvent.isComposing || (e.target as Element).closest("[data-popover]") !== e.currentTarget) return;
+        if (e.key === "Escape") e.preventDefault();
+        else if (e.key !== "Tab" || (role !== "menu" && !tabEdge(tabStops(e.currentTarget), e.target as HTMLElement, e.shiftKey))) return;
+        // Close only this layer. Let Tab continue from the trigger in the page's order.
+        e.stopPropagation();
+        trigger.current?.focus({ preventScroll: true });
+        onClose();
+      }}
       className={`popover frost-popover${className ? ` ${className}` : ""}`}
       style={style}
     >
       {children}
     </div>,
-    document.body,
+    // A native modal makes everything outside it inert, including body-level portals.
+    anchor.current?.closest("dialog") ?? document.body,
   );
 }
 
@@ -180,16 +179,7 @@ export interface MenuProps extends Omit<PopoverProps, "children" | "role"> {
  */
 export function Menu({ items, empty, header, onClose, ...popover }: MenuProps) {
   const list = useRef<HTMLDivElement>(null);
-  const anchor = popover.anchor;
-  /** Close after a selection: the row that had focus is gone, so the keyboard goes back to the trigger unless the action moved it. */
-  const closeAfterSelect = () => {
-    onClose();
-    requestAnimationFrame(() => {
-      const el = anchor.current;
-      const active = document.activeElement;
-      if (el?.isConnected && (active === null || active === document.body)) el.focus({ preventScroll: true });
-    });
-  };
+  const first = items.findIndex((x) => (x.type === undefined || x.type === "item") && !x.disabled);
   const rows = () => Array.from(list.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])') ?? []);
   const move = (delta: number | "first" | "last") => {
     const all = rows();
@@ -203,14 +193,13 @@ export function Menu({ items, empty, header, onClose, ...popover }: MenuProps) {
     else if (e.key === "ArrowUp") move(-1);
     else if (e.key === "Home") move("first");
     else if (e.key === "End") move("last");
-    else if (e.key === "Tab") onClose();
     else return;
     e.preventDefault();
   };
   return (
-    <Popover {...popover} onClose={onClose} role="menu">
+    <Popover {...popover} onClose={onClose} role="region" ariaLabel={popover.ariaLabel ?? "Actions"}>
       {header}
-      <div ref={list} className="menu" onKeyDown={onKeyDown}>
+      <div ref={list} className="menu" role={items.length ? "menu" : "status"} aria-label={popover.ariaLabel} onKeyDown={onKeyDown}>
         {items.length === 0 && empty ? <div className="menu-empty">{empty}</div> : null}
         {items.map((item, i) => {
           if (item.type === "separator") return <div key={i} className="menu-separator" role="separator" />;
@@ -224,7 +213,7 @@ export function Menu({ items, empty, header, onClose, ...popover }: MenuProps) {
           const select = () => {
             if (item.disabled) return;
             item.onSelect?.();
-            if (!item.keepOpen) closeAfterSelect();
+            if (!item.keepOpen) onClose();
           };
           return (
             <div
@@ -233,7 +222,7 @@ export function Menu({ items, empty, header, onClose, ...popover }: MenuProps) {
               aria-checked={item.checked}
               aria-disabled={item.disabled || undefined}
               tabIndex={-1}
-              data-autofocus={i === items.findIndex((x) => x.type === undefined || x.type === "item") && !header ? "" : undefined}
+              data-autofocus={i === first ? "" : undefined}
               className={`menu-item${item.danger ? " menu-item-danger" : ""}`}
               onClick={select}
               onPointerMove={(e) => e.currentTarget.focus({ preventScroll: true })}

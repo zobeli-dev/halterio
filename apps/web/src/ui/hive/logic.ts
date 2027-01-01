@@ -109,7 +109,11 @@ export function crewRow(s: SessionView, now: number): CrewRow {
  * The bugs whose session this view knows, are listed (not settled, not snoozed, not
  * orphaned) and match the project filter, the oldest first (shell/hive.rs `hive_rows`).
  */
-export function hiveRows(ws: Pick<WorkspaceSnapshot, "hive" | "hiveThreads" | "hiveOutcomes" | "byId" | "deviceById" | "now">, projectKey?: string): BugRow[] {
+export function hiveRows(
+  ws: Pick<WorkspaceSnapshot, "hive" | "hiveThreads" | "hiveOutcomes" | "byId" | "deviceById" | "now">,
+  projectKey?: string,
+  scope: "summary" | "all" = "summary",
+): BugRow[] {
   const rows: BugRow[] = [];
   for (const bug of sortBugs(ws.hive)) {
     const s = ws.byId.get(bug.sessionId);
@@ -146,10 +150,10 @@ export function hiveRows(ws: Pick<WorkspaceSnapshot, "hive" | "hiveThreads" | "h
       line,
       ...(tooltip !== undefined ? { tooltip } : {}),
       age: formatTimeAgo(s.sortAt, ws.now),
-      threads: threads.slice(0, THREADS_SHOWN).map((t) => ({ chatId: t.id, title: threadTitle(t), status: t.indicator, age: formatTimeAgo(t.sortAt, ws.now) })),
-      crew: all.slice(0, CREW_SHOWN).map((c) => crewRow(c, ws.now)),
+      threads: (scope === "all" ? threads : threads.slice(0, THREADS_SHOWN)).map((t) => ({ chatId: t.id, title: threadTitle(t), status: t.indicator, age: formatTimeAgo(t.sortAt, ws.now) })),
+      crew: (scope === "all" ? all : all.slice(0, CREW_SHOWN)).map((c) => crewRow(c, ws.now)),
       // The crew beyond those shown and the conversations beyond those shown (hive.rs `hive_rows`).
-      more: Math.max(0, all.length - CREW_SHOWN) + Math.max(0, threads.length - THREADS_SHOWN),
+      more: scope === "all" ? 0 : Math.max(0, all.length - CREW_SHOWN) + Math.max(0, threads.length - THREADS_SHOWN),
     });
   }
   return rows;

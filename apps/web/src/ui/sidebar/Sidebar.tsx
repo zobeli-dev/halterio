@@ -7,7 +7,7 @@
 // and collapse per browser. Not here: drag and drop, and marking a session unread (the
 // desktop has no such action either).
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent } from "react";
 import { setSidebarView, useBackend, useLocalStorageState, useSidebarView, useWorkspace } from "../../app/hooks";
 import { setDrawerOpen } from "../../app/layout";
 import { Link, getRoute, navigate, useOpenChatId, useRoute } from "../../app/router";
@@ -44,7 +44,8 @@ import {
   type RowLayout,
 } from "./model";
 import { SessionTree } from "./SessionTree";
-import { HiveSection } from "../hive/HiveSection";
+import { HiveSection, hiveRowId } from "../hive/HiveSection";
+import { sidebarHive } from "./hive-search";
 import { stressCount, stressWorkspace } from "./stress";
 import "./sidebar.css";
 
@@ -60,8 +61,17 @@ async function each(ids: readonly string[], call: (id: string) => Promise<void>)
   return ids.filter((_, i) => results[i]?.status === "fulfilled");
 }
 
+// Match sidebar.css. A 44px menu target on a 29px row used to reach into its neighbour.
+const coarsePointer = typeof window !== "undefined" ? window.matchMedia?.("(pointer: coarse)") : undefined;
+const isCoarse = () => coarsePointer?.matches ?? false;
+function observePointer(change: () => void) {
+  coarsePointer?.addEventListener("change", change);
+  return () => coarsePointer?.removeEventListener("change", change);
+}
+
 export function Sidebar() {
   const backend = useBackend();
+  const touch = useSyncExternalStore(observePointer, isCoarse, isCoarse);
   const liveWs = useWorkspace();
   const stress = useMemo(stressCount, []);
   const ws = useMemo(() => stressWorkspace(liveWs, stress), [liveWs, stress]);
@@ -109,18 +119,21 @@ export function Sidebar() {
   const layoutOptions = useMemo<LayoutOptions>(
     () => ({
       compact: view.compact,
+      touch,
       showBranch: view.showBranch,
       collapsed,
       expanded,
       sideChats: (id) => sideChatsOf(ws, id).filter((c) => !c.settled),
       searching: tokens,
     }),
-    [view.compact, view.showBranch, collapsed, expanded, ws, tokens],
+    [view.compact, view.showBranch, touch, collapsed, expanded, ws, tokens],
   );
   const mainLayout = useMemo(
     () => layoutRows(searching ? searchSections(model, ws, tokens) : mainSections(model, ws), layoutOptions),
     [model, ws, tokens, searching, layoutOptions],
   );
+  const hive = useMemo(() => sidebarHive(ws, projectKey, tokens), [ws, projectKey, tokens]);
+  const hitCount = hive.matches.length + (mainLayout.matches?.length ?? 0);
   const shelfOptions = useMemo<LayoutOptions>(() => ({ ...layoutOptions, headers: false, collapsed: {}, searching: undefined }), [layoutOptions]);
   const snoozedOpen = collapsed.snoozed === false;
   const settledOpen = collapsed.settled === false;
@@ -155,16 +168,35 @@ export function Sidebar() {
     });
   };
 
+  // An action on the filtered list must never include a selection hidden by a new query.
+  const filter = (value: string) => {
+    setSelection(EMPTY_SELECTION);
+    setQuery(value);
+  };
+  const chooseProject = (key?: string) => {
+    setSelection(EMPTY_SELECTION);
+    setStoredProject(key ?? null);
+  };
   const onSearchKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === "Escape" && query !== "") {
-      e.stopPropagation();
-      setQuery("");
-    } else if (e.key === "ArrowDown") {
       e.preventDefault();
-      document.getElementById(MAIN_TREE_ID)?.focus();
-    } else if (e.key === "Enter") {
-      const first = mainLayout.rows.find((r) => r.kind === "session");
-      if (first?.kind === "session") api.open(first.session.id);
+      e.stopPropagation();
+      filter("");
+    } else if (e.key === "ArrowDown" || e.key === "Enter") {
+      e.preventDefault();
+      const topHiveHit = hive.matches[0];
+      if (topHiveHit !== undefined) {
+        // Use the row's own action. A lead, a conversation and a crew member open differently.
+        const row = document.getElementById(hiveRowId(topHiveHit));
+        if (e.key === "ArrowDown") row?.focus();
+        else row?.click();
+      } else if (e.key === "ArrowDown") {
+        document.getElementById(MAIN_TREE_ID)?.focus();
+      } else {
+        const first = searching ? mainLayout.matches?.[0] : mainLayout.rows.find((r) => r.kind === "session")?.key;
+        if (first !== undefined) api.open(first);
+      }
     }
   };
 
@@ -172,7 +204,7 @@ export function Sidebar() {
   const note = connectionNote(connection, ws);
   const online = ws.devices.filter((d) => d.canHost && d.presence === "online").length;
   const empty = searching
-    ? "No sessions match."
+    ? "No sessions match"
     : projectKey !== undefined
       ? model.snoozed.length + model.settled.length > 0
         ? "No active sessions in this project"
@@ -181,59 +213,75 @@ export function Sidebar() {
         ? "No active sessions"
         : "No sessions yet";
   const tree = { openChatId, selection, renamingId, now: ws.now, showBranch: view.showBranch, api, layoutKey };
+  const results = ws.loaded && [hive.rows.length ? "sb-hive" : "", mainLayout.rows.length ? MAIN_TREE_ID : ""].filter(Boolean).join(" ");
+  const emptyState = (
+    <div className="sb-empty">
+      <strong>{empty}</strong>
+      {searching && <span>Try a title, project, branch or PR number.</span>}
+      {projectKey !== undefined ? (
+        <Button size="sm" onClick={() => { chooseProject(); search.current?.focus(); }}>
+          {searching ? "Search all projects" : "Show all projects"}
+        </Button>
+      ) : searching ? (
+        <Button size="sm" onClick={() => { filter(""); search.current?.focus(); }}>Show all sessions</Button>
+      ) : null}
+    </div>
+  );
 
   return (
-    <div className="sb">
+    <div className="sb" data-hive-only={(hive.matches.length > 0 && !mainLayout.rows.length) || undefined}>
       <nav className="sb-nav" aria-label="Main">
-        {ws.projects.length > 0 ? <ProjectFilter projects={ws.projects} value={projectKey} onChange={(key) => setStoredProject(key ?? null)} /> : null}
+        {ws.projects.length > 0 ? <ProjectFilter projects={ws.projects} value={projectKey} onChange={chooseProject} /> : null}
         <NavRow to={{ name: "new" }} icon="pen-new-square" label="New session" active={route.name === "new"} />
         <NavRow to={{ name: "computers" }} icon="laptop" label="Computers" active={route.name === "computers"} count={online} countLabel={`${online} online`} />
       </nav>
 
       <div className="sb-search-row">
-        <label className="sb-search">
-          <Icon name="magnifer" size={13} />
-          <input
-            ref={search}
-            type="text"
-            role="searchbox"
-            aria-label="Search sessions"
-            aria-controls={MAIN_TREE_ID}
-            placeholder="Search sessions…"
-            value={query}
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={onSearchKey}
-          />
+        <div className="sb-search">
+          <label>
+            <Icon name="magnifer" size={13} />
+            <input
+              ref={search}
+              type="text"
+              role="searchbox"
+              aria-label="Search sessions"
+              aria-controls={results || undefined}
+              placeholder="Search sessions…"
+              value={query}
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(e) => filter(e.target.value)}
+              onKeyDown={onSearchKey}
+            />
+          </label>
           {query !== "" ? (
             <button
               type="button"
               aria-label="Clear search"
               className="sb-search-clear"
               onClick={() => {
-                setQuery("");
+                filter("");
                 search.current?.focus();
               }}
             >
               <Icon name="close" size={11} />
             </button>
           ) : null}
-        </label>
+        </div>
         <ViewMenu view={view} onChange={setSidebarView} />
       </div>
 
-      {ws.loaded ? <HiveSection projectKey={projectKey} tokens={tokens} collapsed={collapsed.hive === true} onToggle={() => api.toggleSection("hive")} onOpenCrew={api.open} /> : null}
+      {ws.loaded ? <HiveSection all={hive.all} rows={hive.rows} searching={searching} collapsed={collapsed.hive === true} onToggle={() => api.toggleSection("hive")} onOpenCrew={api.open} /> : null}
 
       <div className="sb-list-wrap">
         {!ws.loaded ? (
           <ListSkeleton />
         ) : (
-          <SessionTree id={MAIN_TREE_ID} idPrefix="sb-m" label="Sessions" className="sb-list" layout={mainLayout} fade={12} empty={<div className="sb-empty">{empty}</div>} {...tree} />
+          <SessionTree id={MAIN_TREE_ID} idPrefix="sb-m" label="Sessions" className="sb-list" layout={mainLayout} fade={12} empty={hitCount ? null : emptyState} {...tree} />
         )}
         {selection.size > 1 ? <BulkBar count={selection.size} ws={ws} selection={selection} api={api} /> : null}
         <div className="visually-hidden" role="status" aria-live="polite">
-          {searching && ws.loaded ? `${countSessions(mainLayout.rows.filter((r) => r.kind === "session" && r.level === 2).length)} found` : ""}
+          {searching && ws.loaded ? `${hitCount} ${hitCount === 1 ? "result" : "results"} found` : ""}
         </div>
       </div>
 

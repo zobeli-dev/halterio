@@ -107,6 +107,18 @@ describe("search", () => {
     const tokens = searchTokens("port");
     const layout = layoutRows(searchSections(model, ws, tokens), options(ws, { searching: tokens, collapsed: { "group:running": true } }));
     expect(layout.rows.map((r) => r.key)).toEqual(["h:group:running", "relay", "side-a"]);
+    expect(layout.matches).toEqual(["side-a"]);
+    expect(sideIntent(layout, "relay", "ArrowLeft")).toEqual({ type: "move", key: "h:group:running" });
+    expect(sideIntent(layout, "h:group:running", "ArrowLeft")).toBeUndefined();
+  });
+
+  test("matches include every hit in order, even when both parent and child match", () => {
+    const model = buildSidebar(ws, { organize: "attention" });
+    const tokens = searchTokens("kestrel");
+    const layout = layoutRows(searchSections(model, ws, tokens), options(ws, { searching: tokens }));
+    expect(layout.matches?.slice(layout.matches.indexOf("relay"), layout.matches.indexOf("relay") + 3)).toEqual(["relay", "side-a", "side-b"]);
+    expect(layout.matches).toContain("old");
+    expect(layout.matches).not.toContain("cold");
   });
 });
 
@@ -169,6 +181,17 @@ describe("layout", () => {
     expect(compact.rows.filter((r) => r.kind === "session").every((r) => r.height === 29)).toBe(true);
     const shelf = layoutRows([settledSection(model)], options(ws, { headers: false }));
     expect(shelf.rows.map((r) => [r.key, r.top, r.height])).toEqual([["old", 0, 29]]);
+  });
+
+  test("touch targets fit inside headers, compact rows, side chats and shelves", () => {
+    const touch = options(ws, { compact: true, touch: true, expanded: new Set(["relay"]) });
+    const rows = layoutRows(sections, touch).rows;
+    expect(rows.some((row) => row.level === 3)).toBe(true);
+    expect(rows.every((row) => row.height === 44)).toBe(true);
+    for (let i = 1; i < rows.length; i++) expect(rows[i]!.top - rows[i - 1]!.top).toBeGreaterThanOrEqual(44);
+    expect(layoutRows([settledSection(model)], { ...touch, headers: false }).height).toBe(44);
+    const full = layoutRows(sections, { ...touch, compact: false });
+    expect(full.rows.find((row) => row.key === "relay")).toMatchObject({ height: 85, actionLine: true });
   });
 
   test("by device, a header carries the computer's presence", () => {

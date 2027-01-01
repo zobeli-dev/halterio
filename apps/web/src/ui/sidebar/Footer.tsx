@@ -121,7 +121,8 @@ export function SidebarFooter({ ws, connection }: { ws: WorkspaceSnapshot; conne
 
   return (
     <div className="sb-footer">
-      <button ref={anchor} type="button" className="sb-account" aria-haspopup="menu" aria-expanded={open} aria-label={`Account: ${label}`} onClick={() => setOpen(!open)}>
+      <button ref={anchor} type="button" className="sb-account" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="visually-hidden">Account </span>
         <span className="sb-avatar" aria-hidden="true">
           {(who ?? label).slice(0, 1).toUpperCase()}
         </span>

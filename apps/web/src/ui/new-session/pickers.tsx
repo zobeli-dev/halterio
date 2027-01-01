@@ -5,7 +5,7 @@
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useBackend, useLoadable } from "../../app/hooks";
 import { Button, Dialog, Icon, MenuButton, Popover, Spinner, type IconName, type MenuItem } from "../primitives";
-import { joinPath, parentPath, pathCrumbs, type ComputerRow } from "./logic";
+import { joinPath, parentPath, pathCrumbs, pickerCursor, type ComputerRow } from "./logic";
 
 // ───────────────────────────── chip ─────────────────────────────
 
@@ -91,36 +91,34 @@ export function SearchChip({ icon, label, name, warn, width, placeholder, rows, 
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpenState] = useState(false);
   const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
+  const search = useRef<HTMLInputElement>(null);
+  const [highlighted, highlight] = useState<string>();
+  const updateQuery = (text: string) => {
+    highlight(undefined);
+    setQuery(text);
+  };
   const listId = useId();
   const setOpen = (next: boolean) => {
     setOpenState(next);
     onOpenChange?.(next);
-    if (!next) setQuery("");
+    if (!next) updateQuery("");
   };
-  const shown = useMemo(() => rows.filter((r) => r.pinned || r.note || matches(r, query)), [rows, matches, query]);
+  const shown = useMemo(() => rows.filter((r) => r.pinned || (!status && (r.note || matches(r, query)))), [rows, matches, query, status]);
   /** What the arrow keys move over: no notes. */
   const choices = useMemo(() => shown.filter((r) => !r.note), [shown]);
+  const active = pickerCursor(choices, query, highlighted);
   const anyMatch = choices.some((r) => !r.pinned);
   const total = rows.filter((r) => !r.pinned && !r.note).length;
   // Consecutive rows of one section form a group.
   const blocks = useMemo(() => {
     const out: { section?: string; rows: PickRow[] }[] = [];
     for (const row of shown) {
-      if (status && !row.pinned) continue;
       const last = out[out.length - 1];
       if (last && row.section !== undefined && last.section === row.section) last.rows.push(row);
       else out.push({ section: row.section, rows: [row] });
     }
     return out;
-  }, [shown, status]);
-
-  useEffect(() => {
-    if (!open) return;
-    const checked = choices.findIndex((r) => r.checked);
-    setActive(query === "" && checked >= 0 ? checked : 0);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- restart the cursor when the popover opens or the search changes
-  }, [open, query]);
+  }, [shown]);
   useEffect(() => {
     if (open) document.getElementById(`${listId}-${active}`)?.scrollIntoView({ block: "nearest" });
   }, [open, active, listId]);
@@ -134,12 +132,11 @@ export function SearchChip({ icon, label, name, warn, width, placeholder, rows, 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.nativeEvent.isComposing) return;
     const n = choices.length;
-    if (e.key === "ArrowDown" && n > 0) setActive((active + 1) % n);
-    else if (e.key === "ArrowUp" && n > 0) setActive((active - 1 + n) % n);
-    else if (e.key === "Home" && n > 0) setActive(0);
-    else if (e.key === "End" && n > 0) setActive(n - 1);
+    if (e.key === "ArrowDown" && n > 0) highlight(choices[(active + 1) % n]!.id);
+    else if (e.key === "ArrowUp" && n > 0) highlight(choices[active <= 0 ? n - 1 : active - 1]!.id);
+    else if (e.key === "Home" && n > 0) highlight(choices[0]!.id);
+    else if (e.key === "End" && n > 0) highlight(choices[n - 1]!.id);
     else if (e.key === "Enter") pick(choices[active]);
-    else if (e.key === "Tab") setOpen(false);
     else return;
     e.preventDefault();
   };
@@ -163,6 +160,7 @@ export function SearchChip({ icon, label, name, warn, width, placeholder, rows, 
         <div className="ns-picker-search">
           <Icon name="magnifer" size={14} />
           <input
+            ref={search}
             data-autofocus=""
             className="ns-picker-input"
             value={query}
@@ -171,15 +169,23 @@ export function SearchChip({ icon, label, name, warn, width, placeholder, rows, 
             role="combobox"
             aria-expanded="true"
             aria-controls={listId}
-            aria-activedescendant={choices.length > 0 ? `${listId}-${active}` : undefined}
+            aria-activedescendant={active >= 0 ? `${listId}-${active}` : undefined}
             autoComplete="off"
             spellCheck={false}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => updateQuery(e.target.value)}
             onKeyDown={onKeyDown}
           />
+          {query && (
+            <button type="button" className="ns-picker-clear" aria-label="Clear search" onClick={() => {
+              updateQuery("");
+              search.current?.focus();
+            }}>
+              <Icon name="close" size={14} />
+            </button>
+          )}
         </div>
+        {status || !anyMatch ? <div role="status" className="ns-picker-note">{status || (total === 0 ? empty : noMatch)}</div> : null}
         <div id={listId} role="listbox" aria-label={name} className="ns-picker-list">
-          {status ? <div className="ns-picker-note">{status}</div> : !anyMatch ? <div className="ns-picker-note">{total === 0 ? empty : noMatch}</div> : null}
           {blocks.map((block, b) => {
             const items = block.rows.map((row) => {
               const i = choices.indexOf(row);
@@ -194,7 +200,7 @@ export function SearchChip({ icon, label, name, warn, width, placeholder, rows, 
                   data-active={i >= 0 && i === active ? "" : undefined}
                   data-separated={row.separated ? "" : undefined}
                   data-note={row.note || row.description !== undefined ? "" : undefined}
-                  onPointerMove={() => i >= 0 && i !== active && setActive(i)}
+                  onPointerMove={() => i >= 0 && i !== active && highlight(row.id)}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => pick(row)}
                 >

@@ -1,10 +1,19 @@
 /* Sidebar. specs/theme-assets.md §3.2; shell.rs render_chat_row; shell/spaces.rs. */
 
 .sb {
+  --sb-dock-header: var(--sidebar-section-header-h);
+  --sb-dock-row: 29px;
   display: flex;
   flex: 1;
   flex-direction: column;
   min-height: 0;
+  /* At keyboard or landscape height, let the whole column scroll to reach its footer. */
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.sb .sb-tree {
+  overscroll-behavior-y: auto;
 }
 .sb-spacer {
   flex: 1;
@@ -13,6 +22,7 @@
 /* ── nav rows: 32px, radius 8, 13/500 ── */
 .sb-nav {
   display: flex;
+  flex: none;
   flex-direction: column;
   gap: 2px;
   padding: 0 8px 6px;
@@ -97,6 +107,11 @@
   line-height: 1;
 }
 
+/* Keep the decorative monogram out of the project and session labels. */
+.sb-tile::before {
+  content: attr(data-initial);
+}
+
 /* ── search and view options ── */
 .sb-search-row {
   display: flex;
@@ -129,7 +144,16 @@
   border-color: var(--accent);
   background: var(--ink-04);
 }
-.sb-search > .icon {
+.sb-search label {
+  display: flex;
+  flex: 1;
+  gap: inherit;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  cursor: text;
+}
+.sb-search .icon {
   flex: none;
 }
 .sb-search input {
@@ -153,8 +177,8 @@
   transition: background-color var(--dur-hover) var(--ease-tailwind);
 }
 .sb-search-clear {
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   border-radius: var(--radius-xs);
 }
 .sb-search-action {
@@ -172,9 +196,17 @@
 .sb-list-wrap {
   position: relative;
   display: flex;
-  flex: 1;
+  /* Reserve at least a header and a full row, even with both shelves and the Hive open. */
+  flex: 1 0 clamp(156px, 30%, 240px);
   flex-direction: column;
   min-height: 0;
+}
+/* The Hive can use the space of the empty tree when every hit belongs to it. */
+.sb[data-hive-only] .hive {
+  max-height: none;
+}
+.sb[data-hive-only] .sb-list-wrap {
+  flex-basis: 0;
 }
 .sb-list {
   flex: 1;
@@ -196,10 +228,19 @@
   outline-offset: -2px;
 }
 .sb-empty {
-  padding: 24px 8px;
-  color: var(--text-subline);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  padding: 20px 12px;
+  color: var(--text-muted);
   font-size: var(--text-12);
   text-align: center;
+}
+.sb-empty strong {
+  color: var(--text);
+  font-size: var(--text-13);
+  font-weight: 500;
 }
 
 /* ── section header: 28px, 12/500 in muted at 50% ── */
@@ -217,7 +258,10 @@
   user-select: none;
   transition: color var(--dur-hover) var(--ease-tailwind);
 }
-.sb-header:hover {
+.sb-vrow:not([aria-expanded]) > .sb-header {
+  cursor: default;
+}
+.sb-vrow[aria-expanded] > .sb-header:hover {
   color: var(--text-muted);
 }
 .sb-chevron {
@@ -273,6 +317,23 @@
 }
 .sb-row[data-multi]:hover {
   background: var(--accent-pick-hover);
+}
+/* The title's link covers the whole row. Its independent controls sit above it. */
+.sb-open {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+.sb-open::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+.sb-row-actions,
+.sb-rollup,
+a.sb-pr {
+  position: relative;
+  z-index: 1;
 }
 .sb-row-line {
   display: flex;
@@ -542,10 +603,13 @@
 /* ── shelves: Snoozed and Settled, docked under the list ── */
 .sb-shelf {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
   flex-direction: column;
-  min-height: 0;
+  min-height: var(--sb-dock-header);
   padding: 0 8px;
+}
+.sb-shelf[data-open] {
+  min-height: calc(var(--sb-dock-header) + var(--sb-dock-row) + 4px);
 }
 .sb-shelf-header {
   display: flex;
@@ -576,7 +640,8 @@
   background: var(--hairline-08);
 }
 .sb-shelf-list {
-  flex: none;
+  flex: 0 1 auto;
+  min-height: var(--sb-dock-row);
   height: var(--sb-shelf-h);
   max-height: min(34vh, 246px);
   margin-bottom: 4px;
@@ -812,12 +877,59 @@
   }
 }
 @media (pointer: coarse) {
+  .sb {
+    --sb-dock-header: 44px;
+    --sb-dock-row: 44px;
+  }
   .sb-nav-row,
+  .sb-header,
   .sb-shelf-header {
     height: 44px;
   }
   .sb-search {
+    height: 44px;
+  }
+  .sb-search input {
+    font-size: 16px;
+  }
+  .sb-search-clear,
+  .sb-search-action {
+    width: 36px;
     height: 36px;
+  }
+  .sb-more {
+    width: 24px;
+    height: 24px;
+  }
+  /* Centre the menu on the row, clear of WebKit's overlay scrollbar. Make
+     the last line tall enough to tap without hitting the session title. */
+  .sb-shelf-list {
+    margin-right: -8px;
+    padding-right: 8px;
+  }
+  .sb-row:not([data-renaming]) {
+    padding-right: 52px;
+  }
+  .sb-row .sb-row-actions {
+    position: absolute;
+    top: 50%;
+    right: 18px;
+    margin: 0;
+    transform: translateY(-50%);
+  }
+  .sb-row-actions .tooltip-anchor:has(.sb-pill) {
+    display: none;
+  }
+  .sb-row[data-action-line] {
+    padding-bottom: 0;
+  }
+  .sb-row[data-action-line] .sb-row-meta:last-child {
+    height: 44px;
+  }
+  .sb-rollup,
+  a.sb-pr {
+    justify-content: center;
+    min-width: 44px;
   }
   .sb-search-row {
     gap: 8px;
@@ -839,6 +951,7 @@
   .sb-more::after,
   .sb-pill::after,
   .sb-rollup::after,
+  a.sb-pr::after,
   .sb-account::after,
   .sb-exit-demo::after {
     position: absolute;

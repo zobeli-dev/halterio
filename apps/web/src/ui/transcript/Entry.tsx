@@ -31,7 +31,7 @@ export const RowView = memo(function RowView({ row, nested = false }: { row: Row
   );
 });
 
-/** Time and "Copy message", laid over the gap under the row so showing it moves nothing. */
+/** Time and "Copy message" share a reserved strip, so revealing it moves nothing. */
 function Strip({ row }: { row: Row }) {
   const duration = row.kind === "assistant" && row.entry.durationMs ? `Worked for ${formatDuration(row.entry.durationMs)}` : undefined;
   return (
@@ -80,7 +80,7 @@ function UserRow({ row }: { row: Row }) {
         </div>
       ) : null}
       {long ? (
-        <button type="button" className="tr-bubble-more" aria-expanded={expanded} aria-controls={bodyId} aria-label={expanded ? "Collapse message" : "Expand message"} onClick={() => setExpanded(!expanded)} data-nocopy="">
+        <button type="button" className="tr-bubble-more" aria-expanded={expanded} aria-controls={bodyId} onClick={() => setExpanded(!expanded)} data-nocopy="">
           {expanded ? "Show less" : "Show more"}
         </button>
       ) : null}
@@ -165,12 +165,12 @@ function Subagent({ block, nested }: { block: SubagentBlock; nested: boolean }) 
         type="button"
         className="tr-subagent-card"
         disabled={!canOpen}
-        aria-label={canOpen ? `Open subagent: ${name}` : undefined}
         onClick={() => {
           if (ref !== undefined) openSurface("subagent", { params: { chatId, ref, title: name } });
         }}
       >
         <Icon name="bot" size={15} />
+        {canOpen ? <span className="visually-hidden">Open subagent: </span> : null}
         <span className="tr-subagent-name truncate">{name}</span>
         <span className="tr-subagent-tail truncate">{status === "running" ? tool.subagentTail : tool.output}</span>
         {status === "running" ? <Wings label="Running" /> : <span className="tr-subagent-status">{status === "done" ? "Done" : "Failed"}</span>}

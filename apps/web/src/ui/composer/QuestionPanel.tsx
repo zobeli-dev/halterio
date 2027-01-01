@@ -108,7 +108,7 @@ export function QuestionPanel({ question, handle }: { question: PendingQuestion;
     }
   };
 
-  const placeholder = q.options.length === 0 ? "Type your answer" : picks.length > 0 ? "Type your own answer, or leave this blank to use the selected option" : "Type your own answer, or pick an option above";
+  const placeholder = q.options.length === 0 ? "Type your answer…" : picks.length > 0 ? "Type to override selection…" : "Or type your answer…";
   const fieldProps = {
     ref: field,
     className: "cmp-question-input",
@@ -121,56 +121,58 @@ export function QuestionPanel({ question, handle }: { question: PendingQuestion;
 
   return (
     <div className="cmp-question frost-composer" role="group" aria-labelledby={titleId} aria-describedby={q.multiSelect ? hintId : undefined} onKeyDown={onPanelKey}>
-      <div className="cmp-question-head">
-        <span className="cmp-question-header">{q.header || "Question"}</span>
-        <span className="cmp-spacer" />
-        {questions.length > 1 ? (
-          <span className="cmp-question-count" aria-label={`Question ${page + 1} of ${questions.length}`}>
-            {page + 1}/{questions.length}
-          </span>
-        ) : null}
-      </div>
-      <div id={titleId} className="cmp-question-title">
-        {q.question}
-      </div>
-      {q.multiSelect ? (
-        <div id={hintId} className="cmp-question-hint">
-          Select one or more options.
+      <div key={page} className="cmp-question-content">
+        <div className="cmp-question-head">
+          <span className="cmp-question-header">{q.header || "Question"}</span>
+          <span className="cmp-spacer" />
+          {questions.length > 1 ? (
+            <span className="cmp-question-count" aria-label={`Question ${page + 1} of ${questions.length}`}>
+              {page + 1}/{questions.length}
+            </span>
+          ) : null}
         </div>
-      ) : null}
-      <div className="cmp-question-body">
-        {q.options.length > 0 ? (
-          <div ref={options} className="cmp-options" role="group" aria-label="Options" onKeyDown={onOptionsKey}>
-            {q.options.map((label, i) => {
-              const detail = q.optionDetails?.[i];
-              return (
-                <button key={`${i}:${label}`} type="button" className="cmp-option" aria-pressed={picks.includes(i)} onClick={() => select(i)}>
-                  <span className="cmp-option-text">
-                    <span className="cmp-option-label">{label}</span>
-                    {detail?.description ? <span className="cmp-option-desc">{detail.description}</span> : null}
-                  </span>
-                  {picks.includes(i) ? (
-                    <span className="cmp-option-number cmp-option-check" aria-hidden="true">
-                      <Icon name="check" size={12} />
-                    </span>
-                  ) : i < 9 ? (
-                    <span className="cmp-option-number" aria-hidden="true">
-                      {i + 1}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
+        <div id={titleId} className="cmp-question-title">
+          {q.question}
+        </div>
+        {q.multiSelect ? (
+          <div id={hintId} className="cmp-question-hint">
+            Select one or more options.
           </div>
         ) : null}
-        {previewText ? (
-          <div className="cmp-preview">
-            <div className="cmp-preview-label">Preview{preview !== undefined ? ` · ${q.options[preview]}` : ""}</div>
-            <pre className="cmp-preview-code" tabIndex={0} aria-label={`Preview of ${preview !== undefined ? q.options[preview] : "the option"}`}>
-              {previewText}
-            </pre>
-          </div>
-        ) : null}
+        <div className="cmp-question-body">
+          {q.options.length > 0 ? (
+            <div ref={options} className="cmp-options" role="group" aria-label="Options" onKeyDown={onOptionsKey}>
+              {q.options.map((label, i) => {
+                const detail = q.optionDetails?.[i];
+                return (
+                  <button key={`${i}:${label}`} type="button" className="cmp-option" aria-pressed={picks.includes(i)} onClick={() => select(i)}>
+                    <span className="cmp-option-text">
+                      <span className="cmp-option-label">{label}</span>
+                      {detail?.description ? <span className="cmp-option-desc">{detail.description}</span> : null}
+                    </span>
+                    {picks.includes(i) ? (
+                      <span className="cmp-option-number cmp-option-check" aria-hidden="true">
+                        <Icon name="check" size={12} />
+                      </span>
+                    ) : i < 9 ? (
+                      <span className="cmp-option-number" aria-hidden="true">
+                        {i + 1}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+          {previewText ? (
+            <div className="cmp-preview">
+              <div className="cmp-preview-label">Preview{preview !== undefined ? ` · ${q.options[preview]}` : ""}</div>
+              <pre className="cmp-preview-code" tabIndex={0} aria-label={`Preview of ${preview !== undefined ? q.options[preview] : "the option"}`}>
+                {previewText}
+              </pre>
+            </div>
+          ) : null}
+        </div>
       </div>
       {q.multiline ? <textarea rows={3} {...fieldProps} /> : <input {...fieldProps} />}
       <div className="cmp-question-actions">

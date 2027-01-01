@@ -57,11 +57,11 @@
 }
 .btn-danger {
   background: var(--danger);
-  color: #fff;
+  color: var(--on-accent);
   font-weight: 500;
 }
 .btn-danger:hover:not(:disabled) {
-  opacity: 0.9;
+  background: color-mix(in srgb, var(--danger) 90%, var(--text));
 }
 .btn-ghost {
   color: var(--text-muted);
@@ -134,9 +134,11 @@
   z-index: 300;
   display: flex;
   flex-direction: column;
-  min-width: 160px;
+  min-width: min(160px, 100vw - 16px);
+  max-width: calc(100vw - 16px);
   padding: 4px;
   overflow: hidden;
+  overscroll-behavior: contain;
   font-size: var(--text-13);
   color: var(--text);
   animation: float-in var(--dur-menu-in) var(--ease);
@@ -164,6 +166,7 @@
   /* A separator's negative margins would otherwise make the list scroll sideways. */
   overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .menu-item {
   display: flex;
@@ -176,9 +179,7 @@
   cursor: pointer;
   user-select: none;
 }
-.menu-item:focus,
-.menu-item:focus-visible {
-  outline: none;
+.menu-item:focus {
   background: var(--selected);
   color: var(--text);
 }
@@ -230,22 +231,41 @@
 }
 
 /* ── Dialog ── */
-.dialog-scrim {
+.dialog-scrim::backdrop {
+  background: transparent;
+}
+.dialog-scrim[open] {
   position: fixed;
-  inset: 0;
-  z-index: 350;
+  inset: var(--app-top, 0px) 0 auto;
+  margin: 0;
+  border: none;
+  width: 100%;
+  max-width: none;
+  height: var(--app-height, 100%);
+  max-height: none;
   display: grid;
-  /* One column no wider than the screen, so a dialog's max-width: 100% holds on a phone. */
+  /* The visual viewport, even while the on-screen keyboard covers part of the window. */
   grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   place-items: center;
-  padding: 16px;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
   background: var(--scrim);
+  color: inherit;
+  overscroll-behavior: contain;
   animation: fade-in var(--dur-dialog-in) var(--ease-out);
 }
-.dialog {
+dialog.dialog-scrim > .dialog {
   max-width: 100%;
+  max-height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
   padding: 20px;
   animation: dialog-in var(--dur-dialog-in) var(--ease-out);
+}
+dialog.dialog-scrim > .dialog-panel {
+  padding: 0;
+  font-size: var(--text-13);
 }
 .dialog-title {
   font-size: var(--text-15);
@@ -263,9 +283,14 @@
 }
 .dialog-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 20px;
+}
+.dialog-actions .btn {
+  max-width: 100%;
+  white-space: normal;
 }
 @keyframes fade-in {
   from {
@@ -284,6 +309,7 @@
   position: fixed;
   right: 16px;
   bottom: 16px;
+  max-width: calc(100% - 32px);
   z-index: 380;
   display: flex;
   flex-direction: column;
@@ -295,7 +321,8 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  max-width: 420px;
+  max-width: min(420px, 100%);
+  overflow-wrap: anywhere;
   padding: 10px 12px;
   font-size: var(--text-13);
   line-height: 18px;
@@ -357,12 +384,15 @@
   transition: background-color var(--dur-hover) var(--ease-tailwind);
 }
 .resizer:hover::after,
-.resizer:focus-visible::after,
 body.is-resizing .resizer:active::after {
   background: var(--border-strong);
 }
 .resizer:focus-visible {
   outline: none;
+}
+.resizer:focus-visible::after {
+  background: var(--focus-ring);
+  width: 2px;
 }
 body.is-resizing {
   cursor: col-resize;
@@ -610,7 +640,7 @@ body.is-resizing {
 }
 .pill-accent {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--accent);
+  color: color-mix(in srgb, var(--accent) 82%, var(--text));
 }
 .pill-success {
   background: color-mix(in srgb, var(--success) 14%, transparent);
@@ -721,6 +751,9 @@ body.is-resizing {
   }
   .menu-item {
     min-height: 44px;
+  }
+  .dialog-actions {
+    row-gap: 14px;
   }
   /* A resizer takes a finger: 20px to grab, all of it outside its panel (over the next
      column's gutter), so it never covers the panel's own buttons at its edge. */

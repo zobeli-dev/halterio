@@ -70,7 +70,7 @@ export function popupKey(e: KeyLike): PopupKey {
   if (e.isComposing || e.keyCode === 229) return undefined;
   if (e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) return "next";
   if (e.key === "ArrowUp" || (e.ctrlKey && e.key === "p")) return "previous";
-  if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") return "accept";
+  if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !e.altKey) return "accept";
   if (e.key === "Escape") return "dismiss";
   return undefined;
 }

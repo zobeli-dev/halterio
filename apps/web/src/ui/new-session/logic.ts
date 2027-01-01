@@ -47,6 +47,19 @@ export function canvasSummary(
 
 // ───────────────────────────── projects ─────────────────────────────
 
+/** A query can pick a result, never an action like "New project" unless the user highlights it. */
+export function pickerCursor(
+  choices: readonly { id: string; pinned?: boolean; checked?: boolean }[],
+  query: string,
+  highlighted: string | undefined,
+): number {
+  const explicit = choices.findIndex((row) => row.id === highlighted);
+  if (explicit >= 0) return explicit;
+  if (query.trim()) return choices.findIndex((row) => !row.pinned);
+  const checked = choices.findIndex((row) => row.checked);
+  return checked >= 0 || !choices.length ? checked : 0;
+}
+
 /** Projects with the most recently used first; ones with no session yet keep their own order after them. */
 export function orderProjects(projects: readonly ProjectView[], sessions: readonly Pick<SessionView, "projectKey" | "sortAt" | "active">[]): ProjectView[] {
   const lastUsed = new Map<string, number>();

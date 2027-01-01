@@ -9,12 +9,12 @@
 // Take out of the Hive; right-click the header, or its ⋯, for "Pause the Hive" (H11). A crew
 // row has the Overview's crew menu (crewMenu.ts).
 
-import { useMemo, useRef, useState, type MouseEvent } from "react";
+import { useRef, useState, type MouseEvent } from "react";
 import { NEW_CONVERSATION, crewWord, pullRequestNewsOn, type HiveBug } from "../../lib/model/hive";
 import type { Backend } from "../../lib/backend/backend";
 import { useBackend, useWorkspace } from "../../app/hooks";
 import { usePaneDocks, setDrawerOpen } from "../../app/layout";
-import { navigate, useOpenChatId, useRoute } from "../../app/router";
+import { href, navigate, useOpenChatId, useRoute } from "../../app/router";
 import { Icon, Menu, toast, toastError, type MenuItem } from "../primitives";
 import { tidyLabel } from "../../lib/model/hive-tidy";
 import { LOOK_AROUND_LABEL, hasLookAround } from "../../lib/model/hive-schedule";
@@ -22,7 +22,7 @@ import { openSurface } from "../surfaces/open";
 import { FacePlate } from "./Face";
 import { crewMenuItems, threadMenuItems } from "./crewMenu";
 import { CAP } from "../../lib/model/types";
-import { bugName, hiveCandidate, hiveRows, type BugRow, type CrewRow, type ThreadRow, keepsTemplates } from "./logic";
+import { bugName, hiveCandidate, type BugRow, type CrewRow, type ThreadRow, keepsTemplates } from "./logic";
 import { firstOpen, openBugDialog, openTemplateDialog } from "./store";
 import "./hive.css";
 
@@ -125,11 +125,13 @@ export function bugMenuItems(chatId: string, backend: Backend, bug?: Pick<HiveBu
   ];
 }
 
+export const hiveRowId = (chatId: string) => `sb-hive-row-${chatId}`;
+
 export interface HiveSectionProps {
-  /** The sidebar's project filter. */
-  projectKey?: string;
-  /** Search words: only bugs whose name has them all show; none, and the section hides. */
-  tokens: readonly string[];
+  /** All bugs in the current project scope, and those shown by search. */
+  all: readonly BugRow[];
+  rows: readonly BugRow[];
+  searching: boolean;
   collapsed: boolean;
   onToggle: () => void;
   /** Open a crew session: beside its bug, as the sidebar opens side chats. */
@@ -138,7 +140,7 @@ export interface HiveSectionProps {
 
 type MenuAt = { x: number; y: number; items: MenuItem[]; label: string };
 
-export function HiveSection({ projectKey, tokens, collapsed, onToggle, onOpenCrew }: HiveSectionProps) {
+export function HiveSection({ all, rows, searching, collapsed, onToggle, onOpenCrew }: HiveSectionProps) {
   const backend = useBackend();
   const ws = useWorkspace();
   const openChatId = useOpenChatId();
@@ -147,10 +149,8 @@ export function HiveSection({ projectKey, tokens, collapsed, onToggle, onOpenCre
   const [menu, setMenu] = useState<MenuAt | undefined>(undefined);
   const anchor = useRef<HTMLSpanElement>(null);
 
-  const all = useMemo(() => hiveRows(ws, projectKey), [ws, projectKey]);
-  const rows = tokens.length === 0 ? all : all.filter((r) => tokens.every((t) => r.name.toLowerCase().includes(t)));
-  if (tokens.length > 0 && rows.length === 0) return null;
-  const open = !collapsed || tokens.length > 0;
+  if (searching && rows.length === 0) return null;
+  const open = !collapsed || searching;
 
   const candidate = hiveCandidate(ws, openChatId);
   const add = (e: MouseEvent<HTMLButtonElement>) => {
@@ -195,7 +195,7 @@ export function HiveSection({ projectKey, tokens, collapsed, onToggle, onOpenCre
     });
 
   return (
-    <section className="hive" aria-label="Hive">
+    <section id="sb-hive" className="hive" aria-label="Hive">
       <div
         className="hive-header"
         data-has-rows={rows.length > 0 || undefined}
@@ -228,6 +228,7 @@ export function HiveSection({ projectKey, tokens, collapsed, onToggle, onOpenCre
             aria-haspopup="menu"
             onClick={(e) => {
               e.stopPropagation();
+              e.currentTarget.focus({ preventScroll: true });
               const r = e.currentTarget.getBoundingClientRect();
               sectionMenu(r.left, r.bottom + 4);
             }}
@@ -238,7 +239,7 @@ export function HiveSection({ projectKey, tokens, collapsed, onToggle, onOpenCre
         <button type="button" className="hive-add" aria-label="New bug in the Hive" title="New bug in the Hive" onClick={add}>
           <Icon name="plus" size={14} />
         </button>
-        {rows.length > 0 ? (
+        {!searching && rows.length > 0 ? (
           <button type="button" className="hive-chevron" aria-label={open ? "Fold the Hive" : "Unfold the Hive"} aria-expanded={open} onClick={onToggle}>
             <Icon name="alt-arrow-down" size={12} className="sb-chevron" />
           </button>
@@ -283,49 +284,53 @@ export function HiveSection({ projectKey, tokens, collapsed, onToggle, onOpenCre
 function BugRowView({ row, selected, onOpen, onMenu }: { row: BugRow; selected: boolean; onOpen: () => void; onMenu: (chatId: string, x: number, y: number) => void }) {
   const line = row.line;
   return (
-    <div
-      className="hive-bug"
-      data-selected={selected || undefined}
-      role="link"
-      tabIndex={0}
-      aria-current={selected ? "page" : undefined}
-      aria-label={`${row.name}, ${[line.attention, line.quiet].filter(Boolean).join(", ")}`}
-      data-testid={`hive-bug-${row.chatId}`}
-      onClick={onOpen}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
+    <div className="hive-bug" data-selected={selected || undefined}>
+      <a
+        id={hiveRowId(row.chatId)}
+        className="hive-bug-link"
+        href={href({ name: "session", chatId: row.chatId })}
+        aria-current={selected ? "page" : undefined}
+        data-testid={`hive-bug-${row.chatId}`}
+        onClick={(e) => {
+          if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
           e.preventDefault();
           onOpen();
-        } else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+        }}
+        onKeyDown={(e) => {
+          if (e.key === " ") {
+            e.preventDefault();
+            onOpen();
+          } else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+            e.preventDefault();
+            const r = e.currentTarget.getBoundingClientRect();
+            onMenu(row.chatId, r.left + 24, r.bottom);
+          }
+        }}
+        onContextMenu={(e) => {
           e.preventDefault();
-          const r = e.currentTarget.getBoundingClientRect();
-          onMenu(row.chatId, r.left + 24, r.bottom);
-        }
-      }}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        onMenu(row.chatId, e.clientX, e.clientY);
-      }}
-    >
-      <FacePlate species={row.species} hue={row.hue} side={36} pitch={3} status={row.status} />
-      <span className="hive-bug-text">
-        <span className="hive-bug-top">
-          <span className="hive-bug-name truncate">{row.name}</span>
-          <span className="hive-bug-age">{row.age}</span>
+          onMenu(row.chatId, e.clientX, e.clientY);
+        }}
+      >
+        <FacePlate species={row.species} hue={row.hue} side={36} pitch={3} status={row.status} />
+        <span className="hive-bug-text">
+          <span className="hive-bug-top">
+            <span className="hive-bug-name truncate">{row.name}</span>
+            <span className="hive-bug-age">{row.age}</span>
+          </span>
+          <span className="hive-bug-line" title={row.tooltip} data-away={row.tooltip !== undefined || undefined}>
+            {line.attention !== undefined ? <span className="hive-attention">{line.attention}</span> : null}
+            {line.attention !== undefined && line.quiet !== undefined ? <span aria-hidden="true">·</span> : null}
+            {line.quiet !== undefined ? <span className="hive-quiet truncate">{line.quiet}</span> : null}
+          </span>
         </span>
-        <span className="hive-bug-line" title={row.tooltip} data-away={row.tooltip !== undefined || undefined}>
-          {line.attention !== undefined ? <span className="hive-attention">{line.attention}</span> : null}
-          {line.attention !== undefined && line.quiet !== undefined ? <span aria-hidden="true">·</span> : null}
-          {line.quiet !== undefined ? <span className="hive-quiet truncate">{line.quiet}</span> : null}
-        </span>
-      </span>
+      </a>
       <button
         type="button"
         className="sb-more hive-bug-more"
         aria-label={`More actions for ${row.name}`}
         aria-haspopup="menu"
         onClick={(e) => {
-          e.stopPropagation();
+          e.currentTarget.focus({ preventScroll: true });
           const r = e.currentTarget.getBoundingClientRect();
           onMenu(row.chatId, r.left, r.bottom + 4);
         }}
@@ -345,6 +350,7 @@ function ThreadRowView({ row, bugName, selected, onOpen, onMenu }: { row: Thread
     <button
       type="button"
       className={`hive-crew hive-thread sb-status-${STATUS_CLASS[row.status]}`}
+      id={hiveRowId(row.chatId)}
       data-selected={selected || undefined}
       data-testid={`hive-thread-${row.chatId}`}
       title={`A conversation with ${bugName}`}
@@ -374,6 +380,7 @@ function CrewRowView({ row, selected, onOpen, onMenu }: { row: CrewRow; selected
     <button
       type="button"
       className={`hive-crew sb-status-${STATUS_CLASS[row.status]}`}
+      id={hiveRowId(row.chatId)}
       data-selected={selected || undefined}
       data-testid={`hive-crew-${row.chatId}`}
       onClick={onOpen}

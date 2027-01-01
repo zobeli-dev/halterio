@@ -43,6 +43,25 @@ so it shows "Setting up Release train…").
 
 The query string is kept across in-app navigation.
 
+### Local interaction and accessibility checks
+
+From the repository root, build the demo and install the optional test tools under
+`target/`. The checks intercept browser requests locally. They use no account, live
+engine, or listening server.
+
+```sh
+(cd apps/web && bun install --frozen-lockfile && bun run build)
+npm install --prefix target/ux-audit/tools --no-save playwright@1.56.1 axe-core@4.14.1
+target/ux-audit/tools/node_modules/.bin/playwright install chromium webkit
+NODE_PATH="$PWD/target/ux-audit/tools/node_modules" node scripts/web/ux-smoke.mjs --matrix
+```
+
+Omit `--matrix` for the shorter keyboard, focus, touch and small-window checks.
+The full run opens all eight right-pane tools in both themes on wide and narrow
+screens. It captures each demo state and writes `violations.json` in
+`target/ux-audit/{chromium,webkit}/`. Inspect the captures for clipping and visual
+hierarchy even when axe reports no violations.
+
 ### Against real engines (the local rig)
 
 `scripts/web/dev-rig.sh` at the repository root starts a local edge in dev auth and two

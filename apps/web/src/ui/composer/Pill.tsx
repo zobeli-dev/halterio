@@ -235,7 +235,7 @@ export function Pill({
   useEffect(() => {
     if (fileQuery === undefined || !catalog) return;
     let live = true;
-    setFiles((prev) => ({ ...prev, loading: true, error: undefined }));
+    setFiles({ query: fileQuery, rows: [], loading: true });
     const timer = setTimeout(() => {
       catalog.searchFiles(fileQuery.slice(0, 256), scope).then(
         (rows) => live && setFiles({ query: fileQuery, rows: rows.filter((r) => mentionPathIsSafe(r.path.replace(/\/+$/, ""))), loading: false }),
@@ -253,7 +253,7 @@ export function Pill({
   const wantsInvocations = openToken !== undefined && openToken.prefix !== "@";
   const invocationKey = `${deviceId ?? ""}|${config.harness}|${scopeKey}`;
   useEffect(() => {
-    if (!wantsInvocations || !catalog || invocations.key === invocationKey) return;
+    if (!wantsInvocations || !catalog || (invocations.key === invocationKey && !invocations.loading)) return;
     let live = true;
     setInvocations({ key: invocationKey, rows: [], loading: true });
     Promise.allSettled([catalog.listCommands(config.harness, scope), catalog.listSkills(config.harness, scope)]).then(([commands, skills]) => {
@@ -279,6 +279,8 @@ export function Pill({
       // None once the text holds a bug chip: a message goes to one bug.
       const chipped = liveReferences(draft.text, draft.refs).some((r) => r.kind === "bug");
       const bugs = bugMentions && !chipped ? bugRows(backend.workspace.get(), bugMentions.own, openToken.query) : [];
+      // Old file hits must never be selectable during the next debounced request.
+      if (files.query !== openToken.query) return { kind: "files", token: openToken, rows: [], loading: true, bugs };
       return { kind: "files", token: openToken, rows: files.rows, loading: files.loading, error: files.error, bugs };
     }
     const pool = openToken.prefix === "$" ? invocations.rows.filter((r) => r.kind === "skill") : invocations.rows;
@@ -340,25 +342,26 @@ export function Pill({
       .finally(() => setSubmitting(false));
   };
 
-  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    const key = { key: e.key, shiftKey: e.shiftKey, altKey: e.altKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, isComposing: e.nativeEvent.isComposing, keyCode: e.nativeEvent.keyCode };
-    if (popup) {
-      const action = popupKey(key);
-      if (action === "dismiss") {
-        e.preventDefault();
-        e.stopPropagation();
-        setDismissed(`${popup.token.prefix}${popup.token.start}`);
-        return;
-      }
-      if (rowCount > 0 && action) {
-        e.preventDefault();
-        if (action === "next") setActive(stepIndex(activeRow, rowCount, 1));
-        else if (action === "previous") setActive(stepIndex(activeRow, rowCount, -1));
-        else accept(activeRow);
-        return;
-      }
+  const onPopupKey = (e: KeyboardEvent<HTMLElement>) => {
+    // Tab accepts while typing. Shift+Tab can enter the list, where Tab leaves as usual.
+    if (!popup || (e.key === "Tab" && e.currentTarget !== area.current)) return;
+    const action = popupKey(e.nativeEvent);
+    if (action === "dismiss") {
+      e.preventDefault();
+      e.stopPropagation();
+      area.current?.focus({ preventScroll: true });
+      setDismissed(`${popup.token.prefix}${popup.token.start}`);
+    } else if (rowCount > 0 && action) {
+      e.preventDefault();
+      if (action === "next") setActive(stepIndex(activeRow, rowCount, 1));
+      else if (action === "previous") setActive(stepIndex(activeRow, rowCount, -1));
+      else accept(activeRow);
     }
-    const enter = enterAction(key);
+  };
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    onPopupKey(e);
+    if (e.defaultPrevented) return;
+    const enter = enterAction(e.nativeEvent);
     if (enter === "send") {
       e.preventDefault();
       submit();
@@ -392,11 +395,18 @@ export function Pill({
     const el = area.current;
     if (el && el.selectionStart !== cursor) setCursor(el.selectionStart);
   };
+  const isCompletionControl = (el: Element | null) => el !== null && (el === area.current || el.id === listId);
 
   return (
-    <div className="cmp-pill-wrap">
+    <div
+      className="cmp-pill-wrap"
+      onBlur={(e) => {
+        if (!isCompletionControl(e.target) || isCompletionControl(e.relatedTarget)) return;
+        setDismissed(token ? `${token.prefix}${token.start}` : null);
+      }}
+    >
       {popup ? (
-        <CompletionPopup popup={popup} listId={listId} active={activeRow} onHover={setActive} onAccept={accept} />
+        <CompletionPopup popup={popup} listId={listId} active={activeRow} onHover={setActive} onAccept={accept} onKeyDown={onPopupKey} />
       ) : null}
       <div
         className="cmp-pill frost-composer"
@@ -445,7 +455,7 @@ export function Pill({
           aria-describedby={status ? statusId : undefined}
           aria-autocomplete="list"
           aria-haspopup="listbox"
-          aria-controls={popup ? listId : undefined}
+          aria-controls={popup && rowCount > 0 ? listId : undefined}
           aria-activedescendant={popup && rowCount > 0 ? `${listId}-${activeRow}` : undefined}
           onChange={(e) => {
             setDraft({ text: e.target.value, refs: draft.refs });
@@ -454,7 +464,6 @@ export function Pill({
           onSelect={syncCursor}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
-          onBlur={() => setDismissed(token ? `${token.prefix}${token.start}` : null)}
           onFocus={() => setDismissed(null)}
         />
         <div className="cmp-actions">
@@ -503,7 +512,44 @@ export function Pill({
 
 // ───────────────────────────── "/" and "@" popup ─────────────────────────────
 
-function CompletionPopup({ popup, listId, active, onHover, onAccept }: { popup: Popup; listId: string; active: number; onHover: (index: number) => void; onAccept: (index: number) => void }) {
+interface CompletionPopupProps {
+  popup: Popup;
+  listId: string;
+  active: number;
+  onHover: (index: number) => void;
+  onAccept: (index: number) => void;
+  onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
+}
+
+function CompletionPopup({ popup, listId, active, onHover, onAccept, onKeyDown }: CompletionPopupProps) {
+  const menu = useRef<HTMLDivElement>(null);
+  // The new-session composer sits in the middle, while a reply sits at the bottom.
+  // Keep the active suggestion on screen as the keyboard or the draft changes height.
+  useLayoutEffect(() => {
+    const el = menu.current;
+    const anchor = el?.parentElement;
+    const host = anchor?.closest(".ns-stack, .conversation, .sc-conversation");
+    if (!el || !host || !anchor) return;
+    const place = () => {
+      const bounds = host.getBoundingClientRect();
+      const pill = anchor.getBoundingClientRect();
+      const above = pill.top - bounds.top;
+      const below = bounds.bottom - pill.bottom;
+      const down = above < 280 && below > above;
+      el.toggleAttribute("data-below", down);
+      el.style.maxHeight = `${Math.max(52, (down ? below : above) - 12)}px`;
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(anchor);
+    observer.observe(host);
+    host.addEventListener("scroll", place);
+    return () => {
+      observer.disconnect();
+      host.removeEventListener("scroll", place);
+    };
+  }, []);
+  const hasRows = popup.rows.length > 0 || (popup.kind === "files" && popup.bugs.length > 0);
   const empty =
     popup.kind === "files"
       ? popup.token.query === ""
@@ -514,14 +560,23 @@ function CompletionPopup({ popup, listId, active, onHover, onAccept }: { popup: 
         : "No matching commands";
   return (
     // The choices belong to the text area: a press must not take its focus.
-    <div className="cmp-popup frost-popover" onMouseDown={(e) => e.preventDefault()}>
+    <div ref={menu} className="cmp-popup frost-popover" onMouseDown={(e) => e.preventDefault()}>
       {popup.error ? (
         <div className="cmp-popup-note cmp-popup-error" role="alert">
           {popup.error}
         </div>
       ) : null}
-      <div id={listId} role="listbox" aria-label={popup.kind === "files" ? "Files" : "Commands and skills"} className="cmp-popup-list">
-        {popup.rows.length === 0 && !popup.error && !(popup.kind === "files" && popup.bugs.length > 0 && !popup.loading) ? (
+      <div
+        id={listId}
+        role={hasRows ? "listbox" : "status"}
+        aria-busy={popup.loading}
+        aria-label={popup.kind === "files" ? (popup.bugs.length ? "Files and Hive" : "Files") : "Commands and skills"}
+        tabIndex={hasRows ? 0 : undefined}
+        aria-activedescendant={hasRows ? `${listId}-${active}` : undefined}
+        onKeyDown={onKeyDown}
+        className="cmp-popup-list"
+      >
+        {!hasRows && !popup.error ? (
           popup.loading ? (
             <div className="cmp-popup-skeleton" aria-label="Loading" role="status">
               <i />

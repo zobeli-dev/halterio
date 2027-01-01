@@ -28,7 +28,7 @@ export interface HeaderRowViewProps {
   row: HeaderRow;
   idPrefix: string;
   cursor: boolean;
-  onToggle: (row: HeaderRow) => void;
+  onToggle?: (row: HeaderRow) => void;
 }
 
 export const HeaderRowView = memo(function HeaderRowView({ row, idPrefix, cursor, onToggle }: HeaderRowViewProps) {
@@ -37,19 +37,19 @@ export const HeaderRowView = memo(function HeaderRowView({ row, idPrefix, cursor
       id={rowDomId(idPrefix, row.key)}
       role="treeitem"
       aria-level={1}
-      aria-expanded={!row.collapsed}
+      aria-expanded={onToggle ? !row.collapsed : undefined}
       aria-selected={false}
       aria-label={`${row.label}, ${row.count} ${row.count === 1 ? "session" : "sessions"}`}
       className="sb-vrow"
       data-key={row.key}
       style={{ top: row.top, height: row.height }}
     >
-      <div className="sb-header" data-cursor={cursor || undefined} onClick={() => onToggle(row)}>
+      <div className="sb-header" data-cursor={cursor || undefined} onClick={onToggle ? () => onToggle(row) : undefined}>
         {row.presence !== undefined ? <span className={`sb-presence sb-presence-${row.presence}`} title={PRESENCE_LABEL[row.presence] || undefined} /> : null}
         <span className="truncate">{row.label}</span>
         {row.collapsed ? <Badge variant="mono">{row.count}</Badge> : null}
         <span className="sb-spacer" />
-        <Icon name="alt-arrow-down" size={12} className="sb-chevron" />
+        {onToggle ? <Icon name="alt-arrow-down" size={12} className="sb-chevron" /> : null}
       </div>
     </div>
   );
@@ -71,14 +71,8 @@ export interface SessionRowViewProps {
   showBranch: boolean;
   api: SidebarApi;
   onRowClick: (row: SessionRow, e: MouseEvent) => void;
+  searching: boolean;
 }
-
-/** A click on a control inside the row's link: act, and keep the link from following. */
-const inner = (run: () => void) => (e: MouseEvent) => {
-  e.preventDefault();
-  e.stopPropagation();
-  run();
-};
 
 function StatusMark({ s }: { s: SessionView }) {
   if (s.sendState) return <span className="sb-dot" />;
@@ -91,16 +85,14 @@ function PullRequestBadge({ s }: { s: SessionView }) {
   const pr = s.pullRequest;
   if (!pr) return null;
   const url = safeUrl(s.pullRequestUrl ?? pr.url);
+  const badge = <><Icon name="pull-request" size={11} />{pr.number}</>;
+  const className = `sb-pr sb-pr-${pr.state}`;
+  if (!url) return <span className={className} title={`Pull request #${pr.number}: ${pr.title}`}>{badge}</span>;
   return (
-    <span
-      role={url ? "link" : undefined}
-      className={`sb-pr sb-pr-${pr.state}`}
-      title={url ? `Open pull request #${pr.number}: ${pr.title}` : `Pull request #${pr.number}: ${pr.title}`}
-      onClick={url ? inner(() => window.open(url, "_blank", "noopener,noreferrer")) : undefined}
-    >
-      <Icon name="pull-request" size={11} />
-      {pr.number}
-    </span>
+    <a className={className} href={url} tabIndex={-1} target="_blank" rel="noopener noreferrer"
+      title={`Open pull request #${pr.number}: ${pr.title}`} onContextMenu={(e) => e.stopPropagation()}>
+      <span className="visually-hidden">Open pull request </span>{badge}
+    </a>
   );
 }
 
@@ -140,7 +132,7 @@ function RenameField({ s, api }: { s: SessionView; api: SidebarApi }) {
   );
 }
 
-export const SessionRowView = memo(function SessionRowView({ row, idPrefix, selected, multi, cursor, renaming, now, showBranch, api, onRowClick }: SessionRowViewProps) {
+export const SessionRowView = memo(function SessionRowView({ row, idPrefix, selected, multi, cursor, renaming, now, showBranch, api, onRowClick, searching }: SessionRowViewProps) {
   const s = row.session;
   const status = statusOf(s);
   const rollup = sideChatRollupLabel(s.sideChats);
@@ -165,35 +157,37 @@ export const SessionRowView = memo(function SessionRowView({ row, idPrefix, sele
     <span className="sb-row-actions">
       {sideChat ? null : (
         <Tooltip label={quick.tip} side="top">
-          <span role="button" className="sb-pill" onClick={inner(quick.run)}>
+          <button type="button" tabIndex={-1} className="sb-pill" onClick={quick.run}>
             <Icon name={quick.icon} size={11} />
             {quick.label}
-          </span>
+          </button>
         </Tooltip>
       )}
-      <span role="button" aria-label="More actions" aria-haspopup="menu" className="sb-more" onClick={(e) => inner(() => openMenuAt(e.currentTarget))(e)}>
+      <button type="button" tabIndex={-1} aria-label="More actions" aria-haspopup="menu" className="sb-more" onClick={(e) => openMenuAt(e.currentTarget)}>
         <Icon name="more-horizontal" size={13} />
-      </span>
+      </button>
     </span>
   );
 
   const rollupToggle =
-    rollup && row.expanded !== undefined ? (
-      <span
-        role="button"
+    !searching && rollup && row.expanded !== undefined ? (
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-expanded={row.expanded}
         aria-label={`${rollup}. ${row.expanded ? "Hide side chats" : "Show side chats"}`}
         title={rollup}
         className="sb-rollup"
         data-attention={s.sideChats.needsYou > 0 || undefined}
         data-open={row.expanded || undefined}
-        onClick={inner(() => api.toggleSideChats(s.id))}
+        onClick={() => api.toggleSideChats(s.id)}
       >
         <Icon name="alt-arrow-right" size={9} className="sb-rollup-chevron" />
         {/* The desktop's "3 side · 1 needs you", the waiting part in its color. A compact row
             shows only what needs the person; with nothing waiting, just the chevron. */}
         {rollupParts?.side !== undefined ? <span>{rollupParts.side}</span> : null}
         {rollupParts?.needsYou !== undefined ? <span className="sb-rollup-needs">{rollupParts.side !== undefined ? ` · ${rollupParts.needsYou}` : rollupParts.needsYou}</span> : null}
-      </span>
+      </button>
     ) : null;
 
   const subagents =
@@ -204,24 +198,39 @@ export const SessionRowView = memo(function SessionRowView({ row, idPrefix, sele
       </span>
     ) : null;
 
-  const title = renaming ? <RenameField s={s} api={api} /> : <span className="sb-title-text">{s.title}</span>;
-  const label = [s.title, sideChat ? "side chat" : s.projectName, s.statusLabel ?? (s.settled ? "Settled" : undefined), s.branch].filter(Boolean).join(", ");
+  // The tree is the tab stop. Its arrows and Shift+F10 expose the same actions
+  // as the controls alongside the link. No control lives inside another one.
+  const title = renaming ? <RenameField s={s} api={api} /> : (
+    <a
+      className="sb-open"
+      href={href({ name: "session", chatId: s.id })}
+      tabIndex={-1}
+      draggable={false}
+      onClick={(e) => onRowClick(row, e)}
+      onDoubleClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+        e.preventDefault();
+        api.startRename(s.id);
+      }}
+    >
+      <span className="sb-title-text">{s.title}</span>
+    </a>
+  );
+  // Let the visible row supply its name in reading order. Describe only details hidden
+  // by the compact layout, such as a status that is otherwise just a dot.
+  const detail = [
+    row.compact && (sideChat ? "Side chat" : s.projectName),
+    row.compact && (s.statusLabel ?? (s.settled ? "Settled" : undefined)),
+    (row.compact || !showBranch) && s.branch,
+  ].filter(Boolean).join(", ");
 
   const common = {
-    href: href({ name: "session", chatId: s.id }),
-    tabIndex: -1,
-    draggable: false,
     "data-selected": selected || undefined,
     "data-multi": multi || undefined,
     "data-cursor": cursor || undefined,
     "data-settled": s.settled || undefined,
     "data-renaming": renaming || undefined,
-    onClick: (e: MouseEvent) => onRowClick(row, e),
-    onDoubleClick: (e: MouseEvent) => {
-      if (e.metaKey || e.ctrlKey || e.shiftKey) return;
-      e.preventDefault();
-      api.startRename(s.id);
-    },
+    "data-action-line": row.actionLine || undefined,
     onContextMenu: (e: MouseEvent) => {
       e.preventDefault();
       api.openMenu({ ids: api.targets(s.id), x: e.clientX, y: e.clientY });
@@ -235,16 +244,16 @@ export const SessionRowView = memo(function SessionRowView({ row, idPrefix, sele
       aria-level={row.level}
       aria-posinset={row.index + 1}
       aria-setsize={row.setSize}
-      aria-expanded={row.expanded}
+      aria-expanded={searching ? undefined : row.expanded}
       aria-selected={multi || selected}
       aria-current={selected ? "page" : undefined}
-      aria-label={label}
+      aria-description={detail || undefined}
       className="sb-vrow"
       data-key={row.key}
       style={{ top: row.top, height: row.height }}
     >
       {row.compact ? (
-        <a {...common} className={`sb-row sb-row-compact${sideChat ? " sb-row-side" : ""}`}>
+        <div {...common} className={`sb-row sb-row-compact${sideChat ? " sb-row-side" : ""}`}>
           <span className={`sb-compact-lead sb-status-${status}`}>{s.statusLabel ? <StatusMark s={s} /> : null}</span>
           <AgentMark agent={s.harness} size={13} className="sb-mark" />
           {title}
@@ -255,9 +264,9 @@ export const SessionRowView = memo(function SessionRowView({ row, idPrefix, sele
             <span className="sb-row-time">{time}</span>
           </span>
           {actions}
-        </a>
+        </div>
       ) : (
-        <a {...common} className="sb-row">
+        <div {...common} className="sb-row">
           <span className="sb-row-line sb-row-meta">
             <ProjectTile s={s} />
             <span className="truncate" title={`${s.projectName} on ${s.deviceName}`}>
@@ -265,7 +274,7 @@ export const SessionRowView = memo(function SessionRowView({ row, idPrefix, sele
             </span>
             {s.onCloud ? <Icon name="cloud" size={13} className="sb-device-glyph" label="On a Cloud computer" /> : null}
             <span className="sb-spacer" />
-            {rollupToggle}
+            {row.actionLine ? null : rollupToggle}
             <span className="sb-row-swap">
               {subagents}
               {s.statusLabel ? (
@@ -283,7 +292,7 @@ export const SessionRowView = memo(function SessionRowView({ row, idPrefix, sele
             <AgentMark agent={s.harness} size={13} className="sb-mark" />
             {title}
           </span>
-          {s.pullRequest || (s.branch !== undefined && showBranch) ? (
+          {row.actionLine || s.pullRequest || (s.branch !== undefined && showBranch) ? (
             <span className={`sb-row-line sb-row-meta${s.pullRequest ? " sb-row-meta-pr" : ""}`}>
               {s.branch !== undefined && showBranch ? (
                 <>
@@ -292,10 +301,11 @@ export const SessionRowView = memo(function SessionRowView({ row, idPrefix, sele
                 </>
               ) : null}
               <span className="sb-spacer" />
+              {row.actionLine ? rollupToggle : null}
               <PullRequestBadge s={s} />
             </span>
           ) : null}
-        </a>
+        </div>
       )}
     </div>
   );
@@ -304,9 +314,5 @@ export const SessionRowView = memo(function SessionRowView({ row, idPrefix, sele
 function ProjectTile({ s }: { s: SessionView }) {
   const initial = s.chat.spaceId !== undefined ? projectInitial(s.projectName) : undefined;
   if (initial === undefined) return <Icon name="home" size={13} />;
-  return (
-    <span className="sb-tile" aria-hidden="true">
-      {initial}
-    </span>
-  );
+  return <span className="sb-tile" data-initial={initial} aria-hidden="true" />;
 }

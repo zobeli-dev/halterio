@@ -1,7 +1,7 @@
 // The bug dialog's projects menu (dialog.rs `render_bug_menu`): search, "Select multiple",
 // Selected, Projects, GitHub, Done.
 
-import { useEffect, useMemo, useState, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { Button, Icon, Popover, TextField } from "../primitives";
 import { matching, projectRows, repoRows, samePick, type BugPick, type PickRow, type PlanInput } from "./logic";
 
@@ -17,11 +17,24 @@ interface ProjectsMenuProps {
   onClose: () => void;
 }
 
+const pickKey = ({ pick }: PickRow) => pick.kind === "project" ? `p:${pick.key}` : `r:${pick.name}`;
+
 export function ProjectsMenu({ open, anchor, input, picks, multiple, reposLoading, onPick, onMultiple, onClose }: ProjectsMenuProps) {
   const [query, setQuery] = useState("");
+  const [cursor, setCursor] = useState<string>();
+  const menu = useRef<HTMLDivElement>(null);
+  const restore = useRef(false);
   useEffect(() => {
-    if (open) setQuery("");
+    if (open) {
+      setQuery("");
+      setCursor(undefined);
+    }
   }, [open]);
+  // Checking a row moves it between groups. Return keyboard focus to the new button.
+  useLayoutEffect(() => {
+    if (restore.current) menu.current?.querySelector<HTMLButtonElement>('button[tabindex="0"]')?.focus();
+    restore.current = false;
+  }, [picks]);
   const projects = useMemo(() => projectRows(input), [input]);
   const repos = useMemo(() => repoRows(input), [input]);
   const ticked = (row: PickRow) => picks.some((p) => samePick(p, row.pick));
@@ -35,13 +48,16 @@ export function ProjectsMenu({ open, anchor, input, picks, multiple, reposLoadin
     ...(shownRepos.length > 0 ? [{ label: "GitHub", rows: rest(shownRepos) }] : []),
   ].filter((g) => g.rows.length > 0);
   const nothing = groups.length === 0;
+  const keys = groups.flatMap((group) => group.rows.map(pickKey));
+  const tabStop = cursor && keys.includes(cursor) ? cursor : keys[0];
   const width = Math.max(320, anchor.current?.getBoundingClientRect().width ?? 320);
 
   const onListKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    if (e.nativeEvent.isComposing || !["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
     const rows = Array.from(e.currentTarget.querySelectorAll<HTMLElement>(".bug-menu-row"));
     const at = rows.indexOf(document.activeElement as HTMLElement);
-    const next = rows[Math.min(rows.length - 1, Math.max(0, at + (e.key === "ArrowDown" ? 1 : -1)))];
+    const next = e.key === "Home" ? rows[0] : e.key === "End" ? rows.at(-1)
+      : rows[(at + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length];
     e.preventDefault();
     next?.focus();
   };
@@ -60,9 +76,9 @@ export function ProjectsMenu({ open, anchor, input, picks, multiple, reposLoadin
             data-autofocus=""
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "ArrowDown") {
+              if (!e.nativeEvent.isComposing && e.key === "ArrowDown") {
                 e.preventDefault();
-                (e.currentTarget.closest(".bug-menu")?.querySelector(".bug-menu-row") as HTMLElement | null)?.focus();
+                menu.current?.querySelector<HTMLButtonElement>(".bug-menu-row")?.focus();
               }
             }}
           />
@@ -71,7 +87,7 @@ export function ProjectsMenu({ open, anchor, input, picks, multiple, reposLoadin
           Select multiple
           <span className="bug-switch" aria-hidden="true" />
         </button>
-        <div className="bug-menu-list" onKeyDown={onListKey}>
+        <div ref={menu} className="bug-menu-list" role={nothing ? "status" : "menu"} aria-label="Projects and repositories" onKeyDown={onListKey}>
           {nothing ? (
             <div className="bug-menu-empty">{query.trim() !== "" ? "No project matches" : reposLoading ? "Loading…" : "No projects yet"}</div>
           ) : (
@@ -82,12 +98,17 @@ export function ProjectsMenu({ open, anchor, input, picks, multiple, reposLoadin
                   const on = ticked(row);
                   return (
                     <button
-                      key={row.pick.kind === "project" ? `p:${row.pick.key}` : `r:${row.pick.name}`}
+                      key={pickKey(row)}
                       type="button"
                       className="bug-menu-row"
                       role={multiple ? "menuitemcheckbox" : "menuitemradio"}
                       aria-checked={on}
-                      onClick={() => onPick(row.pick)}
+                      tabIndex={tabStop === pickKey(row) ? 0 : -1}
+                      onFocus={() => setCursor(pickKey(row))}
+                      onClick={(e) => {
+                        restore.current = multiple && document.activeElement === e.currentTarget;
+                        onPick(row.pick);
+                      }}
                     >
                       {multiple ? (
                         <span className="bug-check" data-ticked={on || undefined} aria-hidden="true">
