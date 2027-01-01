@@ -239,7 +239,8 @@ pub struct HiveBugRow {
     pub age: String,
     /// Its last activity, ms since the epoch.
     pub activity_ms: i64,
-    /// Its crew, the ones that need the person first; at most [`CREW_SHOWN`].
+    /// Its crew, the ones that need the person first. The sidebar preview
+    /// shows at most [`CREW_SHOWN`]. Search includes the whole live crew.
     pub crew: Vec<HiveCrewRow>,
     /// How many more it has.
     pub more: u32,
@@ -257,7 +258,7 @@ pub struct HiveBugRow {
     pub paused: bool,
     pub held: u32,
     /// Its other conversations (H13) under its row, above its crew, the
-    /// oldest first: at most [`THREADS_SHOWN`] (the rest count in `more`).
+    /// oldest first. The preview shows [`THREADS_SHOWN`] and counts the rest in `more`.
     pub threads: Vec<HiveCrewRow>,
     /// All of them, in the same order: what its Overview lists and what the
     /// Sessions list leaves out.
@@ -426,6 +427,21 @@ pub(crate) fn age(activity_ms: i64, now_ms: i64) -> String {
 /// settled session is, so it isn't here. `now_ms` dates the ages.
 #[uniffi::export]
 pub fn hive_rows(bugs: Vec<HiveMember>, chats: Vec<HiveChat>, now_ms: i64) -> Vec<HiveBugRow> {
+    let mut rows = hive_search_rows(bugs, chats, now_ms);
+    for row in &mut rows {
+        row.more = (row.crew.len().saturating_sub(CREW_SHOWN)
+            + row.threads.len().saturating_sub(THREADS_SHOWN)) as u32;
+        row.crew.truncate(CREW_SHOWN);
+        row.threads.truncate(THREADS_SHOWN);
+    }
+    rows
+}
+
+/// Build the same groups before the sidebar preview limits are applied.
+/// A search can find a conversation or crew member behind “more” while
+/// keeping each bug's real status, names and ordering.
+#[uniffi::export]
+pub fn hive_search_rows(bugs: Vec<HiveMember>, chats: Vec<HiveChat>, now_ms: i64) -> Vec<HiveBugRow> {
     let by_id: HashMap<&str, &HiveChat> = chats.iter().map(|c| (c.node.id.as_str(), c)).collect();
     let mut children: HashMap<&str, Vec<&HiveChat>> = HashMap::new();
     for chat in &chats {
@@ -572,7 +588,6 @@ pub fn hive_rows(bugs: Vec<HiveMember>, chats: Vec<HiveChat>, now_ms: i64) -> Ve
                     },
                 );
             }
-            let more_threads = thread_rows.len().saturating_sub(THREADS_SHOWN);
             Some(HiveBugRow {
                 id: chat.node.id.clone(),
                 species: Species::parse(&bug.species).as_str().to_owned(),
@@ -582,7 +597,7 @@ pub fn hive_rows(bugs: Vec<HiveMember>, chats: Vec<HiveChat>, now_ms: i64) -> Ve
                 line_quiet,
                 age: age(chat.node.activity_ms, now_ms),
                 activity_ms: chat.node.activity_ms,
-                more: (rows.len().saturating_sub(CREW_SHOWN) + more_threads) as u32,
+                more: 0,
                 crew_ids: rows.iter().map(|row| row.id.clone()).collect(),
                 needs_you_ids: rows
                     .iter()
@@ -595,12 +610,12 @@ pub fn hive_rows(bugs: Vec<HiveMember>, chats: Vec<HiveChat>, now_ms: i64) -> Ve
                     .map(|row| row.id.clone())
                     .collect(),
                 needs,
-                crew: rows.into_iter().take(CREW_SHOWN).collect(),
+                crew: rows,
                 purpose: bug.purpose.clone(),
                 paused: bug.paused,
                 held: bug.held,
                 thread_ids: thread_rows.iter().map(|row| row.id.clone()).collect(),
-                threads: thread_rows.into_iter().take(THREADS_SHOWN).collect(),
+                threads: thread_rows,
             })
         })
         .collect()
@@ -1189,8 +1204,13 @@ mod tests {
             chat("crew2", Some("t2"), ChatStatus::Working, 4),
             chat("crew3", Some("t3"), ChatStatus::Errored, 4),
         ];
+        let full = hive_search_rows(vec![bug.clone()], chats.clone(), NOW).remove(0);
         let row = hive_rows(vec![bug], chats, NOW).remove(0);
         assert_eq!(row.thread_ids, ["t1", "t2", "t3", "t4"]);
+        assert_eq!(full.threads[3].id, "t4");
+        assert_eq!(full.threads[..3], row.threads);
+        assert_eq!(full.more, 0);
+        assert_eq!(full.needs, row.needs);
         let threads: Vec<(&str, &str)> = row
             .threads
             .iter()
@@ -1307,7 +1327,13 @@ mod tests {
             // A side chat of a crew session counts for the bug.
             chat("a1", Some("a"), ChatStatus::Working, 1),
         ];
-        let row = hive_rows(vec![member("lead", "ant", 0)], chats, NOW).remove(0);
+        let bugs = vec![member("lead", "ant", 0)];
+        let full = hive_search_rows(bugs.clone(), chats.clone(), NOW).remove(0);
+        let row = hive_rows(bugs, chats, NOW).remove(0);
+        assert_eq!(full.crew[..4], row.crew);
+        assert_eq!(full.crew[5].id, "d");
+        assert_eq!(full.more, 0);
+        assert_eq!(line(&full), line(&row));
         // 1 crew + 0 own need you; 3 running in the tree + the bug.
         assert_eq!(line(&row), (Some("1 needs you"), Some("4 running")));
         assert_eq!(row.status, ChatStatus::AwaitingInput);

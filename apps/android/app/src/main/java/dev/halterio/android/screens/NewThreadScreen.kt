@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -21,8 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.AltRoute
@@ -112,7 +112,6 @@ import dev.halterio.android.voice.DictationButton
 import dev.halterio.android.voice.DictationFold
 import dev.halterio.android.voice.DictationHoldLayer
 import dev.halterio.android.voice.DictationNotice
-import dev.halterio.android.voice.DictationRow
 import dev.halterio.android.voice.DictationText
 import dev.halterio.android.voice.hiddenWhileDictating
 import dev.halterio.android.voice.rememberDictation
@@ -130,6 +129,7 @@ val Host?.kindIcon: ImageVector
  * a soft cutout behind the composer, project and computer above it, branch
  * and checkout below.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NewThreadScreen(request: AppModel.NewThreadRequest) {
     val app = LocalApp.current
@@ -306,7 +306,7 @@ fun NewThreadScreen(request: AppModel.NewThreadRequest) {
                 NoComputers()
             } else {
                 Column(Modifier.centredMaxWidth(Adaptive.FORM_DP.dp).padding(horizontal = 14.dp)) {
-                    Row(
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                         modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 6.dp),
                     ) {
@@ -367,22 +367,24 @@ fun NewThreadScreen(request: AppModel.NewThreadRequest) {
                                 DictationNotice(key)
                                 ComposerStatus(key)
                             }
-                            DictationRow(dictation) {
+                            ComposerControls(dictation, newSession = true, add = {
                                 AttachButton(key, cancel = dictation.cancel) {
                                     if (!prompt.startsWith("/")) prompt = "/$prompt"
                                     focusWanted = true
                                 }
-                                Row(
-                                    Modifier.weight(1f).hiddenWhileDictating(dictation),
-                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    if (host != null && !host.link.isOnline) {
-                                        Icon(Icons.Rounded.WifiOff, null, tint = Palette.muted, modifier = Modifier.size(14.dp))
-                                        Text("${host.name} is offline", style = ui(12.5f, FontWeight.Medium), color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                    Spacer(Modifier.weight(1f))
-                                    ModelMenu(model, workspace.catalogFor(hostId), hostId, prominent = true, startOpen = app.pickerOpenFor == key) { model = it }
+                            }, settings = {
+                                if (host != null && !host.link.isOnline) {
+                                    Icon(Icons.Rounded.WifiOff, null, tint = Palette.muted, modifier = Modifier.size(14.dp))
+                                    Text(
+                                        "${host.name} is offline", style = ui(12.5f, FontWeight.Medium), color = Palette.muted,
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                                    )
                                 }
+                                ModelMenu(
+                                    model, workspace.catalogFor(hostId), hostId, prominent = true,
+                                    wraps = true, startOpen = app.pickerOpenFor == key,
+                                ) { model = it }
+                            }) {
                                 DictationButton(dictation)
                                 Box(Modifier.hiddenWhileDictating(dictation)) { SendButton(canSend(prompt), ::send) }
                             }
@@ -393,7 +395,10 @@ fun NewThreadScreen(request: AppModel.NewThreadRequest) {
                     // While typing the composer rides the keyboard; the rows under
                     // it come back when the keyboard goes.
                     if (!focused) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 4.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 4.dp),
+                        ) {
                             if (project != null && githubRepo == null) {
                                 var branchMenu by remember { mutableStateOf(false) }
                                 Box {
@@ -503,19 +508,20 @@ enum class RunOn {
 /** The menus around the composer, as matte pills (desktop: icon + label, no chip). */
 @Composable
 private fun CanvasLink(icon: ImageVector, title: String, label: String, mono: Boolean = false, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(17.dp)
     Box(
-        Modifier.heightIn(min = Metrics.minTarget).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "$label: $title", onClick = onClick),
+        Modifier.heightIn(min = Metrics.touchTarget).clip(shape).clickable(role = Role.Button, onClickLabel = "$label: $title", onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.height(34.dp).matteGlass(GlassTint.OverArt, CircleShape).padding(horizontal = 12.dp),
+            modifier = Modifier.heightIn(min = 34.dp).matteGlass(GlassTint.OverArt, shape).padding(horizontal = 12.dp, vertical = 4.dp),
         ) {
             Icon(icon, null, tint = Palette.text, modifier = Modifier.size(15.dp))
             Text(
                 title, style = if (mono) uiMono(13.5f, FontWeight.Medium) else ui(13.5f, FontWeight.Medium),
-                color = Palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp),
+                color = Palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
             )
             Chevron()
         }

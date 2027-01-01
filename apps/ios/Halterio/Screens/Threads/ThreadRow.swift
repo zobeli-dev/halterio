@@ -167,18 +167,8 @@ private struct PermissionStrip: View {
                 .font(.ui(13, .medium))
                 .foregroundStyle(Palette.text)
                 .lineLimit(2)
-            HStack(spacing: 8) {
-                Button("Deny") {
-                    workspace.respond(to: threadID, .deny)
-                }
-                .buttonStyle(CapsuleButtonStyle(kind: .ghost))
-                Spacer()
-                Button("Open") { app.openThread(threadID) }
-                    .buttonStyle(CapsuleButtonStyle(kind: .secondary))
-                Button("Allow") {
-                    workspace.respond(to: threadID, .allow)
-                }
-                .buttonStyle(CapsuleButtonStyle(kind: .primary))
+            PermissionActions(secondary: .open { app.openThread(threadID) }) { decision in
+                workspace.respond(to: threadID, decision)
             }
             .disabled(!online)
             .sensoryFeedback(.success, trigger: workspace.thread(threadID)?.pending == nil)

@@ -51,6 +51,15 @@ object Hero {
         0.72f to Color.Black.copy(alpha = 0.22f),
         1f to Color.Transparent,
     )
+
+    /** Titles and group labels sit directly on the wallpaper. Only the image fades. */
+    val headerFade = Brush.verticalGradient(
+        0f to Color.Black,
+        0.21f to Color.Black.copy(alpha = 0.39f),
+        0.36f to Color.Black.copy(alpha = 0.25f),
+        0.72f to Color.Black.copy(alpha = 0.14f),
+        1f to Color.Transparent,
+    )
 }
 
 /**
@@ -67,6 +76,7 @@ fun WallpaperHero(
     cutout: Rect? = null,
     image: ImageBitmap? = null,
     adjustment: WallpaperAdjustment? = null,
+    tabHeader: Boolean = false,
 ) {
     val store = LocalWallpaper.current
     val art = image ?: store.rendered
@@ -76,14 +86,14 @@ fun WallpaperHero(
         Crossfade(art, animationSpec = tween(450), label = "hero") { bitmap ->
             if (bitmap != null) {
                 Canvas(Modifier.fillMaxSize().graphicsLayer(alpha = opacity, compositingStrategy = CompositingStrategy.Offscreen)) {
-                    drawHero(bitmap, framing, cutout)
+                    drawHero(bitmap, framing, cutout, if (tabHeader) Hero.headerFade else Hero.fade)
                 }
             }
         }
     }
 }
 
-private fun DrawScope.drawHero(image: ImageBitmap, adjustment: WallpaperAdjustment, cutout: Rect?) {
+private fun DrawScope.drawHero(image: ImageBitmap, adjustment: WallpaperAdjustment, cutout: Rect?, fade: Brush) {
     val frame = WallpaperFraming.fitted(
         image.width.toDouble(), image.height.toDouble(), size.width.toDouble(), size.height.toDouble(), adjustment,
     ) ?: return
@@ -102,7 +112,7 @@ private fun DrawScope.drawHero(image: ImageBitmap, adjustment: WallpaperAdjustme
         }
         canvas.saveLayer(bounds, Paint())
         art()
-        drawRect(Hero.fade, blendMode = BlendMode.DstIn)
+        drawRect(fade, blendMode = BlendMode.DstIn)
         if (cutout != null) {
             // The fade minus a feathered hole from the composer's top through the
             // hero's bottom, so the image never fades back in under the composer.

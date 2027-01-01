@@ -8,18 +8,40 @@ import SwiftUI
 /// a bug offers its Overview and Pause or Resume (H11).
 struct HiveSection: View {
     var rows: [HiveBugRow]
+    @Binding var expanded: Bool
+    var hasQuery: Bool
 
     var body: some View {
-        SectionHeader(title: "Hive", count: rows.count, color: Palette.text.opacity(0.92))
-        ForEach(rows) { row in
-            BugRowView(row: row)
-                .padding(.vertical, 2)
+        let header = SectionHeader(title: "Hive", count: rows.count, color: Palette.text.opacity(0.92))
+        if hasQuery {
+            header
+        } else {
+            Button { withAnimation { expanded.toggle() } } label: {
+                header
+                    .frame(minHeight: Metrics.minTarget)
+                    .overlay(alignment: .trailing) {
+                        Chevron().rotationEffect(.degrees(expanded ? 180 : 0))
+                            .padding(.trailing, 20).padding(.top, 8)
+                    }
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Hive, \(rows.count)")
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            .accessibilityIdentifier("hive-disclosure")
+        }
+        if expanded || hasQuery {
+            ForEach(rows) { row in
+                BugRowView(row: row, hasQuery: hasQuery)
+                    .padding(.vertical, 2)
+            }
         }
     }
 }
 
 private struct BugRowView: View {
     var row: HiveBugRow
+    var hasQuery: Bool
 
     @Environment(AppModel.self) private var app
     @Environment(Workspace.self) private var workspace
@@ -61,17 +83,18 @@ private struct BugRowView: View {
             }
 
             ForEach(row.threads) { conversation in
-                ConversationRowView(conversation: conversation, bugName: row.name) { app.openThread(conversation.id) }
+                HiveChildRow(row: conversation, conversation: true, hasQuery: hasQuery) { app.openThread(conversation.id) }
+                    .accessibilityHint("A conversation with \(row.name)")
             }
             ForEach(row.crew) { crew in
-                CrewRowView(crew: crew) { app.openSideChat(crew.id, parent: row.id) }
+                HiveChildRow(row: crew, conversation: false, hasQuery: hasQuery) { app.openSideChat(crew.id, parent: row.id) }
             }
             if row.more > 0 {
                 Button { app.openThread(row.id, showOverview: true) } label: {
                     Text("\(row.more) more")
                         .font(.ui(13))
                         .foregroundStyle(Palette.faint)
-                        .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: Metrics.minTarget, alignment: .leading)
                         .padding(.leading, 70)
                         .contentShape(Rectangle())
                 }
@@ -99,12 +122,17 @@ struct BugLine: View {
     var attention: String?
     var quiet: String?
 
+    @Environment(\.dynamicTypeSize) private var size
+
     var body: some View {
-        HStack(spacing: 4) {
+        let layout = size.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+            : AnyLayout(HStackLayout(spacing: 4))
+        layout {
             if let attention {
                 Text(attention).foregroundStyle(Palette.needsYou)
             }
-            if attention != nil, quiet != nil {
+            if attention != nil, quiet != nil, !size.isAccessibilitySize {
                 Text("·").foregroundStyle(Palette.faint)
             }
             if let quiet {
@@ -112,77 +140,52 @@ struct BugLine: View {
             }
         }
         .font(.ui(13.5))
-        .lineLimit(1)
+        .lineLimit(size.isAccessibilitySize ? 2 : 1)
     }
 }
 
-/// One of a bug's other conversations (H13): a chat glyph, its title, then
-/// what it is doing or when it last did something. It opens as its own
-/// session.
-struct ConversationRowView: View {
-    var conversation: HiveCrewRow
-    var bugName: String
+/// At larger text sizes give the status its own line so the person can
+/// still tell conversations apart in a phone or the iPad's narrow sidebar.
+private struct HiveChildRow: View {
+    var row: HiveCrewRow
+    var conversation: Bool
+    var hasQuery: Bool
     var open: () -> Void
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        let indicator = SideChats.indicator(conversation.status)
+        let stack = size.isAccessibilitySize
+        let color = HiveFaceView.statusColor(SideChats.indicator(row.status))
+        let title = Text(row.title)
+            .font(.ui(14))
+            .foregroundStyle(Palette.text.opacity(conversation ? 0.86 : 0.78))
+            .lineLimit(stack ? 3 : (hasQuery ? 2 : 1))
+        let status = Text(row.word ?? row.age)
+            .font(.ui(12.5))
+            .foregroundStyle(row.word == nil ? Palette.faint : color)
         Button(action: open) {
             HStack(spacing: 9) {
-                Image(systemName: "bubble.left")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(HiveFaceView.statusColor(indicator))
-                    .frame(width: 12)
-                Text(conversation.title)
-                    .font(.ui(14))
-                    .foregroundStyle(Palette.text.opacity(0.86))
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                if let word = conversation.word {
-                    Text(word).foregroundStyle(HiveFaceView.statusColor(indicator))
+                if conversation {
+                    Image(systemName: "bubble.left")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(color)
+                        .frame(width: 12)
                 } else {
-                    Text(conversation.age).foregroundStyle(Palette.faint)
+                    Circle().fill(color).frame(width: 6, height: 6)
+                }
+                if stack {
+                    VStack(alignment: .leading, spacing: 2) { title; status }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 6)
+                } else {
+                    title
+                    Spacer(minLength: 8)
+                    status
                 }
             }
-            .font(.ui(12.5))
-            .padding(.leading, 67)
+            .padding(.leading, stack ? 24 : (conversation ? 67 : 70))
             .padding(.trailing, 14)
-            .frame(minHeight: 34)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(RowPressStyle())
-        .accessibilityElement(children: .combine)
-        .accessibilityHint("A conversation with \(bugName)")
-    }
-}
-
-/// One crew session: its status dot, its title, then what it is doing or
-/// when it last did something.
-struct CrewRowView: View {
-    var crew: HiveCrewRow
-    var open: () -> Void
-
-    var body: some View {
-        let indicator = SideChats.indicator(crew.status)
-        Button(action: open) {
-            HStack(spacing: 9) {
-                Circle()
-                    .fill(HiveFaceView.statusColor(indicator))
-                    .frame(width: 6, height: 6)
-                Text(crew.title)
-                    .font(.ui(14))
-                    .foregroundStyle(Palette.text.opacity(0.78))
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                if let word = crew.word {
-                    Text(word).foregroundStyle(HiveFaceView.statusColor(indicator))
-                } else {
-                    Text(crew.age).foregroundStyle(Palette.faint)
-                }
-            }
-            .font(.ui(12.5))
-            .padding(.leading, 70)
-            .padding(.trailing, 14)
-            .frame(minHeight: 34)
+            .frame(minHeight: Metrics.minTarget)
             .contentShape(Rectangle())
         }
         .buttonStyle(RowPressStyle())

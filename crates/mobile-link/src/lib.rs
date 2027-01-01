@@ -110,7 +110,7 @@ pub use continuation::{
 pub use hive::{
     HiveBugRow, HiveChat, HiveCrewRow, HiveDot, HiveFace, HiveFaceTones, HiveFileContent,
     HiveFileKind, HiveHome, HiveHomeFile, HiveMember, HiveMemberThread, HiveNeed, HiveTidy,
-    hive_bugs, hive_face, hive_rows, hive_species, is_hive_kickoff, merge_hive_bugs,
+    hive_bugs, hive_face, hive_rows, hive_search_rows, hive_species, is_hive_kickoff, merge_hive_bugs,
     parse_hive_file, parse_hive_home,
 };
 pub use dial::{AccountRoute, PairedRoute, connect_computer};

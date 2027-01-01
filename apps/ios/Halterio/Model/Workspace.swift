@@ -40,6 +40,7 @@ final class Workspace {
     /// The Hive section: each bug whose session this phone knows, with its
     /// line and crew (`crates/mobile-link`'s `hiveRows`, as on the desktop).
     private(set) var hiveRows: [HiveBugRow] = []
+    @ObservationIgnored private var hiveSearch: HiveSearch?
     /// Bugs leave the Sessions list: they have one place, the Hive.
     private(set) var hiveIDs: Set<String> = []
     /// So do the other conversations of a bug with a row (H13).
@@ -187,13 +188,10 @@ final class Workspace {
     }
 
     func sections(organization: Organization, hostFilter: String?, search: String) -> [ThreadSection] {
-        let query = search.trimmingCharacters(in: .whitespaces).lowercased()
+        let filter = SessionFilter(hostID: hostFilter, search: search)
         let now = Snooze.millis(clock)
         let visible = threads.filter { thread in
-            isListed(thread)
-                && !isSnoozed(thread)
-                && (hostFilter == nil || thread.hostID == hostFilter)
-                && (query.isEmpty || thread.title.lowercased().contains(query) || thread.project.name.lowercased().contains(query))
+            isListed(thread) && !isSnoozed(thread) && filter.matches(thread)
         }.map { thread in
             // A woken session sorts as if it moved when it woke.
             var thread = thread
@@ -372,10 +370,9 @@ final class Workspace {
 
     /// Settled sessions (the desktop's archive shelf), most recent first.
     func settled(hostFilter: String?, search: String) -> [ThreadSummary] {
-        let query = search.trimmingCharacters(in: .whitespaces).lowercased()
+        let filter = SessionFilter(hostID: hostFilter, search: search)
         return threads
-            .filter { $0.archived && isListed($0) && (hostFilter == nil || $0.hostID == hostFilter) }
-            .filter { query.isEmpty || $0.title.lowercased().contains(query) || $0.project.name.lowercased().contains(query) }
+            .filter { $0.archived && isListed($0) && filter.matches($0) }
             .sorted { $0.updatedAt != $1.updatedAt ? $0.updatedAt > $1.updatedAt : $0.id < $1.id }
     }
 
@@ -413,11 +410,9 @@ final class Workspace {
     /// first (`snoozedShelf`). Settled sessions stay on the Settled shelf.
     func snoozed(hostFilter: String?, search: String) -> [SnoozedThread] {
         guard !snoozes.isEmpty else { return [] }
-        let query = search.trimmingCharacters(in: .whitespaces).lowercased()
+        let filter = SessionFilter(hostID: hostFilter, search: search)
         let candidates = threads.filter { thread in
-            snoozes[thread.id] != nil && isListed(thread)
-                && (hostFilter == nil || thread.hostID == hostFilter)
-                && (query.isEmpty || thread.title.lowercased().contains(query) || thread.project.name.lowercased().contains(query))
+            snoozes[thread.id] != nil && isListed(thread) && filter.matches(thread)
         }
         let nodes = candidates.map { thread in
             ChatNode(
@@ -537,12 +532,14 @@ final class Workspace {
 
     /// The Hive section under the computer filter and the search.
     func hiveSection(hostFilter: String?, search: String) -> [HiveBugRow] {
-        let query = search.trimmingCharacters(in: .whitespaces).lowercased()
-        return hiveRows.filter { row in
-            guard let thread = thread(row.id) else { return false }
-            return (hostFilter == nil || thread.hostID == hostFilter)
-                && (query.isEmpty || row.name.lowercased().contains(query) || thread.project.name.lowercased().contains(query))
+        let filter = SessionFilter(hostID: hostFilter, search: search)
+        guard !hiveRows.isEmpty, filter.hasQuery else {
+            guard let hostFilter else { return hiveRows }
+            return hiveRows.filter { thread($0.id)?.hostID == hostFilter }
         }
+        let index = hiveSearch ?? HiveSearch(rows: hiveRows, bugs: hive, threads: threads)
+        hiveSearch = index
+        return index.matching(filter)
     }
 
     /// What a bug's session shows while there is nothing in it to read.
@@ -569,6 +566,7 @@ final class Workspace {
     }
 
     private func refreshHive() {
+        hiveSearch = nil
         hiveRows = Hive.rows(bugs: hive, threads: threads)
         hiveIDs = Set(hiveRows.map(\.id))
         hiveThreadIDs = Set(hiveRows.flatMap(\.threadIds))

@@ -81,6 +81,9 @@ private struct StackRoot: View {
                     RootView.root(tab)
                         .navigationDestination(for: AppModel.Route.self, destination: RootView.destination)
                 }
+                // As in SplitRoot, keep hidden stacks behind the one
+                // that should receive taps and accessibility focus.
+                .zIndex(app.tab == tab ? 1 : 0)
                 .opacity(app.tab == tab ? 1 : 0)
                 .allowsHitTesting(app.tab == tab)
                 .accessibilityHidden(app.tab != tab)
@@ -88,6 +91,7 @@ private struct StackRoot: View {
 
             if app.showsTabBar {
                 FloatingTabBar()
+                    .zIndex(2)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -297,6 +301,7 @@ struct FloatingTabBar: View {
             .buttonStyle(.plain)
             .keyboardShortcut("n")
             .accessibilityLabel("New session")
+            .accessibilityShowsLargeContentViewer { Label("New session", systemImage: "plus") }
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 4)
@@ -313,6 +318,7 @@ struct FloatingTabBar: View {
 
     private func tabButton(_ tab: AppModel.Tab) -> some View {
         let selected = app.tab == tab
+        let count = badgeCount(tab) ?? 0
         return Button {
             if app.tab == tab {
                 app.paths[tab] = []
@@ -321,34 +327,42 @@ struct FloatingTabBar: View {
             }
         } label: {
             VStack(spacing: 3) {
-                Image(systemName: tab.symbol)
-                    .font(.system(size: 17, weight: .medium))
-                    .frame(height: 22)
+                HStack(spacing: 4) {
+                    Image(systemName: tab.symbol)
+                        .font(.system(size: 17, weight: .medium))
+                    if count > 0 {
+                        Text("\(count)")
+                            .font(.ui(10, .bold, relativeTo: .caption2))
+                            .foregroundStyle(Palette.onAccent)
+                            .padding(.horizontal, 4)
+                            .frame(minWidth: 16, minHeight: 16)
+                            .background(Palette.needsYou, in: Capsule())
+                    }
+                }
+                .frame(height: 22)
                 Text(tab.title)
                     .font(.ui(10.5, .medium, relativeTo: .caption2))
+                    .padding(.horizontal, 2)
             }
+            // This fixed-height bar keeps every title visible. Holding a
+            // tab at accessibility sizes shows its large content viewer.
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
             .foregroundStyle(selected ? Palette.text : Palette.muted)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
+            .frame(height: 52)
             .background(selected ? Palette.selected : .clear, in: Capsule())
-            .overlay(alignment: .topTrailing) {
-                if let count = badgeCount(tab), count > 0 {
-                    Text("\(count)")
-                        .font(.ui(10, .bold))
-                        .foregroundStyle(Palette.onAccent)
-                        .padding(.horizontal, 4)
-                        .frame(minWidth: 16, minHeight: 16)
-                        .background(Palette.needsYou, in: Capsule())
-                        .offset(x: -14, y: 0)
-                }
-            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         // ⌘1–3 on a hardware keyboard.
         .keyboardShortcut(tab.shortcut)
         .accessibilityLabel(tab.title)
-        .accessibilityValue(tab == .threads && workspace.needsYouCount > 0 ? "\(workspace.needsYouCount) need you" : "")
+        .accessibilityValue(count == 0 ? "" : "\(count) need you")
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityShowsLargeContentViewer {
+            Label(count > 0 ? "\(tab.title) (\(count))" : tab.title, systemImage: tab.symbol)
+        }
     }
 }

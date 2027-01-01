@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -72,6 +73,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -221,6 +223,8 @@ fun CapsuleButton(
     icon: ImageVector? = null,
     /** A small spinner before the title, while the action runs. */
     busy: Boolean = false,
+    /** Request and answer labels must remain readable at their full length. */
+    multiline: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -229,8 +233,12 @@ fun CapsuleButton(
         ButtonKind.Secondary -> Palette.text to SolidColor(Palette.selected)
         ButtonKind.Ghost -> Palette.muted to SolidColor(Color.Transparent)
     }
+    val click = Modifier.clickable(interaction, null, enabled = enabled, role = Role.Button, onClick = onClick)
+    val target = if (multiline) {
+        Modifier.sizeIn(minWidth = Metrics.touchTarget, minHeight = Metrics.touchTarget).then(click)
+    } else Modifier.heightIn(min = Metrics.minTarget)
     Box(
-        modifier.heightIn(min = Metrics.minTarget).then(if (expand) Modifier.fillMaxWidth() else Modifier),
+        modifier.then(target).then(if (expand) Modifier.fillMaxWidth() else Modifier),
         contentAlignment = Alignment.Center,
     ) {
         Row(
@@ -238,11 +246,10 @@ fun CapsuleButton(
             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
             modifier = Modifier
                 .then(if (expand) Modifier.fillMaxWidth() else Modifier)
-                .height(height)
-                .clip(CircleShape)
+                .then(if (multiline) Modifier.heightIn(min = height).clip(RoundedCornerShape(height / 2)) else Modifier.height(height).clip(CircleShape))
                 .background(background)
-                .clickable(interaction, null, enabled = enabled, role = Role.Button, onClick = onClick)
-                .padding(horizontal = if (kind == ButtonKind.Ghost) 8.dp else 14.dp)
+                .then(if (multiline) Modifier else click)
+                .padding(horizontal = if (kind == ButtonKind.Ghost) 8.dp else 14.dp, vertical = if (multiline) 5.dp else 0.dp)
                 .alpha(if (!enabled) 0.4f else if (pressed && kind != ButtonKind.Primary) 0.75f else 1f),
         ) {
             if (busy) {
@@ -250,16 +257,27 @@ fun CapsuleButton(
             } else if (icon != null) {
                 Icon(icon, null, tint = foreground, modifier = Modifier.size(16.dp))
             }
-            Text(title, style = ui(if (height > 40.dp) 15.5f else 13.5f, FontWeight.SemiBold), color = foreground, maxLines = 1)
+            Text(
+                title, style = ui(if (height > 40.dp) 15.5f else 13.5f, FontWeight.SemiBold), color = foreground,
+                maxLines = if (multiline) Int.MAX_VALUE else 1, textAlign = if (multiline) TextAlign.Center else null,
+            )
         }
     }
 }
 
 /** Round glass button in headers (search, settings, close). */
 @Composable
-fun GlassIconButton(icon: ImageVector, label: String, tint: GlassTint = GlassTint.OverArt, enabled: Boolean = true, onClick: () -> Unit) {
+fun GlassIconButton(
+    icon: ImageVector,
+    label: String,
+    tint: GlassTint = GlassTint.OverArt,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     Box(
-        Modifier.size(Metrics.minTarget).clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick),
+        modifier.defaultMinSize(Metrics.minTarget, Metrics.minTarget).clip(CircleShape)
+            .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.size(34.dp).matteGlass(tint, CircleShape), contentAlignment = Alignment.Center) {
@@ -271,11 +289,11 @@ fun GlassIconButton(icon: ImageVector, label: String, tint: GlassTint = GlassTin
 /** A glass capsule holding a label (header filters, menus). */
 @Composable
 fun GlassPill(modifier: Modifier = Modifier, tint: GlassTint = GlassTint.OverArt, content: @Composable RowScope.() -> Unit) {
-    Box(modifier.heightIn(min = Metrics.minTarget), contentAlignment = Alignment.Center) {
+    Box(modifier.heightIn(min = Metrics.touchTarget), contentAlignment = Alignment.Center) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.height(34.dp).matteGlass(tint, CircleShape).padding(horizontal = 12.dp),
+            modifier = Modifier.heightIn(min = 34.dp).matteGlass(tint, CircleShape).padding(horizontal = 12.dp),
             content = content,
         )
     }

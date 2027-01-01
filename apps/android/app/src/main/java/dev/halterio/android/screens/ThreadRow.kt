@@ -42,8 +42,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.halterio.android.app.AppModel
 import dev.halterio.android.app.LocalApp
-import dev.halterio.android.design.ButtonKind
-import dev.halterio.android.design.CapsuleButton
 import dev.halterio.android.design.DiffCounts
 import dev.halterio.android.design.Fonts
 import dev.halterio.android.design.GlassTint
@@ -210,11 +208,11 @@ private fun PermissionStrip(threadId: String, command: String, online: Boolean) 
             style = ui(13f, FontWeight.Medium), color = Palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 6.dp),
         )
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CapsuleButton("Deny", { haptics.warning(); app.workspace.respond(threadId, Workspace.Decision.Deny) }, kind = ButtonKind.Ghost, enabled = online)
-            Spacer(Modifier.weight(1f))
-            CapsuleButton("Open", { app.selectThread(threadId) }, kind = ButtonKind.Secondary)
-            CapsuleButton("Allow", { haptics.success(); app.workspace.respond(threadId, Workspace.Decision.Allow) }, kind = ButtonKind.Primary, enabled = online)
-        }
+        PermissionActions(
+            onDeny = { haptics.warning(); app.workspace.respond(threadId, Workspace.Decision.Deny) },
+            secondary = "Open", onSecondary = { app.selectThread(threadId) },
+            onAllow = { haptics.success(); app.workspace.respond(threadId, Workspace.Decision.Allow) },
+            online = online,
+        )
     }
 }

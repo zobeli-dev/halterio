@@ -4,8 +4,10 @@ import dev.halterio.android.model.AccessMode
 import dev.halterio.android.model.AttentionGroup
 import dev.halterio.android.model.ChatIndicator
 import dev.halterio.android.model.DemoBackend
+import dev.halterio.android.model.EmptySessions
 import dev.halterio.android.model.Formatting
 import dev.halterio.android.model.Harness
+import dev.halterio.android.model.LinkState
 import dev.halterio.android.model.ModelChoice
 import dev.halterio.android.model.Organization
 import dev.halterio.android.model.Project
@@ -13,6 +15,7 @@ import dev.halterio.android.model.ThreadSections
 import dev.halterio.android.model.ThreadSummary
 import dev.halterio.android.model.TranscriptEntry
 import dev.halterio.android.model.Workspace
+import dev.halterio.android.model.emptySessions
 import dev.halterio.android.design.ProjectPalette
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -112,6 +115,44 @@ class WorkspaceTests {
 
     private fun users(workspace: Workspace, id: String) =
         workspace.transcripts[id].orEmpty().filterIsInstance<TranscriptEntry.User>().map { it.text }
+
+    @Test fun anEmptyListDistinguishesPairingConnectingAndOfflineFromNoSessions() {
+        val workspace = demo()
+        val online = workspace.host("studio")!!
+        val offline = workspace.host("build-box")!!
+        val saved = workspace.thread("rate-limit")!!.copy(saved = true)
+        workspace.threads = emptyList()
+        workspace.hosts = emptyList()
+        assertEquals(EmptySessions.NoComputers, workspace.emptySessions(filtered = true))
+        workspace.hosts = listOf(offline)
+        assertEquals(EmptySessions.Offline, workspace.emptySessions(filtered = false))
+        workspace.hosts = listOf(offline, online.copy(link = LinkState.Connecting))
+        assertEquals(EmptySessions.Connecting, workspace.emptySessions(filtered = false))
+        workspace.hosts = listOf(offline, online)
+        assertEquals(EmptySessions.NoSessions, workspace.emptySessions(filtered = false))
+
+        // A no-match search over saved rows must still offer a way back while offline.
+        workspace.hosts = listOf(offline)
+        workspace.threads = listOf(saved)
+        assertEquals(EmptySessions.Filtered, workspace.emptySessions(filtered = true))
+        assertTrue(workspace.sections(Organization.Attention, null, "#219").single().threads.single().saved)
+    }
+
+    @Test fun sessionSearchMatchesEveryWordWithinOneRowAcrossGroupsAndShelves() {
+        val workspace = demo()
+        fun listed(query: String, host: String? = null) =
+            workspace.sections(Organization.Attention, host, query).flatMap { it.threads }.map { it.id }
+
+        assertEquals(listed(""), listed(" \n\t "))
+        assertEquals(listOf("ios-app"), listed("  #54\tHALTERIO  feat/ios-app "))
+        assertTrue(listed("feat/ios-app #54", "air").isEmpty())
+        assertTrue(listed("fix/token-refresh #54").isEmpty())
+        assertEquals(listOf("rate-limit"), listed("rate-limit #219", "build-box")) // offline
+        assertEquals(listOf("hive-quill"), workspace.hiveSection(null, "Quill docs-site").map { it.id })
+        assertEquals(listOf("review-214"), workspace.snoozed(null, "main web-app #214").map { it.id })
+        workspace.archive("docs-search")
+        assertEquals(listOf("docs-search"), workspace.settled("studio", "main layout docs-site").map { it.id })
+    }
 
     @Test fun allowClearsTheRequestAndRunsTheTurn() {
         val workspace = demo()

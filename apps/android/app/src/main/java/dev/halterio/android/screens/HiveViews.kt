@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -59,8 +61,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -182,24 +186,42 @@ fun HiveFaceView(species: String, side: Dp, status: ChatIndicator? = null, dark:
  * session; a crew row opens that session on top of its bug. A long press on a
  * bug offers its Overview and Pause or Resume (H11).
  */
-@Composable
-fun HiveSection(rows: List<HiveBugRow>) {
-    SectionHeader("Hive", rows.size, Palette.text.copy(alpha = 0.92f))
-    for (row in rows) {
-        androidx.compose.runtime.key(row.id) { BugRowView(row) }
-        Spacer(Modifier.heightIn(min = 4.dp))
+internal fun LazyListScope.hiveSection(rows: List<HiveBugRow>, expanded: Boolean, hasQuery: Boolean, toggle: () -> Unit) {
+    item(key = "hive", contentType = "section") {
+        val color = Palette.text.copy(alpha = 0.92f)
+        if (hasQuery) {
+            SectionHeader("Hive", rows.size, color)
+        } else {
+            Box(
+                Modifier.fillMaxWidth().heightIn(min = Metrics.touchTarget)
+                    .clickable(role = Role.Button, onClickLabel = if (expanded) "Collapse Hive" else "Expand Hive", onClick = toggle)
+                    .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" },
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                SectionHeader("Hive", rows.size, color)
+                Icon(
+                    Icons.Rounded.KeyboardArrowDown, null, tint = Palette.faint,
+                    modifier = Modifier.padding(end = 20.dp, top = 8.dp).size(18.dp).rotate(if (expanded) 180f else 0f),
+                )
+            }
+        }
+    }
+    if (expanded || hasQuery) {
+        items(rows, key = { "hive:${it.id}" }, contentType = { "hive" }) { row ->
+            BugRowView(row, hasQuery)
+        }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun BugRowView(row: HiveBugRow) {
+private fun BugRowView(row: HiveBugRow, hasQuery: Boolean) {
     val app = LocalApp.current
     val workspace = app.workspace
     val online = workspace.thread(row.id)?.let { workspace.host(it.hostId) }?.link?.isOnline ?: true
     val line = workspace.hiveLine(row)
     var menu by remember { mutableStateOf(false) }
-    Column(Modifier.padding(horizontal = 12.dp).alpha(if (online) 1f else 0.6f)) {
+    Column(Modifier.padding(horizontal = 12.dp, vertical = 2.dp).alpha(if (online) 1f else 0.6f)) {
         Box {
             HalterioMenu(menu, { menu = false }) {
                 MenuItem("Overview", Icons.Rounded.GridView) { menu = false; app.selectThread(row.id, showOverview = true) }
@@ -234,16 +256,16 @@ private fun BugRowView(row: HiveBugRow) {
         }
         for (conversation in row.threads) {
             androidx.compose.runtime.key("t-${conversation.id}") {
-                ConversationRowView(conversation, row.name) { app.selectThread(conversation.id) }
+                HiveChildRow(conversation, hasQuery, row.name) { app.selectThread(conversation.id) }
             }
         }
         for (crew in row.crew) {
-            androidx.compose.runtime.key(crew.id) { CrewRowView(crew) { app.selectSideChat(crew.id, row.id) } }
+            androidx.compose.runtime.key(crew.id) { HiveChildRow(crew, hasQuery) { app.selectSideChat(crew.id, row.id) } }
         }
         if (row.more > 0u) {
             Text(
                 "${row.more} more", style = ui(13f), color = Palette.faint,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 34.dp).clip(RoundedCornerShape(10.dp))
+                modifier = Modifier.fillMaxWidth().heightIn(min = Metrics.touchTarget).clip(RoundedCornerShape(10.dp))
                     .clickable(role = Role.Button, onClickLabel = "Open ${row.name}’s overview") { app.selectThread(row.id, showOverview = true) }
                     .padding(start = 70.dp, top = 8.dp),
             )
@@ -265,60 +287,52 @@ private fun BugRowView(row: HiveBugRow) {
 /** "1 needs you · 3 running": what needs the person in its colour, the rest muted. */
 @Composable
 fun BugLine(attention: String?, quiet: String?) {
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        attention?.let { Text(it, style = ui(13.5f), color = Palette.needsYou, maxLines = 1) }
-        if (attention != null && quiet != null) Text("·", style = ui(13.5f), color = Palette.faint)
-        quiet?.let { Text(it, style = ui(13.5f), color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-    }
-}
-
-/**
- * One of a bug's other conversations (H13): a chat glyph, its title, then
- * what it is doing or when it last did something. It opens as its own session.
- */
-@Composable
-private fun ConversationRowView(conversation: HiveCrewRow, bugName: String, onOpen: () -> Unit) {
-    val indicator = SideChats.indicator(conversation.status)
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(9.dp),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 34.dp).clip(RoundedCornerShape(10.dp))
-            .clickable(role = Role.Button, onClickLabel = "Open ${conversation.title}", onClick = onOpen)
-            .semantics { stateDescription = "A conversation with $bugName" }
-            .padding(start = 67.dp, end = 14.dp),
-    ) {
-        Icon(Icons.Rounded.ChatBubbleOutline, null, tint = hiveStatusColor(indicator), modifier = Modifier.size(12.dp))
-        Text(
-            conversation.title, style = ui(14f), color = Palette.text.copy(alpha = 0.86f), maxLines = 1,
-            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-        )
-        val word = conversation.word
-        if (word != null) {
-            Text(word, style = ui(12.5f), color = hiveStatusColor(indicator))
-        } else {
-            Text(conversation.age, style = ui(12.5f), color = Palette.faint)
+    if (LocalDensity.current.fontScale > 1.3f) {
+        Column {
+            attention?.let { Text(it, style = ui(13.5f), color = Palette.needsYou) }
+            quiet?.let { Text(it, style = ui(13.5f), color = Palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+        }
+    } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            attention?.let { Text(it, style = ui(13.5f), color = Palette.needsYou, maxLines = 1) }
+            if (attention != null && quiet != null) Text("·", style = ui(13.5f), color = Palette.faint)
+            quiet?.let { Text(it, style = ui(13.5f), color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
     }
 }
 
-/** One crew session: its status dot, its title, then what it is doing or when it last did something. */
+/** At large font sizes the status gets its own line, including on a tablet's narrow sidebar. */
 @Composable
-private fun CrewRowView(crew: HiveCrewRow, onOpen: () -> Unit) {
-    val indicator = SideChats.indicator(crew.status)
+private fun HiveChildRow(row: HiveCrewRow, hasQuery: Boolean, conversationWith: String? = null, onOpen: () -> Unit) {
+    val stack = LocalDensity.current.fontScale > 1.3f
+    val color = hiveStatusColor(SideChats.indicator(row.status))
+    val titleColor = Palette.text.copy(alpha = if (conversationWith != null) 0.86f else 0.78f)
+    val statusColor = if (row.word == null) Palette.faint else color
+    val indent = if (stack) 24.dp else if (conversationWith != null) 67.dp else 70.dp
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(9.dp),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 34.dp).clip(RoundedCornerShape(10.dp))
-            .clickable(role = Role.Button, onClickLabel = "Open ${crew.title}", onClick = onOpen)
-            .padding(start = 70.dp, end = 14.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = Metrics.touchTarget).clip(RoundedCornerShape(10.dp))
+            .clickable(role = Role.Button, onClickLabel = "Open ${row.title}", onClick = onOpen)
+            .semantics { if (conversationWith != null) stateDescription = "A conversation with $conversationWith" }
+            .padding(start = indent, end = 14.dp),
     ) {
-        Box(Modifier.size(6.dp).background(hiveStatusColor(indicator), CircleShape))
-        Text(crew.title, style = ui(14f), color = Palette.text.copy(alpha = 0.78f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        val word = crew.word
-        if (word != null) {
-            Text(word, style = ui(12.5f), color = hiveStatusColor(indicator))
+        if (conversationWith != null) {
+            Icon(Icons.Rounded.ChatBubbleOutline, null, tint = color, modifier = Modifier.size(12.dp))
         } else {
-            Text(crew.age, style = ui(12.5f), color = Palette.faint)
+            Box(Modifier.size(6.dp).background(color, CircleShape))
+        }
+        if (stack) {
+            Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                Text(row.title, style = ui(14f), color = titleColor, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(row.word ?: row.age, style = ui(12.5f), color = statusColor)
+            }
+        } else {
+            Text(
+                row.title, style = ui(14f), color = titleColor, maxLines = if (hasQuery) 2 else 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            )
+            Text(row.word ?: row.age, style = ui(12.5f), color = statusColor)
         }
     }
 }

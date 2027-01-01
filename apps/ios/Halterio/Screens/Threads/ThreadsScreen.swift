@@ -3,13 +3,14 @@ import SwiftUI
 struct ThreadsScreen: View {
     @Environment(Workspace.self) private var workspace
 
-    @State private var hostFilter: String?
+    @State private var selectedHostID: String?
     @State private var organization = Organization.attention
     @State private var search = ""
     @State private var searching = false
     @FocusState private var searchFocused: Bool
 
     @State private var scrollOffset: CGFloat = 0
+    @State private var showHive = true
     @State private var showSettled = false
     @State private var settledLimit = 50
     @State private var showSnoozed = false
@@ -17,6 +18,11 @@ struct ThreadsScreen: View {
     @State private var snoozing: ThreadSummary?
 
     var body: some View {
+        // A forgotten computer leaves the menu and the filter together.
+        // An offline computer still has a row and can have saved sessions.
+        let host = selectedHostID.flatMap { workspace.host($0) }
+        let hostFilter = host?.id
+        let hasQuery = !search.allSatisfy(\.isWhitespace)
         let sections = workspace.sections(organization: organization, hostFilter: hostFilter, search: search)
         let settled = workspace.settled(hostFilter: hostFilter, search: search)
         let snoozed = workspace.snoozed(hostFilter: hostFilter, search: search)
@@ -25,11 +31,11 @@ struct ThreadsScreen: View {
             let top = proxy.safeAreaInsets.top
             List {
                 Group {
-                    header(windowControls: Self.windowControlsWidth(proxy))
+                    header(host: host, windowControls: Self.windowControlsWidth(proxy))
                     if searching { searchField }
                     ScreenTitle(text: "Sessions")
                     if !hive.isEmpty {
-                        HiveSection(rows: hive)
+                        HiveSection(rows: hive, expanded: $showHive, hasQuery: hasQuery)
                     }
                     ForEach(Array(sections.enumerated()), id: \.element.id) { offset, section in
                         SectionHeader(
@@ -76,10 +82,10 @@ struct ThreadsScreen: View {
                     }
                     if !snoozed.isEmpty {
                         // Above Settled, closed by default; each row says when it comes back.
-                        ShelfHeader(title: "Snoozed", count: snoozed.count, open: showSnoozed || !search.isEmpty) {
+                        ShelfHeader(title: "Snoozed", count: snoozed.count, open: showSnoozed, hasQuery: hasQuery) {
                             withAnimation(.easeInOut(duration: 0.2)) { showSnoozed.toggle() }
                         }
-                        if showSnoozed || !search.isEmpty {
+                        if showSnoozed || hasQuery {
                             ForEach(snoozed) { row in
                                 ThreadRow(
                                     thread: row.thread,
@@ -103,10 +109,10 @@ struct ThreadsScreen: View {
                         }
                     }
                     if !settled.isEmpty {
-                        ShelfHeader(title: "Settled", count: settled.count, open: showSettled || !search.isEmpty) {
+                        ShelfHeader(title: "Settled", count: settled.count, open: showSettled, hasQuery: hasQuery) {
                             withAnimation(.easeInOut(duration: 0.2)) { showSettled.toggle() }
                         }
-                        if showSettled || !search.isEmpty {
+                        if showSettled || hasQuery {
                             ForEach(settled.prefix(settledLimit)) { thread in
                                 ThreadRow(thread: thread, showHost: workspace.hosts.count > 1 && hostFilter == nil, card: false)
                                     .opacity(0.8)
@@ -129,7 +135,10 @@ struct ThreadsScreen: View {
                         }
                     }
                     if sections.isEmpty && settled.isEmpty && hive.isEmpty && snoozed.isEmpty {
-                        EmptyThreads(filtered: hostFilter != nil || !search.isEmpty, noComputers: workspace.hosts.isEmpty)
+                        EmptyThreads(hasHost: hostFilter != nil, hasQuery: hasQuery) {
+                            selectedHostID = nil
+                            closeSearch()
+                        }
                     }
                     Color.clear.frame(height: 110)
                 }
@@ -146,7 +155,7 @@ struct ThreadsScreen: View {
             }
             // The wallpaper scrolls away with the list, as on the other tab roots.
             .background(alignment: .top) {
-                WallpaperHero(height: 420 + top)
+                WallpaperHero(height: 420 + top, tabHeader: true)
                     .offset(y: -top - max(0, scrollOffset))
                     .ignoresSafeArea(edges: .top)
             }
@@ -162,6 +171,9 @@ struct ThreadsScreen: View {
         }
         .background(Palette.canvas)
         .toolbar(.hidden, for: .navigationBar)
+        .onChange(of: hostFilter, initial: true) { _, id in
+            if id == nil { selectedHostID = nil }
+        }
         .snoozeSheet(for: $snoozing)
         .task {
             // `-screen snoozeSheet`: the sheet, for captures.
@@ -182,10 +194,13 @@ struct ThreadsScreen: View {
         if #available(iOS 26.0, *) { proxy.containerCornerInsets.topLeading.width } else { 0 }
     }
 
-    private func header(windowControls: CGFloat) -> some View {
-        HStack {
+    private func header(host: Host?, windowControls: CGFloat) -> some View {
+        let title = host?.name ?? "All computers"
+        let updating = workspace.isUpdating(host?.id)
+        let online = host?.link.isOnline ?? workspace.hosts.contains { $0.link.isOnline }
+        return HStack {
             Menu {
-                Picker("Computer", selection: $hostFilter) {
+                Picker("Computer", selection: Binding(get: { host?.id }, set: { selectedHostID = $0 })) {
                     Text("All computers").tag(String?.none)
                     ForEach(workspace.hosts) { host in
                         Text(host.name).tag(Optional(host.id))
@@ -194,23 +209,27 @@ struct ThreadsScreen: View {
             } label: {
                 GlassPill {
                     Circle()
-                        .fill(filterOnline ? Palette.success : Palette.faint)
+                        .fill(online ? Palette.success : Palette.faint)
                         .frame(width: 6, height: 6)
-                    Text(hostFilter.flatMap { workspace.host($0)?.name } ?? "All computers")
-                    if workspace.isUpdating(hostFilter) {
-                        Text("Updating…").foregroundStyle(Palette.muted)
+                    Text(title).lineLimit(2).minimumScaleFactor(0.8).truncationMode(.middle)
+                    if updating {
+                        Text("Updating…").foregroundStyle(Palette.muted).lineLimit(1)
                     }
                     Chevron()
                 }
             }
             .accessibilityLabel("Computer filter")
-            Spacer()
-            GlassIconButton(systemImage: "magnifyingglass", label: "Search") {
+            .accessibilityValue(updating ? "\(title), updating" : title)
+            Spacer(minLength: 0)
+            GlassIconButton(systemImage: searching ? "xmark" : "magnifyingglass", label: searching ? "Close search" : "Search") {
                 withAnimation(.easeInOut(duration: 0.2)) {
-                    searching.toggle()
-                    if !searching { search = "" }
+                    if searching {
+                        closeSearch()
+                    } else {
+                        searching = true
+                        searchFocused = true
+                    }
                 }
-                searchFocused = searching
             }
             Menu {
                 Picker("Organize", selection: $organization) {
@@ -230,21 +249,44 @@ struct ThreadsScreen: View {
         .padding(.horizontal, 12)
     }
 
-    private var filterOnline: Bool {
-        guard let hostFilter else { return workspace.hosts.contains { $0.link.isOnline } }
-        return workspace.host(hostFilter)?.link.isOnline ?? false
+    private func closeSearch() {
+        searchFocused = false
+        search = ""
+        searching = false
     }
 
     private var searchField: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(Palette.muted)
-            TextField("Search sessions", text: $search)
+            Image(systemName: "magnifyingglass").foregroundStyle(Palette.muted).accessibilityHidden(true)
+            TextField("Search sessions", text: $search, prompt: Text("Search sessions").foregroundStyle(Palette.muted))
                 .font(.ui(16))
                 .focused($searchFocused)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
                 .submitLabel(.search)
+                .onSubmit { searchFocused = false }
+                .frame(minHeight: Metrics.minTarget)
+                .contentShape(Rectangle())
+                .onTapGesture { searchFocused = true }
+                .accessibilityLabel("Search sessions")
+                .accessibilityIdentifier("session-search")
+            if !search.isEmpty {
+                Button {
+                    search = ""
+                    searchFocused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(Palette.muted)
+                        .frame(width: Metrics.minTarget, height: Metrics.minTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
         }
-        .padding(.horizontal, 14)
-        .frame(height: 42)
+        .padding(.leading, 14)
+        .padding(.trailing, search.isEmpty ? 14 : 0)
+        .frame(minHeight: Metrics.minTarget)
         .matteGlass(.overArt, cornerRadius: 14)
         .padding(.horizontal, 16)
         .padding(.top, 6)
@@ -263,7 +305,7 @@ struct TabRootScroll<Content: View>: View {
             let top = proxy.safeAreaInsets.top
             ScrollView {
                 ZStack(alignment: .top) {
-                    WallpaperHero(height: heroHeight + top)
+                    WallpaperHero(height: heroHeight + top, tabHeader: true)
                         .offset(y: -top)
                     VStack(spacing: 0) {
                         content
@@ -290,37 +332,81 @@ struct TabRootScroll<Content: View>: View {
 }
 
 private struct EmptyThreads: View {
-    var filtered: Bool
-    var noComputers = false
+    var hasHost: Bool
+    var hasQuery: Bool
+    var reset: () -> Void
     @Environment(AppModel.self) private var app
 
+    private var resetLabel: String {
+        if hasHost { return hasQuery ? "Clear filters" : "Show all computers" }
+        return "Show all sessions"
+    }
+
     var body: some View {
-        VStack(spacing: 10) {
-            Image("HalterioLogo")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 56)
-                .opacity(0.35)
-                .grayscale(1)
-            Text(noComputers ? "Pair a computer" : filtered ? "No sessions match" : "No sessions yet")
-                .font(.ui(17, .semibold))
-            Text(noComputers
-                ? "Sessions run on your computers. On one, open Settings → Remote access → Start pairing. Or sign in to the Halterio account your computers use."
-                : filtered ? "Try another computer or search." : "Start one with + below.")
-                .font(.ui(14))
-                .foregroundStyle(Palette.muted)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 40)
-            if noComputers {
-                Button("Pair a computer") { app.pairing = AppModel.PairingRequest() }
-                    .buttonStyle(CapsuleButtonStyle(kind: .primary, height: 46))
-                    .padding(.top, 8)
-                SignInButton()
+        let state = app.workspace.emptySessions(filtered: hasHost || hasQuery)
+        if state == .filtered {
+            // This sits over the bright part of the wallpaper to leave
+            // room for the action above the keyboard and tab bar.
+            VStack(spacing: 8) {
+                Text(hasQuery ? "No sessions match" : "No sessions on this computer")
+                    .font(.ui(17, .semibold))
+                if hasQuery {
+                    Text("Try a title, project, branch or PR number.")
+                        .font(.ui(14))
+                        .foregroundStyle(Palette.muted)
+                }
+                Button(resetLabel, action: reset)
+                    .buttonStyle(CapsuleButtonStyle(kind: .secondary, height: Metrics.minTarget))
             }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .background {
+                Color.clear.matteGlass(.panel, cornerRadius: Metrics.rowRadius)
+                    .allowsHitTesting(false)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+        } else {
+            VStack(spacing: 10) {
+                Image("HalterioLogo")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 56)
+                    .opacity(0.35)
+                    .grayscale(1)
+                    .accessibilityHidden(true)
+                if state == .noComputers {
+                    Text("Pair a computer").font(.ui(17, .semibold))
+                    Text("Sessions run on your computers. On one, open Settings → Remote access → Start pairing. Or sign in to the Halterio account your computers use.")
+                        .font(.ui(14))
+                        .foregroundStyle(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 40)
+                    Button("Pair a computer") { app.pairing = AppModel.PairingRequest() }
+                        .buttonStyle(CapsuleButtonStyle(kind: .primary, height: 46))
+                        .padding(.top, 8)
+                    SignInButton()
+                } else if state == .noSessions {
+                    Text("No sessions yet").font(.ui(17, .semibold))
+                    Button("New session") { app.newThread = AppModel.NewThreadRequest() }
+                        .buttonStyle(CapsuleButtonStyle(kind: .secondary, height: Metrics.minTarget))
+                } else {
+                    Text(state == .connecting ? "Connecting to your computers…" : "No computer is online")
+                        .font(.ui(17, .semibold))
+                    Text("Sessions will appear when a computer connects.")
+                        .font(.ui(14))
+                        .foregroundStyle(Palette.muted)
+                        .padding(.horizontal, 24)
+                    Button("View computers") { app.tab = .computers }
+                        .buttonStyle(CapsuleButtonStyle(kind: .secondary, height: Metrics.minTarget))
+                }
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 80)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 80)
     }
 }
 
@@ -330,9 +416,16 @@ private struct ShelfHeader: View {
     var title: String
     var count: Int
     var open: Bool
+    var hasQuery: Bool
     var toggle: () -> Void
 
     var body: some View {
+        // Search results are always shown. Leave the shelf preference alone.
+        if hasQuery { SectionHeader(title: title, count: count) }
+        else { disclosure }
+    }
+
+    private var disclosure: some View {
         Button(action: toggle) {
             HStack(spacing: 12) {
                 Text("\(title) (\(count))")

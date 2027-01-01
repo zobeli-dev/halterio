@@ -163,6 +163,11 @@ The same shape as the iPad's (§3.1), in Android's units and window classes.
 - Header: computer filter pill (**All computers** / one host, with its link dot),
   search, view options (group by attention, project, or computer; mirrors the sidebar's
   View → Organize).
+- Each search word can match a different part of a title, project, branch or pull
+  request number. Matching shelves open for the search and return to their previous
+  state when cleared. Clear keeps the keyboard ready. **Show all sessions** clears
+  the search and computer filter. A list without saved sessions distinguishes a
+  first connection, an offline computer and a genuinely empty inbox.
 - Groups: **Needs you** (`AwaitingInput`, `Errored`, unseen finished turns), **Running**
   (`Working`), **Recent**. The grouping and the held-open-row rule are the desktop's
   (`halterio_proto::view::attention_group`, sidebar spec §3.6).
@@ -175,6 +180,8 @@ The same shape as the iPad's (§3.1), in Android's units and window classes.
 - Needs you rows are cards. A pending **permission** request adds an inline strip with
   the command and **Deny / Open / Allow**. Questions and plan approvals only offer
   **Open**, since they need reading.
+  When labels need more room, the actions stack in the same order. In the thread,
+  **Allow for session** stays distinct from **Allow**, including at large text sizes.
 - Swipe: right = mark seen, left = archive (the `Mutate` operations the `drive` scope
   allows).
 - Snooze (T21, [inbox.md](inbox.md) T1): the desktop's presets (In 1 hour, This evening,
@@ -206,7 +213,10 @@ editing or removing a bug stays on the desktop and the web app.
   its name, its age and one line, then up to four of its crew and "N more". Bugs leave the
   attention groups; the tab's Needs you count still counts them. A bug opens its session;
   a crew row opens that session on top of its bug (Back lands on the bug); "N more" opens
-  the bug with its Overview.
+  the bug with its Overview. Tap the Hive heading to collapse the section.
+  Searching temporarily reveals matches across all live conversations and crew
+  (`hive_search_rows`), keeping the lead for context even when it didn't match.
+  At accessibility text sizes the status goes below the title.
 - **One rule for the words.** The line ("1 needs you · 3 running", "2 in the crew", or alone
   Running / Needs you / Failed / Done / its last message / "No messages yet"), the face's
   status, the crew's order and the crew rows' words are `crates/mobile-link`'s `hive_rows`,
@@ -289,14 +299,18 @@ the computer a row switch goes to is `crates/mobile-link/src/hive_route.rs` (`hi
 - Streaming: new text fades in (the veil). The view follows the tail only after a
   send, a jump, or when the reader is already at the bottom.
 - **Pending request card** docked above the composer, warning-tinted:
-  - permission: tool and command, **Deny / Allow for thread / Allow**.
+  - permission: tool and command, **Deny / Allow for session / Allow**.
   - question: the options as buttons, plus free text in the composer.
   - plan: summary, **Keep planning / Approve plan**.
 - **Composer**: glass capsule. `+` (photo, file from Files, paste), model chip
   (provider mark, model, effort), access chip, then:
   - idle: **Send**.
-  - running: **Stop** (■) and **Send**. Send queues the message; long-press Send
+  - running: **Stop** (■) and **Send**. Send queues the message. Long-press Send
     for **Steer now**. The queue shows above the composer as removable chips.
+  - At larger text sizes or narrow widths the model and access controls can move
+    above the action buttons. The microphone stays next to Send. In New session
+    the project and computer menus wrap as a group, as do the branch and destination.
+    Long questions and permission cards scroll independently above the reply field.
 - Offline host: the composer is replaced by "Studio is offline · last seen 2 h ago ·
   Retry". The transcript stays readable from the cache.
 
@@ -985,9 +999,10 @@ new-session composer. The phone uses the same image, framing and effect:
   (feather ≈ 52% of the hero height, clamped 120–280), and a second pass at 50%
   without the cutout keeps the shape soft (`CUTOUT_REVEAL_OPACITY`). Same as
   `new_thread_background_mask.rs`.
-- **Legibility.** Unlike the desktop, phone chrome (status bar, large title, pills)
-  sits on the image's top. A short top scrim (`#21222C` at 48% fading out over 170pt)
-  keeps it at 4.5:1. Tab-root headers scroll with a slight parallax and fade out.
+- **Legibility.** A short top scrim protects the status bar. The three tab roots
+  also fade the artwork earlier under headings and section labels, to 39% at
+  21% of the hero height and 25% at 36%. This leaves the New thread cutout
+  unchanged. Tab-root headers scroll with a slight parallax and fade out.
 - **Effects.** None, Dither, ASCII, Halftone, Scanlines, with the desktop's
   algorithms (mockup strip). Effects are rasterized once per image × effect ×
   appearance and cached, never per frame. Cells are sized in image pixels, as on

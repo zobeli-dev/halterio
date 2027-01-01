@@ -35,7 +35,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
@@ -72,9 +74,13 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.halterio.android.R
@@ -88,6 +94,7 @@ import dev.halterio.android.design.GlassPill
 import dev.halterio.android.design.GlassTint
 import dev.halterio.android.design.HalterioMenu
 import dev.halterio.android.design.MenuItem
+import dev.halterio.android.design.Metrics
 import dev.halterio.android.design.Palette
 import dev.halterio.android.design.ScreenTitle
 import dev.halterio.android.design.SectionHeader
@@ -95,9 +102,11 @@ import dev.halterio.android.design.matteGlass
 import dev.halterio.android.design.ui
 import dev.halterio.android.model.AttentionGroup
 import dev.halterio.android.model.ChatIndicator
+import dev.halterio.android.model.EmptySessions
 import dev.halterio.android.model.Organization
 import dev.halterio.android.model.Snooze
 import dev.halterio.android.model.ThreadSummary
+import dev.halterio.android.model.emptySessions
 import dev.halterio.android.wallpaper.HeroScrim
 import dev.halterio.android.wallpaper.WallpaperHero
 import java.time.Instant
@@ -106,12 +115,19 @@ import java.time.Instant
 fun ThreadsScreen() {
     val app = LocalApp.current
     val workspace = app.workspace
-    var hostFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedHostId by rememberSaveable { mutableStateOf<String?>(null) }
+    // A forgotten computer leaves the menu and the filter together. An offline one can still have saved sessions.
+    val hostFilter = selectedHostId?.let { workspace.host(it)?.id }
+    LaunchedEffect(selectedHostId, hostFilter) {
+        if (hostFilter == null) selectedHostId = null
+    }
     var organization by rememberSaveable { mutableStateOf(Organization.Attention) }
     // `-screen snoozed`: a search that reaches the Snoozed shelf, open.
     val snoozedCapture = app.options.screen == "snoozed"
     var search by rememberSaveable { mutableStateOf(if (snoozedCapture) "review" else "") }
     var searching by rememberSaveable { mutableStateOf(snoozedCapture) }
+    val hasQuery = search.isNotBlank()
+    var showHive by rememberSaveable { mutableStateOf(true) }
     var showSettled by rememberSaveable { mutableStateOf(false) }
     var showSnoozed by rememberSaveable { mutableStateOf(false) }
     var settledLimit by rememberSaveable { mutableIntStateOf(50) }
@@ -128,7 +144,7 @@ fun ThreadsScreen() {
     TabRootList(heroHeight = 420.dp) {
         item(key = "header", contentType = "header") {
             Column {
-                Header(hostFilter, { hostFilter = it }, organization, { organization = it }) {
+                Header(hostFilter, { selectedHostId = it }, organization, { organization = it }, searching) {
                     searching = !searching
                     if (!searching) search = ""
                 }
@@ -136,7 +152,7 @@ fun ThreadsScreen() {
                 ScreenTitle("Sessions")
             }
         }
-        if (hive.isNotEmpty()) item(key = "hive", contentType = "hive") { HiveSection(hive) }
+        if (hive.isNotEmpty()) hiveSection(hive, showHive, hasQuery) { showHive = !showHive }
         sections.forEachIndexed { offset, section ->
             item(key = "section:${section.id}", contentType = "section") {
                 SectionHeader(section.title, section.threads.size, if (offset == 0 && hive.isEmpty()) Palette.text.copy(alpha = 0.92f) else Palette.muted)
@@ -156,9 +172,8 @@ fun ThreadsScreen() {
         }
         if (snoozed.isNotEmpty()) {
             // Above Settled, closed by default; each row says when it comes back.
-            val open = showSnoozed || search.isNotEmpty()
-            item(key = "snoozed", contentType = "shelf") { ShelfHeader("Snoozed", snoozed.size, open) { showSnoozed = !showSnoozed } }
-            if (open) {
+            item(key = "snoozed", contentType = "shelf") { ShelfHeader("Snoozed", snoozed.size, showSnoozed, hasQuery) { showSnoozed = !showSnoozed } }
+            if (showSnoozed || hasQuery) {
                 items(snoozed, key = { "snoozed:${it.id}" }, contentType = { "thread" }) { row ->
                     Box(Modifier.padding(bottom = 2.dp)) {
                         SwipeRow(row.thread, "Wake", Icons.Rounded.WbSunny, onTrailing = { workspace.wake(row.id) }) {
@@ -172,9 +187,8 @@ fun ThreadsScreen() {
             }
         }
         if (settled.isNotEmpty()) {
-            val open = showSettled || search.isNotEmpty()
-            item(key = "settled", contentType = "shelf") { ShelfHeader("Settled", settled.size, open) { showSettled = !showSettled } }
-            if (open) {
+            item(key = "settled", contentType = "shelf") { ShelfHeader("Settled", settled.size, showSettled, hasQuery) { showSettled = !showSettled } }
+            if (showSettled || hasQuery) {
                 items(settled.take(settledLimit), key = { "settled:${it.id}" }, contentType = { "thread" }) { thread ->
                     Box(Modifier.padding(bottom = 2.dp)) {
                         SwipeRow(thread, "Restore", Icons.Rounded.Restore, onTrailing = { workspace.restore(thread.id) }) {
@@ -193,7 +207,11 @@ fun ThreadsScreen() {
         }
         if (sections.isEmpty() && settled.isEmpty() && hive.isEmpty() && snoozed.isEmpty()) {
             item(key = "empty") {
-                EmptyThreads(filtered = hostFilter != null || search.isNotEmpty(), noComputers = workspace.hosts.isEmpty())
+                EmptyThreads(hasHost = hostFilter != null, hasQuery = hasQuery) {
+                    selectedHostId = null
+                    search = ""
+                    searching = false
+                }
             }
         }
     }
@@ -205,6 +223,7 @@ private fun Header(
     setHostFilter: (String?) -> Unit,
     organization: Organization,
     setOrganization: (Organization) -> Unit,
+    searching: Boolean,
     toggleSearch: () -> Unit,
 ) {
     val workspace = LocalApp.current.workspace
@@ -212,11 +231,14 @@ private fun Header(
     var organizeMenu by remember { mutableStateOf(false) }
     val online = if (hostFilter == null) workspace.hosts.any { it.link.isOnline } else workspace.host(hostFilter)?.link?.isOnline ?: false
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box {
+        Box(Modifier.weight(1f)) {
             GlassPill(Modifier.clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Computer filter") { filterMenu = true }) {
                 Box(Modifier.size(6.dp).background(if (online) Palette.success else Palette.faint, CircleShape))
-                Text(hostFilter?.let { workspace.host(it)?.name } ?: "All computers", style = ui(14f, FontWeight.Medium), color = Palette.text)
-                if (workspace.isUpdating(hostFilter)) Text("Updating…", style = ui(14f, FontWeight.Medium), color = Palette.muted)
+                Text(
+                    hostFilter?.let { workspace.host(it)?.name } ?: "All computers", style = ui(14f, FontWeight.Medium), color = Palette.text,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                )
+                if (workspace.isUpdating(hostFilter)) Text("Updating…", style = ui(14f, FontWeight.Medium), color = Palette.muted, maxLines = 1)
                 Chevron()
             }
             HalterioMenu(filterMenu, { filterMenu = false }) {
@@ -226,10 +248,12 @@ private fun Header(
                 }
             }
         }
-        Spacer(Modifier.weight(1f))
-        GlassIconButton(Icons.Rounded.Search, "Search", onClick = toggleSearch)
+        GlassIconButton(
+            if (searching) Icons.Rounded.Close else Icons.Rounded.Search,
+            if (searching) "Close search" else "Search", modifier = Modifier.size(Metrics.touchTarget), onClick = toggleSearch,
+        )
         Box {
-            GlassIconButton(Icons.AutoMirrored.Rounded.Sort, "View options") { organizeMenu = true }
+            GlassIconButton(Icons.AutoMirrored.Rounded.Sort, "View options", modifier = Modifier.size(Metrics.touchTarget)) { organizeMenu = true }
             HalterioMenu(organizeMenu, { organizeMenu = false }) {
                 for (option in Organization.entries) {
                     MenuItem(option.label, checked = option == organization) { organizeMenu = false; setOrganization(option) }
@@ -247,19 +271,36 @@ private fun SearchField(search: String, onChange: (String) -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp).fillMaxWidth().heightIn(min = 42.dp)
-            .matteGlass(GlassTint.OverArt, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 8.dp),
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp).fillMaxWidth()
+            .matteGlass(GlassTint.OverArt, RoundedCornerShape(14.dp)).padding(start = 14.dp, end = if (search.isEmpty()) 14.dp else 0.dp),
     ) {
         Icon(Icons.Rounded.Search, null, tint = Palette.muted, modifier = Modifier.size(18.dp))
-        Box(Modifier.weight(1f)) {
-            if (search.isEmpty()) Text("Search sessions", style = ui(16f), color = Palette.faint)
-            BasicTextField(
-                search, onChange, singleLine = true, textStyle = ui(16f).copy(color = Palette.text),
-                cursorBrush = SolidColor(Palette.accent),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { focusManager.clearFocus() }),
-                modifier = Modifier.fillMaxWidth().focusRequester(focus),
-            )
+        BasicTextField(
+            search, onChange, singleLine = true, textStyle = ui(16f).copy(color = Palette.text),
+            cursorBrush = SolidColor(Palette.accent),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { focusManager.clearFocus() }),
+            modifier = Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = "Search sessions" },
+            decorationBox = { field ->
+                Box(Modifier.heightIn(min = Metrics.touchTarget), contentAlignment = Alignment.CenterStart) {
+                    if (search.isEmpty()) Text(
+                        "Search sessions", style = ui(16f), color = Palette.muted, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.clearAndSetSemantics {},
+                    )
+                    field()
+                }
+            },
+        )
+        if (search.isNotEmpty()) {
+            Box(
+                Modifier.size(Metrics.touchTarget).clip(CircleShape).clickable(role = Role.Button) {
+                    onChange("")
+                    focus.requestFocus()
+                },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Cancel, "Clear search", tint = Palette.muted, modifier = Modifier.size(18.dp))
+            }
         }
     }
 }
@@ -333,6 +374,7 @@ fun TabRootList(heroHeight: Dp, content: LazyListScope.() -> Unit) {
                 }
                 translationY = if (first == null) 0f else (first.offset - above).toFloat().coerceAtLeast(-size.height)
             },
+            tabHeader = true,
         )
         LazyColumn(
             Modifier.fillMaxSize(),
@@ -358,7 +400,7 @@ fun TabRootScroll(heroHeight: Dp, content: @Composable ColumnScope.() -> Unit) {
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Box(Modifier.fillMaxSize().background(Palette.canvas)) {
         Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            WallpaperHero(heroHeight + top)
+            WallpaperHero(heroHeight + top, tabHeader = true)
             Column(Modifier.fillMaxWidth().padding(top = top)) {
                 content()
                 Spacer(Modifier.height(120.dp + bottom))
@@ -373,8 +415,33 @@ fun TabRootScroll(heroHeight: Dp, content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun EmptyThreads(filtered: Boolean, noComputers: Boolean) {
+private fun EmptyThreads(hasHost: Boolean, hasQuery: Boolean, reset: () -> Unit) {
     val app = LocalApp.current
+    val state = app.workspace.emptySessions(filtered = hasHost || hasQuery)
+    if (state == EmptySessions.Filtered) {
+        // This sits over the bright part of the wallpaper to leave room above the keyboard.
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp)
+                .matteGlass(GlassTint.Panel, RoundedCornerShape(Metrics.rowRadius)).padding(horizontal = 16.dp, vertical = 14.dp),
+        ) {
+            Text(
+                if (hasQuery) "No sessions match" else "No sessions on this computer",
+                style = ui(17f, FontWeight.SemiBold), color = Palette.text, textAlign = TextAlign.Center,
+            )
+            if (hasQuery) {
+                Text("Try a title, project, branch or PR number.", style = ui(14f), color = Palette.muted, textAlign = TextAlign.Center)
+            }
+            val label = when {
+                !hasHost -> "Show all sessions"
+                hasQuery -> "Clear filters"
+                else -> "Show all computers"
+            }
+            CapsuleButton(label, reset, height = Metrics.touchTarget)
+        }
+        return
+    }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -385,30 +452,40 @@ private fun EmptyThreads(filtered: Boolean, noComputers: Boolean) {
             colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }),
             modifier = Modifier.width(56.dp).alpha(0.35f),
         )
-        Text(
-            if (noComputers) "Pair a computer" else if (filtered) "No sessions match" else "No sessions yet",
-            style = ui(17f, FontWeight.SemiBold), color = Palette.text,
-        )
-        Text(
-            when {
-                noComputers ->
-                    "Sessions run on your computers. On one, open Settings → Remote access → Start pairing. " +
-                        "Or sign in to the Halterio account your computers use."
-                filtered -> "Try another computer or search."
-                else -> "Start one with + below."
-            },
-            style = ui(14f), color = Palette.muted, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 40.dp),
-        )
-        if (noComputers) {
+        if (state == EmptySessions.NoComputers) {
+            Text("Pair a computer", style = ui(17f, FontWeight.SemiBold), color = Palette.text)
+            Text(
+                "Sessions run on your computers. On one, open Settings → Remote access → Start pairing. " +
+                    "Or sign in to the Halterio account your computers use.",
+                style = ui(14f), color = Palette.muted, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 40.dp),
+            )
             CapsuleButton("Pair a computer", { app.pairing = AppModel.PairingRequest() }, kind = ButtonKind.Primary, height = 46.dp, modifier = Modifier.padding(top = 8.dp))
             SignInButton()
+        } else if (state == EmptySessions.NoSessions) {
+            Text("No sessions yet", style = ui(17f, FontWeight.SemiBold), color = Palette.text)
+            CapsuleButton("New session", { app.newThread = AppModel.NewThreadRequest() }, height = Metrics.touchTarget)
+        } else {
+            Text(
+                if (state == EmptySessions.Connecting) "Connecting to your computers…" else "No computer is online",
+                style = ui(17f, FontWeight.SemiBold), color = Palette.text, textAlign = TextAlign.Center,
+            )
+            Text(
+                "Sessions will appear when a computer connects.", style = ui(14f), color = Palette.muted,
+                textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp),
+            )
+            CapsuleButton("View computers", { app.tab = AppModel.Tab.Computers }, height = Metrics.touchTarget)
         }
     }
 }
 
 /** "Settled (188) ———— ⌄": a shelf under the list (the desktop's Snoozed and Settled), collapsed by default. */
 @Composable
-private fun ShelfHeader(title: String, count: Int, open: Boolean, toggle: () -> Unit) {
+private fun ShelfHeader(title: String, count: Int, open: Boolean, hasQuery: Boolean, toggle: () -> Unit) {
+    // Search results are always shown. Leave the shelf preference alone.
+    if (hasQuery) {
+        SectionHeader(title, count)
+        return
+    }
     val rotation by animateFloatAsState(if (open) 180f else 0f, label = "chevron")
     Row(
         verticalAlignment = Alignment.CenterVertically,

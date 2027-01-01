@@ -7,6 +7,7 @@ import dev.halterio.android.link.ffi.ChatStatus
 import dev.halterio.android.link.ffi.HiveAway
 import dev.halterio.android.link.ffi.HiveFileKind
 import dev.halterio.android.link.ffi.HiveHolder
+import dev.halterio.android.link.ffi.HiveMemberThread
 import dev.halterio.android.link.ffi.HiveReach
 import dev.halterio.android.link.ffi.hiveActionError
 import dev.halterio.android.link.ffi.hiveCardNote
@@ -83,6 +84,54 @@ class HiveTests {
         // The section follows the computer filter and the search.
         assertTrue(workspace.hiveSection("air", "").isEmpty())
         assertEquals(listOf("hive-quill"), workspace.hiveSection(null, "quill").map { it.id })
+    }
+
+    @Test fun searchKeepsTheLeadAndOnlyMatchingLiveHiveChildren() {
+        val workspace = demo()
+        fun find(query: String, host: String? = null) = workspace.hiveSection(host, query)
+        val original = workspace.hiveRow("hive-scout")!!
+        val morning = find("CHECK morning").single()
+        assertEquals(original.id, morning.id)
+        assertEquals(listOf("scout-morning"), morning.threads.map { it.id })
+        assertTrue(morning.crew.isEmpty() && morning.more == 0u)
+        assertEquals(listOf("scout-checkout"), find("flaky still-pond", "studio").single().crew.map { it.id })
+        assertTrue(find("flaky", "air").isEmpty())
+        assertTrue(find("scout").single().crew.isEmpty())
+        assertTrue(find("clock debounce").isEmpty()) // A pending question isn't the session title.
+        assertTrue(find("coupon").isEmpty()) // A settled crew session belongs in Done.
+        val hidden = find("benchmark view").single()
+        assertEquals(listOf("scout-bench"), hidden.crew.map { it.id })
+        assertTrue(hidden.threads.isEmpty() && hidden.more == 0u)
+        assertEquals(original.lineAttention, hidden.lineAttention)
+        assertEquals(original.crewIds, find("web-app").single().crew.map { it.id })
+        assertEquals(original, find("  \n").first())
+        workspace.archive("scout-bench")
+        assertTrue(find("benchmark").isEmpty())
+    }
+
+    @Test fun searchUsesSharedTitlesForHiddenConversationsAndTheirCrew() {
+        val workspace = demo()
+        val extra = listOf("fix-auth", "dark-mode", "docs-search").mapIndexed { offset, id ->
+            HiveMemberThread(id, System.currentTimeMillis() + offset)
+        }
+        workspace.hive = workspace.hive.map { if (it.sessionId == "hive-scout") it.copy(threads = it.threads + extra) else it }
+        // The fourth conversation is untitled. It started the fifth crew row.
+        workspace.threads = workspace.threads.map {
+            when (it.id) {
+                "docs-search" -> it.copy(title = "")
+                "scout-bench" -> it.copy(parentId = "docs-search", title = "", preview = "Inspect\n  navigation")
+                else -> it
+            }
+        }
+        assertEquals(2u, workspace.hiveRow("hive-scout")!!.more)
+        val conversations = workspace.hiveSection(null, "new conversation")
+        assertEquals(listOf("New conversation"), conversations.single().threads.map { it.title })
+        val matches = workspace.hiveSection(null, "inspect navigation")
+        assertEquals(listOf("Inspect navigation"), matches.single().crew.map { it.title })
+        workspace.threads = workspace.threads.map { if (it.id == "scout-bench") it.copy(hostId = "air") else it }
+        assertTrue(workspace.hiveSection("studio", "inspect").isEmpty())
+        workspace.archive("docs-search")
+        assertTrue(workspace.hiveSection(null, "inspect").isEmpty())
     }
 
     @Test fun aBugsLineCountsItsCrewAndItsFaceWearsTheirNeed() {

@@ -57,8 +57,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.halterio.android.app.LocalApp
 import dev.halterio.android.design.HalterioMenu
@@ -91,6 +94,7 @@ fun ModelMenu(
     /** The computer the catalog is from: an agent's models are fetched there on demand. */
     hostId: String?,
     prominent: Boolean = false,
+    wraps: Boolean = false,
     /** Opens the sheet at once (a demo screen). */
     startOpen: Boolean = false,
     onChange: (ModelChoice) -> Unit,
@@ -99,25 +103,37 @@ fun ModelMenu(
     var open by remember(startOpen) { mutableStateOf(startOpen) }
     val chip = ModelPicker.chip(choice, catalog)
     val effort = chip.effort?.let { ", $it effort" }.orEmpty()
+    val shape = if (wraps) RoundedCornerShape(15.dp) else CircleShape
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.heightIn(min = Metrics.minTarget).clip(CircleShape)
+        modifier = Modifier.heightIn(min = if (wraps) Metrics.touchTarget else Metrics.minTarget).clip(shape)
             .clickable(role = Role.Button, onClickLabel = "Model: ${choice.harness.displayName} ${chip.model}$effort${if (chip.fast) ", fast" else ""}") { open = true },
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.heightIn(min = 30.dp)
-                .background(if (prominent) Color.Transparent else Color.White.copy(alpha = 0.06f), CircleShape)
+                .background(if (prominent) Color.Transparent else Color.White.copy(alpha = 0.06f), shape)
                 .padding(horizontal = if (prominent) 4.dp else 10.dp, vertical = 5.dp),
         ) {
             ProviderMark(choice.harness, if (prominent) 14.dp else 12.dp)
             val size = if (prominent) 13.5f else 12.5f
-            Text(
-                chip.model, style = ui(size, if (prominent) FontWeight.SemiBold else FontWeight.Medium),
-                color = Palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 120.dp),
-            )
-            chip.effort?.let { Text(it, style = ui(size, FontWeight.Medium), color = Palette.faint, maxLines = 1) }
+            val style = ui(size, if (prominent) FontWeight.SemiBold else FontWeight.Medium)
+            if (wraps) {
+                val summary = buildAnnotatedString {
+                    append(chip.model)
+                    chip.effort?.let { level ->
+                        withStyle(SpanStyle(color = Palette.faint, fontWeight = FontWeight.Medium)) { append(" $level") }
+                    }
+                }
+                Text(
+                    summary, style = style, color = Palette.text, maxLines = 3,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                )
+            } else {
+                Text(chip.model, style = style, color = Palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 120.dp))
+                chip.effort?.let { Text(it, style = ui(size, FontWeight.Medium), color = Palette.faint, maxLines = 1) }
+            }
             if (chip.fast) Icon(Icons.Rounded.Bolt, null, tint = Palette.accent, modifier = Modifier.size(13.dp))
         }
     }

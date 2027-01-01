@@ -49,7 +49,13 @@ struct DictationControllerTests {
         }
 
         func say(_ words: String, recording: Int = 1) async {
-            fake.say(words, model: recording)
+            // A composer preloads a model while the press starts. Loads can
+            // run out of order. Speak into the model the recording took.
+            guard let model = fake.started.value.dropFirst(recording - 1).first else {
+                Issue.record("Recording \(recording) did not start")
+                return
+            }
+            fake.say(words, model: model)
             // Nothing shows them: give them time to reach the press.
             try? await Task.sleep(for: .milliseconds(30))
         }

@@ -225,6 +225,7 @@ class Workspace(val isDemo: Boolean) {
     private val hiveState = mutableStateOf(listOf<HiveMember>())
 
     private val hiveRowsKept = Kept({ listOf(hive, threads) }) { Hive.rows(hive, threads) }
+    private val hiveSearch = Kept({ listOf(hive, threads) }) { HiveSearch(hiveRows, hive, threads) }
 
     /**
      * The Hive section: each bug whose session this phone knows, with its
@@ -299,12 +300,11 @@ class Workspace(val isDemo: Boolean) {
 
     /** The Hive section under the computer filter and the search. */
     fun hiveSection(hostFilter: String?, search: String): List<HiveBugRow> {
-        val query = search.trim().lowercase()
-        return hiveRows.filter { row ->
-            val thread = thread(row.id) ?: return@filter false
-            (hostFilter == null || thread.hostId == hostFilter) &&
-                (query.isEmpty() || row.name.lowercase().contains(query) || thread.project.name.lowercase().contains(query))
+        val filter = SessionFilter(hostFilter, search)
+        if (hiveRows.isEmpty() || !filter.hasQuery) {
+            return if (hostFilter == null) hiveRows else hiveRows.filter { thread(it.id)?.hostId == hostFilter }
         }
+        return hiveSearch.value.matching(filter)
     }
 
     /** What a bug's session shows while there is nothing in it to read. */
@@ -344,14 +344,10 @@ class Workspace(val isDemo: Boolean) {
                 AttentionGroup.of(attention(it)) == AttentionGroup.NeedsYou
         }
 
-    private fun matches(thread: ThreadSummary, hostFilter: String?, query: String): Boolean =
-        (hostFilter == null || thread.hostId == hostFilter) &&
-            (query.isEmpty() || thread.title.lowercase().contains(query) || thread.project.name.lowercase().contains(query))
-
     fun sections(organization: Organization, hostFilter: String?, search: String): List<ThreadSection> {
-        val query = search.trim().lowercase()
+        val filter = SessionFilter(hostFilter, search)
         val now = clock.toEpochMilli()
-        val visible = threads.filter { isListed(it) && !isSnoozed(it) && matches(it, hostFilter, query) }.map { thread ->
+        val visible = threads.filter { isListed(it) && !isSnoozed(it) && filter.matches(it) }.map { thread ->
             // A woken session sorts as if it moved when it woke.
             val activity = snoozeActivityMs(thread.updatedAt.toEpochMilli(), snoozes[thread.id], now)
             if (activity > thread.updatedAt.toEpochMilli()) thread.copy(updatedAt = Instant.ofEpochMilli(activity)) else thread
@@ -362,8 +358,8 @@ class Workspace(val isDemo: Boolean) {
 
     /** Settled sessions (the desktop's archive shelf), most recent first. */
     fun settled(hostFilter: String?, search: String): List<ThreadSummary> {
-        val query = search.trim().lowercase()
-        return threads.filter { it.archived && isListed(it) && matches(it, hostFilter, query) }.sortedWith(ThreadSections.recency)
+        val filter = SessionFilter(hostFilter, search)
+        return threads.filter { it.archived && isListed(it) && filter.matches(it) }.sortedWith(ThreadSections.recency)
     }
 
     // Snooze
@@ -425,8 +421,8 @@ class Workspace(val isDemo: Boolean) {
     /** The Snoozed shelf under the computer filter and the search, soonest first (`snoozedShelf`). Settled sessions stay on the Settled shelf. */
     fun snoozed(hostFilter: String?, search: String): List<SnoozedThread> {
         if (snoozes.isEmpty()) return emptyList()
-        val query = search.trim().lowercase()
-        val candidates = threads.filter { it.id in snoozes && isListed(it) && matches(it, hostFilter, query) }
+        val filter = SessionFilter(hostFilter, search)
+        val candidates = threads.filter { it.id in snoozes && isListed(it) && filter.matches(it) }
         val nodes = candidates.map { thread ->
             ChatNode(
                 id = thread.id, parentChatId = thread.parentId, archived = thread.archived,

@@ -167,8 +167,7 @@ struct NewThreadScreen: View {
 
     private var canvas: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Spacer()
+            FlowRow(spacing: 8) {
                 // Its own screen, not a menu: a path under each name, search,
                 // GitHub repositories on a Cloud computer, and adding one.
                 Button { choosingProject = true } label: {
@@ -193,6 +192,7 @@ struct NewThreadScreen: View {
                 .accessibilityLabel("Computer menu")
                 .accessibilityValue(host?.name ?? "")
             }
+            .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.horizontal, 4)
             .padding(.bottom, 6)
 
@@ -205,27 +205,29 @@ struct NewThreadScreen: View {
             VStack(alignment: .leading, spacing: 0) {
                 DictationFold(stage: dictation) {
                     AttachmentStrip(key: Workspace.newSessionDraft, problem: $problem)
-                    TextField("Describe a task for your agent…", text: $prompt, axis: .vertical)
+                    let placeholder = "Describe a task for your agent…"
+                    TextField(placeholder, text: $prompt, prompt: Text(placeholder).foregroundStyle(Palette.faint), axis: .vertical)
                         .font(.ui(16))
                         .foregroundStyle(Palette.text)
                         .lineLimit(3 ... 8)
                         .focused($focused)
                     DictationNotice(composer: Dictation.newSession)
                 }
-                DictationRow(stage: dictation, spacing: 8) {
+                ComposerControls(stage: dictation, newSession: true) {
                     AddMenu(key: Workspace.newSessionDraft, problem: $problem, cancel: dictation.cancel) {
                         prompt = SlashCommands.start(prompt)
                         focused = true
                     }
+                } settings: {
                     if let host, !host.link.isOnline {
                         Label("\(host.name) is offline", systemImage: "wifi.slash")
                             .font(.ui(12.5, .medium))
                             .foregroundStyle(Palette.muted)
-                            .hiddenWhileDictating(dictation)
+                            .lineLimit(2)
+                            .layoutPriority(-1)
                     }
-                    Spacer()
-                    ModelButton(choice: $model, hostID: hostID, prominent: true)
-                        .hiddenWhileDictating(dictation)
+                    ModelButton(choice: $model, hostID: hostID, prominent: true, wraps: true)
+                } actions: {
                     DictationButton(stage: dictation)
                     SendButton(enabled: canSend(prompt), action: send)
                         .hiddenWhileDictating(dictation)
@@ -250,7 +252,7 @@ struct NewThreadScreen: View {
             // While typing the composer rides the keyboard; the rows under it
             // come back when the keyboard goes.
             if !focused {
-                HStack(spacing: 8) {
+                FlowRow(spacing: 8) {
                     if project != nil {
                         Menu {
                             Picker("Branch", selection: $branch) {
@@ -294,8 +296,8 @@ struct NewThreadScreen: View {
                     .canvasMenu()
                     .accessibilityLabel("Run on")
                     .accessibilityValue(runOnTitle)
-                    Spacer()
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 6)
                 .padding(.top, 4)
                 if let note = belowRow {
@@ -448,15 +450,20 @@ private struct CanvasLink: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: systemImage).font(.system(size: 12, weight: .medium))
-            Text(title).font(mono ? .uiMono(13.5, .medium) : .ui(13.5, .medium)).lineLimit(1)
+            Text(title)
+                .font(mono ? .uiMono(13.5, .medium) : .ui(13.5, .medium))
+                .multilineTextAlignment(.leading)
+                .lineLimit(2)
+                .layoutPriority(-1)
             Chevron()
         }
         .foregroundStyle(Palette.text)
         .padding(.horizontal, 12)
-        .frame(height: 34)
-        .matteGlass(.overArt, in: Capsule())
-        .contentShape(Capsule())
+        .padding(.vertical, 4)
+        .frame(minHeight: 34)
+        .matteGlass(.overArt, in: RoundedRectangle(cornerRadius: 17))
         .frame(minHeight: Metrics.minTarget)
+        .contentShape(Rectangle())
     }
 }
 
