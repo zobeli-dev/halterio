@@ -21,7 +21,7 @@ log="$(mktemp)"
 projects=""
 if [ "${HALTERIO_LIVE_TEST:-}" = "LiveProjectTests" ]; then
   # What the phone browses: a repository, a plain folder, a hidden one, and
-  # a bare repository to clone.
+  # a bare repository the live host serves read-only over loopback.
   projects="$(cd "$data_dir" && pwd -P)/live-projects"
   rm -rf "$projects"; mkdir -p "$projects/repo-a" "$projects/plain" "$projects/.hidden"
   git -C "$projects/repo-a" init -q -b main
@@ -32,18 +32,20 @@ if [ "${HALTERIO_LIVE_TEST:-}" = "LiveProjectTests" ]; then
   export HALTERIO_LIVE_SCOPES="${HALTERIO_LIVE_SCOPES:-workspace}"
   [ "$HALTERIO_LIVE_SCOPES" = "none" ] && HALTERIO_LIVE_SCOPES=""
 fi
-node "$root/scripts/ios/live-host.cjs" "$ipc_port" "$(cat "$data_dir/ipc/ipc-token")" "$remote_port" > "$log" 2>&1 &
+node "$root/scripts/ios/live-host.cjs" "$ipc_port" "$(cat "$data_dir/ipc/ipc-token")" "$remote_port" "$projects" > "$log" 2>&1 &
 host_pid=$!
 trap 'kill $host_pid 2>/dev/null || true; rm -f "$log"' EXIT
 for _ in $(seq 1 50); do grep -q "^OFFER \|^FAIL" "$log" && break; sleep 0.2; done
 grep "^FAIL" "$log" && exit 1
 offer="$(sed -n 's/^OFFER //p' "$log")"
+origin="$(sed -n 's/^ORIGIN //p' "$log")"
 [ -n "$offer" ] || { echo "FAIL: no offer"; cat "$log"; exit 1; }
 echo "PASS: host listening on 127.0.0.1:$remote_port, offer open"
 "$root/scripts/ios/generate.sh" >/dev/null
-TEST_RUNNER_HALTERIO_TEST_OFFER="$offer" TEST_RUNNER_HALTERIO_TEST_PROJECTS="$projects" xcodebuild test \
+TEST_RUNNER_HALTERIO_TEST_OFFER="$offer" TEST_RUNNER_HALTERIO_TEST_PROJECTS="$projects" \
+  TEST_RUNNER_HALTERIO_TEST_ORIGIN="$origin" xcodebuild test \
   -project "$root/apps/ios/Halterio.xcodeproj" -scheme Halterio \
   -destination "platform=iOS Simulator,name=$device" -derivedDataPath "$root/target/ios-derived" \
   -only-testing:"HalterioTests/${HALTERIO_LIVE_TEST:-LiveHostTests}" 2>&1 \
-  | grep -E "✔|✘|↳|recorded an issue|Expectation failed|TEST SUCCEEDED|TEST FAILED" || true
+  | grep -E "✔|✘|↳|recorded an issue|Expectation failed|TEST SUCCEEDED|TEST FAILED"
 grep "^APPROVED" "$log" | sed 's/^/PASS: /'

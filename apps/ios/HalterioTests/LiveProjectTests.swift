@@ -60,9 +60,11 @@ struct LiveProjectTests {
         #expect(try await workspace.addProject(place, path: path, isRepo: true) == id)
         #expect(workspace.host(host.id)?.projects.filter { $0.path.map { RemotePath.same($0, path) } == true }.count == 1)
 
-        // 4. A clone into a picked folder is a project too.
+        // 4. Use the same address parser as the phone. The host serves
+        // origin.git on loopback for the duration of this test.
         let clones = RemotePath.join(root, "plain")
-        let source = CloneSource(url: "file://" + RemotePath.join(root, "origin.git"), label: "origin", name: "origin")
+        let origin = try #require(ProcessInfo.processInfo.environment["HALTERIO_TEST_ORIGIN"])
+        let source = try #require(CloneSource.parse(origin))
         let cloned = try await workspace.cloneProject(place, source: source, parent: clones)
         let clone = try #require(workspace.host(host.id)?.projects.first { $0.id == cloned })
         #expect(clone.path.map { RemotePath.same($0, RemotePath.join(clones, "origin")) } == true)
