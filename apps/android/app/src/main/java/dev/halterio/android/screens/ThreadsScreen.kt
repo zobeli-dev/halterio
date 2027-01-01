@@ -216,6 +216,7 @@ private fun Header(
             GlassPill(Modifier.clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Computer filter") { filterMenu = true }) {
                 Box(Modifier.size(6.dp).background(if (online) Palette.success else Palette.faint, CircleShape))
                 Text(hostFilter?.let { workspace.host(it)?.name } ?: "All computers", style = ui(14f, FontWeight.Medium), color = Palette.text)
+                if (workspace.isUpdating(hostFilter)) Text("Updating…", style = ui(14f, FontWeight.Medium), color = Palette.muted)
                 Chevron()
             }
             HalterioMenu(filterMenu, { filterMenu = false }) {

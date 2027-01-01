@@ -1120,6 +1120,17 @@ apart.
     `stale` and is dialed again at once. Without that only the 25 s silence lease
     finds a dead one. Dials and reads stuck on the old network start over.
   - Otherwise retries back off with jitter.
+- **Saved sessions** (`saved.rs`): each computer's sessions and projects, and the
+  account's computers, are kept for the next launch, which draws them at once, dimmed
+  and with "Updating…" beside the computer filter, until the computers answer.
+  - *What is kept*: titles, projects, branches, times, the Hive's bugs and snoozes; the
+    300 newest sessions of a computer. No message text, no questions, and nothing of what
+    was running or waiting: a saved row never says so, never notifies, and never decides
+    an answer given from a notification (`ThreadSummary.saved`).
+  - *Where*: one file in the app's own storage, out of backups; on iOS readable only while
+    the phone is unlocked. The app lock covers it like the live list.
+  - *When it goes*: with a forgotten computer, and at sign-out everything of the account,
+    its Cloud computers' sessions on paired computers included.
 
 ### 6.4 Transcript performance budget
 

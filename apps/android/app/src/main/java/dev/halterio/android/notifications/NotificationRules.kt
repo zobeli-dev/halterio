@@ -103,8 +103,11 @@ object NotificationRules {
         val indicator: ChatIndicator,
         val pending: PendingRequest? = null,
         val archived: Boolean = false,
+        /** The last launch's row, not the computer's word. */
+        val saved: Boolean = false,
     ) {
-        constructor(thread: ThreadSummary) : this(thread.id, thread.hostId, thread.title, thread.indicator, thread.pending, thread.archived)
+        constructor(thread: ThreadSummary) :
+            this(thread.id, thread.hostId, thread.title, thread.indicator, thread.pending, thread.archived, thread.saved)
 
         /** While it waits on the person: its request's id, or `*` until the request arrives. A new key is a new thing to answer. */
         val needsYouKey: String?
@@ -135,6 +138,8 @@ object NotificationRules {
         val after = new.map { it.id }.toSet()
         for (session in new) {
             val previous = before[session.id] ?: continue
+            // What the last launch's list turns into isn't news.
+            if (previous.saved) continue
             val event = event(previous, session)
             if (event != null) {
                 if (session.archived || session.id in context.snoozed || session.id == context.onScreen) {
@@ -198,7 +203,7 @@ object NotificationRules {
     fun answer(requestId: String, thread: ThreadSummary?, online: Boolean): Answer {
         val pending = thread?.pending
         if (requestId.isNotEmpty() && pending?.id == requestId) return Answer.Answer
-        if (thread == null || !online) return Answer.Wait
+        if (thread == null || thread.saved || !online) return Answer.Wait
         if (pending != null) return Answer.Replaced
         if (thread.indicator != ChatIndicator.AwaitingInput) return Answer.Answered
         return Answer.Wait

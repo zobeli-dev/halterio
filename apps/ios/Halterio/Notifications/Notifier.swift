@@ -115,6 +115,9 @@ final class Notifier: NSObject {
 
     private func threadsChanged(old: [ThreadSummary]) {
         guard let workspace else { return }
+        // The last launch's list says nothing about what runs or waits: a
+        // Live Activity from before stays until a computer does.
+        if !workspace.threads.isEmpty, workspace.threads.allSatisfy(\.saved) { return }
         let context = NotificationRules.Context(
             preferences: settings.effective,
             onScreen: inForeground ? workspace.openThreadID : nil,

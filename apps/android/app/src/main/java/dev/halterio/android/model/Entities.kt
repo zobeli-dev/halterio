@@ -266,6 +266,8 @@ data class ThreadSummary(
     val onCloudComputer: Boolean = false,
     /** Its last message as the computer previews it (a bug's line quotes it). */
     val preview: String? = null,
+    /** From the last launch: its computer hasn't answered yet, so whether it runs or waits isn't known. */
+    val saved: Boolean = false,
 )
 
 data class ToolLine(

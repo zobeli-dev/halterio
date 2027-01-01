@@ -33,13 +33,15 @@ fun LiveBackend.setAccount(account: Account?) {
     account?.addDlPins(store.dlPins.toList())
     // F3-4: the account lock as this phone pinned it.
     if (store.lockPin.isNotEmpty()) account?.setAccountLockPin(store.lockPin)
-    accountDevices = emptyList()
+    accountDevices = account?.let { saved?.signedIn(it, store.hosts.map { host -> host.id }) }.orEmpty()
+    accountAsked = account == null
     cloudPairing.clear()
     cloudPairAttempts.clear()
     if (account == null) {
         accountCloud = null
         workspace?.let { it.sandbox = it.sandbox.copy(account = null) }
         for (host in store.hosts) if (host.cloudComputerId != null) store.remove(host.id)
+        saved?.signedOut(store.hosts.map { it.id })
         start()
         connections.values.forEach { it.accountChanged() }
         return
@@ -105,7 +107,10 @@ suspend fun LiveBackend.refreshAccount() {
     if (this.account !== account) return
     store.saveLockPin(account.accountLockPin())
     // A read that failed keeps what was known.
-    if (listed != null && listed != accountDevices) accountDevices = listed
+    if (listed != null && listed != accountDevices) {
+        accountDevices = listed
+        saved?.keepAccountDevices(listed)
+    }
     if (providers != null && providers != accountCloud?.providers) accountCloud = accountCloud?.copy(providers = providers)
     val list = cloudJson?.let { runCatching { parseJson(it) }.getOrNull() as? JsonObject }?.let(WireCloudComputers::decode)
     if (list != null) {
@@ -114,6 +119,11 @@ suspend fun LiveBackend.refreshAccount() {
         apply(list, account)
     }
     start()
+    if (!accountAsked) {
+        accountAsked = true
+        // Those that waited to hear whether they are online.
+        connections.values.filter { it.link == null }.forEach { it.reconnectNow() }
+    }
 }
 
 private fun LiveBackend.apply(list: WireCloudComputers, account: Account) {

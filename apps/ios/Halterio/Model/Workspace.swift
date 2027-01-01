@@ -15,6 +15,13 @@ final class Workspace {
     }
 
     var hosts: [Host] = []
+    /// Whether the list still shows the last launch's sessions, of `hostID`
+    /// or any computer, while it connects.
+    func isUpdating(_ hostID: String?) -> Bool {
+        let connecting = Set(hosts.filter { $0.link == .connecting && (hostID == nil || $0.id == hostID) }.map(\.id))
+        return !connecting.isEmpty && threads.contains { $0.saved && connecting.contains($0.hostID) }
+    }
+
     var threads: [ThreadSummary] = [] {
         didSet {
             families = SideChats.families(threads)

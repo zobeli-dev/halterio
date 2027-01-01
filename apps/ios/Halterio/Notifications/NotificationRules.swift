@@ -106,6 +106,8 @@ enum NotificationRules {
         var indicator: ChatIndicator
         var pending: PendingRequest?
         var archived: Bool
+        /// The last launch's row, not the computer's word.
+        var saved = false
 
         init(_ thread: ThreadSummary) {
             id = thread.id
@@ -114,6 +116,7 @@ enum NotificationRules {
             indicator = thread.indicator
             pending = thread.pending
             archived = thread.archived
+            saved = thread.saved
         }
 
         init(id: String, hostID: String, title: String, indicator: ChatIndicator, pending: PendingRequest? = nil, archived: Bool = false) {
@@ -154,7 +157,8 @@ enum NotificationRules {
         let before = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
         let after = Set(new.map(\.id))
         for session in new {
-            guard let previous = before[session.id] else { continue }
+            // What the last launch's list turns into isn't news.
+            guard let previous = before[session.id], !previous.saved else { continue }
             if let event = event(from: previous, to: session) {
                 if session.archived || context.snoozed.contains(session.id) || session.id == context.onScreen {
                     // Nothing to say: but don't leave an older one standing.
@@ -213,7 +217,7 @@ enum NotificationRules {
     static func answer(requestID: String, thread: ThreadSummary?, online: Bool) -> Answer {
         let pending = thread?.pending
         if !requestID.isEmpty, pending?.id == requestID { return .answer }
-        guard let thread, online else { return .wait }
+        guard let thread, !thread.saved, online else { return .wait }
         if pending != nil { return .replaced }
         if thread.indicator != .awaitingInput { return .answered }
         return .wait
